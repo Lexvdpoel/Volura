@@ -54,12 +54,16 @@ manual one.
 **The ports** are sized with Helmholtz' `Leff = c^2 Ap / ((2 pi fb)^2 Vb)` and the end
 correction of their mouth; see `PORT_KINDS` for the three shapes a wooden cabinet allows.
 
-**The panels** are the finger-jointed panels of `boxgen`: the bottom and the lid own the
-lowest and the highest layer of the box, the sides run between them and the baffle and the
-back between all four. `cabinet` sizes the box so that the net air volume is what the
-alignment asked for after the driver, the port and the bracing have taken their room,
-`design_panels` gives the panels with the holes for the 3D model and the worksheet,
-`cut_list` as rows for the saw and `warnings` / `summary` the sentences for the dialog.
+**The panels** are butt-jointed: the bottom and the lid own the whole footprint of the box,
+the sides run between them and the baffle and the back between all four, so the outside is
+exactly the size `cabinet` asked for and every panel is a rectangle out of one board.
+`joints="fingers"` gives the finger-jointed panels of `boxgen` instead, which is what a
+thin sheet wants. A slot port runs along the bottom or along one side and has its mouth in
+the baffle, held open by a shelf panel; a corner port gets four diagonal panels.
+`cabinet` sizes the box so that the net air volume is what the alignment asked for after
+the driver, the port and the bracing have taken their room, `design_panels` gives the
+panels with the holes for the 3D model and the worksheet, `cut_list` as rows for the saw
+and `warnings` / `summary` the sentences for the dialog.
 """
 from __future__ import annotations
 
@@ -71,7 +75,7 @@ import manifold3d as mf
 from . import boxgen
 from .i18n import tr
 from .speaker_drivers import Driver
-from .vector2d import Drawing, default_layer_names, polygon_area
+from .vector2d import Drawing, default_layer_names, polygon_area, VPath
 
 RHO = 1.204          # kg/m3, air at 20 degrees
 C_AIR = 343.0        # m/s
@@ -136,6 +140,16 @@ PORT_KINDS = {
 }
 #: Hz, the fallback tuning when a design has none yet (a fraction of fs)
 FB_FALLBACK = 0.4
+#: how the panels are joined: butt joints for a normal board, the joints of `boxgen` for a
+#: thin sheet
+JOINTS = ("butt", "fingers")
+JOINT_LABELS = {"butt": tr("Butt joints"), "fingers": tr("Finger joints")}
+#: mm, the flange a printed port tube gets on the baffle: how far it sticks out, how thick
+FLANGE_RIM, FLANGE_THICK = 15.0, 3.0
+#: the radius of the flare at the free end of a printed tube, as a multiple of r_eq
+FLARE_FACTOR = 0.5
+#: degrees, the steepest downward facing slope a printed port may have
+PRINT_SLOPE = 45.0
 
 
 def kind_label(kind: str) -> str:
@@ -168,7 +182,8 @@ class Design:
                  qtc: float = 0.707, vb: float = 0.0, fb: float = 0.0,
                  port_kind: str = "round", port_count: int = 1, port_area: float = 0.0,
                  port_side: str = "bottom", printed_port: bool = True,
-                 thickness: float = THICKNESS, shape: str = "golden",
+                 thickness: float = THICKNESS, joints: str = "butt",
+                 shape: str = "golden",
                  lock_width: float = 0.0, lock_height: float = 0.0, extra: float = 0.0,
                  power: float = 0.0, free_space: bool = False, filters: bool = True,
                  hipass: float = 0.0, lowpass: float = 0.0, ql: float = 0.0,
@@ -189,6 +204,7 @@ class Design:
         self.port_side = port_side if port_side in ("bottom", "side") else "bottom"
         self.printed_port = bool(printed_port)
         self.thickness = _num(thickness, tr("Panel thickness"))
+        self.joints = joints if joints in JOINTS else "butt"
         self.shape = shape if shape in ("golden", "lock") else "golden"
         self.lock_width = _num(lock_width, tr("Width"))
         self.lock_height = _num(lock_height, tr("Height"))
@@ -246,9 +262,9 @@ class Design:
 
 _DESIGN_FIELDS = (
     "count", "wiring", "kind", "box", "alignment", "qtc", "vb", "fb", "port_kind",
-    "port_count", "port_area", "port_side", "printed_port", "thickness", "shape",
-    "lock_width", "lock_height", "extra", "power", "free_space", "filters", "hipass",
-    "lowpass", "ql", "qp", "terminal", "tnuts", "show_driver",
+    "port_count", "port_area", "port_side", "printed_port", "thickness", "joints",
+    "shape", "lock_width", "lock_height", "extra", "power", "free_space", "filters",
+    "hipass", "lowpass", "ql", "qp", "terminal", "tnuts", "show_driver",
 )
 
 
@@ -261,6 +277,7 @@ def clamp(design: Design) -> Design:
     out = design.with_()
     out.count = min(4, max(1, int(design.count)))
     out.thickness = min(THICKNESS_MAX, max(THICKNESS_MIN, design.thickness))
+    out.joints = design.joints if design.joints in JOINTS else "butt"
     out.port_count = min(4, max(1, int(design.port_count)))
     if design.port_kind == "corners":
         out.port_count = 4
@@ -811,7 +828,9 @@ def port_warnings(design: Design) -> list:
                       "shorter or bigger.").format(
                           len=round(p["lphys"]), pipe=round(p["pipe"]),
                           need=round(pipe_limit(d))))
-    if p["velocity"] > PORT_VMAX * 0.8 and p["velocity"] <= PORT_VMAX:
+    if p["velocity"] > PORT_VMAX * 0.9 and p["velocity"] <= PORT_VMAX:
+        # the alignment itself aims at 0.8 of the maximum (see `port_area_for`), so the
+        # warning may not fire on that same number - only a little above it
         out.append(tr("The air in the port almost reaches {max} m/s.").format(
             max=PORT_VMAX))
     return out
@@ -844,51 +863,184 @@ def driver_displacement(driver: Driver) -> float:
     return max(0.0, float(driver.volume_displaced))
 
 
-def port_mouth(design: Design, port: dict = None) -> dict:
+def port_mouth(design: Design, port: dict = None, inner=None) -> dict:
     """The mouth of the port as it is cut in a panel: the shape, the size and the panel.
 
     The area of one mouth follows from the port (`port_of`); the shape is what a wooden
-    cabinet allows: a round tube is a circle, a slot a rectangle that lies on its side and
-    is at most SLOT_MAX high, and a corner port a right triangle with both legs against the
-    walls. `width` is always the side that runs horizontally over the panel and `height` the
-    one that runs up it - on the side panel the mouth is turned, there the depth of the box
-    is horizontal. `panel` is the panel the mouth is cut in: the baffle for a round or a
-    corner port (both are flanged there, see PORT_KINDS) and the panel the slot is built
-    against. `outer` is the envelope of the tube, which is what takes room out of the box.
+    cabinet allows: a round tube is a circle, a slot a rectangle that lies on its side
+    along the bottom or along one side of the baffle, and a corner port a right triangle
+    with both legs against the walls, one in every corner. Every mouth is cut in the
+    baffle - the slot too, because its duct runs on inside from the wall it lies against
+    to the front (see `port_panels`). `width` is the side that runs horizontally over the
+    panel and `height` the one that runs up it; `run` is the length of the mouth along the
+    wall the duct lies on and `narrow` the opening between that wall and the shelf, so
+    `run * narrow` is the area. With `inner` the sizes of the cabinet are known and the
+    mouth is as wide as the wall it runs on; without it the wall is estimated from the
+    drivers, which is what `driver_layout` needs to size the baffle. `outer` is the
+    envelope of the duct - the mouth plus the shelf or the wall of the tube - which is
+    what takes room out of the box.
     """
     p = port if port is not None else port_of(design)
+    d = design
     area = max(1.0, float(p["area"]))
-    kind = design.port_kind
+    kind = d.port_kind
     out = {"kind": kind, "area": area, "count": max(1, int(p["count"])), "diameter": 0.0}
     if kind == "round":
         dia = 2.0 * math.sqrt(area / math.pi)
         out.update(width=dia, height=dia, diameter=dia, corners=False, panel="front",
+                   run=dia, narrow=dia, hole=dia + (2.0 * PORT_WALL if d.printed_port else 0.0),
                    outer=math.pi / 4.0 * (dia + 2.0 * PORT_WALL) ** 2)
-    elif kind == "slot":
-        high = min(SLOT_MAX, math.sqrt(area))         # the narrow side lies on the panel
-        wide = area / high
-        out.update(width=wide, height=high, corners=False,
-                   panel="bottom" if design.port_side == "bottom" else "left",
-                   outer=(wide + 2.0 * PORT_WALL) * (high + 2.0 * PORT_WALL))
-    else:
-        leg = math.sqrt(2.0 * area)                  # both legs against the walls
-        out.update(width=leg, height=leg, corners=True, panel="front",
-                   outer=area + leg * PORT_WALL)
+        return out
+    if kind == "slot":
+        side = d.port_side if d.port_side in ("bottom", "side") else "bottom"
+        run = _slot_run(d, inner, side)
+        narrow = area / run                       # the mouth is as wide as the wall
+        out.update(width=run if side == "bottom" else narrow,
+                   height=narrow if side == "bottom" else run,
+                   corners=False, panel="front", side=side, run=run, narrow=narrow,
+                   outer=(narrow + _thickness(d)) * run)
+        return out
+    leg = math.sqrt(2.0 * area)                   # both legs against the walls
+    out.update(width=leg, height=leg, corners=True, panel="front", run=leg, narrow=leg,
+               outer=area + leg * math.sqrt(2.0) * _thickness(d))
     return out
 
 
-def port_volume(design: Design, port: dict = None) -> float:
+def _thickness(design: Design) -> float:
+    """mm, the wall that closes a slot or a corner duct: the thickness of the panels."""
+    return max(1.0, _num(design.thickness, tr("Panel thickness")))
+
+
+def _slot_run(design: Design, inner, side: str) -> float:
+    """mm, the length of a slot mouth: the inner width, or the height along a side.
+
+    Without the sizes of the cabinet they are estimated from what the drivers need on the
+    baffle, which is how `driver_layout` sizes it in the first place; the estimate never
+    makes the mouth narrower than the drivers ask for.
+    """
+    if inner is not None:
+        wide, _, high = float(inner[0]), float(inner[1]), float(inner[2])
+        return max(1.0, high if side == "side" else wide)
+    d = clamp(design)
+    cols, rows = _grid(d.count)
+    gap = 2.0 * BAFFLE_MARGIN
+    grid_w = cols * _driver_od(d.driver) + (cols - 1) * gap
+    grid_h = rows * _driver_od(d.driver) + (rows - 1) * gap
+    return max(1.0, (grid_h if side == "side" else grid_w) + 2.0 * BAFFLE_MARGIN)
+
+
+def _driver_od(driver: Driver) -> float:
+    """mm, what one driver takes of the baffle: the frame, the seat or the bolt circle."""
+    return max(_num(driver.frame, tr("Frame")), _num(driver.cutout, tr("Cutout")),
+               _num(driver.bolt_circle, tr("Bolt circle"))
+               + _num(driver.bolt_d, tr("Bolt")))
+
+
+def port_volume(design: Design, port: dict = None, inner=None) -> float:
     """litre, what the port takes from the air of the box.
 
-    The air in the tube no longer belongs to the compliance of the box and the wall of the
-    tube is no longer air either, so the envelope of the mouth times the length of the
-    tube is gone; for a slot that is a fold of the box it is the mouth itself.
+    The air in the duct no longer belongs to the compliance of the box and the wall of a
+    tube or the shelf of a slot is no longer air either, so the envelope of the mouth times
+    the length of the duct is gone. The flare at the free end of a printed tube and the
+    flange on the baffle come on top of that; both are small next to a whole cabinet, so
+    the envelope of the tube itself is what is counted here.
     """
     if design.box != "vented":
         return 0.0
     p = port if port is not None else port_of(design)
-    m = port_mouth(design, p)
+    m = port_mouth(design, p, inner)
     return m["outer"] * m["count"] * p["lphys"] * 1e-6          # mm2 x mm -> mm3 -> litre
+
+
+def port_tube(design: Design):
+    """The round port as a tube to print, standing on its flange at z = 0.
+
+    The bore is the diameter the port asks for and the wall is PORT_WALL thick; the length
+    is `lphys` of the port, measured from the outside of the flange, so the tube goes
+    through the hole of the baffle and is held there by the flange. That flange is FLANGE_RIM
+    wider than the tube and FLANGE_THICK thick; the free end opens in a flare of FLARE_FACTOR
+    of the radius, which is where a tube that ends straight chuffs. The whole tube is turned
+    around one axis, so it stands on its flange and every wall is vertical: the one overhang
+    is the flare, and it is kept at PRINT_SLOPE - the same out as up - so it prints without
+    support. Nothing is to print for a sealed box, for a slot or corner port that is cut out
+    of the panels, or for a tube the user buys; then this is None.
+    """
+    d = clamp(design)
+    if d.box != "vented" or d.port_kind != "round" or not d.printed_port:
+        return None
+    p = port_of(d)
+    r_in = math.sqrt(max(1.0, float(p["area"])) / math.pi)
+    r_out = r_in + PORT_WALL
+    length = max(FLANGE_THICK + 1.0, float(p["lphys"]))
+    r_fl = r_out + FLANGE_RIM
+    flare = max(0.0, min(r_out * FLARE_FACTOR, length - FLANGE_THICK - 1.0))
+    prof = [(r_in, 0.0), (r_fl, 0.0), (r_fl, FLANGE_THICK), (r_out, FLANGE_THICK),
+            (r_out, length - flare), (r_out + flare, length), (r_in, length)]
+    seg = int(max(48, min(256, 8.0 * r_fl)))
+    cs = mf.CrossSection([np.ascontiguousarray(np.array(prof, dtype=float))],
+                         mf.FillRule.NonZero)
+    return cs.revolve(seg)
+
+
+def _prism(pts, x_col, y_col, z_col, off, length: float):
+    """The loop `pts` in its own plane, extruded `length` millimetres along `z_col`."""
+    cs = mf.CrossSection([np.ascontiguousarray(np.asarray(pts, dtype=float))],
+                         mf.FillRule.NonZero)
+    M = np.eye(4, dtype=float)
+    M[:3, :3] = np.column_stack([np.asarray(c, dtype=float)
+                                 for c in (x_col, y_col, z_col)])
+    M[:3, 3] = np.asarray(off, dtype=float)
+    return cs.extrude(float(length)).transform(np.ascontiguousarray(M[:3], dtype=np.float64))
+
+
+def port_solids(design: Design, cab: dict = None) -> list:
+    """The room the port takes, as volumes in the space of the model.
+
+    Everything `port_volume` counts, standing where it stands: the envelope of every tube
+    through the baffle, the air of a slot duct together with the shelf that closes it, and
+    for a corner port the four triangles with the four panels in front of them. The volumes
+    add up to `port_volume` of the same cabinet in mm3, so the air that is left in the box
+    can be checked against `cab["air"]` by subtracting these from the inside of the box. A
+    duct that is longer than the box is deep is drawn as far as it fits (`_duct_length`);
+    the tuning then asks for more air than the model can show, and `warnings` says that the
+    duct has to run on along a wall.
+    """
+    cab = cab if cab is not None else cabinet(design)
+    d, p = cab["design"], cab["port"]
+    if p is None:
+        return []
+    bw, bd, bh = cab["inner"]
+    t = cab["thickness"]
+    m = port_mouth(d, p, cab["inner"])
+    L = _duct_length(cab)
+    if m["kind"] == "round":
+        dia = 2.0 * math.sqrt(m["outer"] / math.pi)
+        lay = driver_layout(d, bw, bh, p, cab["inner"])
+        return [_prism(_circle(0.0, 0.0, dia), boxgen.X, boxgen.Z, boxgen.Y,
+                       (t + cx, 0.0, t + cy), L) for (cx, cy) in lay["port"]]
+    if m["kind"] == "slot":
+        wide = bw if m["side"] == "bottom" else m["narrow"] + t
+        high = m["narrow"] + t if m["side"] == "bottom" else bh
+        return [_prism([[0.0, 0.0], [wide, 0.0], [wide, high], [0.0, high]],
+                       boxgen.X, boxgen.Z, boxgen.Y, (t, t, t), L)]
+    out = []
+    for panel in port_panels(d, cab):
+        out.append(mf.CrossSection([np.ascontiguousarray(np.asarray(panel.points,
+                                                                   dtype=float))],
+                                   mf.FillRule.NonZero)
+                   .extrude(float(panel.thickness))
+                   .transform(np.ascontiguousarray(panel.matrix()[:3], dtype=np.float64)))
+    for (cx, cz), (sx, sz) in _corners(bw, bh, t):
+        out.append(_prism([[cx, cz], [cx + sx * m["width"], cz],
+                           [cx, cz + sz * m["width"]]],
+                          boxgen.X, boxgen.Z, boxgen.Y, (0.0, t, 0.0), L))
+    return out
+
+
+def _corners(bw: float, bh: float, t: float) -> list:
+    """The four corners of the baffle opening, as ((x, z), (to the right, upwards))."""
+    return [((t, t), (1.0, 1.0)), ((t + bw, t), (-1.0, 1.0)),
+            ((t, t + bh), (1.0, -1.0)), ((t + bw, t + bh), (-1.0, -1.0))]
 
 
 def _grid(n: int) -> tuple:
@@ -907,47 +1059,67 @@ def _grid(n: int) -> tuple:
 
 
 def driver_layout(design: Design, width: float = 0.0, height: float = 0.0,
-                  port: dict = None) -> dict:
+                  port: dict = None, inner=None) -> dict:
     """The drivers and the port mouths on the baffle, in millimetres of baffle.
 
     Without `width` and `height` the answer is only what the baffle has to be: `need` is
     the smallest baffle that holds the frame of every driver with BAFFLE_MARGIN around it
-    and, for a port that fires forward, its mouths under them. With `width` and `height`
-    the places are worked out in that baffle: the drivers in a grid as square as they fit
-    (see `_grid`) with the mouth row of a round port under them, and the whole group in the
-    middle of the baffle. A corner port asks for a band of its leg at the bottom and at the
-    top, because its triangles lie in all four corners.
+    and the room the mouths need. Every mouth is in the baffle, so a round port wants a row
+    of tubes under the drivers, a slot a band along the bottom or along one side - its
+    mouth is as wide as the wall the duct runs on - and a corner port a band of its leg at
+    the bottom and at the top, because its triangles lie in all four corners. With `width`
+    and `height` the places are worked out in that baffle: the drivers in a grid as square
+    as they fit (see `_grid`), clear of those bands and in the middle of what is left.
     """
     d = clamp(design)
-    drv = d.driver
-    od = max(_num(drv.frame, tr("Frame")), _num(drv.cutout, tr("Cutout")),
-             _num(drv.bolt_circle, tr("Bolt circle")) + _num(drv.bolt_d, tr("Bolt")))
+    od = _driver_od(d.driver)
     cols, rows = _grid(d.count)
     gap = 2.0 * BAFFLE_MARGIN
-    front_port = d.box == "vented" and d.port_kind in ("round", "corners")
-    m = port_mouth(d, port) if front_port else None
     grid_w = cols * od + (cols - 1) * gap
     grid_h = rows * od + (rows - 1) * gap
+    box = (width, 0.0, height) if (width > 0.0 and height > 0.0) else inner
+    m = port_mouth(d, port, box) if d.box == "vented" else None
     need_w, need_h = grid_w, grid_h
-    if m is not None and not m["corners"]:
-        need_w = max(need_w, m["count"] * m["width"] + (m["count"] - 1) * gap)
-        need_h = m["height"] + gap + grid_h
+    if m is not None and m["corners"]:
+        need_h = grid_h + 2.0 * m["width"]
+    elif m is not None and m["kind"] == "slot":
+        band = m["narrow"] + gap                  # the drivers stand clear of the mouth
+        if m["side"] == "side":
+            need_w = grid_w + band
+        else:
+            need_h = grid_h + band
     elif m is not None:
-        need_h = grid_h + 2.0 * (gap + m["height"])
+        dia = max(m["hole"], m["height"])         # a printed tube needs a bigger hole
+        need_w = max(need_w, m["count"] * dia + (m["count"] - 1) * gap)
+        need_h = grid_h + dia + gap
     places, mouths = [], []
     if width > 0.0 and height > 0.0:
-        x0 = BAFFLE_MARGIN + 0.5 * max(0.0, width - 2.0 * BAFFLE_MARGIN - grid_w)
-        y0 = BAFFLE_MARGIN + 0.5 * max(0.0, height - 2.0 * BAFFLE_MARGIN - need_h)
-        top = y0 + need_h
+        x0, x1 = BAFFLE_MARGIN, width - BAFFLE_MARGIN
+        y0, y1 = BAFFLE_MARGIN, height - BAFFLE_MARGIN
+        if m is not None and m["corners"]:
+            y0 += m["width"]
+            y1 -= m["width"]
+        elif m is not None and m["kind"] == "slot":
+            band = m["narrow"] + gap
+            if m["side"] == "side":
+                x0 += band
+            else:
+                y0 += band
+        elif m is not None:
+            y0 += max(m["hole"], m["height"]) + gap
+        gx = x0 + 0.5 * max(0.0, (x1 - x0) - grid_w)
+        gy = y0 + 0.5 * max(0.0, (y1 - y0) - grid_h)
         for i in range(max(1, d.count)):
             c, r = i % cols, i // cols
-            places.append((x0 + 0.5 * od + c * (od + gap), top - 0.5 * od - r * (od + gap)))
-        if m is not None and not m["corners"]:
-            prow = m["count"] * m["width"] + (m["count"] - 1) * gap
+            places.append((gx + 0.5 * od + c * (od + gap),
+                           gy + grid_h - 0.5 * od - r * (od + gap)))
+        if m is not None and m["kind"] == "round":
+            dia = max(m["hole"], m["height"])
+            prow = m["count"] * dia + (m["count"] - 1) * gap
             px = BAFFLE_MARGIN + 0.5 * max(0.0, width - 2.0 * BAFFLE_MARGIN - prow)
             for i in range(m["count"]):
-                mouths.append((px + 0.5 * m["width"] + i * (m["width"] + gap),
-                               y0 + 0.5 * m["height"]))
+                mouths.append((px + 0.5 * dia + i * (dia + gap),
+                               BAFFLE_MARGIN + 0.5 * dia))
     return {"need": (need_w + 2.0 * BAFFLE_MARGIN, need_h + 2.0 * BAFFLE_MARGIN),
             "od": od, "grid": (cols, rows), "drivers": places, "port": mouths,
             "mouth": (m["width"], m["height"]) if m is not None else (0.0, 0.0),
@@ -993,19 +1165,31 @@ def cabinet(design: Design) -> dict:
     t = d.thickness
     lay = driver_layout(d, port=p)
     driver = driver_displacement(d.driver) * d.count
-    port = port_volume(d, p)
     brace = min(BRACE_MAX, max(0.0, d.extra)) / 100.0
+    port = port_volume(d, p)
     gross = (d.vb + driver + port) / (1.0 - brace) * 1e6              # litre -> mm3
     depth_min = _num(d.driver.depth, tr("Depth")) + DRIVER_CLEAR
-    if d.shape == "lock" and d.lock_width > 0.0 and d.lock_height > 0.0:
-        bw = max(lay["need"][0], _num(d.lock_width, tr("Width")))
-        bh = max(lay["need"][1], _num(d.lock_height, tr("Height")))
-    else:
-        s = max(gross, 1.0) ** (1.0 / 3.0)
-        bh = max(lay["need"][1], s * math.sqrt(GOLDEN))
-        bw = max(lay["need"][0], bh)
-    bd = max(depth_min, gross / (bw * bh))
-    bw, bd, bh = math.ceil(bw), math.ceil(bd), math.ceil(bh)
+    for _ in range(3):
+        # the mouth of a slot is as wide as the box is, so its height - and with it what
+        # the duct takes from the air - only follows once the size is known: the size is
+        # worked out again until the volume that comes out of it is the one that was asked
+        # for. It only ever grows, so the net volume is never less than the alignment.
+        if d.shape == "lock" and d.lock_width > 0.0 and d.lock_height > 0.0:
+            bw = max(lay["need"][0], _num(d.lock_width, tr("Width")))
+            bh = max(lay["need"][1], _num(d.lock_height, tr("Height")))
+        else:
+            s = max(gross, 1.0) ** (1.0 / 3.0)
+            bh = max(lay["need"][1], s * math.sqrt(GOLDEN))
+            bw = max(lay["need"][0], bh)
+        bd = max(depth_min, gross / (bw * bh))
+        bw, bd, bh = math.ceil(bw), math.ceil(bd), math.ceil(bh)
+        if p is None:
+            break
+        port = port_volume(d, p, inner=(bw, bd, bh))
+        want = (d.vb + driver + port) / (1.0 - brace) * 1e6
+        if want <= gross:
+            break
+        gross = want
     inner = bw * bd * bh * 1e-6                                        # mm3 -> litre
     bracing = brace * inner
     air = {"target": d.vb, "gross": inner, "driver": driver, "port": port,
@@ -1092,38 +1276,138 @@ def _fits(loops, x0: float, y0: float, x1: float, y1: float) -> bool:
     return True
 
 
-def _inner_rect(key: str, bw: float, bd: float, bh: float, t: float) -> tuple:
-    """(x0, y0, x1, y1) of the flat of a panel that is not finger joint, in its own plane.
+def _rect_panel(name: str, wide: float, high: float, x_col, y_col, z_col, off,
+                t: float) -> boxgen.Panel:
+    """A plain rectangular panel of `t` millimetres, standing where the matrix puts it.
 
-    Every panel of boxgen sticks out with its fingers by one thickness on all sides, so the
-    usable flat is its outline shrunk by that thickness. The planes of the panels differ:
-    the front and the back start at zero, the others are shifted by a thickness.
+    The matrix is the same shape as the ones of `boxgen`: its columns are the local u, v
+    and the direction the panel is extruded in, so `cabinet_manifolds` and
+    `boxgen.panels_to_drawing` understand it without more.
     """
-    if key == "bottom":
-        return (t, t, t + bw, t + bd)
-    if key == "lid":
-        return (0.0, t, bw, bd)
+    pts = np.array([[0.0, 0.0], [wide, 0.0], [wide, high], [0.0, high]], dtype=float)
+    M = np.eye(4, dtype=float)
+    M[:3, :3] = np.column_stack([np.asarray(c, dtype=float)
+                                 for c in (x_col, y_col, z_col)])
+    M[:3, 3] = np.asarray(off, dtype=float)
+    return boxgen.Panel(name, VPath(np.ascontiguousarray(pts), True, filled=True), M, t, {})
+
+
+def butt_panels(bw: float, bd: float, bh: float, t: float) -> list:
+    """The six panels of the cabinet with butt joints, in the order of `PANELS`.
+
+    The bottom and the lid own the whole footprint of the box, the sides stand between
+    them and run the full depth, and the baffle and the back fill the frame those four
+    leave: `bw` x `bh`. Nothing overlaps and the outside is exactly the size of the box,
+    which is what a cabinet of MDF cut on a panel saw is. The edges are square: the
+    strength comes from the glue, the screws and the bracing, not from the joints - for a
+    thin sheet the finger joints of `boxgen` are the better choice, see `joints`.
+    """
+    W, D, H = bw + 2.0 * t, bd + 2.0 * t, bh + 2.0 * t
+    lab = boxgen.PANEL_LABELS
+    return [
+        _rect_panel(lab["bottom"], W, D, boxgen.X, boxgen.Y, boxgen.Z, (0.0, 0.0, 0.0), t),
+        _rect_panel(lab["front"], bw, bh, boxgen.X, boxgen.Z, -boxgen.Y, (t, t, t), t),
+        _rect_panel(lab["back"], bw, bh, -boxgen.X, boxgen.Z, boxgen.Y,
+                    (W - t, D - t, t), t),
+        _rect_panel(lab["left"], D, bh, boxgen.Y, boxgen.Z, boxgen.X, (0.0, 0.0, t), t),
+        _rect_panel(lab["right"], D, bh, -boxgen.Y, boxgen.Z, -boxgen.X, (W, D, t), t),
+        _rect_panel(lab["lid"], W, D, boxgen.X, boxgen.Y, boxgen.Z, (0.0, 0.0, H - t), t),
+    ]
+
+
+def _duct_length(cab: dict) -> float:
+    """mm, how far the duct of a slot or corner port really stands in this cabinet.
+
+    `lphys` is the length the tuning asks for. When that is longer than the box is deep
+    the duct has to fold back along a wall - which the model does not draw, see `warnings`
+    - so a panel is never longer than the room between the baffle and the back.
+    """
+    return max(1.0, min(float(cab["port"]["lphys"]), cab["inner"][1] - PORT_BACK))
+
+
+def port_panels(design: Design, cab: dict = None) -> list:
+    """The panels a slot or a corner port needs to become a duct, as `boxgen.Panel` objects.
+
+    The mouth of a slot lies against a wall of the baffle opening and the duct runs on from
+    there to the front; the shelf closes it at the other side, `narrow` millimetres from
+    that wall, from the baffle to the depth `lphys`. A corner port needs one panel in every
+    corner, standing on the hypotenuse of the triangle and running to the same depth - the
+    two walls of the box are the other sides of its duct. A round port needs nothing here:
+    its tube comes from `port_tube`.
+    """
+    cab = cab if cab is not None else cabinet(design)
+    d, p = cab["design"], cab["port"]
+    if p is None:
+        return []
+    bw, bd, bh = cab["inner"]
+    t = cab["thickness"]
+    m = port_mouth(d, p, cab["inner"])
+    L = _duct_length(cab)
+    if m["kind"] == "slot":
+        if m["side"] == "side":
+            return [_rect_panel(tr("Port shelf"), L, bh, boxgen.Y, boxgen.Z, boxgen.X,
+                                (t + m["narrow"], t, t), t)]
+        return [_rect_panel(tr("Port shelf"), bw, L, boxgen.X, boxgen.Y, boxgen.Z,
+                            (t, t, t + m["narrow"]), t)]
+    if not m["corners"]:
+        return []
+    out, r2 = [], math.sqrt(0.5)
+    for (cx, cz), (sx, sz) in _corners(bw, bh, t):
+        p0 = np.array([cx + sx * m["width"], 0.0, cz], dtype=float)
+        h = np.array([-sx * r2, 0.0, sz * r2])          # along the hypotenuse
+        if float(np.dot(np.cross(h, boxgen.Y), np.array([sx, 0.0, sz]))) < 0.0:
+            h, p0 = -h, np.array([cx, 0.0, cz + sz * m["width"]], dtype=float)
+        e = np.cross(h, boxgen.Y)                        # away from the corner
+        out.append(_rect_panel(tr("Corner panel"), m["width"] * math.sqrt(2.0), L,
+                               h, boxgen.Y, e, (float(p0[0]), t, float(p0[2])), t))
+    return out
+
+
+def _inner_rect(key: str, bw: float, bd: float, bh: float, t: float,
+                joints: str = "butt") -> tuple:
+    """(x0, y0, x1, y1) of the part of a panel a hole may be cut in, in its own plane.
+
+    A finger-jointed panel of boxgen sticks out with its fingers by one thickness on all
+    sides, so its usable flat is its outline shrunk by that thickness; a butt-jointed panel
+    is a plain rectangle and its whole face is usable. The planes of the panels differ: the
+    front and the back are the size of the opening, the others carry the walls next to them.
+    """
+    if joints == "fingers":
+        if key == "bottom":
+            return (t, t, t + bw, t + bd)
+        if key == "lid":
+            return (0.0, t, bw, bd)
+        if key in ("left", "right"):
+            return (t, 0.0, t + bd, bh)
+        return (0.0, 0.0, bw, bh)
+    if key in ("bottom", "lid"):
+        return (0.0, 0.0, bw + 2.0 * t, bd + 2.0 * t)
     if key in ("left", "right"):
-        return (t, 0.0, t + bd, bh)
+        return (0.0, 0.0, bd + 2.0 * t, bh)
     return (0.0, 0.0, bw, bh)
 
 
 def panel_holes(design: Design, cab: dict = None) -> dict:
     """What is cut in every panel, in the plane of that panel, with a note for the saw.
 
-    The front is the baffle: the seat of every driver with its bolt holes and the mouths of
-    a port that fires forward. The back carries the terminal plate and the panel the slot
-    is built against carries its mouth. Everything stays BAFFLE_MARGIN inside the flat part
-    of the panel, so no hole cuts into a finger joint; `fits` says whether it really does,
-    and `warnings` reports the panels that do not.
+    The front is the baffle and carries everything that is cut: the seat of every driver
+    with its bolt holes, and the mouth of the port - all mouths are in the baffle, so a
+    round port gets its tubes under the drivers, a slot one wide opening along the bottom
+    edge or along the edge of one side, and a corner port a triangle in each of the four
+    corners. The back carries the terminal plate. Everything stays BAFFLE_MARGIN inside the
+    flat part of the panel, so no hole cuts into a joint; the mouth of a slot or of a corner
+    port is the exception, because it lies against the wall the duct runs on - it may touch
+    the edge of the panel but not hang over it. `fits` says whether it really does, and
+    `warnings` reports the panels that do not.
     """
     cab = cab if cab is not None else cabinet(design)
     d, p = cab["design"], cab["port"]
     bw, bd, bh = cab["inner"]
     t = cab["thickness"]
-    lay = driver_layout(d, bw, bh, p)
+    lay = driver_layout(d, bw, bh, p, cab["inner"])
     out = {key: {"loops": [], "note": "", "fits": True} for key in PANELS}
     notes = {key: [] for key in PANELS}
+    edge = []                     # the loops that by design lie against the edge
     if lay["drivers"]:
         seat = _num(d.driver.cutout, tr("Cutout")) + CUT_CLEAR
         for (cx, cy) in lay["drivers"]:
@@ -1140,31 +1424,25 @@ def panel_holes(design: Design, cab: dict = None) -> dict:
                                 max(1.0, hole)))
         notes["front"].append(tr("driver seat Ø {d} mm").format(d=round(seat)))
     if p is not None:
-        m = port_mouth(d, p)
+        m = port_mouth(d, p, cab["inner"])
         if m["corners"]:
             leg = m["width"]
-            for (cx, cy), (sx, sy) in (
-                    ((BAFFLE_MARGIN, BAFFLE_MARGIN), (1.0, 1.0)),
-                    ((bw - BAFFLE_MARGIN, BAFFLE_MARGIN), (-1.0, 1.0)),
-                    ((BAFFLE_MARGIN, bh - BAFFLE_MARGIN), (1.0, -1.0)),
-                    ((bw - BAFFLE_MARGIN, bh - BAFFLE_MARGIN), (-1.0, -1.0))):
-                out["front"]["loops"].append(_triangle(cx, cy, leg, sx, sy))
-        elif m["panel"] == "front":
-            for (cx, cy) in lay["port"]:
-                out["front"]["loops"].append(_circle(cx, cy, m["diameter"]))
+            for (cx, cz), (sx, sz) in _corners(bw, bh, 0.0):
+                edge.append(_triangle(cx, cz, leg, sx, sz))
+        elif m["kind"] == "slot":
+            edge.append(_rect_loop(0.5 * m["width"], 0.5 * m["height"],
+                                   m["width"], m["height"]))
         else:
-            key = "bottom" if m["panel"] == "bottom" else "left"
-            sx0, sy0, sx1, sy1 = _inner_rect(key, bw, bd, bh, t)
-            turn = key == "left"                    # on its side the depth is horizontal
-            out[key]["loops"].append(_rect_loop(0.5 * (sx0 + sx1), 0.5 * (sy0 + sy1),
-                                                m["height"] if turn else m["width"],
-                                                m["width"] if turn else m["height"]))
-        notes["front" if m["panel"] == "front" else key].append(
-            tr("port mouth {a} mm2").format(a=round(m["area"])))
-    fx0, fy0, fx1, fy1 = _inner_rect("front", bw, bd, bh, t)
-    if out["front"]["loops"] and not _fits(out["front"]["loops"],
-                                           fx0 + BAFFLE_MARGIN, fy0 + BAFFLE_MARGIN,
-                                           fx1 - BAFFLE_MARGIN, fy1 - BAFFLE_MARGIN):
+            for (cx, cy) in lay["port"]:
+                out["front"]["loops"].append(_circle(cx, cy, max(m["hole"], m["height"])))
+        notes["front"].append(tr("port mouth {a} mm2").format(a=round(m["area"])))
+    out["front"]["loops"].extend(edge)
+    fx0, fy0, fx1, fy1 = _inner_rect("front", bw, bd, bh, t, d.joints)
+    rest = [q for q in out["front"]["loops"] if not any(q is w for w in edge)]
+    if rest and not _fits(rest, fx0 + BAFFLE_MARGIN, fy0 + BAFFLE_MARGIN,
+                          fx1 - BAFFLE_MARGIN, fy1 - BAFFLE_MARGIN):
+        out["front"]["fits"] = False
+    if edge and not _fits(edge, fx0, fy0, fx1, fy1):
         out["front"]["fits"] = False
     plate = _num(d.terminal, tr("Terminal plate"))
     if plate > 0.0:
@@ -1173,13 +1451,6 @@ def panel_holes(design: Design, cab: dict = None) -> dict:
     if not _fits(out["back"]["loops"], BAFFLE_MARGIN, BAFFLE_MARGIN,
                  bw - BAFFLE_MARGIN, bh - BAFFLE_MARGIN):
         out["back"]["fits"] = False
-    if p is not None and port_mouth(d, p)["panel"] != "front":
-        m = port_mouth(d, p)
-        key = "bottom" if m["panel"] == "bottom" else "left"
-        sx0, sy0, sx1, sy1 = _inner_rect(key, bw, bd, bh, t)
-        if not _fits(out[key]["loops"], sx0 + BAFFLE_MARGIN, sy0 + BAFFLE_MARGIN,
-                     sx1 - BAFFLE_MARGIN, sy1 - BAFFLE_MARGIN):
-            out[key]["fits"] = False
     for key, parts in notes.items():
         if parts:
             out[key]["note"] = ", ".join(parts)
@@ -1189,21 +1460,34 @@ def panel_holes(design: Design, cab: dict = None) -> dict:
 def design_panels(design: Design) -> list:
     """The panels of the cabinet, with the holes that are cut in them.
 
-    The box itself is `boxgen.box_panels` with finger joints and a fixed lid, so it stands
+    With `joints` "butt" the box is six rectangles that are glued and screwed together (see
+    `butt_panels`); with "fingers" it is `boxgen.box_panels` with a fixed lid, which stands
     up square out of six laser-cut panels. A Panel of boxgen carries one outline and no
     holes, so the holes of the speaker go next to it: every item is `{"panel": the Panel,
     "holes": the loops in its plane, "name", "label", "note", "fits"}`.
-    `cabinet_drawing` and `cabinet_manifolds` work on these.
+    `cabinet_drawing` and `cabinet_manifolds` work on these. What a slot or a corner port
+    needs to close its duct is not one of the six walls, so it comes after them: the shelf
+    or the four corner panels of `port_panels`.
     """
     cab = cabinet(design)
     bw, bd, bh = cab["inner"]
+    t = cab["thickness"]
     holes = panel_holes(design, cab)
+    if cab["design"].joints == "fingers":
+        panels = boxgen.box_panels(bw, bd, bh, t, lid="closed")
+    else:
+        panels = butt_panels(bw, bd, bh, t)
     items = []
-    for key, panel in zip(PANELS, boxgen.box_panels(bw, bd, bh, cab["thickness"],
-                                                    lid="closed")):
+    for key, panel in zip(PANELS, panels):
         items.append({"panel": panel, "holes": holes[key]["loops"], "name": key,
                       "label": str(boxgen.PANEL_LABELS[key]),
                       "note": holes[key]["note"], "fits": holes[key]["fits"]})
+    for panel in port_panels(cab["design"], cab):
+        note = tr("port duct {l} mm").format(l=round(cab["port"]["lphys"]))
+        if str(panel.name) == str(tr("Corner panel")):
+            note = note + ", " + tr("edges at 45 degrees")
+        items.append({"panel": panel, "holes": [], "name": str(panel.name),
+                      "label": str(panel.name), "note": note, "fits": True})
     return items
 
 
@@ -1335,6 +1619,13 @@ def warnings(design: Design) -> list:
         elif not cab["port_straight"]:
             out.append(tr("The port of {len} mm is longer than the cabinet, so the tube has "
                           "to fold back along the walls.").format(len=round(length)))
+        if d.joints == "fingers" and d.port_kind in ("slot", "corners"):
+            out.append(tr("The mouth of a {kind} lies against the edge of the baffle and "
+                          "cuts away its finger joints: butt joints are the right choice "
+                          "for this port.").format(kind=str(PORT_KINDS[d.port_kind]["label"])))
+        if d.port_kind in ("slot", "corners") and length > cab["inner"][1] - PORT_BACK:
+            out.append(tr("The duct of {len} mm is longer than the cabinet is deep, so it "
+                          "has to run on along a wall.").format(len=round(length)))
     bad = [it["label"] for it in design_panels(design) if not it["fits"]]
     if bad:
         out.append(tr("The holes of {panels} do not fit with {m} mm of margin: this cabinet "

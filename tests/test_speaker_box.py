@@ -255,12 +255,10 @@ def test_the_mouth_of_every_port_kind_has_the_area_of_the_port(kind):
         assert 0.5 * m["width"] ** 2 == pytest.approx(m["area"])   # a right triangle
 
 
-@pytest.mark.parametrize("kind,side,want", (("round", "bottom", "front"),
-                                            ("corners", "side", "front"),
-                                            ("slot", "bottom", "bottom"),
-                                            ("slot", "side", "left")))
-def test_the_mouth_is_cut_in_the_panel_the_port_belongs_to(kind, side, want):
-    assert sb.port_mouth(VENTED.with_(port_kind=kind, port_side=side))["panel"] == want
+@pytest.mark.parametrize("kind,side", (("round", "bottom"), ("corners", "side"),
+                                       ("slot", "bottom"), ("slot", "side")))
+def test_the_mouth_of_every_port_is_cut_in_the_baffle(kind, side):
+    assert sb.port_mouth(VENTED.with_(port_kind=kind, port_side=side))["panel"] == "front"
 
 
 def test_the_port_takes_room_out_of_the_air_of_the_box():
@@ -352,19 +350,23 @@ def test_the_drivers_stand_in_a_grid_as_square_as_it_gets(n, want):
 
 def test_the_baffle_grows_with_the_drivers_and_with_the_port():
     od = DRV.frame
+    margin = sb.BAFFLE_MARGIN
     one = sb.driver_layout(SEALED)["need"]
     four = sb.driver_layout(SEALED.with_(count=4))["need"]
-    assert one == pytest.approx((od + 2 * sb.BAFFLE_MARGIN,) * 2)
+    assert one == pytest.approx((od + 2 * margin,) * 2)
     assert four[0] > one[0] and four[1] > one[1]
-    slot = sb.driver_layout(VENTED.with_(port_kind="slot"))["need"]
-    assert slot == pytest.approx(one)                       # a slot is not on the baffle
+    slot = sb.driver_layout(VENTED.with_(port_kind="slot"), inner=(600.0, 300.0, 600.0))
+    assert slot["need"][1] == pytest.approx(one[1] + 2.0 * margin + slot["mouth"][1])
+    assert slot["need"][0] == pytest.approx(one[0])           # it runs over the full width
     round_port = sb.driver_layout(VENTED)["need"]
-    mouth = sb.port_mouth(VENTED)["height"]
-    assert round_port[1] == pytest.approx(one[1] + 2.0 * sb.BAFFLE_MARGIN + mouth)
+    m = sb.port_mouth(VENTED)
+    dia = max(m["hole"], m["height"])          # the hole is the tube with its wall
+    assert round_port[1] == pytest.approx(one[1] + 2.0 * margin + dia)
     corners = sb.driver_layout(VENTED.with_(port_kind="corners"))
     leg = corners["mouth"][1]
     assert corners["corners"]
-    assert corners["need"][1] == pytest.approx(slot[1] + 2.0 * (2 * sb.BAFFLE_MARGIN + leg))
+    assert corners["need"][0] == pytest.approx(one[0])
+    assert corners["need"][1] == pytest.approx(one[1] + 2.0 * leg)   # in the margin band
 
 
 def test_the_drivers_stay_in_the_middle_of_a_baffle_that_is_bigger_than_they_need():
@@ -398,10 +400,22 @@ def test_without_a_baffle_the_layout_only_knows_what_it_needs():
 def test_every_hole_stays_inside_the_flat_of_its_own_panel(d):
     cab = sb.cabinet(d)
     for it in sb.design_panels(d):
+        if it["name"] not in sb.PANELS:
+            continue                                    # the port brings its own panels
         x0, y0, x1, y1 = flat_area(it["name"], cab)
         m = sb.BAFFLE_MARGIN
         for loop in it["holes"]:
             q = np.asarray(loop, dtype=float)
+            over = min(q[:, 0].min() - x0, x1 - q[:, 0].max(),
+                       q[:, 1].min() - y0, y1 - q[:, 1].max())
+            if over < -1e-6:
+                raise AssertionError(f"{it['name']}: a hole hangs over the panel")
+            if over < 1e-6:
+                # the mouth of a slot or of a corner port is cut in the corner of the
+                # baffle, against the wall its duct runs on: it may touch the edge,
+                # the margin around it would cut the duct away
+                assert it["name"] == "front" and d.port_kind in ("slot", "corners")
+                continue
             assert q[:, 0].min() >= x0 + m - 1e-6, f"{it['name']}: a hole cuts the joint"
             assert q[:, 0].max() <= x1 - m + 1e-6, f"{it['name']}: a hole cuts the joint"
             assert q[:, 1].min() >= y0 + m - 1e-6, f"{it['name']}: a hole cuts the joint"
@@ -455,24 +469,56 @@ def test_a_hole_that_does_not_fit_is_reported_with_the_name_of_its_panel():
     said = sb.warnings(VENTED.with_(terminal=1200.0))
     assert len(said) == 1
     assert str(boxgen.PANEL_LABELS["back"]) in said[0]
-    wide = sb.panel_holes(VENTED.with_(port_kind="slot", port_area=400000.0))
-    assert not wide["bottom"]["fits"]
-    assert str(boxgen.PANEL_LABELS["bottom"]) in sb.warnings(
-        VENTED.with_(port_kind="slot", port_area=400000.0))[-1]
+    # the baffle grows with the port, so even a huge mouth finds room on it
+    assert sb.panel_holes(VENTED.with_(port_kind="slot",
+                                      port_area=400000.0))["front"]["fits"]
 
 
-def test_a_slot_along_the_bottom_is_cut_in_the_bottom_and_not_in_the_baffle():
+def test_a_slot_is_cut_in_the_baffle_and_closed_by_a_shelf_behind_it():
     d = sb.clamp(VENTED.with_(port_kind="slot"))
+    cab = sb.cabinet(d)
+    bw, bd, bh = cab["inner"]
+    m = sb.port_mouth(d, cab["port"], (bw, bd, bh))
     items = {it["name"]: it for it in sb.design_panels(d)}
-    assert items["bottom"]["holes"] and items["bottom"]["note"]
-    assert len(items["front"]["holes"]) == 1 + DRV.bolts
-    assert not items["left"]["holes"] and not items["right"]["holes"]
+    mouth = [h for h in items["front"]["holes"] if len(np.asarray(h)) == 4]
+    assert len(mouth) == 1 and items["front"]["note"]
+    q = np.asarray(mouth[0], dtype=float)
+    assert q[:, 0].min() == pytest.approx(0.0) and q[:, 0].max() == pytest.approx(bw)
+    assert q[:, 1].min() == pytest.approx(0.0)               # against the bottom edge
+    assert q[:, 1].max() == pytest.approx(m["narrow"])
+    assert m["width"] * m["narrow"] == pytest.approx(m["area"])
+    assert not items["bottom"]["holes"] and not items["left"]["holes"]
+    shelf = items[str(sb.tr("Port shelf"))]
+    pts = np.asarray(shelf["panel"].points, dtype=float)
+    off = shelf["panel"].matrix()[:3, 3]
+    assert float(pts[:, 0].max()) == pytest.approx(bw)        # as wide as the opening
+    assert float(pts[:, 1].max()) == pytest.approx(sb._duct_length(cab))
+    assert float(off[2]) == pytest.approx(cab["thickness"] + m["narrow"])
+
+
+def test_a_slot_along_a_side_stands_up_the_baffle_and_on_the_side_wall():
+    d = sb.clamp(VENTED.with_(port_kind="slot", port_side="side"))
+    cab = sb.cabinet(d)
+    bw, bd, bh = cab["inner"]
+    m = sb.port_mouth(d, cab["port"], (bw, bd, bh))
+    front = [it for it in sb.design_panels(d) if it["name"] == "front"][0]
+    mouth = np.asarray([h for h in front["holes"] if len(np.asarray(h)) == 4][0],
+                       dtype=float)
+    assert mouth[:, 1].min() == pytest.approx(0.0)
+    assert mouth[:, 1].max() == pytest.approx(bh)             # the full height
+    assert mouth[:, 0].max() - mouth[:, 0].min() == pytest.approx(m["narrow"])
+    assert m["side"] == "side"
+    shelf = [it for it in sb.design_panels(d)
+             if it["name"] == str(sb.tr("Port shelf"))][0]
+    off = shelf["panel"].matrix()[:3, 3]
+    assert float(off[0]) == pytest.approx(cab["thickness"] + m["narrow"])
 
 
 def test_the_corner_ports_lie_in_all_four_corners_of_the_baffle():
     d = VENTED.with_(port_kind="corners")
     cab = sb.cabinet(d)
     bw, bd, bh = cab["inner"]
+    m = sb.port_mouth(d, cab["port"], (bw, bd, bh))
     front = [it for it in sb.design_panels(d) if it["name"] == "front"][0]
     corners = [(0.0, 0.0), (bw, 0.0), (0.0, bh), (bw, bh)]
     assert len(front["holes"]) == 1 + DRV.bolts + 4
@@ -481,6 +527,242 @@ def test_the_corner_ports_lie_in_all_four_corners_of_the_baffle():
                 if np.hypot(np.asarray(h)[:, 0] - cx, np.asarray(h)[:, 1] - cy).min()
                 < 2.0 * sb.BAFFLE_MARGIN]
         assert near, f"no mouth near the corner ({cx}, {cy})"
+    triangles = [np.asarray(h, dtype=float) for h in front["holes"] if len(h) == 3]
+    assert len(triangles) == 4
+    leg = math.sqrt(2.0 * m["area"])
+    for (cx, cy) in corners:
+        near = [tri for tri in triangles
+                if np.hypot(tri[:, 0] - cx, tri[:, 1] - cy).min() < 1e-6]
+        assert len(near) == 1, f"no mouth in the corner ({cx}, {cy})"
+        tri = near[0]
+        assert abs(polygon_area(tri)) == pytest.approx(m["area"])
+        assert tri[:, 0].min() >= -1e-6 and tri[:, 0].max() <= bw + 1e-6
+        assert tri[:, 1].min() >= -1e-6 and tri[:, 1].max() <= bh + 1e-6
+    assert leg == pytest.approx(m["width"])                 # four of them make the mouth
+
+
+def test_a_corner_port_gets_four_panels_at_forty_five_degrees():
+    d = VENTED.with_(port_kind="corners")
+    cab = sb.cabinet(d)
+    bw, bd, bh = cab["inner"]
+    t = cab["thickness"]
+    m = sb.port_mouth(d, cab["port"], (bw, bd, bh))
+    panels = [it for it in sb.design_panels(d)
+              if it["name"] == str(sb.tr("Corner panel"))]
+    assert len(panels) == 4
+    assert all("45" in str(it["note"]) for it in panels)
+    leg = math.sqrt(2.0 * m["area"])
+    for it in panels:
+        pts = np.asarray(it["panel"].points, dtype=float)
+        assert float(pts[:, 0].max()) == pytest.approx(leg * math.sqrt(2.0))
+        assert float(pts[:, 1].max()) == pytest.approx(sb._duct_length(cab))
+        assert it["panel"].thickness == pytest.approx(t)
+        world = it["panel"].matrix()[:3, :3]
+        assert abs(float(np.dot(world[:, 2], boxgen.Y))) < 1e-9   # it stands upright
+        assert abs(float(np.dot(world[:, 0], boxgen.Y))) < 1e-9   # and is not tilted
+    # the four panels lie against the four corners of the opening
+    xs = []
+    for it in panels:
+        box = it["panel"].placed()
+        xs.append((box[:, 0].min(), box[:, 0].max(), box[:, 2].min(), box[:, 2].max()))
+    assert min(a for a, _, _, _ in xs) == pytest.approx(t)
+    assert max(b for _, b, _, _ in xs) == pytest.approx(t + bw)
+    assert min(c for _, _, c, _ in xs) == pytest.approx(t)
+    assert max(dd for _, _, _, dd in xs) == pytest.approx(t + bh)
+
+
+# ------------------------------------------------------------------ the joints
+
+def test_a_butt_cabinet_is_six_plain_rectangles():
+    cab = sb.cabinet(SEALED)
+    t = cab["thickness"]
+    ow, od, oh = cab["outer"]
+    items = {it["name"]: it for it in sb.design_panels(SEALED)}
+    assert set(items) == set(sb.PANELS)
+    size = {}
+    for key, it in items.items():
+        pts = np.asarray(it["panel"].points, dtype=float)
+        size[key] = (float(pts[:, 0].max()), float(pts[:, 1].max()))
+    assert size["bottom"] == pytest.approx((ow, od))          # they own the footprint
+    assert size["lid"] == pytest.approx((ow, od))
+    assert size["left"] == pytest.approx((od, oh - 2.0 * t))   # the sides stand between
+    assert size["right"] == pytest.approx((od, oh - 2.0 * t))
+    assert size["front"] == pytest.approx((ow - 2.0 * t, oh - 2.0 * t))
+    assert size["back"] == pytest.approx((ow - 2.0 * t, oh - 2.0 * t))
+    assert all(it["panel"].thickness == pytest.approx(t) for it in items.values())
+    assert all(not it["panel"].edges for it in items.values())  # square edges, no fingers
+
+
+def test_the_butt_panels_close_the_box_and_do_not_overlap():
+    cab = sb.cabinet(SEALED)
+    mans = sb.cabinet_manifolds(SEALED)
+    whole = mf.Manifold.batch_boolean(mans, mf.OpType.Add)
+    assert whole.volume() == pytest.approx(sum(m.volume() for m in mans), rel=1e-9)
+    v = np.array([[p[0], p[1], p[2]] for p in whole.to_mesh().vert_properties])
+    assert v.min(axis=0) == pytest.approx(np.zeros(3), abs=1e-6)
+    assert v.max(axis=0) == pytest.approx(cab["outer"], abs=1e-6)
+    inner = np.prod(cab["inner"])
+    shell = float(np.prod(cab["outer"])) - inner
+    seat = math.pi / 4.0 * (DRV.cutout + sb.CUT_CLEAR) ** 2 * cab["thickness"]
+    assert whole.volume() == pytest.approx(shell - seat, rel=0.02)
+
+
+@pytest.mark.parametrize("d", (
+    pytest.param(SEALED, id="sealed"),
+    pytest.param(VENTED, id="round"),
+    pytest.param(VENTED.with_(port_kind="slot"), id="slot"),
+    pytest.param(VENTED.with_(port_kind="corners"), id="corners"),
+    pytest.param(VENTED.with_(count=4), id="four-drivers"),
+))
+def test_the_butt_box_is_the_size_of_the_cabinet_for_every_port(d):
+    cab = sb.cabinet(d)
+    whole = mf.Manifold.batch_boolean(sb.cabinet_manifolds(d), mf.OpType.Add)
+    v = np.array([[p[0], p[1], p[2]] for p in whole.to_mesh().vert_properties])
+    assert v.min(axis=0) == pytest.approx(np.zeros(3), abs=1e-6)
+    assert v.max(axis=0) == pytest.approx(cab["outer"], abs=1e-6)
+
+
+def test_a_finger_jointed_cabinet_is_the_box_of_boxgen():
+    d = SEALED.with_(joints="fingers")
+    cab = sb.cabinet(d)
+    items = sb.design_panels(d)
+    assert [it["name"] for it in items] == list(sb.PANELS)
+    assert all(it["fits"] for it in items)
+    assert cab["outer"] == sb.cabinet(SEALED)["outer"]         # the same box, other joints
+    bottom = [it for it in items if it["name"] == "bottom"][0]
+    pts = np.asarray(bottom["panel"].points, dtype=float)
+    x0, y0, x1, y1 = sb._inner_rect("bottom", *cab["inner"], cab["thickness"], "fingers")
+    assert float(pts[:, 0].max()) == pytest.approx(x1 + cab["thickness"])
+    assert (x0, y0) > (0.0, 0.0)                               # the flat lies within
+    assert bottom["panel"].edges                                # boxgen knows its joints
+
+
+def test_a_port_against_the_edge_of_the_baffle_asks_for_butt_joints():
+    for kind in ("slot", "corners"):
+        said = sb.warnings(VENTED.with_(joints="fingers", port_kind=kind))
+        assert any("butt joints" in s for s in said), kind
+        assert not any("butt joints" in s for s in sb.warnings(VENTED.with_(port_kind=kind)))
+    assert not any("butt joints" in s for s in sb.warnings(
+        VENTED.with_(joints="fingers", port_kind="round")))
+
+
+def test_a_joint_the_program_does_not_know_becomes_the_simple_one():
+    assert list(sb.JOINTS) == ["butt", "fingers"]
+    assert sb.clamp(SEALED.with_(joints="dovetail")).joints == "butt"
+    assert sb.clamp(SEALED.with_(joints="")).joints == "butt"
+    assert sb.clamp(SEALED.with_(joints="fingers")).joints == "fingers"
+    assert sb.JOINT_LABELS["butt"] and sb.JOINT_LABELS["fingers"]
+
+
+# ------------------------------------------------------------------- the air in the model
+
+def box_solid(cab):
+    """the inside of the cabinet as one solid, in the space of the model."""
+    bw, bd, bh = cab["inner"]
+    t = cab["thickness"]
+    cs = mf.CrossSection([np.ascontiguousarray(
+        np.array([[0.0, 0.0], [bw, 0.0], [bw, bh], [0.0, bh]], dtype=float))],
+        mf.FillRule.NonZero)
+    M = np.eye(4, dtype=float)
+    M[:3, :3] = np.column_stack([boxgen.X, boxgen.Z, boxgen.Y])
+    M[:3, 3] = (t, t, t)
+    return cs.extrude(bd).transform(np.ascontiguousarray(M[:3], dtype=np.float64))
+
+
+#: a high tuning, so that the tube of a round port is short, and a slot that is still big
+TIGHT = VENTED.with_(fb=80.0)
+SLOT = VENTED.with_(fb=44.0, port_kind="slot")
+
+
+@pytest.mark.parametrize("d", (
+    pytest.param(SEALED, id="sealed"),
+    pytest.param(TIGHT, id="round"),
+    pytest.param(SLOT, id="slot-bottom"),
+    pytest.param(SLOT.with_(port_side="side"), id="slot-side"),
+    pytest.param(TIGHT.with_(port_kind="corners"), id="corners"),
+))
+def test_the_model_leaves_exactly_the_air_the_physics_works_on(d):
+    cab = sb.cabinet(d)
+    solids = sb.port_solids(d, cab)
+    if cab["port"] is not None:                 # the duct has to stand inside the box
+        assert cab["port"]["lphys"] <= cab["inner"][1] - sb.PORT_BACK
+    assert sum(s.volume() for s in solids) * 1e-6 == pytest.approx(cab["air"]["port"],
+                                                                   rel=0.01)
+    left = (box_solid(cab) - mf.Manifold.batch_boolean(solids, mf.OpType.Add)).volume()
+    want = cab["air"]["net"] + cab["air"]["driver"] + cab["air"]["bracing"]
+    assert left * 1e-6 == pytest.approx(want, rel=0.01)
+
+
+def test_a_duct_that_is_too_long_is_drawn_as_far_as_the_box_goes():
+    d = VENTED.with_(port_kind="corners")                # a long duct for a low tuning
+    cab = sb.cabinet(d)
+    assert cab["port"]["lphys"] > cab["inner"][1] - sb.PORT_BACK
+    assert any("run on along a wall" in s for s in sb.warnings(d))
+    box = box_solid(cab)
+    solids = sb.port_solids(d, cab)
+    for s in solids:
+        assert (s - box).volume() == pytest.approx(0.0, abs=1e3)     # all of it stands in
+    got = sum(s.volume() for s in solids) * 1e-6
+    assert 0.0 < got < cab["air"]["port"]               # what folds back is not drawn
+
+
+# ------------------------------------------------ the printed tube that comes off a printer
+
+def test_the_printed_tube_is_one_solid_that_stands_on_the_plate():
+    d = VENTED.with_(printed_port=True)
+    p = sb.port_of(d)
+    tube = sb.port_tube(d)
+    assert not tube.is_empty()
+    assert tube.genus() == 1                                  # one hole through the middle
+    v = np.array([[q[0], q[1], q[2]] for q in tube.to_mesh().vert_properties])
+    assert v[:, 2].min() == pytest.approx(0.0, abs=1e-6)       # it stands on z = 0
+    assert v[:, 2].max() == pytest.approx(p["lphys"], rel=1e-3)
+    r = np.hypot(v[:, 0], v[:, 1])
+    r_eq = math.sqrt(p["area"] / math.pi)
+    assert r.min() == pytest.approx(r_eq, rel=0.01)             # the bore is the port area
+    assert r.max() > r_eq + sb.FLANGE_RIM                       # the flare is wider
+    flange = v[np.abs(v[:, 2]) < 1e-6, 2]
+    assert len(flange) > 0                                      # the flange is on the plate
+
+
+def test_the_printed_tube_has_no_face_that_steeper_than_a_printer_can_print():
+    tube = sb.port_tube(VENTED.with_(printed_port=True))
+    mesh = tube.to_mesh()
+    v = np.array([[q[0], q[1], q[2]] for q in mesh.vert_properties], dtype=float)
+    tri = np.asarray(mesh.tri_verts, dtype=int)
+    n = np.cross(v[tri[:, 1]] - v[tri[:, 0]], v[tri[:, 2]] - v[tri[:, 0]])
+    n = n / np.maximum(1e-9, np.linalg.norm(n, axis=1, keepdims=True))
+    down = n[:, 2] < -1e-6
+    on_plate = np.abs(v[tri][:, :, 2]).max(axis=1) < 1e-6
+    slope = np.degrees(np.arcsin(np.clip(-n[:, 2], 0.0, 1.0)))
+    assert (down & ~on_plate).any()
+    assert slope[down & ~on_plate].max() <= sb.PRINT_SLOPE + 1e-6
+
+
+def test_a_round_port_that_is_not_printed_gets_no_tube():
+    assert sb.port_tube(VENTED.with_(printed_port=False)) is None
+    assert sb.port_tube(VENTED.with_(port_kind="slot")) is None
+    assert sb.port_tube(VENTED.with_(port_kind="corners")) is None
+
+
+def test_a_box_without_a_tube_has_no_port_panels_and_no_solids():
+    assert sb.port_tube(SEALED) is None
+    assert sb.port_panels(SEALED) == []
+    assert sb.port_solids(SEALED) == []
+    assert sb.port_solids(SEALED, sb.cabinet(SEALED)) == []
+    assert len(sb.design_panels(SEALED)) == len(sb.PANELS)
+    assert len(sb.cut_list(SEALED)) == len(sb.PANELS)
+
+
+def test_a_port_that_barely_needs_a_tube_is_still_a_printable_one():
+    d = sb.Design(DRV, box="vented", alignment="manual", vb=1.0, fb=300.0, power=100.0)
+    d = d.with_(port_area=sb.default_port_area(d))
+    assert sb.port_of(d)["lphys"] < sb.FLANGE_THICK         # nothing of a duct left to print
+    tube = sb.port_tube(d)
+    v = np.array([[q[0], q[1], q[2]] for q in tube.to_mesh().vert_properties])
+    assert tube is not None and tube.genus() == 1
+    assert float(v[:, 2].min()) == pytest.approx(0.0)
+    assert float(v[:, 2].max()) >= sb.FLANGE_THICK          # it stands out of its flange
 
 
 # --------------------------------------------------- the cut list, the saw and the 3D
@@ -506,6 +788,24 @@ def test_the_cut_list_text_is_a_table_of_those_rows():
     for line, row in zip(lines[1:], sb.cut_list(VENTED)):
         assert line.split()[-1] == str(row["width"]) or str(row["width"]) in line.split()
         assert row["name"] in line
+
+
+def test_the_port_panels_come_along_on_the_sheet():
+    for kind, extra in (("slot", 1), ("corners", 4)):
+        d = VENTED.with_(port_kind=kind)
+        assert len(sb.design_panels(d)) == 6 + extra
+        rows = sb.cut_list(d)
+        assert len(rows) == 6 + extra
+        assert all(r["width"] > 0.0 and r["height"] > 0.0 for r in rows)
+        assert any("45" in str(r["note"]) for r in rows) == (kind == "corners")
+        outlines = [p for p in sb.cabinet_drawing(d, gap=2.0, labels=False).paths
+                    if p.filled]
+        assert len(outlines) == 6 + extra
+        boxes = sorted((float(np.asarray(p.pts, dtype=float)[:, 0].min()),
+                        float(np.asarray(p.pts, dtype=float)[:, 0].max()))
+                       for p in outlines)
+        for (a0, a1), (b0, b1) in zip(boxes, boxes[1:]):
+            assert a1 <= b0 + 1e-6                  # they lie next to each other
 
 
 def test_the_drawing_takes_the_holes_along_with_their_panel():
@@ -632,6 +932,36 @@ def test_every_built_in_driver_gives_a_cabinet_that_can_be_cut(box):
         assert len(sb.cabinet_manifolds(d)) == 6
 
 
+def test_a_sealed_box_rolls_off_as_a_second_order_high_pass():
+    d = sb.built_design(sb.Design(DRV, box="sealed", alignment="flat", power=100.0))
+    f = np.logspace(np.log10(12.0), np.log10(160.0), 400)
+    spl = sb.response(DRV, d, f)["spl"]
+    top = int(np.argmax(spl))
+    assert f[top] > 40.0                                   # there is a passband to compare with
+    over = np.where(spl[:top] <= float(spl[top]) - 3.0)[0]  # the last point under -3 dB
+    i = int(over[-1])
+    fc = float(f[i] + (f[i + 1] - f[i])
+              * (float(spl[i]) - float(spl[top]) + 3.0)
+              / (float(spl[i]) - float(spl[i + 1])))
+    s = 1j * f / fc
+    want = np.abs(s * s / (s * s + s / sb.QTC_FLAT + 1.0))
+    got = 10.0 ** (0.05 * (spl - float(spl[top])))
+    sel = f <= fc
+    assert np.max(np.abs(20.0 * np.log10(got[sel] / want[sel]))) < 0.6
+
+
+@pytest.mark.parametrize("kind", sorted(sb.PORT_KINDS))
+def test_every_port_kind_tunes_the_box_where_the_alignment_asked(kind):
+    d = sb.built_design(VENTED.with_(port_kind=kind, fb=40.0))
+    f = np.logspace(np.log10(26.0), np.log10(62.0), 721)
+    r = sb.response(DRV, d, f)
+    z = np.abs(r["impedance"])
+    dip = float(f[int(np.argmin(z))])
+    push = float(f[int(np.argmin(r["excursion_mm"]))])
+    assert dip == pytest.approx(d.fb, rel=0.03)       # the air and the port ring together
+    assert push == pytest.approx(d.fb, rel=0.01)      # and the cone stands still at fb
+
+
 def test_the_flat_alignment_makes_a_passband_that_is_flat():
     flat = sb.built_design(sb.Design(DRV, box="vented", alignment="flat"))
     band = sb.bandwidth(flat)
@@ -645,3 +975,41 @@ def test_a_compact_alignment_trades_low_end_for_room():
     compact = sb.cabinet(sb.Design(DRV, box="vented", alignment="compact"))["design"]
     assert compact.fb > flat.fb                      # it stops trying to go very low
     assert compact.vb <= flat.vb * 1.02              # and it does not ask for more air
+
+
+def _passband_removed(spl, freqs):
+    """The curve in dB relative to its level far above the resonance."""
+    return spl - spl[np.argmin(abs(freqs - 400.0))]
+
+
+def test_the_vented_circuit_is_smalls_fourth_order_polynomial():
+    """Small, JAES 1973: with the losses of the box gone the circuit is exactly his
+    fourth-order high-pass, whatever the tuning."""
+    drv = KNOWN[0]
+    f = np.logspace(1, np.log10(200.0), 200)
+    for vb, fb in ((20.0, 60.0), (40.0, 45.0)):
+        d = sb.Design(drv, box="vented", alignment="manual", vb=vb, fb=fb, ql=1e9, qp=0,
+                      filters=False)
+        ud, up, u0, zb = sb.loop_currents(d, f, 1.0, filtered=False)
+        spl = sb.pressure_spl(d, u0, f)
+        h, al, qt, ql = fb / drv.fs, drv.vas / vb, drv.qts, d.ql_used
+        t0 = 1.0 / math.sqrt(4 * math.pi ** 2 * drv.fs * fb)
+        a1 = (ql + h * qt) / (math.sqrt(h) * ql * qt)
+        a2 = (h + (al + 1 + h * h) * ql * qt) / (h * ql * qt)
+        a3 = (h * ql + qt) / (math.sqrt(h) * ql * qt)
+        s = 2j * math.pi * f * t0
+        want = 20 * np.log10(abs(s ** 4 / (s ** 4 + a1 * s ** 3 + a2 * s ** 2 + a3 * s + 1)))
+        got = spl - spl[-1] + want[-1]
+        assert np.max(abs(got - want)) < 0.1
+
+
+def test_the_passband_is_the_reference_efficiency_of_the_driver():
+    """112.1 dB + 10 log eta0 at 1 W, half space: the textbook sensitivity of a driver."""
+    for drv in KNOWN[:4]:
+        d = sb.Design(drv, box="sealed", alignment="manual", vb=sb.sealed_volume(drv),
+                      ql=1e9, filters=False, free_space=False)
+        f = np.array([20.0 * drv.fs])
+        ud, up, u0, zb = sb.loop_currents(d, f, 1.0, filtered=False)
+        eta = 4 * math.pi ** 2 * drv.fs ** 3 * drv.vas * 1e-3 / (sb.C_AIR ** 3 * drv.qes)
+        assert sb.pressure_spl(d, u0, f)[0] == pytest.approx(112.1 + 10 * math.log10(eta),
+                                                              abs=0.5)
