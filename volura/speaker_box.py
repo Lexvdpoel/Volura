@@ -773,10 +773,27 @@ def pipe_limit(design: Design) -> float:
     return max(PIPE_FACTOR * lp if lp > 0 else 0.0, PIPE_FLOOR)
 
 
-#: the golden ratio, the shape of the cabinet of part 3 and the estimate here
+#: the golden ratio: the cabinet of part 3 is `GOLDEN` as high as it is wide and
+#: `1 / GOLDEN` as deep as it is wide, so h : w : d = 1.618 : 1 : 0.618
 GOLDEN = 1.618
 #: how many times the depth of the cabinet a folded port can be
 PORT_FOLD = 2.5
+#: how the duct of a vented box stands in the cabinet - see `_port_plan`: "straight" to the
+#: back wall, "folded" up the inside of the back wall, "deeper" in a cabinet that was made
+#: deep enough for it, and "refused" when no cabinet of this volume can hold it
+PORT_LAYOUTS = ("straight", "folded", "deeper", "refused")
+#: what `PORT_LAYOUTS` means, as one short sentence for the summary of the dialog
+PORT_LAYOUT_LABELS = {
+    "straight": tr("straight to the back wall"),
+    "folded": tr("along the bottom and up the inside of the back wall"),
+    "deeper": tr("straight in a cabinet that is deep enough"),
+    "refused": tr("too long for this cabinet"),
+}
+#: how much bigger the cabinet may end up than the volume the alignment asked for: a duct
+#: that needs a deeper box takes that room from a front that is already as small as the
+#: drivers allow, and when even then the box grows past this, the duct is refused and
+#: `warnings` says that the box came out too big
+VOLUME_OVER = 0.35
 
 
 def max_port_length(design: Design) -> float:
@@ -784,7 +801,10 @@ def max_port_length(design: Design) -> float:
 
     The exact answer needs the panels of part 3; the alignment search runs before there is
     a box, so this estimates the size from the volume: the deepest side of a cabinet in the
-    golden ratio is `GOLDEN` times the side of a cube of the same volume.
+    golden ratio is `GOLDEN` times the side of a cube of the same volume. `cabinet` builds
+    every duct of a normal box in full - it folds a slot up the back wall or makes the box
+    deeper - so this is only the guard rail of the search, which keeps it from running away
+    to a tuning that nobody can build.
     """
     vb = max(_num(design.vb, "Vb"), 0.1) * 1e-3            # litre -> m3
     side = 1000.0 * vb ** (1.0 / 3.0)
@@ -1000,14 +1020,14 @@ def port_solids(design: Design, cab: dict = None) -> list:
     through the baffle, the air of a slot duct together with the shelf that closes it, and
     for a corner port the four triangles with the four panels in front of them. The volumes
     add up to `port_volume` of the same cabinet in mm3, so the air that is left in the box
-    can be checked against `cab["air"]` by subtracting these from the inside of the box. A
-    duct that is longer than the box is deep is drawn as far as it fits (`_duct_length`);
-    the tuning then asks for more air than the model can show, and `warnings` says that the
-    duct has to run on along a wall.
+    can be checked against `cab["air"]` by subtracting these from the inside of the box.
+    Nothing is cut off: a duct that does not fit straight is built as it is planned -
+    folded over the whole depth and up the back wall, or straight in a cabinet that was made
+    deep enough for it - and a duct that is refused is not in the model at all.
     """
     cab = cab if cab is not None else cabinet(design)
     d, p = cab["design"], cab["port"]
-    if p is None:
+    if p is None or cab["port_layout"] == "refused":
         return []
     bw, bd, bh = cab["inner"]
     t = cab["thickness"]
@@ -1021,8 +1041,14 @@ def port_solids(design: Design, cab: dict = None) -> list:
     if m["kind"] == "slot":
         wide = bw if m["side"] == "bottom" else m["narrow"] + t
         high = m["narrow"] + t if m["side"] == "bottom" else bh
-        return [_prism([[0.0, 0.0], [wide, 0.0], [wide, high], [0.0, high]],
-                       boxgen.X, boxgen.Z, boxgen.Y, (t, t, t), L)]
+        if cab["port_layout"] != "folded":
+            return [_prism([[0.0, 0.0], [wide, 0.0], [wide, high], [0.0, high]],
+                           boxgen.X, boxgen.Z, boxgen.Y, (t, t, t), L)]
+        l1, l2 = cab["port_legs"]                       # over the bottom, then up the back
+        loop = [[0.0, 0.0], [bw, 0.0], [bw, high], [0.0, high]]
+        return [_prism(loop, boxgen.X, boxgen.Z, boxgen.Y, (t, t, t), l1),
+                _prism(loop, boxgen.X, boxgen.Y, boxgen.Z,
+                       (t, t + bd - high, t + high), l2)]
     out = []
     for panel in port_panels(d, cab):
         out.append(mf.CrossSection([np.ascontiguousarray(np.asarray(panel.points,
@@ -1140,16 +1166,102 @@ def _cabinet_key(design: Design) -> tuple:
             tuple(getattr(design, key) for key in _DESIGN_FIELDS))
 
 
+def _box_size(design: Design, gross: float, need, depth_min: float,
+              depth_port: float = 0.0) -> tuple:
+    """(bw, bd, bh) of the inside of the box, before it is rounded up to whole millimetres.
+
+    The shape is the golden ratio: the front is `GOLDEN` times as high as it is wide and the
+    depth is what the volume asks for, which for a box that is not squeezed makes the depth
+    equal to the width of the cube of the same volume - together h : w : d = 1.618 : 1 : 0.618.
+    The minimums then narrow the choice: the baffle the drivers and the mouths need (`need`)
+    asks for a front that is wide and high enough, the magnet of the driver with
+    `DRIVER_CLEAR` behind it (`depth_min`) for a front that is not too wide, and the cube of
+    the same volume picks the nicest one in between. When `need` and `depth_min` leave no
+    golden front at all - a big driver in a small box - the drivers come first: the smallest
+    front that holds them is taken, the depth follows from the volume and it is the golden
+    ratio that is given up and not the air; `warnings` says so when the box then comes bigger
+    than the alignment asked for.
+
+    A box that is made deeper for a duct gives that room back from the front, so that the
+    volume stays what the alignment asked for: the front follows from the volume and the new
+    depth and keeps the golden ratio for as long as the drivers fit in it. With `shape`
+    "lock" the front is what the user filled in and only the depth moves.
+    """
+    wide, high = float(need[0]), float(need[1])
+    volume = max(gross, 1.0)
+    if design.shape == "lock" and design.lock_width > 0.0 and design.lock_height > 0.0:
+        bw = max(wide, _num(design.lock_width, tr("Width")))
+        bh = max(high, _num(design.lock_height, tr("Height")))
+        return bw, max(depth_min, volume / (bw * bh)), bh
+    narrow = max(wide, high / GOLDEN)                   # the narrowest golden front that
+    widest = math.sqrt(volume / (GOLDEN * max(depth_min, 1.0)))  # holds the drivers, and the
+    cube = volume ** (1.0 / 3.0)                        # widest one that leaves the magnet room
+    if narrow <= widest:                                # a golden front holds everything
+        bw = min(max(cube, narrow), widest)
+        bh = GOLDEN * bw
+        bd = max(depth_min, volume / (bw * bh))
+    else:                                               # no golden front holds these drivers:
+        bw, bh = wide, high                             # the smallest front that does, and
+        bd = max(depth_min, volume / (bw * bh))         # the depth what the volume leaves
+    if depth_port > bd:                                 # the room the duct needs comes out
+        w_g = math.sqrt(volume / (depth_port * GOLDEN))  # of the front, so the volume stays
+        if w_g >= narrow:
+            bw, bh, bd = w_g, GOLDEN * w_g, depth_port
+        else:                                           # the drivers ask for more than the
+            bw, bh = wide, high                         # volume leaves: keep the volume
+            bd = max(depth_port, volume / (bw * bh))    # by going deeper, never smaller
+    return bw, bd, bh
+
+
+def _port_plan(port: dict, mouth: dict, inner, thickness: float,
+               foldable: bool) -> tuple:
+    """(layout, legs): how the duct of this port stands in a cabinet of `inner`.
+
+    A straight duct runs from the mouth in the baffle to its free end, and that end stays
+    `PORT_BACK` away from the back wall. A duct that is longer than the cabinet is deep is
+    not drawn too short but turned: a slot along the bottom runs over the whole depth and
+    then up along the inside of the back wall, where a second shelf closes the leg that
+    stands there - see `port_panels`. The two legs lie against each other, so the middle of
+    the bend sits in the corner between them and the length of the air column is simply the
+    sum of the legs; `legs` is that centre line, and the leg that is not there is 0.0.
+
+    A bend costs nothing at the mouths - both stay where they are - but the air in the
+    corner has to turn with it, which makes the duct behave as if it were a little longer:
+    the tuning of a folded cabinet comes out a few percent under the `fb` that was asked
+    for. A test in `tests` follows this on the impedance curve.
+
+    A round tube, a slot along a side and the corner ports cannot turn in the space between
+    the baffle and the back wall; for those, and for a slot whose leg does not fit under the
+    lid, there is only a cabinet that is deeper: "deeper", and `cabinet` sizes one. When that
+    cabinet would be deeper than it is high or much bigger than the alignment asked for, or
+    when the user locked the front, the answer is "refused" and nothing of the duct is built.
+    """
+    _, bd, bh = (float(v) for v in inner)
+    length = float(port["lphys"])
+    if length <= bd - PORT_BACK:
+        return "straight", (length, 0.0)
+    if foldable and length > bd:
+        leg = length - bd                               # how far it turns up the back wall
+        if leg + mouth["narrow"] + thickness + PORT_BACK <= bh:
+            return "folded", (bd, leg)
+    return "deeper", (length, 0.0)
+
+
 def cabinet(design: Design) -> dict:
     """The size of the cabinet, what is cut in it and what is left of its air.
 
-    The shape is the golden ratio: the front is `sqrt(GOLDEN)` times the side of a cube of
-    the same volume and no wider than that, and the depth is what the volume asks for,
-    never less than the magnet of the driver plus DRIVER_CLEAR. With `shape` "lock" the
-    width and the height are the ones the user filled in (`lock_width`, `lock_height`) and
-    the depth follows. `vb` of the design is the **net** air, so the box is built big
-    enough to hold that after the driver, the port and the bracing (`extra`, a percentage
-    of the box) have taken their room; `air` says what is really left.
+    The shape is the golden ratio - see `_box_size` - and the duct of a vented box is built
+    in full: straight when it fits with `PORT_BACK` of room at its end, otherwise folded up
+    the inside of the back wall (a slot along the bottom) or in a cabinet that is made
+    deeper for it, which takes its front back to the same volume. `port_layout` says which
+    of these it is and `port_legs` how long the two legs of the duct are. A duct that only
+    fits in a cabinet deeper than it is high or much bigger than the alignment asked for, or
+    in a "lock" shape whose front is filled in by the user, is refused with a warning - a
+    duct is never drawn cut off. With `shape` "lock" the width and the height are the ones
+    the user filled in (`lock_width`, `lock_height`) and the depth follows. `vb` of the
+    design is the **net** air, so the box is built big enough to hold that after the driver,
+    the port and the bracing (`extra`, a percentage of the box) have taken their room; `air`
+    says what is really left.
 
     The answer is remembered for the driver and the settings it came from - it is the same
     dictionary every time, so a caller that wants to change it takes a copy first.
@@ -1169,37 +1281,61 @@ def cabinet(design: Design) -> dict:
     port = port_volume(d, p)
     gross = (d.vb + driver + port) / (1.0 - brace) * 1e6              # litre -> mm3
     depth_min = _num(d.driver.depth, tr("Depth")) + DRIVER_CLEAR
-    for _ in range(3):
+    lock = d.shape == "lock" and d.lock_width > 0.0 and d.lock_height > 0.0
+    m = None
+    layout, legs = ("straight", (0.0, 0.0)) if p is None else ("", ())
+    depth_port = 0.0
+    for _ in range(4):
         # the mouth of a slot is as wide as the box is, so its height - and with it what
         # the duct takes from the air - only follows once the size is known: the size is
         # worked out again until the volume that comes out of it is the one that was asked
         # for. It only ever grows, so the net volume is never less than the alignment.
-        if d.shape == "lock" and d.lock_width > 0.0 and d.lock_height > 0.0:
-            bw = max(lay["need"][0], _num(d.lock_width, tr("Width")))
-            bh = max(lay["need"][1], _num(d.lock_height, tr("Height")))
-        else:
-            s = max(gross, 1.0) ** (1.0 / 3.0)
-            bh = max(lay["need"][1], s * math.sqrt(GOLDEN))
-            bw = max(lay["need"][0], bh)
-        bd = max(depth_min, gross / (bw * bh))
+        bw, bd, bh = _box_size(d, gross, lay["need"], depth_min, depth_port)
         bw, bd, bh = math.ceil(bw), math.ceil(bd), math.ceil(bh)
         if p is None:
             break
+        m = port_mouth(d, p, (bw, bd, bh))
+        layout, legs = _port_plan(p, m, (bw, bd, bh), t,
+                                  m["kind"] == "slot" and m["side"] == "bottom")
+        if layout == "deeper":
+            if lock:
+                # the front of the user is the front of the user: a duct that does not fit
+                # in it is refused, never drawn cut off
+                layout, legs = "refused", (0.0, 0.0)
+                break
+            depth_port = p["lphys"] + PORT_BACK         # the same volume, but deep enough
+            dw, dd, dh = _box_size(d, gross, lay["need"], depth_min, depth_port)
+            if dd > dh or dw * dd * dh > gross * (1.0 + VOLUME_OVER):
+                # the front cannot shrink any further: this duct only fits in a box that is
+                # deeper than it is high, or in one much bigger than the alignment asked for
+                layout, legs = "refused", (0.0, 0.0)
+                depth_port = 0.0
+                bw, bd, bh = (math.ceil(v) for v in _box_size(d, gross, lay["need"],
+                                                              depth_min))
+                m = port_mouth(d, p, (bw, bd, bh))
+                break
+            continue
         port = port_volume(d, p, inner=(bw, bd, bh))
         want = (d.vb + driver + port) / (1.0 - brace) * 1e6
         if want <= gross:
             break
         gross = want
+    if depth_port > 0.0 and layout in ("straight", "deeper"):
+        layout = "deeper"            # the duct runs straight, but in a deeper cabinet
+    if layout == "refused":
+        port = 0.0                                      # nothing of it is built
     inner = bw * bd * bh * 1e-6                                        # mm3 -> litre
     bracing = brace * inner
     air = {"target": d.vb, "gross": inner, "driver": driver, "port": port,
            "bracing": bracing, "net": max(0.0, inner - driver - port - bracing)}
-    room = PORT_FOLD * max(bw, bd, bh)
+    room = bd - PORT_BACK
+    if m is not None and m["kind"] == "slot" and m["side"] == "bottom":
+        # a slot that lies along the bottom can turn up the inside of the back wall
+        room = max(room, bd + bh - m["narrow"] - t - PORT_BACK)
     out = {"design": d, "port": p, "thickness": t, "inner": (bw, bd, bh),
            "outer": boxgen.box_size(bw, bd, bh, t, inner=True, lid="closed"),
            "air": air, "layout": lay,
-           "port_room": room,
-           "port_straight": p is None or p["lphys"] <= max(bw, bd, bh) - 2.0 * PORT_BACK}
+           "port_room": room, "port_layout": layout, "port_legs": legs}
     if len(_CABINETS) > 64:
         _CABINETS.clear()
     _CABINETS[key] = out
@@ -1316,12 +1452,20 @@ def butt_panels(bw: float, bd: float, bh: float, t: float) -> list:
 
 
 def _duct_length(cab: dict) -> float:
-    """mm, how far the duct of a slot or corner port really stands in this cabinet.
+    """mm, how long the part of the duct of a slot or corner port is that runs from the
+    baffle: the length of the shelf or corner panel that closes it.
 
-    `lphys` is the length the tuning asks for. When that is longer than the box is deep
-    the duct has to fold back along a wall - which the model does not draw, see `warnings`
-    - so a panel is never longer than the room between the baffle and the back.
+    `lphys` is the length the tuning asks for and a straight duct is exactly that long,
+    never closer to the back wall than `PORT_BACK`. A duct that is longer turns up the
+    inside of the back wall, so the panel that starts at the baffle stops where the bend
+    is - the rest of the duct stands there vertically and `port_panels` gives it its own
+    panel. A port that is refused has no duct at all, so it has no length either.
     """
+    if cab["port"] is None or cab["port_layout"] == "refused":
+        return 0.0
+    if cab["port_layout"] == "folded":
+        m = port_mouth(cab["design"], cab["port"], cab["inner"])
+        return max(1.0, cab["inner"][1] - m["narrow"] - cab["thickness"])
     return max(1.0, min(float(cab["port"]["lphys"]), cab["inner"][1] - PORT_BACK))
 
 
@@ -1330,14 +1474,16 @@ def port_panels(design: Design, cab: dict = None) -> list:
 
     The mouth of a slot lies against a wall of the baffle opening and the duct runs on from
     there to the front; the shelf closes it at the other side, `narrow` millimetres from
-    that wall, from the baffle to the depth `lphys`. A corner port needs one panel in every
-    corner, standing on the hypotenuse of the triangle and running to the same depth - the
-    two walls of the box are the other sides of its duct. A round port needs nothing here:
-    its tube comes from `port_tube`.
+    that wall, from the baffle to the depth `lphys`. A duct that is folded (`port_layout`)
+    gets a second panel: the shelf stops in the corner and the `Port back panel` closes the
+    leg that stands up along the inside of the back wall. A corner port needs one panel in
+    every corner, standing on the hypotenuse of the triangle and running to the same depth -
+    the two walls of the box are the other sides of its duct. A round port needs nothing
+    here: its tube comes from `port_tube`.
     """
     cab = cab if cab is not None else cabinet(design)
     d, p = cab["design"], cab["port"]
-    if p is None:
+    if p is None or cab["port_layout"] == "refused":
         return []
     bw, bd, bh = cab["inner"]
     t = cab["thickness"]
@@ -1347,8 +1493,14 @@ def port_panels(design: Design, cab: dict = None) -> list:
         if m["side"] == "side":
             return [_rect_panel(tr("Port shelf"), L, bh, boxgen.Y, boxgen.Z, boxgen.X,
                                 (t + m["narrow"], t, t), t)]
-        return [_rect_panel(tr("Port shelf"), bw, L, boxgen.X, boxgen.Y, boxgen.Z,
-                            (t, t, t + m["narrow"]), t)]
+        shelf = _rect_panel(tr("Port shelf"), bw, L, boxgen.X, boxgen.Y, boxgen.Z,
+                            (t, t, t + m["narrow"]), t)
+        if cab["port_layout"] != "folded":
+            return [shelf]
+        _, leg = cab["port_legs"]
+        return [shelf,
+                _rect_panel(tr("Port back panel"), bw, leg + t, boxgen.X, boxgen.Z,
+                            boxgen.Y, (t, t + bd - m["narrow"] - t, t + m["narrow"]), t)]
     if not m["corners"]:
         return []
     out, r2 = [], math.sqrt(0.5)
@@ -1423,7 +1575,8 @@ def panel_holes(design: Design, cab: dict = None) -> dict:
                         _circle(cx + 0.5 * bc * math.cos(a), cy + 0.5 * bc * math.sin(a),
                                 max(1.0, hole)))
         notes["front"].append(tr("driver seat Ø {d} mm").format(d=round(seat)))
-    if p is not None:
+    if p is not None and cab["port_layout"] != "refused":
+        # a port that is refused is not built, so nothing of it is cut in the baffle either
         m = port_mouth(d, p, cab["inner"])
         if m["corners"]:
             leg = m["width"]
@@ -1610,22 +1763,15 @@ def warnings(design: Design) -> list:
     d, air = built_design(design), cab["air"]
     out = list(port_warnings(d))
     if d.box == "vented" and cab["port"] is not None:
-        length = cab["port"]["lphys"]
-        if length > cab["port_room"]:
+        if cab["port_layout"] == "refused":
             out.append(tr("The port is {len} mm long and the cabinet can hold at most "
                           "{room} mm, even when the tube folds back: make the port bigger "
-                          "or add one.").format(len=round(length),
+                          "or add one.").format(len=round(cab["port"]["lphys"]),
                                                 room=round(cab["port_room"])))
-        elif not cab["port_straight"]:
-            out.append(tr("The port of {len} mm is longer than the cabinet, so the tube has "
-                          "to fold back along the walls.").format(len=round(length)))
-        if d.joints == "fingers" and d.port_kind in ("slot", "corners"):
+        elif d.joints == "fingers" and d.port_kind in ("slot", "corners"):
             out.append(tr("The mouth of a {kind} lies against the edge of the baffle and "
                           "cuts away its finger joints: butt joints are the right choice "
                           "for this port.").format(kind=str(PORT_KINDS[d.port_kind]["label"])))
-        if d.port_kind in ("slot", "corners") and length > cab["inner"][1] - PORT_BACK:
-            out.append(tr("The duct of {len} mm is longer than the cabinet is deep, so it "
-                          "has to run on along a wall.").format(len=round(length)))
     bad = [it["label"] for it in design_panels(design) if not it["fits"]]
     if bad:
         out.append(tr("The holes of {panels} do not fit with {m} mm of margin: this cabinet "
@@ -1634,6 +1780,10 @@ def warnings(design: Design) -> list:
     if air["net"] < air["target"] - 0.5:
         out.append(tr("The cabinet holds {net} litre, not the {want} litre of the "
                       "alignment, so it will come lower than the curve says.").format(
+                          net=round(air["net"], 1), want=round(air["target"], 1)))
+    elif air["net"] > air["target"] * (1.0 + VOLUME_OVER) + 0.5:
+        out.append(tr("The cabinet holds {net} litre instead of the {want} litre of the "
+                      "alignment, so it will come higher than the curve says.").format(
                           net=round(air["net"], 1), want=round(air["target"], 1)))
     if d.driver.spl > 0.0:
         got = model_sensitivity(d)
@@ -1662,6 +1812,7 @@ def summary(design: Design) -> list:
         rows.append((tr("Tuning"), tr("{f} Hz").format(f=round(d.fb, 1))))
         rows.append((tr("Port"), tr("{n} x {label} {a} mm2, {len} mm long").format(
             n=p["count"], label=p["label"], a=round(p["area"]), len=round(p["lphys"]))))
+        rows.append((tr("Port layout"), str(PORT_LAYOUT_LABELS[cab["port_layout"]])))
     else:
         rows.append((tr("Resonance"), tr("{f} Hz").format(f=round(box_resonance(d), 1))))
     rows.append((tr("Low end -3 dB"), tr("{f} Hz").format(f=round(band["f3"], 1))))
