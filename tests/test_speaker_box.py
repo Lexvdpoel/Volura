@@ -26,6 +26,7 @@ Run with:  python -m pytest tests/test_speaker_box.py
 """
 import math
 import os
+import re
 import sys
 from dataclasses import replace
 
@@ -343,7 +344,7 @@ def test_a_box_that_cannot_be_golden_is_kept_as_small_as_the_driver_allows():
 
 
 def test_a_cabinet_is_made_deeper_when_the_duct_does_not_fit_straight():
-    d = VENTED.with_(port_kind="corners")             # a long duct that cannot turn in it
+    d = VENTED.with_(port_kind="corners", fb=46.0)  # a long duct that cannot turn in it
     cab = sb.cabinet(d)
     bw, bd, bh = cab["inner"]
     assert cab["port_layout"] == "deeper"
@@ -352,6 +353,8 @@ def test_a_cabinet_is_made_deeper_when_the_duct_does_not_fit_straight():
     assert sb._duct_length(cab) == pytest.approx(cab["port"]["lphys"], abs=1.0)   # end of it
     assert bd <= bh
     assert cab["air"]["net"] > cab["air"]["target"]   # the same air costs a deeper box
+    assert cab["air"]["net"] <= cab["air"]["target"] * (1.0 + sb.VOLUME_DEEP) + 0.5
+    # but not more: a deeper cabinet takes its room out of the front, see `_port_fit`
 
 
 def test_a_duct_that_does_not_fit_is_refused_and_never_drawn_cut_off():
@@ -377,6 +380,72 @@ def test_a_duct_that_would_blow_the_cabinet_up_is_refused():
     assert cab["air"]["net"] < 40.0                    # so the box stays what it was
     assert sb.port_panels(d, cab) == [] and sb.port_solids(d, cab) == []
     assert any("can hold at most" in s for s in sb.warnings(d))
+
+
+@pytest.mark.parametrize("kind", sorted(sb.PORT_KINDS))
+@pytest.mark.parametrize("fb", (30.0, 36.0, 40.0, 46.0, 60.0))
+def test_a_cabinet_made_deeper_for_a_duct_keeps_the_air_of_the_alignment(kind, fb):
+    air = sb.cabinet(VENTED.with_(port_kind=kind, fb=fb))["air"]
+    assert air["net"] >= air["target"] - 0.5
+    assert air["net"] <= air["target"] * (1.0 + sb.VOLUME_DEEP) + 0.5
+
+
+def test_a_refused_duct_takes_no_room_out_of_the_cabinet():
+    for d in (VENTED, VENTED.with_(port_kind="corners"), VENTED.with_(vb=15.0, fb=18.0),
+              VENTED.with_(vb=8.0, fb=45.0)):
+        cab = sb.cabinet(d)
+        assert cab["port_layout"] == "refused", d.port_kind
+        air = cab["air"]
+        assert air["port"] == 0.0
+        want = (air["target"] + air["driver"] + air["bracing"]) * 1e6
+        need = cab["layout"]["need"]
+        front = need[0] * need[1] * (d.driver.depth + sb.DRIVER_CLEAR)
+        # the box is the one this design would have had with no duct in it, or the smallest box
+        # the driver and its holes fit in: a duct is never paid for with air, see `_port_fit`
+        assert air["gross"] * 1e6 <= max(want, front) * 1.03, d.port_kind
+        assert air["net"] >= air["target"] - 0.5
+
+
+def test_a_refused_duct_is_said_once_and_never_blamed_on_its_joints():
+    said = sb.warnings(VENTED.with_(joints="fingers"))
+    once = [s for s in said if "mm long" in s]
+    assert len(once) == 1
+    assert "can hold at most" in once[0]
+    assert "butt joints" not in " ".join(said)         # nothing is cut, so nothing chuffs
+    assert "make the port bigger or add one" not in once[0]
+
+
+def test_the_advice_of_a_refused_duct_offers_ports_that_fit():
+    assert sb.cabinet(VENTED)["port_layout"] == "refused"
+    opts = sb.port_options(VENTED)
+    assert opts
+    for o in opts:
+        assert sb.cabinet(o["design"])["port_layout"] != "refused", o["kind"]
+        assert o["velocity"] <= sb.PORT_VMAX + 0.05    # a port that chuffs is no advice
+        assert ("folds up" in o["text"]) == (o["layout"] == "folded"), o["text"]
+        assert "folds" not in o["text"] or o["kind"] == "slot", o["text"]
+    tune = [o for o in opts if o["tune"]]
+    assert len(tune) == 1 and VENTED.fb < tune[0]["fb"] <= sb.TUNE_MAX
+    assert sb.cabinet(tune[0]["design"])["port_layout"] != "refused"
+
+
+def test_a_duct_that_is_built_here_asks_for_nothing():
+    assert sb.port_options(SEALED) == []               # a sealed box has no duct to fit
+    for d in (SLOT, VENTED.with_(fb=44.0), VENTED.with_(fb=80.0)):
+        assert sb.cabinet(d)["port_layout"] != "refused"
+        assert not any("can hold at most" in s for s in sb.warnings(d))
+
+
+def test_a_design_that_is_not_filled_in_yet_has_no_options():
+    for d in (VENTED.with_(fb=0.0), VENTED.with_(vb=0.0, fb=0.0), SEALED):
+        assert sb.port_options(d) == []
+
+
+def test_advice_that_has_nothing_to_offer_says_so(monkeypatch):
+    monkeypatch.setattr(sb, "port_options", lambda d: [])
+    said = [s for s in sb.warnings(VENTED) if "mm long" in s]
+    assert len(said) == 1
+    assert "nothing fits here" in said[0]
 
 
 def test_the_bracing_takes_its_percentage_of_the_box():
@@ -526,10 +595,10 @@ def test_the_back_carries_the_terminal_plate_and_nothing_else():
 
 
 def test_a_hole_that_does_not_fit_is_reported_with_the_name_of_its_panel():
-    big = sb.panel_holes(VENTED.with_(terminal=1200.0))
+    big = sb.panel_holes(VENTED.with_(fb=44.0, terminal=1200.0))
     assert not big["back"]["fits"]
     assert all(v["fits"] for k, v in big.items() if k != "back")
-    said = sb.warnings(VENTED.with_(terminal=1200.0))
+    said = sb.warnings(VENTED.with_(fb=44.0, terminal=1200.0))   # a duct the box can hold
     assert len(said) == 1
     assert str(boxgen.PANEL_LABELS["back"]) in said[0]
     # the baffle grows with the port, so even a huge mouth finds room on it
@@ -578,7 +647,7 @@ def test_a_slot_along_a_side_stands_up_the_baffle_and_on_the_side_wall():
 
 
 def test_the_corner_ports_lie_in_all_four_corners_of_the_baffle():
-    d = VENTED.with_(port_kind="corners")
+    d = VENTED.with_(port_kind="corners", fb=50.0)   # short enough to be built here
     cab = sb.cabinet(d)
     bw, bd, bh = cab["inner"]
     m = sb.port_mouth(d, cab["port"], (bw, bd, bh))
@@ -605,7 +674,7 @@ def test_the_corner_ports_lie_in_all_four_corners_of_the_baffle():
 
 
 def test_a_corner_port_gets_four_panels_at_forty_five_degrees():
-    d = VENTED.with_(port_kind="corners")
+    d = VENTED.with_(port_kind="corners", fb=50.0)   # short enough to be built here
     cab = sb.cabinet(d)
     bw, bd, bh = cab["inner"]
     t = cab["thickness"]
@@ -702,11 +771,12 @@ def test_a_finger_jointed_cabinet_is_the_box_of_boxgen():
 
 def test_a_port_against_the_edge_of_the_baffle_asks_for_butt_joints():
     for kind in ("slot", "corners"):
-        said = sb.warnings(VENTED.with_(joints="fingers", port_kind=kind))
+        said = sb.warnings(VENTED.with_(fb=46.0, joints="fingers", port_kind=kind))
         assert any("butt joints" in s for s in said), kind
-        assert not any("butt joints" in s for s in sb.warnings(VENTED.with_(port_kind=kind)))
+        assert not any("butt joints" in s
+                       for s in sb.warnings(VENTED.with_(fb=46.0, port_kind=kind)))
     assert not any("butt joints" in s for s in sb.warnings(
-        VENTED.with_(joints="fingers", port_kind="round")))
+        VENTED.with_(fb=44.0, joints="fingers", port_kind="round")))
 
 
 def test_a_joint_the_program_does_not_know_becomes_the_simple_one():
@@ -746,7 +816,7 @@ FOLDED = VENTED.with_(fb=30.0, port_kind="slot")
     pytest.param(SLOT.with_(port_side="side"), id="slot-side"),
     pytest.param(TIGHT.with_(port_kind="corners"), id="corners"),
     pytest.param(FOLDED, id="slot-folded"),
-    pytest.param(VENTED, id="deeper"),
+    pytest.param(VENTED.with_(port_kind="corners", fb=46.0), id="deeper"),
 ))
 def test_the_model_leaves_exactly_the_air_the_physics_works_on(d):
     cab = sb.cabinet(d)
@@ -881,7 +951,7 @@ def test_the_cut_list_text_is_a_table_of_those_rows():
 
 def test_the_port_panels_come_along_on_the_sheet():
     for kind, extra in (("slot", 1), ("corners", 4)):
-        d = VENTED.with_(port_kind=kind)
+        d = VENTED.with_(port_kind=kind, fb=46.0)    # ducts that are built here
         # a duct that turns up the inside of the back wall brings a panel for that leg too
         extra += sb.cabinet(d)["port_layout"] == "folded"
         assert len(sb.design_panels(d)) == 6 + extra
@@ -985,9 +1055,28 @@ def test_the_summary_is_a_table_of_ready_texts():
     assert str(sb.BOX_LABELS["vented"]) not in values
 
 
+def test_the_summary_and_the_warnings_speak_of_one_and_the_same_port():
+    for d in (VENTED, VENTED.with_(port_kind="corners"), VENTED.with_(fb=44.0), SLOT,
+              FOLDED, TIGHT):
+        port = dict(sb.summary(d))[sb.tr("Port")]
+        for s in sb.warnings(d):
+            for length in re.findall(r"(\d+) mm long", s):
+                assert length in port, (d.port_kind, d.fb, s)
+
+
+def test_the_built_design_is_the_box_the_curves_are_plotted_on():
+    for d in (SEALED, VENTED, VENTED.with_(port_kind="corners", fb=46.0), SLOT, FOLDED,
+              VENTED.with_(vb=15.0, fb=18.0), VENTED.with_(fb=44.0)):
+        built = sb.built_design(d)
+        assert built.vb == pytest.approx(sb.cabinet(d)["air"]["net"], rel=0.01)
+        assert built.fb == d.fb                        # the same tuning, another volume
+        assert built.driver is d.driver
+
+
 def test_a_sound_design_has_nothing_to_complain_about():
     assert sb.warnings(SEALED) == []
-    assert sb.warnings(VENTED) == []
+    assert sb.warnings(VENTED.with_(fb=44.0)) == []    # a duct the box is made deep enough
+    assert sb.warnings(SLOT) == []                     # for, or one that folds up inside
 
 
 def test_a_datasheet_that_is_far_off_the_model_is_reported():
@@ -1046,6 +1135,30 @@ def test_a_duct_is_built_in_full_for_every_built_in_driver():
                 y = [q[1] for q in s.to_mesh().vert_properties]
                 assert min(y) > -1e-6, drv.name          # nothing in front of the baffle
                 assert max(y) < t + cab["inner"][1] + 1e-6, drv.name  # nor behind the back wall
+
+
+def test_no_cabinet_of_a_built_in_driver_is_stretched_for_a_duct():
+    """A duct is never paid for with air: a cabinet that is made deeper takes that room out of
+    the front, and one that cannot hold the tube is refused. Only the driver and its holes may
+    make a box bigger than the alignment asked for, see `_box_size` and `_port_fit`."""
+    for drv in KNOWN:
+        for kind in sorted(sb.PORT_KINDS):
+            d = sb.Design(drv, box="vented", alignment="manual", vb=80.0, fb=40.0,
+                          power=150.0).with_(port_kind=kind)
+            cab = sb.cabinet(d)
+            air = cab["air"]
+            assert air["net"] >= air["target"] - 0.5, (drv.name, kind)
+            need = cab["layout"]["need"]
+            front = need[0] * need[1] * (drv.depth + sb.DRIVER_CLEAR) * 1e-6
+            want = air["target"] + air["driver"] + air["port"] + air["bracing"]
+            assert air["gross"] <= max(want, front) * 1.03, (drv.name, kind)
+            if cab["port_layout"] == "deeper":         # deeper only within the alignment
+                assert air["net"] <= max(air["target"] * (1.0 + sb.VOLUME_DEEP), front) + 0.5
+            if cab["port_layout"] != "refused":
+                continue
+            assert air["port"] == 0.0, (drv.name, kind)
+            said = [s for s in sb.warnings(d) if "mm long" in s]
+            assert len(said) == 1 and "can hold at most" in said[0], (drv.name, kind)
 
 
 def test_a_sealed_box_rolls_off_as_a_second_order_high_pass():
