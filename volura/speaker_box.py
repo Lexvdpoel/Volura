@@ -1,0 +1,1383 @@
+"""Loudspeaker cabinets: the lumped model, the alignments, the ports and the panels.
+
+No Qt in this file. It gives the acoustics of a bass or subwoofer cabinet built from the
+Thiele-Small data of the driver, the alignments that pick the volume and the tuning, the
+sizes of the port and the panels of the cabinet, so all of it can be tested on its own and
+reused in the dialog, the 3D model and the worksheet.
+
+**The model** is one lumped circuit for both a sealed and a vented box, in the acoustic
+domain (volume velocity instead of cone velocity, pressure instead of force). Sources:
+S. Small, "Vented-Box Loudspeaker Systems", parts 1-4, JAES 21 (1973), and W. M. Leach,
+"Introduction to Electroacoustics". From the driver (one driver, SI units)::
+
+    Cms = Vas / (rho c^2 Sd^2)      Mms = 1 / ((2 pi fs)^2 Cms)
+    Rms = 2 pi fs Mms / Qms         Bl  = sqrt(2 pi fs Mms Re / Qes)
+
+`n` identical drivers in one cabinet act as one driver with `Sd` and `Vas` times `n` and
+the same `fs` and Q's; the amplifier sees `Re / n` (parallel) or `Re * n` (series) and the
+power is shared over the `n` drivers, so the current per driver is `sqrt(P / (n Re))` for
+both wirings. In the acoustic domain that gives `Mas = Mms / Sd^2`, `Cas = Cms Sd^2`,
+`Ras = Rms / Sd^2` for the driver and `Rae = Bl^2 / (Re Sd^2)` for the damping of the
+motor, each of them divided by `n` for the group except `Cas`, which is multiplied by `n`
+(the compliances are in parallel). The source pressure of the loop is
+
+    pg = Bl sqrt(P / (n Re)) / Sd = e Bl / (Re Sd)      with e = sqrt(P Re_amp)
+
+which is the same for the two wirings, as it must be when the power is shared. `Le` is
+neglected below 200 Hz for the sound, but it is in the impedance curve.
+
+The cabinet is the acoustic compliance `Cab = Vb / (rho c^2)` with the leakage `Ral =
+Ql / (2 pi fb Cab)` in parallel (Ql 7 vented, 20 sealed), and for a vented box the port
+`Map = rho Leff / Ap` with a small `Rap` (Qp 50). With `Zb` the parallel combination of
+those three (without the port branch for a sealed box) the loop is
+
+    Ud = pg / (Ras + Rae + j w Mas + 1 / (j w Cas) + Zb)        (cone, into the box)
+    pb = Ud Zb                                                  (pressure in the box)
+    Up = pb / (j w Map + Rap)                                   (out of the port)
+    U0 = Ud - Up                                        (what sounds: they cancel above fb)
+
+The pressure at 1 m is `w rho |U0| / (2 pi r)` for a cabinet standing on the floor (half
+space), or `/ (4 pi r)` in free space; `SPL = 20 log10(|p| / 20e-6)`. The cone excursion is
+`|Ud| / (w Sd)` and the port velocity `sqrt(2) |Up| / Ap`, both peaks for an RMS voltage;
+the electrical impedance is `Re_amp + j w Le_amp + Bl^2 / (Sd^2 Zac)` with `Zac` the total
+acoustic impedance seen by one cone, the standard motional impedance.
+
+A sealed cabinet then is exactly the second-order high-pass with `fc = fs Qtc / qts` and
+`Qtc`, and a vented one with Ql huge is Small's fourth-order polynomial; both are tests.
+
+**The alignments** are the classic ones: a target Qtc for a sealed box, and for a vented
+box a flat alignment that searches the volume and the tuning for the lowest f3 with the
+passband within +-0.5 dB (started from the Keele-Hoge aligned alignment, `Vb = 15 Vas
+qts^2.87`, `fb = 0.42 fs qts^-0.9`), a compact one where the user fixes the volume, and a
+manual one.
+
+**The ports** are sized with Helmholtz' `Leff = c^2 Ap / ((2 pi fb)^2 Vb)` and the end
+correction of their mouth; see `PORT_KINDS` for the three shapes a wooden cabinet allows.
+
+**The panels** are the finger-jointed panels of `boxgen`: the bottom and the lid own the
+lowest and the highest layer of the box, the sides run between them and the baffle and the
+back between all four. `cabinet` sizes the box so that the net air volume is what the
+alignment asked for after the driver, the port and the bracing have taken their room,
+`design_panels` gives the panels with the holes for the 3D model and the worksheet,
+`cut_list` as rows for the saw and `warnings` / `summary` the sentences for the dialog.
+"""
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import manifold3d as mf
+
+from . import boxgen
+from .i18n import tr
+from .speaker_drivers import Driver
+from .vector2d import Drawing, default_layer_names, polygon_area
+
+RHO = 1.204          # kg/m3, air at 20 degrees
+C_AIR = 343.0        # m/s
+P_REF = 20e-6        # Pa, the reference of the dB SPL scale
+R_MIC = 1.0          # m, the distance the sensitivity is quoted at
+
+#: m/s, the peak port velocity above which the chuffing becomes audible
+PORT_VMAX = 17.0
+#: the port wall of a printed tube, mm
+PORT_WALL = 2.5
+#: loss of the box by leakage (foam, the joints) and of the air in the port
+QL_VENTED, QL_SEALED, QP = 7.0, 20.0, 50.0
+
+#: Hz, the range of the graph: the lumped model is only good below about 200 Hz
+FREQ_LO, FREQ_HI = 10.0, 1000.0
+#: dB, how flat the passband of the "flat" alignment has to be
+FLAT_RIPPLE = 0.5
+#: how low the "flat" alignment has to go, as a multiple of fs (1 = the classic B4)
+FLAT_TARGET = 1.0
+#: the Qtc of the sealed box the dialog starts from and the flat alignment is compared to
+QTC_FLAT = 0.707
+#: the subsonic filter of a vented box: 24 dB/octave Butterworth at 0.8 fb
+HIPASS_FACTOR, HIPASS_ORDER = 0.8, 4
+#: Hz, the low-pass of a PA subwoofer and the range the dialog allows
+LOWPASS_DEFAULT, LOWPASS_MIN, LOWPASS_MAX = 100.0, 40.0, 200.0
+#: Hz, below the low-pass the pipe resonance of the port has to stay clear of
+PIPE_FACTOR, PIPE_FLOOR = 3.0, 400.0
+
+#: mm, the panel thickness the dialog offers and clamps to
+THICKNESS, THICKNESS_MIN, THICKNESS_MAX = 18.0, 6.0, 40.0
+#: mm of room behind the driver, and the margin around the frame on the baffle
+DRIVER_CLEAR, BAFFLE_MARGIN = 50.0, 15.0
+#: mm, how far a port end must stay from the back wall
+PORT_BACK = 50.0
+
+#: the cabinet kinds; part 2 adds the horn-loaded sub and part 3 the top
+KINDS = {
+    "sub": {"label": tr("Subwoofer (PA)"), "lowpass": LOWPASS_DEFAULT},
+    "bass": {"label": tr("Bass / full range"), "lowpass": 0.0},
+}
+#: Hz, the band over which the flatness and the low end of an alignment are measured
+BAND_LO, BAND_TOP = 12.0, 500.0
+#: what the box of the cabinet is: a spring or a Helmoltz resonator
+BOX_TYPES = ("sealed", "vented")
+#: how the volume and the tuning of a vented box are chosen
+ALIGNMENTS = ("flat", "compact", "manual")
+#: the port shapes a wooden cabinet can be built from, with k: the end correction of the
+#: mouths as a multiple of the equivalent radius r_eq = sqrt(Ap / pi) of one port.
+#: round tube in a flange (the baffle) and free at the other end: 0.85 + 0.61;
+#: a slot and a corner port have both mouths against a wall: 2 * 0.85.
+#: (Pottel & Johnston, "Short correction to Helmholtz resonance frequency", JASA 2018,
+#: and the tables of Ingard; the values are the usual ones in box design programs.)
+PORT_KINDS = {
+    "round": {"label": tr("Round tubes"), "k": 1.46, "count": (1, 4),
+              "note": tr("flanged at the baffle (0.85) and free in the box (0.61)")},
+    "slot": {"label": tr("Slot"), "k": 1.70, "count": (1, 1),
+             "note": tr("one slot along the bottom or the side, both mouths at a wall "
+                        "(2 x 0.85)")},
+    "corners": {"label": tr("Corners"), "k": 1.70, "count": (4, 4),
+                "note": tr("four triangular ports in the corners of the baffle, both "
+                           "mouths at a wall (2 x 0.85)")},
+}
+#: Hz, the fallback tuning when a design has none yet (a fraction of fs)
+FB_FALLBACK = 0.4
+
+
+def kind_label(kind: str) -> str:
+    """The name of a cabinet kind in the current language."""
+    return str(KINDS.get(kind, KINDS["sub"])["label"])
+
+
+def _num(value, name: str) -> float:
+    """A size as a float, or a ValueError with the name of the field in it."""
+    if isinstance(value, bool) or value is None:
+        raise ValueError(tr("{name} must be a number.").format(name=name))
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        raise ValueError(tr("{name} must be a number.").format(name=name))
+
+
+class Design:
+    """What the user asks for: the driver, the box, the port and the panels.
+
+    Plain attributes so the dialog can bind a field to a widget; `vb` is the **net** air
+    volume (what is left after the driver, the port and the bracing), in litres, and `fb`
+    the tuning in Hz. A volume or tuning of 0 means: the alignment computes it. The same
+    for `port_area` (the smallest that stays under `PORT_VMAX`) and `power` (the datasheet
+    power of the driver).
+    """
+
+    def __init__(self, driver: Driver, count: int = 1, wiring: str = "parallel",
+                 kind: str = "sub", box: str = "vented", alignment: str = "flat",
+                 qtc: float = 0.707, vb: float = 0.0, fb: float = 0.0,
+                 port_kind: str = "round", port_count: int = 1, port_area: float = 0.0,
+                 port_side: str = "bottom", printed_port: bool = True,
+                 thickness: float = THICKNESS, shape: str = "golden",
+                 lock_width: float = 0.0, lock_height: float = 0.0, extra: float = 0.0,
+                 power: float = 0.0, free_space: bool = False, filters: bool = True,
+                 hipass: float = 0.0, lowpass: float = 0.0, ql: float = 0.0,
+                 qp: float = QP, terminal: float = 70.0, tnuts: bool = False,
+                 show_driver: bool = True):
+        self.driver = driver
+        self.count = int(count)
+        self.wiring = wiring if wiring in ("parallel", "series") else "parallel"
+        self.kind = kind if kind in KINDS else "sub"
+        self.box = box if box in BOX_TYPES else "vented"
+        self.alignment = alignment if alignment in ALIGNMENTS else "flat"
+        self.qtc = _num(qtc, tr("Target Qtc"))
+        self.vb = _num(vb, "Vb")
+        self.fb = _num(fb, "fb")
+        self.port_kind = port_kind if port_kind in PORT_KINDS else "round"
+        self.port_count = int(port_count)
+        self.port_area = _num(port_area, tr("Port area"))
+        self.port_side = port_side if port_side in ("bottom", "side") else "bottom"
+        self.printed_port = bool(printed_port)
+        self.thickness = _num(thickness, tr("Panel thickness"))
+        self.shape = shape if shape in ("golden", "lock") else "golden"
+        self.lock_width = _num(lock_width, tr("Width"))
+        self.lock_height = _num(lock_height, tr("Height"))
+        self.extra = _num(extra, tr("Bracing"))
+        self.power = _num(power, tr("Power"))
+        self.free_space = bool(free_space)
+        self.filters = bool(filters)
+        self.hipass = _num(hipass, tr("High-pass"))
+        self.lowpass = _num(lowpass, tr("Low-pass"))
+        self.ql = _num(ql, "Ql")
+        self.qp = _num(qp, "Qp")
+        self.terminal = _num(terminal, tr("Terminal plate"))
+        self.tnuts = bool(tnuts)
+        self.show_driver = bool(show_driver)
+
+    # ------------------------------------------------------------- the settings
+
+    @property
+    def power_used(self) -> float:
+        """The wattage the curves are computed at."""
+        return self.power if self.power > 0 else max(0.0, float(self.driver.pe))
+
+    @property
+    def ql_used(self) -> float:
+        """Ql of the box: the option, else the usual value of the box type."""
+        return self.ql if self.ql > 0 else (QL_SEALED if self.box == "sealed" else QL_VENTED)
+
+    @property
+    def hipass_used(self) -> float:
+        """Hz, the subsonic filter: the option, else the recommendation. 0 = none."""
+        if not self.filters:
+            return 0.0
+        if self.hipass > 0:
+            return self.hipass
+        if self.box != "vented" or self.fb <= 0:
+            return 0.0
+        return HIPASS_FACTOR * self.fb
+
+    @property
+    def lowpass_used(self) -> float:
+        """Hz, the low-pass of the kind; 0 = none (a bass cabinet has none)."""
+        if not self.filters:
+            return 0.0
+        if self.lowpass > 0:
+            return min(self.lowpass, LOWPASS_MAX)
+        return float(KINDS[self.kind]["lowpass"])
+
+    def with_(self, **changes) -> "Design":
+        """A copy with these attributes changed; the alignment fills in what is 0."""
+        out = Design(self.driver, **{k: getattr(self, k) for k in _DESIGN_FIELDS})
+        for key, value in changes.items():
+            setattr(out, key, value)
+        return out
+
+
+_DESIGN_FIELDS = (
+    "count", "wiring", "kind", "box", "alignment", "qtc", "vb", "fb", "port_kind",
+    "port_count", "port_area", "port_side", "printed_port", "thickness", "shape",
+    "lock_width", "lock_height", "extra", "power", "free_space", "filters", "hipass",
+    "lowpass", "ql", "qp", "terminal", "tnuts", "show_driver",
+)
+
+
+def clamp(design: Design) -> Design:
+    """A copy with every size within what the cabinet can be built from.
+
+    The dialog clamps while typing, but a design that comes from a setting or from a
+    script may be off; nothing here may make the geometry or the physics hang.
+    """
+    out = design.with_()
+    out.count = min(4, max(1, int(design.count)))
+    out.thickness = min(THICKNESS_MAX, max(THICKNESS_MIN, design.thickness))
+    out.port_count = min(4, max(1, int(design.port_count)))
+    if design.port_kind == "corners":
+        out.port_count = 4
+    elif design.port_kind == "slot":
+        out.port_count = 1
+    out.lowpass = min(LOWPASS_MAX, max(0.0, design.lowpass))
+    if design.lowpass and design.lowpass < LOWPASS_MIN:
+        out.lowpass = LOWPASS_MIN
+    out.qtc = min(4.0, max(0.2, design.qtc))
+    out.vb = max(0.0, design.vb)
+    out.fb = max(0.0, design.fb)
+    out.port_area = max(0.0, design.port_area)
+    out.extra = max(0.0, design.extra)
+    out.terminal = max(0.0, design.terminal)
+    out.qp = max(1.0, design.qp)
+    return out
+
+
+# --------------------------------------------------------------------------
+#  the lumped circuit
+# --------------------------------------------------------------------------
+
+def group(driver: Driver, count: int = 1, wiring: str = "parallel") -> dict:
+    """The lumped elements of `count` identical drivers in one cabinet, in SI units.
+
+    One driver first: `Cms = Vas / (rho c^2 Sd^2)`, `Mms = 1 / ((2 pi fs)^2 Cms)`,
+    `Rms = 2 pi fs Mms / Qms` and `Bl = sqrt(2 pi fs Mms Re / Qes)`. The group has the
+    area and the equivalent volume times `count`; in the acoustic domain that means that
+    `Mas`, `Ras` and `Rae` are divided by `count` and `Cas` multiplied by it, while `fs`
+    and the Q's stay what they are. The wiring only matters for what the amplifier sees:
+    `Re` and `Le` times `count` in series, divided by it in parallel, and `weight` for the
+    motional impedance.
+    """
+    n = int(count)
+    if not 1 <= n <= 4:
+        raise ValueError(tr("A cabinet holds one to four drivers."))
+    if wiring not in ("parallel", "series"):
+        raise ValueError(tr('The drivers are wired "parallel" or "series".'))
+    for name, value in ((tr("Fs"), driver.fs), (tr("Qts"), driver.qts),
+                        (tr("Vas"), driver.vas), (tr("Sd"), driver.sd),
+                        (tr("Re"), driver.re)):
+        if not _num(value, name) > 0:
+            raise ValueError(tr("The driver has no {name}, so there is no model "
+                                "of it.").format(name=name))
+    qes = driver.qes if driver.qes > 0 else driver.qts
+    qms = driver.qms if driver.qms > 0 else 1000.0 * driver.qts
+    sd = float(driver.sd) * 1e-4                      # cm2 -> m2
+    vas = float(driver.vas) * 1e-3                    # litre -> m3
+    fs = float(driver.fs)
+    re = float(driver.re)
+    w = 2.0 * math.pi * fs
+    cms = vas / (RHO * C_AIR ** 2 * sd ** 2)
+    mms = 1.0 / (w ** 2 * cms)
+    rms = w * mms / qms
+    bl = math.sqrt(w * mms * re / qes)
+    amp = n if wiring == "series" else 1.0 / n
+    return {
+        "n": n,
+        "fs": fs,
+        "qts": float(driver.qts), "qes": qes, "qms": qms,
+        "sd": n * sd, "vas": n * vas,
+        "sd_one": sd, "vas_one": vas,
+        "cms": cms / n, "mms": n * mms, "rms": n * rms, "bl": bl,
+        "mas": mms / sd ** 2 / n, "cas": cms * sd ** 2 * n,
+        "ras": rms / sd ** 2 / n,
+        "rae": bl ** 2 / (re * sd ** 2) / n,
+        "re": re, "le": float(driver.le) * 1e-3,
+        "re_amp": re * amp, "le_amp": float(driver.le) * 1e-3 * amp,
+        "weight": amp,                               # motional impedance times this
+    }
+
+
+def elements(design: Design) -> dict:
+    """The elements of one design: the group, the box and the port, in SI units.
+
+    `vb_m3` is the net air volume, `cab` its acoustic compliance and `ral` the leakage in
+    parallel. For a vented box `ap` is the area of one port (m2), `leff` the Helmholtz
+    length and `map` and `rap` the mass and the resistance of the air in it.
+    """
+    g = group(design.driver, design.count, design.wiring)
+    vb = _num(design.vb, "Vb")
+    if vb <= 0:
+        raise ValueError(tr("The volume of the box is not filled in."))
+    out = dict(g)
+    out["vb_m3"] = vb * 1e-3
+    out["cab"] = out["vb_m3"] / (RHO * C_AIR ** 2)
+    fb = design.fb if design.fb > 0 else FB_FALLBACK * g["fs"]
+    out["fb"] = fb
+    out["ral"] = design.ql_used / (2.0 * math.pi * fb * out["cab"])
+    out["map"] = out["rap"] = out["ap"] = out["leff"] = 0.0
+    if design.box == "vented":
+        # Helmholtz: the mass of the plug only needs Leff / Ap, which fb and Vb fix.
+        out["map"] = RHO * C_AIR ** 2 / ((2.0 * math.pi * fb) ** 2 * out["vb_m3"])
+        if design.qp > 0:
+            out["rap"] = out["map"] * 2.0 * math.pi * fb / design.qp
+    return out
+
+
+def _butter(s, order: int) -> np.ndarray:
+    """The denominator of a normalised Butterworth low-pass, evaluated at `s`.
+
+    The poles lie on the unit circle at `(2 k + n + 1) pi / 2 n`, so the product of
+    `s - p` over them is `s^n + a(n-1) s^(n-1) + ... + 1`.
+    """
+    s = np.asarray(s, dtype=complex)
+    k = np.arange(order)
+    poles = np.exp(1j * np.pi * (2.0 * k + order + 1.0) / (2.0 * order))
+    out = np.ones(s.shape, dtype=complex)
+    for p in poles:
+        out = out * (s - p)
+    return out
+
+
+def filter_response(freqs, design: Design) -> np.ndarray:
+    """What the subsonic filter and the low-pass do to the signal at these frequencies.
+
+    Both are Butterworth of `HIPASS_ORDER`; substituting `fc / s` for `s` turns the
+    low-pass into the high-pass. The excursion below fb is computed again with the filter
+    applied by multiplying the source pressure of the loop by this.
+    """
+    f = np.asarray(freqs, dtype=float)
+    s = 1j * f                       # Hz instead of rad/s: only the ratio to the cutoff matters
+    out = np.ones(s.shape, dtype=complex)
+    hp = design.hipass_used
+    if hp > 0:
+        out = out / _butter(1j * hp / np.where(f > 0, f, 1e-9), HIPASS_ORDER)
+    lp = design.lowpass_used
+    if lp > 0:
+        out = out / _butter(s / lp, HIPASS_ORDER)
+    return out
+
+
+# --------------------------------------------------------------------------
+#  the curves
+# --------------------------------------------------------------------------
+
+def frequencies(count: int = 241):
+    """The frequencies of the graph: `count` points, log from FREQ_LO to FREQ_HI."""
+    return np.logspace(math.log10(FREQ_LO), math.log10(FREQ_HI), int(count))
+
+
+def box_admittance(e: dict, design: Design, jw) -> np.ndarray:
+    """The acoustic admittance of the box: the compliance, the leakage and the port.
+
+    The port branch is only there for a vented box; `Zb`, the impedance of the box, is the
+    reciprocal of this and stands in series with the loop of the driver.
+    """
+    y = jw * e["cab"] + 1.0 / e["ral"]
+    if design.box == "vented":
+        y = y + 1.0 / (jw * e["map"] + e["rap"])
+    return y
+
+
+def loop_currents(design: Design, freqs, power: float, filtered: bool = True) -> tuple:
+    """The volume velocities of one design at `power` watts: the cone, the port and both.
+
+    Returns `(Ud, Up, U0, Zb)` as arrays in m3/s (and Pa s / m5 for `Zb`): `Ud` the cone
+    into the box, `Up` out of the port and `U0` what sounds, the two of them cancelling
+    each other above fb. With `filtered` the source pressure is multiplied by the subsonic
+    filter and the low-pass, so the excursion below fb is that of the signal that really
+    reaches the amplifier.
+    """
+    e = elements(design)
+    f = np.asarray(freqs, dtype=float)
+    jw = 2j * math.pi * f
+    zb = 1.0 / box_admittance(e, design, jw)
+    loop = e["ras"] + e["rae"] + jw * e["mas"] + 1.0 / (jw * e["cas"]) + zb
+    p = _num(power, tr("Power"))
+    pg = e["bl"] * math.sqrt(max(p, 0.0) / (e["n"] * e["re"])) / e["sd_one"]
+    if filtered:
+        pg = pg * filter_response(f, design)
+    ud = pg / loop
+    if design.box == "vented":
+        up = (ud * zb) / (jw * e["map"] + e["rap"])
+    else:
+        up = np.zeros(f.shape, dtype=complex)
+    return ud, up, ud - up, zb
+
+
+def impedance(e: dict, design: Design, freqs, zb) -> np.ndarray:
+    """The load the amplifier sees: `Re + j w Le` and the motional impedance.
+
+    The motor works on one cone, so the mechanical impedance of that cone is what counts:
+    its own mass, resistance and compliance and `n` times the box, because the box sees the
+    volume velocity of all `n` cones. `weight` is `n` for series and `1 / n` for parallel
+    wiring, exactly as many of these motional impedances the amplifier drives.
+    """
+    f = np.asarray(freqs, dtype=float)
+    w = 2.0 * math.pi * f
+    zm = e["n"] * e["sd_one"] ** 2 * (e["ras"] + 1j * w * e["mas"]
+                                      + 1.0 / (1j * w * e["cas"]) + zb)
+    return e["re_amp"] + 1j * w * e["le_amp"] + e["weight"] * e["bl"] ** 2 / zm
+
+
+def pressure_spl(design: Design, u0, freqs) -> np.ndarray:
+    """The dB SPL at R_MIC metres of a net volume velocity `u0` (m3/s, complex).
+
+    A cabinet on the floor radiates into a half space, `p = w rho U / (2 pi r)`; in free
+    space the same flow gives half the pressure, so `free_space` costs 6 dB.
+    """
+    f = np.asarray(freqs, dtype=float)
+    w = 2.0 * math.pi * f
+    area = 2.0 * math.pi * R_MIC if not design.free_space else 4.0 * math.pi * R_MIC
+    return 20.0 * np.log10(np.maximum(w * RHO * np.abs(u0) / area, 1e-30) / P_REF)
+
+
+def response(driver: Driver, design: Design, freqs=None, power=None) -> dict:
+    """The curves of a design at `power` watts, as arrays over `freqs`.
+
+    `spl` is the dB SPL at one metre (half space, so a cabinet on the floor; `free_space`
+    of the design gives the free field of `4 pi r`), `excursion_mm` the peak cone excursion
+    of one driver, `port_ms` the peak air velocity in the port and `impedance` the complex
+    ohmic load of the amplifier. `filter_db` is what the subsonic filter and the low-pass
+    do, so the dialog can draw them as dotted lines.
+
+    A design without a volume gets one from its alignment, so a dialog can call this with
+    whatever the user has filled in so far.
+    """
+    if driver is not design.driver:
+        design = design.with_(driver=driver)
+    if design.vb <= 0 or (design.box == "vented" and design.fb <= 0):
+        design = align(design)
+    f = frequencies() if freqs is None else np.asarray(freqs, dtype=float)
+    p = design.power_used if power is None else _num(power, tr("Power"))
+    p = p if p > 0 else 1.0
+    e = elements(design)
+    ud, up, u0, zb = loop_currents(design, f, p)
+    w = 2.0 * math.pi * f
+    spl = pressure_spl(design, u0, f)
+    excursion = math.sqrt(2.0) * np.abs(ud) / (w * e["sd"]) * 1000.0       # mm, peak
+    port = np.zeros(f.shape)
+    if design.box == "vented" and design.port_area > 0:
+        ap = design.port_area * design.port_count * 1e-6                   # mm2 -> m2
+        port = math.sqrt(2.0) * np.abs(up) / max(ap, 1e-9)
+    return {"freqs": f, "spl": spl, "excursion_mm": excursion, "port_ms": port,
+            "impedance": impedance(e, design, f, zb),
+            "filter_db": 20.0 * np.log10(np.abs(filter_response(f, design)) + 1e-30),
+            "cone": ud, "port_flow": up}
+
+
+# --------------------------------------------------------------------------
+#  the alignments
+# --------------------------------------------------------------------------
+
+def sealed_volume(driver: Driver, count: int = 1, qtc: float = QTC_FLAT) -> float:
+    """litre, the sealed box of `driver` (times `count`) that ends up with that Qtc.
+
+    The box spring is in series with the suspension, so the volumes add as compliances:
+    `Vb = Vas / ((Qtc/Qts)^2 - 1)`. `Vas` is that of the group, so `count` drivers need
+    `count` times the volume of one. Raises ValueError when Qtc is not above the free-air
+    Qts, because no box can damp the cone more than the suspension already does.
+    """
+    g = group(driver, count)
+    ratio = _num(qtc, tr("Qtc")) / g["qts"]
+    if ratio <= 1.0:
+        raise ValueError(tr("A sealed box cannot reach Qtc {qtc}: this driver already has "
+                            "Qts {qts}.").format(qtc=qtc, qts=round(g["qts"], 3)))
+    return g["vas"] * 1e3 / (ratio * ratio - 1.0)
+
+
+def sealed_fc(driver: Driver, count: int = 1, qtc: float = QTC_FLAT) -> float:
+    """Hz, the resonance of that same sealed box."""
+    g = group(driver, count)
+    return g["fs"] * _num(qtc, tr("Qtc")) / g["qts"]
+
+
+def edge(freqs, spl, i0: int, level: float, drop: float) -> float:
+    """Hz, where the curve falls `drop` dB below `level`, seen from the index `i0` down."""
+    f, s = np.asarray(freqs, dtype=float), np.asarray(spl, dtype=float)
+    i = min(max(int(i0), 1), len(f) - 1)
+    while i > 0 and s[i] > level - drop:
+        i -= 1
+    if s[i] > level - drop:
+        return float(f[0])                       # still above it at the left edge
+    return float(np.interp(level - drop, (s[i], s[i + 1]), (f[i], f[i + 1])))
+
+
+def bandwidth(design: Design, freqs=None) -> dict:
+    """The low end of the box itself: `level`, `plateau`, `f3`, `f10` and the `ripple`.
+
+    The curves here are those of the box *without* the filters: what the alignment has to
+    be good at is the cabinet, and a low-pass at 100 Hz would hide what the box does.
+
+    `plateau` is where the curve settles well above the box, `level` its highest point (a
+    vented box can peak a little above the plateau), `ripple` is that peak and `f3` / `f10`
+    where the curve falls 3 and 10 dB below the plateau. The alignment of a vented box is
+    chosen so that the ripple stays within FLAT_RIPPLE dB, while the 3 dB down at f3 is
+    what the box is there for and never counts as ripple.
+    """
+    if design.vb <= 0 or (design.box == "vented" and design.fb <= 0):
+        design = align(design)
+    d = design.with_(filters=False)
+    f = np.logspace(math.log10(BAND_LO), math.log10(BAND_TOP * 2.0), 161) \
+        if freqs is None else np.asarray(freqs, dtype=float)
+    ud, up, u0, zb = loop_currents(d, f, 1.0)
+    spl = pressure_spl(d, u0, f)
+    keep = (f >= BAND_LO) & (f <= BAND_TOP)
+    if not keep.any():
+        keep = np.ones(f.shape, dtype=bool)
+    fb_, sb_ = f[keep], spl[keep]
+    top = sb_[fb_ >= np.percentile(fb_, 75)]
+    plateau = float(np.median(top)) if top.size else float(np.max(sb_))
+    i0 = int(np.argmax(sb_))
+    return {"level": float(sb_[i0]), "plateau": plateau,
+            "ripple": max(0.0, float(sb_[i0]) - plateau),
+            "f3": edge(fb_, sb_, i0, plateau, 3.0),
+            "f10": edge(fb_, sb_, i0, plateau, 10.0),
+            "freqs": f, "spl": spl}
+
+
+def _score_flat(design: Design, band: dict) -> float:
+    """How good a candidate is for the flat alignment: the smallest box that still reaches
+    the low end the driver is good for.
+
+    That is the classical aligned alignment: the smallest box whose passband stays flat
+    down to about fs. Three penalties keep the answer honest: f3 may not stay above
+    FLAT_TARGET times fs, the ripple may not go over FLAT_RIPPLE dB, and the port has to
+    be a tube that fits in the box. Without the first the search walks away to a huge
+    box, because with enough air the curve does sag less than 3 dB to well below fs -
+    but nobody builds a box that size for one driver.
+    """
+    fs = max(design.driver.fs, 1e-6)
+    vas = max(design.driver.vas, 1.0)
+    out = design.vb / vas
+    out += 200.0 * (max(0.0, band["f3"] - FLAT_TARGET * fs) / fs) ** 2
+    out += 200.0 * max(0.0, band["ripple"] - FLAT_RIPPLE)
+    if not port_fits(design):
+        out += 1e5
+    return out
+
+
+def _score_compact(design: Design, band: dict) -> float:
+    """How good a candidate is for the compact alignment: the flattest in that box.
+
+    The port has to fit too; when the box is too small for a low tuning that alone pushes
+    the search up to the tuning that is still buildable.
+    """
+    out = band["ripple"] + 0.01 * band["f3"]
+    if not port_fits(design):
+        out += 1e5
+    return out
+
+
+def _search(design: Design, vbs, fbs, score, keep_vb: bool = False) -> tuple:
+    """The best `(vb, fb)` on the grid, refined twice around the winner.
+
+    With `keep_vb` the volume stays what the caller gave (the compact alignment), and only
+    the tuning is refined.
+    """
+    best = (float(vbs[len(vbs) // 2]), float(fbs[len(fbs) // 2]), math.inf)
+    for _ in range(3):
+        for vb in vbs:
+            for fb in fbs:
+                d = design.with_(vb=vb, fb=fb)
+                try:
+                    s = score(d, bandwidth(d))
+                except (ValueError, ZeroDivisionError, OverflowError):
+                    continue
+                if s < best[2]:
+                    best = (float(vb), float(fb), s)
+        lo_v, hi_v = best[0] / 1.6, best[0] * 1.6
+        lo_f, hi_f = max(FREQ_LO, best[1] / 1.4), best[1] * 1.4
+        if not keep_vb:
+            vbs = np.geomspace(lo_v, hi_v, 9)
+        fbs = np.linspace(lo_f, hi_f, 9)
+    return best[0], best[1]
+
+
+def align(design: Design) -> Design:
+    """A copy of `design` with the volume and the tuning filled in by its alignment.
+
+    Sealed: the box of `qtc`. Vented and "flat": the smallest box whose passband stays
+    within FLAT_RIPPLE dB down to about fs, which is the classical aligned alignment.
+    "compact": the volume the user filled in (or the flat one when that is still empty)
+    with the tuning that makes the response as flat as it can be. "manual" keeps what is
+    there and only fills in the blanks, starting from the flat alignment; `clamp` has
+    already guaranteed that a manual design has both numbers.
+
+    A vented design with no port area gets one from `default_port_area`, so that the
+    velocity in the port and the pipe resonance can be checked right away.
+    """
+    d = clamp(design)
+    if d.box == "sealed":
+        qtc = d.qtc if d.qtc > 0 else QTC_FLAT
+        return d.with_(vb=sealed_volume(d.driver, d.count, qtc),
+                       fb=sealed_fc(d.driver, d.count, qtc))
+    if d.alignment == "manual" and d.vb > 0 and d.fb > 0:
+        return d.with_(port_area=d.port_area or default_port_area(d))
+    start = sealed_volume(d.driver, d.count, QTC_FLAT)
+    fs = group(d.driver, d.count)["fs"]
+    if d.alignment == "compact":
+        vb = d.vb if d.vb > 0 else start
+        _, fb = _search(d.with_(vb=vb), np.array([vb]),
+                        np.linspace(0.35 * fs, 1.3 * fs, 15), _score_compact,
+                        keep_vb=True)
+        filled = d.with_(vb=vb, fb=fb)
+    else:
+        vb, fb = _search(d, np.geomspace(start / 12.0, start * 6.0, 15),
+                         np.linspace(0.35 * fs, 1.3 * fs, 15), _score_flat)
+        filled = d.with_(vb=vb, fb=fb)
+    return filled.with_(port_area=filled.port_area or default_port_area(filled))
+
+
+# --------------------------------------------------------------------------
+#  the port
+# --------------------------------------------------------------------------
+
+#: mm2, the smallest area of one port that is still worth building
+PORT_AREA_MIN = 150.0
+
+
+def port_flow_peak(design: Design, freqs=None) -> float:
+    """m3/s, the peak volume velocity through the port at the power of the design.
+
+    This does not depend on the area or the shape of the port: fb and Vb fix `Leff / Ap`
+    (that is all the Helmholtz tuning says) and Qp keeps the loss of the air the same
+    fraction of that mass, so the flow is the same for every shape. Only the velocity in
+    it changes, and that is the flow divided by the area.
+    """
+    d = design if design.port_area > 0 else design.with_(port_area=1000.0)
+    if d.vb <= 0 or (d.box == "vented" and d.fb <= 0):
+        d = align(d)
+    f = frequencies(121) if freqs is None else np.asarray(freqs, dtype=float)
+    ud, up, u0, zb = loop_currents(d, f, d.power_used)
+    return float(np.max(np.abs(up))) if up.size else 0.0
+
+
+def default_port_area(design: Design) -> float:
+    """mm2 of one port, so that the peak air speed stays below PORT_VMAX at the power.
+
+    `port_flow_peak` is the RMS flow; the velocity in the port is that of the peak of the
+    wave, so sqrt(2). The speed is held a bit under the limit (0.8) because the model is
+    linear and a real port starts to chuff a little before the number says so.
+    """
+    peak = port_flow_peak(design)
+    n = max(1, design.port_count)
+    total = math.sqrt(2.0) * peak / (PORT_VMAX * 0.8) if peak > 0 else 0.0
+    return max(PORT_AREA_MIN, total * 1e6 / n)
+
+
+def port_of(design: Design, freqs=None) -> dict:
+    """The port of a design as something you can build: area, length and its limits.
+
+    For a given tuning and volume the Helmholtz equation only fixes the ratio
+    `Leff / Ap`, so a wider port needs a longer tube. `leff` is the length of the air
+    column with both mouths included (`k` times the equivalent radius, see PORT_KINDS),
+    `lphys` what is left to build. `pipe` is the note the tube itself resonates on, half a
+    wavelength: it has to stay well above the low-pass, or the compression driver or the
+    horn will hear it.
+    """
+    d = design
+    if d.box != "vented":
+        raise ValueError(tr("A sealed box has no port."))
+    if d.vb <= 0 or d.fb <= 0:
+        raise ValueError(tr("The volume and the tuning of the box must be filled in "
+                            "before the port can be sized."))
+    if d.port_area <= 0:
+        d = d.with_(port_area=default_port_area(d))
+    e = elements(d)
+    kind = PORT_KINDS[d.port_kind]
+    n = max(1, int(d.port_count))
+    area = d.port_area * 1e-6                       # mm2 -> m2, one port
+    total = max(area * n, 1e-9)
+    leff = e["map"] * total / RHO                   # m, Map = rho Leff / Ap
+    r_eq = math.sqrt(area / math.pi)
+    lphys = leff - float(kind["k"]) * r_eq
+    f = frequencies(121) if freqs is None else np.asarray(freqs, dtype=float)
+    ud, up, u0, zb = loop_currents(d, f, d.power_used)
+    vpeak = math.sqrt(2.0) * float(np.max(np.abs(up))) / total if up.size else 0.0
+    out = {"kind": d.port_kind, "label": str(kind["label"]), "count": n,
+           "area": d.port_area, "area_total": d.port_area * n,
+           "leff": leff * 1000.0, "lphys": max(0.0, lphys) * 1000.0,
+           "end_correction": float(kind["k"]) * r_eq * 1000.0,
+           "velocity": vpeak, "flow_peak": float(np.max(np.abs(up))) if up.size else 0.0,
+           "note": str(kind["note"])}
+    if d.port_kind == "round":
+        out["diameter"] = 2.0 * math.sqrt(area / math.pi) * 1000.0
+    elif d.port_kind == "slot":
+        wide = min(80.0, math.sqrt(area * 1e6))     # the narrow side of the slot, mm
+        out["width"] = wide
+        out["height"] = d.port_area / max(wide, 1.0)
+    else:                            # a right triangle in the corner: legs L, area L^2/2
+        leg = math.sqrt(2.0 * d.port_area)
+        out["width"] = leg
+        out["height"] = leg
+    out["pipe"] = C_AIR / (2.0 * max(lphys, 1e-3)) if lphys > 0 else float("inf")
+    return out
+
+
+def pipe_limit(design: Design) -> float:
+    """Hz, the lowest port resonance that is still safe: above the low-pass and above 400."""
+    lp = design.lowpass_used
+    return max(PIPE_FACTOR * lp if lp > 0 else 0.0, PIPE_FLOOR)
+
+
+#: the golden ratio, the shape of the cabinet of part 3 and the estimate here
+GOLDEN = 1.618
+#: how many times the depth of the cabinet a folded port can be
+PORT_FOLD = 2.5
+
+
+def max_port_length(design: Design) -> float:
+    """mm, the longest port this box can hold, straight or folded along the walls.
+
+    The exact answer needs the panels of part 3; the alignment search runs before there is
+    a box, so this estimates the size from the volume: the deepest side of a cabinet in the
+    golden ratio is `GOLDEN` times the side of a cube of the same volume.
+    """
+    vb = max(_num(design.vb, "Vb"), 0.1) * 1e-3            # litre -> m3
+    side = 1000.0 * vb ** (1.0 / 3.0)
+    return PORT_FOLD * GOLDEN * side
+
+
+def port_fits(design: Design, port: dict = None) -> bool:
+    """Whether the port of this design is a tube that exists.
+
+    The Helmholtz equation ties the length of the port to its area (`Leff / Ap` is fixed
+    by the tuning and the volume), so a big box with a low tuning needs a port that is
+    kilometres long when the area is only what the air speed allows. That is what this
+    catches; it is also why the flat alignment does not simply run away to the biggest
+    box with the lowest tuning.
+    """
+    if design.box != "vented":
+        return True
+    p = port if port is not None else port_of(design)
+    return 0.0 < p["lphys"] <= max_port_length(design)
+
+
+def port_warnings(design: Design) -> list:
+    """What is wrong with the port of this design, as sentences for the dialog."""
+    if design.box != "vented":
+        return []
+    d = design if design.vb > 0 and design.port_area > 0 else align(design)
+    p = port_of(d)
+    out = []
+    if p["velocity"] > PORT_VMAX:
+        out.append(tr("The air in the port goes {v} m/s; that is over {max} m/s and will "
+                      "chuff. Make the port bigger or add one.").format(
+                          v=round(p["velocity"], 1), max=PORT_VMAX))
+    if p["lphys"] <= 0:
+        out.append(tr("With this area the port would have to be shorter than the air at "
+                      "its mouths: the tuning of {fb} Hz cannot be reached with a {kind} "
+                      "port here.").format(fb=round(d.fb, 1),
+                                           kind=str(PORT_KINDS[d.port_kind]["label"])))
+    elif p["pipe"] < pipe_limit(d):
+        out.append(tr("The port is {len} mm long, so it resonates at {pipe} Hz; that is "
+                      "not clear of the {need} Hz above the low-pass. Make the port "
+                      "shorter or bigger.").format(
+                          len=round(p["lphys"]), pipe=round(p["pipe"]),
+                          need=round(pipe_limit(d))))
+    if p["velocity"] > PORT_VMAX * 0.8 and p["velocity"] <= PORT_VMAX:
+        out.append(tr("The air in the port almost reaches {max} m/s.").format(
+            max=PORT_VMAX))
+    return out
+
+
+# --------------------------------------------------------------------------
+#  the cabinet
+# --------------------------------------------------------------------------
+
+#: mm, how much bigger than the seat a driver hole is cut, so the frame slides in
+CUT_CLEAR = 1.0
+#: mm on the diameter, so a bolt still fits through its hole in the baffle
+BOLT_CLEAR = 1.5
+#: %, the most that bracing and damping may take of the box
+BRACE_MAX = 90.0
+#: mm, the widest a slot mouth is made; a wider mouth is spread over more height
+SLOT_MAX = 80.0
+#: dB, how far the datasheet sensitivity may stand from the model before the dialog says so
+SENS_TOL = 10.0
+#: the panels of the cabinet, in the order in which `boxgen.box_panels` gives them
+PANELS = ("bottom", "front", "back", "left", "right", "lid")
+
+
+def driver_displacement(driver: Driver) -> float:
+    """litre, the volume one driver takes out of the box.
+
+    The driver itself knows: what the datasheet gives (`displacement`), or an estimate from
+    the seat and the mounting depth when it does not - see `Driver.volume_displaced`.
+    """
+    return max(0.0, float(driver.volume_displaced))
+
+
+def port_mouth(design: Design, port: dict = None) -> dict:
+    """The mouth of the port as it is cut in a panel: the shape, the size and the panel.
+
+    The area of one mouth follows from the port (`port_of`); the shape is what a wooden
+    cabinet allows: a round tube is a circle, a slot a rectangle that lies on its side and
+    is at most SLOT_MAX high, and a corner port a right triangle with both legs against the
+    walls. `width` is always the side that runs horizontally over the panel and `height` the
+    one that runs up it - on the side panel the mouth is turned, there the depth of the box
+    is horizontal. `panel` is the panel the mouth is cut in: the baffle for a round or a
+    corner port (both are flanged there, see PORT_KINDS) and the panel the slot is built
+    against. `outer` is the envelope of the tube, which is what takes room out of the box.
+    """
+    p = port if port is not None else port_of(design)
+    area = max(1.0, float(p["area"]))
+    kind = design.port_kind
+    out = {"kind": kind, "area": area, "count": max(1, int(p["count"])), "diameter": 0.0}
+    if kind == "round":
+        dia = 2.0 * math.sqrt(area / math.pi)
+        out.update(width=dia, height=dia, diameter=dia, corners=False, panel="front",
+                   outer=math.pi / 4.0 * (dia + 2.0 * PORT_WALL) ** 2)
+    elif kind == "slot":
+        high = min(SLOT_MAX, math.sqrt(area))         # the narrow side lies on the panel
+        wide = area / high
+        out.update(width=wide, height=high, corners=False,
+                   panel="bottom" if design.port_side == "bottom" else "left",
+                   outer=(wide + 2.0 * PORT_WALL) * (high + 2.0 * PORT_WALL))
+    else:
+        leg = math.sqrt(2.0 * area)                  # both legs against the walls
+        out.update(width=leg, height=leg, corners=True, panel="front",
+                   outer=area + leg * PORT_WALL)
+    return out
+
+
+def port_volume(design: Design, port: dict = None) -> float:
+    """litre, what the port takes from the air of the box.
+
+    The air in the tube no longer belongs to the compliance of the box and the wall of the
+    tube is no longer air either, so the envelope of the mouth times the length of the
+    tube is gone; for a slot that is a fold of the box it is the mouth itself.
+    """
+    if design.box != "vented":
+        return 0.0
+    p = port if port is not None else port_of(design)
+    m = port_mouth(design, p)
+    return m["outer"] * m["count"] * p["lphys"] * 1e-6          # mm2 x mm -> mm3 -> litre
+
+
+def _grid(n: int) -> tuple:
+    """(columns, rows) for `n` drivers on the baffle: the grid closest to a square.
+
+    On a tie the drivers stand side by side: a wide front is easier to stand on the floor
+    than a tall one, and it keeps the ports under them room to breathe.
+    """
+    n = max(1, int(n))
+    cols, rows = 1, n
+    for c in range(1, n + 1):
+        r = -(-n // c)
+        if abs(math.log(c / r)) <= abs(math.log(cols / rows)):
+            cols, rows = c, r
+    return cols, rows
+
+
+def driver_layout(design: Design, width: float = 0.0, height: float = 0.0,
+                  port: dict = None) -> dict:
+    """The drivers and the port mouths on the baffle, in millimetres of baffle.
+
+    Without `width` and `height` the answer is only what the baffle has to be: `need` is
+    the smallest baffle that holds the frame of every driver with BAFFLE_MARGIN around it
+    and, for a port that fires forward, its mouths under them. With `width` and `height`
+    the places are worked out in that baffle: the drivers in a grid as square as they fit
+    (see `_grid`) with the mouth row of a round port under them, and the whole group in the
+    middle of the baffle. A corner port asks for a band of its leg at the bottom and at the
+    top, because its triangles lie in all four corners.
+    """
+    d = clamp(design)
+    drv = d.driver
+    od = max(_num(drv.frame, tr("Frame")), _num(drv.cutout, tr("Cutout")),
+             _num(drv.bolt_circle, tr("Bolt circle")) + _num(drv.bolt_d, tr("Bolt")))
+    cols, rows = _grid(d.count)
+    gap = 2.0 * BAFFLE_MARGIN
+    front_port = d.box == "vented" and d.port_kind in ("round", "corners")
+    m = port_mouth(d, port) if front_port else None
+    grid_w = cols * od + (cols - 1) * gap
+    grid_h = rows * od + (rows - 1) * gap
+    need_w, need_h = grid_w, grid_h
+    if m is not None and not m["corners"]:
+        need_w = max(need_w, m["count"] * m["width"] + (m["count"] - 1) * gap)
+        need_h = m["height"] + gap + grid_h
+    elif m is not None:
+        need_h = grid_h + 2.0 * (gap + m["height"])
+    places, mouths = [], []
+    if width > 0.0 and height > 0.0:
+        x0 = BAFFLE_MARGIN + 0.5 * max(0.0, width - 2.0 * BAFFLE_MARGIN - grid_w)
+        y0 = BAFFLE_MARGIN + 0.5 * max(0.0, height - 2.0 * BAFFLE_MARGIN - need_h)
+        top = y0 + need_h
+        for i in range(max(1, d.count)):
+            c, r = i % cols, i // cols
+            places.append((x0 + 0.5 * od + c * (od + gap), top - 0.5 * od - r * (od + gap)))
+        if m is not None and not m["corners"]:
+            prow = m["count"] * m["width"] + (m["count"] - 1) * gap
+            px = BAFFLE_MARGIN + 0.5 * max(0.0, width - 2.0 * BAFFLE_MARGIN - prow)
+            for i in range(m["count"]):
+                mouths.append((px + 0.5 * m["width"] + i * (m["width"] + gap),
+                               y0 + 0.5 * m["height"]))
+    return {"need": (need_w + 2.0 * BAFFLE_MARGIN, need_h + 2.0 * BAFFLE_MARGIN),
+            "od": od, "grid": (cols, rows), "drivers": places, "port": mouths,
+            "mouth": (m["width"], m["height"]) if m is not None else (0.0, 0.0),
+            "corners": bool(m is not None and m["corners"])}
+
+
+#: the cabinets worked out so far: the alignment behind them is not cheap and the dialog
+#: asks for the same design from several sides at once
+_CABINETS: dict = {}
+
+
+def _cabinet_key(design: Design) -> tuple:
+    """What the cabinet depends on: the numbers of the driver and every setting."""
+    drv = design.driver
+    return ((drv.name, drv.brand, drv.fs, drv.qts, drv.qes, drv.qms, drv.vas, drv.sd,
+             drv.xmax, drv.re, drv.le, drv.pe, drv.spl, drv.cutout, drv.frame, drv.depth,
+             drv.bolts, drv.bolt_circle, drv.bolt_d, drv.displacement),
+            tuple(getattr(design, key) for key in _DESIGN_FIELDS))
+
+
+def cabinet(design: Design) -> dict:
+    """The size of the cabinet, what is cut in it and what is left of its air.
+
+    The shape is the golden ratio: the front is `sqrt(GOLDEN)` times the side of a cube of
+    the same volume and no wider than that, and the depth is what the volume asks for,
+    never less than the magnet of the driver plus DRIVER_CLEAR. With `shape` "lock" the
+    width and the height are the ones the user filled in (`lock_width`, `lock_height`) and
+    the depth follows. `vb` of the design is the **net** air, so the box is built big
+    enough to hold that after the driver, the port and the bracing (`extra`, a percentage
+    of the box) have taken their room; `air` says what is really left.
+
+    The answer is remembered for the driver and the settings it came from - it is the same
+    dictionary every time, so a caller that wants to change it takes a copy first.
+    """
+    key = _cabinet_key(design)
+    got = _CABINETS.get(key)
+    if got is not None:
+        return got
+    d = clamp(design)
+    if d.vb <= 0.0 or (d.box == "vented" and d.fb <= 0.0):
+        d = align(d)
+    p = port_of(d) if d.box == "vented" else None
+    t = d.thickness
+    lay = driver_layout(d, port=p)
+    driver = driver_displacement(d.driver) * d.count
+    port = port_volume(d, p)
+    brace = min(BRACE_MAX, max(0.0, d.extra)) / 100.0
+    gross = (d.vb + driver + port) / (1.0 - brace) * 1e6              # litre -> mm3
+    depth_min = _num(d.driver.depth, tr("Depth")) + DRIVER_CLEAR
+    if d.shape == "lock" and d.lock_width > 0.0 and d.lock_height > 0.0:
+        bw = max(lay["need"][0], _num(d.lock_width, tr("Width")))
+        bh = max(lay["need"][1], _num(d.lock_height, tr("Height")))
+    else:
+        s = max(gross, 1.0) ** (1.0 / 3.0)
+        bh = max(lay["need"][1], s * math.sqrt(GOLDEN))
+        bw = max(lay["need"][0], bh)
+    bd = max(depth_min, gross / (bw * bh))
+    bw, bd, bh = math.ceil(bw), math.ceil(bd), math.ceil(bh)
+    inner = bw * bd * bh * 1e-6                                        # mm3 -> litre
+    bracing = brace * inner
+    air = {"target": d.vb, "gross": inner, "driver": driver, "port": port,
+           "bracing": bracing, "net": max(0.0, inner - driver - port - bracing)}
+    room = PORT_FOLD * max(bw, bd, bh)
+    out = {"design": d, "port": p, "thickness": t, "inner": (bw, bd, bh),
+           "outer": boxgen.box_size(bw, bd, bh, t, inner=True, lid="closed"),
+           "air": air, "layout": lay,
+           "port_room": room,
+           "port_straight": p is None or p["lphys"] <= max(bw, bd, bh) - 2.0 * PORT_BACK}
+    if len(_CABINETS) > 64:
+        _CABINETS.clear()
+    _CABINETS[key] = out
+    return out
+
+
+def air_volume(design: Design) -> dict:
+    """The litres of the cabinet: `target`, `gross`, `driver`, `port`, `bracing`, `net`.
+
+    The physics works on the net volume, the saw works on the walls, and this is where the
+    two meet. When the cabinet is smaller than the alignment asked for - a "lock" shape
+    with a fixed width and height - `net` is smaller than `target` and `warnings` says so.
+    """
+    return dict(cabinet(design)["air"])
+
+
+def built_design(design: Design) -> Design:
+    """The design as the cabinet really is: the alignment filled in and the net volume.
+
+    The dialog plots its curves on this, so that what the user sees is the box he builds
+    and not the wish he started from.
+    """
+    cab = cabinet(design)
+    return cab["design"].with_(vb=round(cab["air"]["net"], 3))
+
+
+def box_resonance(design: Design) -> float:
+    """Hz, where the finished box rings: the tuning of a vented box, the resonance of the
+    air spring in a sealed one.
+
+    The box of a sealed cabinet is a spring in series with the suspension, so the resonance
+    goes up by the ratio of the volumes: `fc = fs sqrt(1 + Vas / Vb)`, with `Vas` of the
+    group - `count` drivers together need `count` times the volume.
+    """
+    d = built_design(design)
+    if d.box == "vented":
+        return max(0.0, d.fb)
+    g = group(d.driver, d.count, d.wiring)
+    return g["fs"] * math.sqrt(1.0 + g["vas"] / max(1e-6, d.vb * 1e-3))
+
+
+# --------------------------------------------------------------------------
+#  the panels
+# --------------------------------------------------------------------------
+
+def _circle(cx: float, cy: float, dia: float) -> np.ndarray:
+    """The loop of a round hole of `dia` millimetres, centred on (cx, cy)."""
+    n = max(24, int(_num(dia, "d")) // 3)
+    a = np.linspace(0.0, 2.0 * math.pi, n, endpoint=False)
+    return np.column_stack([cx + 0.5 * dia * np.cos(a), cy + 0.5 * dia * np.sin(a)])
+
+
+def _rect_loop(cx: float, cy: float, wide: float, high: float) -> np.ndarray:
+    """The loop of a rectangular hole, centred on (cx, cy)."""
+    wx, hy = 0.5 * wide, 0.5 * high
+    return np.array([[cx - wx, cy - hy], [cx + wx, cy - hy],
+                     [cx + wx, cy + hy], [cx - wx, cy + hy]], dtype=float)
+
+
+def _triangle(x: float, y: float, leg: float, sx: float, sy: float) -> np.ndarray:
+    """The loop of a right triangle with the right angle on (x, y) and both legs `leg`."""
+    return np.array([[x, y], [x + sx * leg, y], [x, y + sy * leg]], dtype=float)
+
+
+def _fits(loops, x0: float, y0: float, x1: float, y1: float) -> bool:
+    """Whether every loop lies inside the rectangle, with nothing hanging over."""
+    for q in loops:
+        p = np.asarray(q, dtype=float)
+        if len(p) < 3:
+            return False
+        if (p[:, 0].min() < x0 or p[:, 0].max() > x1
+                or p[:, 1].min() < y0 or p[:, 1].max() > y1):
+            return False
+    return True
+
+
+def _inner_rect(key: str, bw: float, bd: float, bh: float, t: float) -> tuple:
+    """(x0, y0, x1, y1) of the flat of a panel that is not finger joint, in its own plane.
+
+    Every panel of boxgen sticks out with its fingers by one thickness on all sides, so the
+    usable flat is its outline shrunk by that thickness. The planes of the panels differ:
+    the front and the back start at zero, the others are shifted by a thickness.
+    """
+    if key == "bottom":
+        return (t, t, t + bw, t + bd)
+    if key == "lid":
+        return (0.0, t, bw, bd)
+    if key in ("left", "right"):
+        return (t, 0.0, t + bd, bh)
+    return (0.0, 0.0, bw, bh)
+
+
+def panel_holes(design: Design, cab: dict = None) -> dict:
+    """What is cut in every panel, in the plane of that panel, with a note for the saw.
+
+    The front is the baffle: the seat of every driver with its bolt holes and the mouths of
+    a port that fires forward. The back carries the terminal plate and the panel the slot
+    is built against carries its mouth. Everything stays BAFFLE_MARGIN inside the flat part
+    of the panel, so no hole cuts into a finger joint; `fits` says whether it really does,
+    and `warnings` reports the panels that do not.
+    """
+    cab = cab if cab is not None else cabinet(design)
+    d, p = cab["design"], cab["port"]
+    bw, bd, bh = cab["inner"]
+    t = cab["thickness"]
+    lay = driver_layout(d, bw, bh, p)
+    out = {key: {"loops": [], "note": "", "fits": True} for key in PANELS}
+    notes = {key: [] for key in PANELS}
+    if lay["drivers"]:
+        seat = _num(d.driver.cutout, tr("Cutout")) + CUT_CLEAR
+        for (cx, cy) in lay["drivers"]:
+            out["front"]["loops"].append(_circle(cx, cy, max(1.0, seat)))
+        bc = _num(d.driver.bolt_circle, tr("Bolt circle"))
+        nb = max(0, int(d.driver.bolts))
+        if bc > 0.0 and nb > 0:
+            hole = _num(d.driver.bolt_d, tr("Bolt")) + BOLT_CLEAR
+            for (cx, cy) in lay["drivers"]:
+                for i in range(nb):
+                    a = 2.0 * math.pi * (i + 0.5) / nb
+                    out["front"]["loops"].append(
+                        _circle(cx + 0.5 * bc * math.cos(a), cy + 0.5 * bc * math.sin(a),
+                                max(1.0, hole)))
+        notes["front"].append(tr("driver seat Ø {d} mm").format(d=round(seat)))
+    if p is not None:
+        m = port_mouth(d, p)
+        if m["corners"]:
+            leg = m["width"]
+            for (cx, cy), (sx, sy) in (
+                    ((BAFFLE_MARGIN, BAFFLE_MARGIN), (1.0, 1.0)),
+                    ((bw - BAFFLE_MARGIN, BAFFLE_MARGIN), (-1.0, 1.0)),
+                    ((BAFFLE_MARGIN, bh - BAFFLE_MARGIN), (1.0, -1.0)),
+                    ((bw - BAFFLE_MARGIN, bh - BAFFLE_MARGIN), (-1.0, -1.0))):
+                out["front"]["loops"].append(_triangle(cx, cy, leg, sx, sy))
+        elif m["panel"] == "front":
+            for (cx, cy) in lay["port"]:
+                out["front"]["loops"].append(_circle(cx, cy, m["diameter"]))
+        else:
+            key = "bottom" if m["panel"] == "bottom" else "left"
+            sx0, sy0, sx1, sy1 = _inner_rect(key, bw, bd, bh, t)
+            turn = key == "left"                    # on its side the depth is horizontal
+            out[key]["loops"].append(_rect_loop(0.5 * (sx0 + sx1), 0.5 * (sy0 + sy1),
+                                                m["height"] if turn else m["width"],
+                                                m["width"] if turn else m["height"]))
+        notes["front" if m["panel"] == "front" else key].append(
+            tr("port mouth {a} mm2").format(a=round(m["area"])))
+    fx0, fy0, fx1, fy1 = _inner_rect("front", bw, bd, bh, t)
+    if out["front"]["loops"] and not _fits(out["front"]["loops"],
+                                           fx0 + BAFFLE_MARGIN, fy0 + BAFFLE_MARGIN,
+                                           fx1 - BAFFLE_MARGIN, fy1 - BAFFLE_MARGIN):
+        out["front"]["fits"] = False
+    plate = _num(d.terminal, tr("Terminal plate"))
+    if plate > 0.0:
+        out["back"]["loops"].append(_rect_loop(0.5 * bw, 0.25 * bh, plate, plate))
+        out["back"]["note"] = tr("terminal plate {s} mm").format(s=round(plate))
+    if not _fits(out["back"]["loops"], BAFFLE_MARGIN, BAFFLE_MARGIN,
+                 bw - BAFFLE_MARGIN, bh - BAFFLE_MARGIN):
+        out["back"]["fits"] = False
+    if p is not None and port_mouth(d, p)["panel"] != "front":
+        m = port_mouth(d, p)
+        key = "bottom" if m["panel"] == "bottom" else "left"
+        sx0, sy0, sx1, sy1 = _inner_rect(key, bw, bd, bh, t)
+        if not _fits(out[key]["loops"], sx0 + BAFFLE_MARGIN, sy0 + BAFFLE_MARGIN,
+                     sx1 - BAFFLE_MARGIN, sy1 - BAFFLE_MARGIN):
+            out[key]["fits"] = False
+    for key, parts in notes.items():
+        if parts:
+            out[key]["note"] = ", ".join(parts)
+    return out
+
+
+def design_panels(design: Design) -> list:
+    """The panels of the cabinet, with the holes that are cut in them.
+
+    The box itself is `boxgen.box_panels` with finger joints and a fixed lid, so it stands
+    up square out of six laser-cut panels. A Panel of boxgen carries one outline and no
+    holes, so the holes of the speaker go next to it: every item is `{"panel": the Panel,
+    "holes": the loops in its plane, "name", "label", "note", "fits"}`.
+    `cabinet_drawing` and `cabinet_manifolds` work on these.
+    """
+    cab = cabinet(design)
+    bw, bd, bh = cab["inner"]
+    holes = panel_holes(design, cab)
+    items = []
+    for key, panel in zip(PANELS, boxgen.box_panels(bw, bd, bh, cab["thickness"],
+                                                    lid="closed")):
+        items.append({"panel": panel, "holes": holes[key]["loops"], "name": key,
+                      "label": str(boxgen.PANEL_LABELS[key]),
+                      "note": holes[key]["note"], "fits": holes[key]["fits"]})
+    return items
+
+
+def cut_list(design: Design) -> list:
+    """The rows for the saw: the name of the panel, the size over the fingers, the
+    thickness, how many and what is cut in it."""
+    items = design_panels(design)
+    rows = []
+    for it in items:
+        pts = np.asarray(it["panel"].points, dtype=float)
+        lo, hi = pts.min(axis=0), pts.max(axis=0)
+        rows.append({"name": it["label"], "width": math.ceil(float(hi[0] - lo[0])),
+                     "height": math.ceil(float(hi[1] - lo[1])),
+                     "thickness": it["panel"].thickness, "qty": 1, "note": it["note"]})
+    return rows
+
+
+def cut_list_text(design: Design) -> str:
+    """The cut list as text: a header and one line per panel, in columns."""
+    rows = cut_list(design)
+    head = (tr("Panel"), tr("Width"), tr("Height"), tr("Thickness"), tr("Note"))
+    body = [(r["name"], f'{r["width"]:g}', f'{r["height"]:g}', f'{r["thickness"]:g}',
+             r["note"]) for r in rows]
+    table = [head] + body
+    wide = [max(len(str(row[i])) for row in table) for i in range(len(head))]
+    lines = ["  ".join(str(row[i]).ljust(wide[i]) for i in range(len(head))).rstrip()
+             for row in table]
+    return "\n".join(lines)
+
+
+def cabinet_drawing(design: Design, layer: str = None, label_layer: str = None,
+                    labels: bool = True, gap: float = 2.0) -> Drawing:
+    """The panels on a drawing, each with its holes, so one can be cut out of the sheet.
+
+    Like `boxgen.panels_to_drawing`, but every hole of the speaker is added too, on the
+    same cut layer and with the same source number as the outline of its panel: arranging
+    or moving the panel then takes its holes along. The holes are not filled, so the laser
+    cuts them as separate closed contours.
+    """
+    layer = layer or default_layer_names("cut")[0]
+    if label_layer is None:
+        label_layer = default_layer_names("engrave")[0]
+    dr = Drawing()
+    dr.ensure_layer(layer, "#ff0000", "cut")
+    if labels and label_layer:
+        dr.ensure_layer(label_layer, "#0000ff", "engrave")
+    x = 0.0
+    for i, it in enumerate(design_panels(design)):
+        src = i + 1
+        pts = np.asarray(it["panel"].points, dtype=float)
+        lo, hi = pts.min(axis=0), pts.max(axis=0)
+        off = np.array([x - float(lo[0]), -float(lo[1])], dtype=float)
+        dr.add_path(pts + off, closed=True, layer=layer, filled=True, src=src)
+        for q in it["holes"]:
+            dr.add_path(np.asarray(q, dtype=float) + off, closed=True, layer=layer,
+                        filled=False, src=src)
+        if labels and label_layer:
+            for loop in boxgen.label_loops(it["panel"], 4.0):
+                dr.add_path(loop + off, closed=True, layer=label_layer, filled=True,
+                            src=src)
+        x += float(hi[0] - lo[0]) + max(0.0, float(gap))
+    return dr
+
+
+def _orient(loop, counter_clockwise: bool) -> np.ndarray:
+    """The loop as (n, 2), made to run counter clockwise (or clockwise) round its area."""
+    q = np.asarray(loop, dtype=float)
+    if polygon_area(q) < 0.0:
+        q = q[::-1]
+    return np.ascontiguousarray(q if counter_clockwise else q[::-1])
+
+
+def cabinet_manifolds(design: Design) -> list:
+    """The panels as volumes for the 3D model, every hole cut clean through.
+
+    The outline runs counter clockwise and the holes clockwise, so the fill rule NonZero
+    of the cross section leaves the holes out. The port tube itself is not one of the
+    panels: it is printed or built from strips and is not modelled here.
+    """
+    out = []
+    for it in design_panels(design):
+        panel = it["panel"]
+        loops = [_orient(panel.points, True)] + [_orient(q, False) for q in it["holes"]]
+        cs = mf.CrossSection(loops, mf.FillRule.NonZero)
+        out.append(cs.extrude(float(panel.thickness))
+                   .transform(np.ascontiguousarray(panel.matrix()[:3], dtype=np.float64)))
+    return out
+
+
+# --------------------------------------------------------------------------
+#  what the dialog shows
+# --------------------------------------------------------------------------
+
+#: the names of the box types and the alignments
+BOX_LABELS = {"sealed": tr("Sealed"), "vented": tr("Vented")}
+ALIGNMENT_LABELS = {"flat": tr("Flat alignment"), "compact": tr("Compact alignment"),
+                    "manual": tr("Manual alignment")}
+
+
+def model_sensitivity(design: Design) -> float:
+    """dB SPL 1 W / 1 m of the finished box, in the middle of its passband.
+
+    This is what the Thiele-Small data of the driver make, in the half space of a cabinet
+    on the floor; a datasheet usually quotes free field and sometimes 2.83 V instead of
+    1 W, which together is a few decibels. `warnings` only reports a gross difference.
+    """
+    return float(bandwidth(built_design(design))["plateau"])
+
+
+def min_impedance(design: Design) -> float:
+    """ohm, the lowest |Z| of the cabinet over the range of the model."""
+    d = built_design(design)
+    r = response(d.driver, d)
+    return float(np.min(np.abs(r["impedance"])))
+
+
+def warnings(design: Design) -> list:
+    """What is wrong with this cabinet, as sentences for the dialog."""
+    cab = cabinet(design)
+    d, air = built_design(design), cab["air"]
+    out = list(port_warnings(d))
+    if d.box == "vented" and cab["port"] is not None:
+        length = cab["port"]["lphys"]
+        if length > cab["port_room"]:
+            out.append(tr("The port is {len} mm long and the cabinet can hold at most "
+                          "{room} mm, even when the tube folds back: make the port bigger "
+                          "or add one.").format(len=round(length),
+                                                room=round(cab["port_room"])))
+        elif not cab["port_straight"]:
+            out.append(tr("The port of {len} mm is longer than the cabinet, so the tube has "
+                          "to fold back along the walls.").format(len=round(length)))
+    bad = [it["label"] for it in design_panels(design) if not it["fits"]]
+    if bad:
+        out.append(tr("The holes of {panels} do not fit with {m} mm of margin: this cabinet "
+                      "is too small for this driver and port.").format(
+                          panels=", ".join(bad), m=BAFFLE_MARGIN))
+    if air["net"] < air["target"] - 0.5:
+        out.append(tr("The cabinet holds {net} litre, not the {want} litre of the "
+                      "alignment, so it will come lower than the curve says.").format(
+                          net=round(air["net"], 1), want=round(air["target"], 1)))
+    if d.driver.spl > 0.0:
+        got = model_sensitivity(d)
+        if abs(got - d.driver.spl) > SENS_TOL:
+            out.append(tr("The datasheet says {want} dB but the Thiele-Small data of this "
+                          "driver give {got} dB for this box; the alignment is computed on "
+                          "the model.").format(want=round(d.driver.spl, 1), got=round(got, 1)))
+    return out
+
+
+def summary(design: Design) -> list:
+    """The design as rows for the dialog: (name, value), both ready to show."""
+    cab = cabinet(design)
+    d, air = cab["design"], cab["air"]
+    built = d.with_(vb=round(air["net"], 3))          # the box as it really is: the net air
+    band = bandwidth(built)
+    bw, bd, bh = cab["inner"]
+    rows = [(tr("Driver"), f"{d.driver.brand} {d.driver.name}".strip() or tr("unknown")),
+            (tr("Drivers"), str(d.count)),
+            (tr("Cabinet type"), str(BOX_LABELS[d.box])),
+            (tr("Alignment"), str(ALIGNMENT_LABELS[d.alignment])),
+            (tr("Net volume"), tr("{v} litre").format(v=round(air["net"], 1))),
+            (tr("Cabinet size"), ("{0:g} x {1:g} x {2:g} mm").format(bw, bd, bh))]
+    if d.box == "vented" and cab["port"] is not None:
+        p = cab["port"]
+        rows.append((tr("Tuning"), tr("{f} Hz").format(f=round(d.fb, 1))))
+        rows.append((tr("Port"), tr("{n} x {label} {a} mm2, {len} mm long").format(
+            n=p["count"], label=p["label"], a=round(p["area"]), len=round(p["lphys"]))))
+    else:
+        rows.append((tr("Resonance"), tr("{f} Hz").format(f=round(box_resonance(d), 1))))
+    rows.append((tr("Low end -3 dB"), tr("{f} Hz").format(f=round(band["f3"], 1))))
+    rows.append((tr("Low end -10 dB"), tr("{f} Hz").format(f=round(band["f10"], 1))))
+    rows.append((tr("Sensitivity"), tr("{v} dB SPL 1 W / 1 m").format(
+        v=round(model_sensitivity(d), 1))))
+    rows.append((tr("Impedance"), tr("{v} ohm minimum").format(
+        v=round(min_impedance(d), 1))))
+    return rows
+
