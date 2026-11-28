@@ -1,6 +1,7 @@
 """Sheet size and automatic nesting.
 
-`volura/nesting.py` (without Qt) groups paths into parts (`parts_of`) and arranges
+`volura/nesting.py` (without Qt) groups paths into parts (`parts_of`, and `parts_by_source`
+where the paths carry the source number of the element they came from) and arranges
 them with bottom-left fill as economically as possible over one or more sheets (`nest`), with
 rotations, gap and margin. The sheet settings live in the `Drawing` and go
 through file and undo; the worksheet warns about paths outside the sheet and the
@@ -172,6 +173,43 @@ def test_holes_and_engravings_inside_an_outer_edge_stay_together():
     assert len(parts[0].paths) == 4
 
 
+def test_a_hole_flush_with_the_edge_stays_with_its_panel_by_source_number():
+    """The mouth of a slot port lies flush with the edge of its panel, right at a corner, so
+    for `parts_of` the panel is no outer boundary and every hole of that panel becomes a part
+    of its own. The source number says what belongs together: one part, and the panel is the
+    shape that is laid on the sheet."""
+    d = Drawing.new_sheet()
+    d.sheet_w, d.sheet_h = 200.0, 200.0
+    d.add_path(rect(40, 30, 0, 0), closed=True, layer="Cut", filled=True, src=1)
+    d.add_path(rect(40, 6, 0, 0), closed=True, layer="Cut", src=1)     # flush, at a corner
+    d.add_path(circle(20, 20, 3), closed=True, layer="Engrave", src=1)     # the name on it
+    d.add_path(rect(20, 20, 500, 0), closed=True, layer="Cut", filled=True, src=2)
+    assert len(nesting.parts_of(d)) == 4      # the panel, its hole and its name are three parts
+    parts = nesting.parts_by_source(d)
+    assert len(parts) == 2
+    assert [len(p.paths) for p in parts] == [3, 1]
+    assert np.allclose(parts[0].shape, rect(40, 30))       # the panel, not one of its holes
+    assert parts[0].area == pytest.approx(1200.0)
+    assert len(nesting.nest(parts, 100.0, 60.0, 0.0, 2.0)) == 2
+
+
+def test_paths_without_a_source_number_are_a_part_of_their_own():
+    d = Drawing.new_sheet()
+    d.add_path(rect(30, 20, 0, 0), closed=True, layer="Cut")
+    assert [len(p.paths) for p in nesting.parts_by_source(d)] == [1]
+    assert nesting.parts_by_source(Drawing()) == []
+    empty = Drawing()
+    empty.add_path([], closed=True, layer="Cut", src=3)            # nothing to place
+    assert nesting.parts_by_source(empty) == []
+    loose = Drawing()
+    loose.add_path([[0, 0], [10, 5]], layer="Guides", src=4)       # no outline: the box of it
+    part = nesting.parts_by_source(loose)[0]
+    assert part.outline is None and part.area == pytest.approx(50.0)
+    flat = Drawing()
+    flat.add_path([[0, 0], [10, 0], [5, 0]], closed=True, layer="Cut", src=5)   # no area
+    assert nesting.parts_by_source(flat)[0].outline is None
+
+
 def test_too_many_parts_gives_multiple_sheets():
     d = Drawing.new_sheet()
     d.sheet_w, d.sheet_h = 100.0, 100.0
@@ -261,6 +299,37 @@ def test_50_rectangles_within_15_seconds():
     shapes = [s for (_si, s) in placed_shapes(placements)]
     assert_within_sheet(shapes, 1000.0, 1000.0, 5.0)
     assert_no_overlap(shapes, 2.0)
+
+
+def test_a_part_that_does_not_fit_is_not_searched_for_in_every_place():
+    """On a big sheet the fallback grid goes by coarser steps. Without that cap three panels
+    that need a sheet of their own are looked for in millions of places and the worksheet
+    stands still for minutes."""
+    d = Drawing.new_sheet()
+    d.sheet_w, d.sheet_h = 2500.0, 1250.0
+    for i in range(3):                       # two of these do not lie beside each other
+        d.add_path(rect(1300, 1200, 5000 + i * 2000, 0), closed=True, layer="Cut", src=i + 1)
+    parts = nesting.parts_of(d)
+    assert len(parts) == 3
+    start = time.time()
+    placements = nesting.nest(parts, 2500.0, 1250.0, 5.0, 2.0)
+    assert time.time() - start < 10.0
+    assert len(set(si for (_p, si, *_r) in placements)) == 3      # one panel per sheet
+
+
+def test_the_fallback_grid_stops_at_a_maximum_number_of_places():
+    fine = nesting._grid_candidates(0.0, 100.0, 100.0, 2.0)
+    assert len(fine) == 51 * 51                                 # a small sheet keeps its steps
+    big = nesting._grid_candidates(5.0, 2500.0, 1250.0, 2.0)
+    assert len(big) <= nesting.MAX_GRID
+    assert big[0] == (5.0, 5.0)
+    assert max(x for x, _y in big) <= 2500.0 - 5.0 + 1e-9
+    assert max(x for x, _y in big) == pytest.approx(2500.0 - 5.0)   # the last place is on it
+    assert len(set(x for x, _y in big)) < 100                   # not one place per millimetre
+    strip = nesting._grid_candidates(5.0, 20000.0, 300.0, 2.0)  # a very long strip
+    assert 0 < len(strip) <= nesting.MAX_GRID
+    assert nesting._grid_candidates(5.0, 8.0, 8.0, 2.0) == []   # no room between the margins
+    assert max(y for _x, y in big) <= 1250.0 - 5.0 + 1e-9
 
 
 # ------------------------------------------------------------------ outside the sheet

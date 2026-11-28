@@ -21,7 +21,8 @@ import numpy as np
 from PySide6.QtWidgets import QDialog
 
 from . import (background, boxgen, cam, dxf, errors, gcode, gcode_mill, gears, linking,
-               nesting, ops, sheet3d, sheet_image, sheettools, svg, vector_export)
+               nesting, ops, sheet3d, sheet_image, sheettools, speaker_box, speaker_dialogs,
+               svg, vector_export)
 from .brep import Entities
 from .i18n import tr, trn
 from .icons import icon
@@ -234,6 +235,141 @@ class SheetMixin:
         self.view.zoom_extents()
         self.hint.setText(tr("{n} panels of the box placed in the model ({w:g} × {d:g} × {h:g} mm)")
                           .format(n=len(groups), w=W, d=D, h=H))
+        return groups
+
+    # ------------------------------------------------------------ speaker cabinet
+    def speaker_cabinet_dialog(self):
+        """Draw > Speaker Cabinet…: the panels on the worksheet or as a 3D preview."""
+        dlg = speaker_dialogs.SpeakerCabinetDialog(self)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        if options.get("mode") == speaker_dialogs.SpeakerCabinetDialog.MODEL:
+            made = self.make_speaker_model(options)
+        else:
+            made = self.make_speaker_sheet(options)
+        self.setFocus()
+        return made
+
+    def _speaker_result(self, job, note, message):
+        """What a speaker job ended with: None plus a clear text, or its result."""
+        if job.was_cancelled:
+            self.hint.setText(tr("The speaker cabinet was cancelled."))
+            return None
+        if job.error is not None:
+            return self._box_failure(job.error, note, message)
+        return job.result
+
+    def make_speaker_sheet(self, options):
+        """"On Worksheet": the panels with their holes, arranged on the sheet."""
+        self.set_mode("2d")
+        sheet = self.doc.sheet
+        layer = sheet.default_layer("cut") or None
+        label_layer = sheet.default_layer("engrave") or None
+
+        def work(report):
+            report(0.05, tr("Building the speaker cabinet…"))
+            design = speaker_dialogs.design_from_options(options)
+            cab = speaker_box.cabinet(design)
+            built = speaker_box.built_design(design)
+            report(0.45, tr("Drawing the panels…"))
+            drawing = speaker_box.cabinet_drawing(
+                built, layer=layer, label_layer=label_layer,
+                labels=bool(options.get("labels", True)))
+            if not drawing.paths:
+                return None
+            outer = tuple(float(v) for v in cab["outer"])
+            panel_count = len(speaker_box.design_panels(built))
+            placements, extra = None, ""
+            if sheet.sheet_w and sheet.sheet_h:
+                report(0.7, tr("Arranging the panels…"))
+                try:
+                    # the source number of the panel keeps every hole and label with its
+                    # panel, also where a port mouth lies flush with the edge
+                    parts = nesting.parts_by_source(drawing)
+                    placements = nesting.nest(parts, float(sheet.sheet_w),
+                                              float(sheet.sheet_h), float(sheet.sheet_margin),
+                                              float(sheet.sheet_gap))
+                except ValueError as e:
+                    extra = f" ({e})"
+            return outer, drawing, panel_count, placements, extra
+
+        job = background.run(self, work, text=tr("Building the speaker cabinet…"), wait=True)
+        result = self._speaker_result(job, "the speaker cabinet",
+                                      tr("The speaker cabinet failed: {error}"))
+        if result is None:
+            if job.result is None and job.error is None and not job.was_cancelled:
+                self.hint.setText(tr("There are no panels to put on the worksheet."))
+            return None
+        (outer, drawing, panel_count, placements, note), used = result, 0
+        if placements:
+            drawing = self._nest_box_drawing(drawing, placements, sheet)
+            used = max((si for (_p, si, *_r) in placements), default=0) + 1
+        elif not (sheet.sheet_w and sheet.sheet_h):
+            note += tr(" (no sheet size: choose View > Sheet… to arrange)")
+        self.doc.checkpoint()
+        added = sheet.merge(drawing)
+        if used:
+            sheet.sheet_count = max(int(sheet.sheet_count or 1), used)
+        self.doc.notify()
+        self.sheet_view.set_selection(added)
+        self.sheet_view.zoom_extents()
+        self.sheet_view._refresh_outside(announce=False)
+        W, D, H = outer
+        if not used:
+            message = tr("{n} panels of the speaker cabinet on the worksheet "
+                         "({w:g} × {d:g} × {h:g} mm){note}")
+        elif used == 1:
+            message = tr("{n} panels of the speaker cabinet on the worksheet "
+                         "({w:g} × {d:g} × {h:g} mm), arranged on {used} sheet{note}")
+        else:
+            message = tr("{n} panels of the speaker cabinet on the worksheet "
+                         "({w:g} × {d:g} × {h:g} mm), arranged on {used} sheets{note}")
+        self.hint.setText(message.format(n=panel_count, w=W, d=D, h=H, used=used, note=note))
+        return added
+
+    def make_speaker_model(self, options):
+        """"Preview in 3D": every panel as its own group, in its place in the cabinet."""
+        self.set_mode("3d")
+        bx, by, _bz = self.settings.bed_size
+
+        def work(report):
+            report(0.1, tr("Building the speaker cabinet…"))
+            design = speaker_dialogs.design_from_options(options)
+            cab = speaker_box.cabinet(design)
+            built = speaker_box.built_design(design)
+            panels = speaker_box.design_panels(built)
+            report(0.5, tr("Building the panels…"))
+            manifolds = speaker_box.cabinet_manifolds(built)
+            if len(manifolds) != len(panels):
+                raise ValueError(tr("the panels do not match their volumes"))
+            outer = tuple(float(v) for v in cab["outer"])
+            shift = (bx / 2.0 - outer[0] / 2.0, by / 2.0 - outer[1] / 2.0, 0.0)
+            moved = []
+            for i, man in enumerate(manifolds, 1):
+                report(i / len(manifolds), tr("Building the panels…"))
+                moved.append(man.translate(shift))
+            return outer, list(zip(panels, moved))
+
+        job = background.run(self, work, text=tr("Building the speaker cabinet…"), wait=True)
+        result = self._speaker_result(job, "the speaker cabinet",
+                                      tr("The speaker cabinet failed: {error}"))
+        if result is None:
+            return None
+        outer, placed = result
+        self.doc.checkpoint()
+        groups = []
+        for it, man in placed:
+            groups.append(ops.group_from_manifold(
+                self.doc, man, self.settings.current_color,
+                tr("Speaker cabinet - {name}").format(name=it["label"])))
+        self.doc.set_selection([("g", g.id, g.id) for g in groups])
+        self.doc.notify()
+        self.view.zoom_extents()
+        self.hint.setText(tr("{n} panels of the speaker cabinet placed in the model "
+                             "({w:g} × {d:g} × {h:g} mm)")
+                          .format(n=len(groups), w=outer[0], d=outer[1], h=outer[2]))
         return groups
 
     # ------------------------------------------------------------ living hinge

@@ -34,6 +34,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MOVED = ["open_sheet_settings", "auto_arrange",
          "box_joint_dialog", "box_panels_from", "_box_failure", "make_box_sheet",
          "_nest_box_drawing", "make_box_model",
+         "speaker_cabinet_dialog", "_speaker_result", "make_speaker_sheet",
+         "make_speaker_model",
          "_hinge_rectangle", "living_hinge_dialog", "make_hinge_sheet",
          "vent_outline", "_vent_selection_hint", "vent_pattern_dialog", "apply_vent_pattern",
          "fit_test_dialog", "make_fit_test_sheet",

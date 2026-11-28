@@ -860,17 +860,83 @@ def port_warnings(design: Design, cab: dict = None) -> list:
                       "port here.").format(fb=round(d.fb, 1),
                                            kind=str(PORT_KINDS[d.port_kind]["label"])))
     elif p["pipe"] < pipe_limit(d):
-        out.append(tr("The port is {len} mm long, so it resonates at {pipe} Hz; that is "
-                      "not clear of the {need} Hz above the low-pass. Make the port "
-                      "shorter or bigger.").format(
-                          len=round(p["lphys"]), pipe=round(p["pipe"]),
-                          need=round(pipe_limit(d))))
+        out.append(_pipe_advice(d, p))
     if p["velocity"] > PORT_VMAX * 0.9 and p["velocity"] <= PORT_VMAX:
         # the alignment itself aims at 0.8 of the maximum (see `port_area_for`), so the
         # warning may not fire on that same number - only a little above it
         out.append(tr("The air in the port almost reaches {max} m/s.").format(
             max=PORT_VMAX))
     return out
+
+
+def _pipe_fix(design: Design, limit: float, field: str, far: float):
+    """A copy of `design` whose port rings at or above `limit` Hz, closest to what it is now.
+
+    `field` is moved from what it is to `far` - the mouth down to a tenth (`port_area`) or
+    the tuning up to its top (`fb`) - and both shorten the tube, so the note of it rises
+    along the way and a bisection finds where it crosses `limit`. None when `far` is not
+    enough either, or when there is nowhere to go.
+
+    An area of 0 means "what the tuning needs", so the bisection starts from the area the
+    port really has; from 0 itself the note would first fall and only then rise.
+    """
+    built = port_of(design)
+    lo = float(built["area"]) if field == "port_area" else float(getattr(design, field))
+    hi = float(far)
+    if hi == lo or port_of(design.with_(**{field: hi}))["pipe"] < limit:
+        return None
+    for _ in range(12):                      # the same bisection as in `port_options`
+        mid = 0.5 * (lo + hi)
+        lo, hi = (lo, mid) if port_of(design.with_(**{field: mid}))["pipe"] >= limit \
+            else (mid, hi)
+    return design.with_(**{field: hi})
+
+
+def _pipe_advice(design: Design, port: dict) -> str:
+    """One sentence about a port that is long enough to ring under the low-pass.
+
+    The tube of `lphys` mm rings at half a wavelength over its length, and the only thing
+    that takes that note away is the low-pass - which has barely begun at its own corner. So
+    what counts is how many times above the corner the note is; under `pipe_limit` the
+    filter is not there yet and the horn or the driver hears the tube. A steeper low-pass
+    leaves the note where it is but damps what is left of it.
+
+    What really moves the note up is the same equation that makes a port chuff: the
+    Helmholtz equation ties the length of the tube to its mouth, so a *smaller* mouth is a
+    shorter tube, and so is a higher tuning. A bigger mouth makes the tube longer and the
+    note comes closer, which is why nothing here offers that. The smaller mouth is only
+    offered while its air speed stays within `PORT_VMAX`, and that speed is said with it;
+    the sentence about chuffing stands above this one.
+    """
+    lp, limit = design.lowpass_used, pipe_limit(design)
+    if lp > 0:
+        out = tr("The port is {len} mm long, so the tube itself rings at {pipe} Hz; the "
+                 "low-pass of {lp} Hz is only {times} times below that and has barely begun "
+                 "there, so it does not damp the ringing. A steeper low-pass does.").format(
+                     len=round(port["lphys"]), pipe=round(port["pipe"]),
+                     times=round(port["pipe"] / lp, 1), lp=round(lp))
+    else:
+        out = tr("The port is {len} mm long, so the tube itself rings at {pipe} Hz; a port "
+                 "should stay above {need} Hz, and without a low-pass nothing damps the "
+                 "ringing.").format(len=round(port["lphys"]), pipe=round(port["pipe"]),
+                                    need=round(limit))
+    small = _pipe_fix(design, limit, "port_area", 0.1 * max(port["area"], PORT_AREA_MIN))
+    q = port_of(small) if small is not None else None
+    if q is not None and q["velocity"] <= PORT_VMAX:
+        return out + " " + tr("A mouth of {area} cm2 shortens the tube to {len} mm and lifts "
+                             "the note to {pipe} Hz, with the air at {v} m/s.").format(
+                                 area=round(small.port_area / 100.0, 1),
+                                 len=round(q["lphys"]), pipe=round(q["pipe"]),
+                                 v=round(q["velocity"], 1))
+    high = _pipe_fix(design, limit, "fb", TUNE_MAX)
+    if high is not None:
+        r = port_of(high)
+        return out + " " + tr("Only a higher tuning is short enough here: {fb} Hz brings the "
+                             "tube to {len} mm and the note to {pipe} Hz.").format(
+                                 fb=round(high.fb), len=round(r["lphys"]),
+                                 pipe=round(r["pipe"]))
+    return out + " " + tr("Only a smaller mouth or a higher tuning lifts the note; a bigger "
+                         "mouth makes the tube longer, not shorter.")
 
 
 def _port_layout(design: Design) -> tuple:

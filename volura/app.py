@@ -3338,6 +3338,11 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                              False,
                              tr("Box with finger joints for the laser cutter, on the worksheet "
                                 "or as a preview in 3D"))
+        self.a_speaker = A(tr("&Speaker Cabinet…"),
+                           lambda checked=False: self.speaker_cabinet_dialog(), None, "speaker",
+                           False,
+                           tr("Loudspeaker cabinet from the Thiele-Small data of a driver, "
+                              "on the worksheet or as a preview in 3D"))
         # ---- living hinge
         self.a_hinge = A(tr("&Living Hinge…"),
                          lambda checked=False: self.living_hinge_dialog(), None, "hinge", False,
@@ -3827,7 +3832,7 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                           self.a_text3d)
                   + only("2d", S["line"], S["rectangle"], S["roundrect"], S["circle"],
                          S["ellipse"], S["arc"], S["centerarc"], S["polygon"], None, S["text"],
-                         None, self.a_box_joint, self.a_spur_gear))
+                         None, self.a_box_joint, self.a_spur_gear, self.a_speaker))
 
         # ---- Tools
         m = mb.addMenu(tr("&Tools"))
@@ -4079,7 +4084,7 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
               self.a_sheet_to_layer)),
             ("LaserToolbar", tr("Laser and Mill"),
              (self.a_sheet_plaat, self.a_sheet_nest, None,
-              self.a_box_joint, self.a_spur_gear, self.a_fit_test, None,
+              self.a_box_joint, self.a_spur_gear, self.a_fit_test, self.a_speaker, None,
               self.a_holding_tabs, self.a_dogbone_corners, None,
               self.a_sheet_to_model, self.a_job_estimate)),
         )
@@ -4109,14 +4114,14 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
         workspace = workspaces.normal(workspace or self.workspace)
         if workspace == workspaces.LASER:
             return (self.a_sheet_plaat, self.a_sheet_nest, None,
-                    self.a_box_joint, self.a_spur_gear, self.a_fit_test, None,
+                    self.a_box_joint, self.a_spur_gear, self.a_fit_test, self.a_speaker, None,
                     self.a_holding_tabs, None, self.a_job_estimate)
         if workspace == workspaces.CNC:
             return (self.a_sheet_plaat, self.a_sheet_nest, None,
-                    self.a_box_joint, self.a_spur_gear, None,
+                    self.a_box_joint, self.a_spur_gear, self.a_speaker, None,
                     self.a_holding_tabs, self.a_dogbone_corners)
         return (self.a_sheet_plaat, self.a_sheet_nest, None,
-                self.a_box_joint, self.a_spur_gear, None, self.a_sheet_to_model)
+                self.a_box_joint, self.a_spur_gear, self.a_speaker, None, self.a_sheet_to_model)
 
     def _fill_machine_toolbar(self):
         """Fill the third column on the left with the commands of the tab."""

@@ -244,6 +244,11 @@ SVG = {
                 f'stroke-linecap="round"/>'
                 f'<path d="M20 9 L20 6 M17 6 L17 9 M14 6 L14 9" {N} stroke="#d23b3b" '
                 f'stroke-width="1.5" stroke-linecap="round"/>',
+    # loudspeaker cabinet: a cabinet seen from the front, with the driver and the slot port
+    "speaker": f'<rect x="4" y="2.5" width="16" height="19" rx="1.5" fill="#e3c9a1" {S()}/>'
+               f'<circle cx="12" cy="14.5" r="5.2" fill="#cfe0f5" {S(w=1.4)}/>'
+               f'<circle cx="12" cy="14.5" r="1.8" fill="#2b2b2b"/>'
+               f'<rect x="7.5" y="5" width="9" height="2.2" rx="1.1" fill="#b8c9de" {S(w=1.2)}/>',
     # calibration cube: a cube with the axis it measures named on every face
     "calibration_cube": f'<path d="M4 8 L12 3.5 L20 8 L12 12.5 Z" fill="#e8eef7" {S()}/>'
                         f'<path d="M4 8 L4 17 L12 21.5 L12 12.5 Z" fill="#cfe0f5" {S()}/>'

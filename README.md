@@ -836,6 +836,10 @@ gets for free.
   drill, with kerf and tool compensation and dogbones or T-bones
 - **Sheet size and automatic arrange** (nesting) over one or more sheets
 - **Boxes with finger joints**, on the worksheet or as a 3D preview
+- **Speaker cabinet**: a box from the Thiele-Small data of a driver, with the response (also
+  as the cabinet stands without the crossover filters), excursion, port velocity and
+  impedance, warnings and a cut list; the panels go on the worksheet or into the model as a
+  3D preview (Draw > *Speaker Cabinet…*)
 - **Living hinges**: fill a selected rectangle with staggered slits, so plywood or MDF
   bends there when it is cut
 - **Vent pattern**: fill a selected closed contour with a honeycomb of hexagons, a field

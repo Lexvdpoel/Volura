@@ -1,0 +1,1202 @@
+"""The "Speaker Cabinet…" dialog: the box a driver asks for and what it takes to build it.
+
+The physics is not here: ``speaker_box`` works out the volume, the port and the curves from
+the Thiele-Small data of a driver, and ``speaker_drivers`` keeps the data themselves. What
+this module adds is the way a user asks for it: the driver he owns (one of the datasheets
+Volura knows, or one he typed in himself), the kind of box he wants, and next to it what that
+makes - the curves of the lumped model, the warnings about what does not fit, the cut list of
+the panels - with two ways out: the panels on the worksheet, or the cabinet in the 3D model.
+
+The curves are drawn with Qt's own painter: ``speaker_box.response`` gives the points and
+``ResponseGraph`` plots them against the frequency, on a log axis like every loudspeaker
+measurement, with the limit line that belongs to the curve. With every change of a field the
+whole is computed again, but only after the hand has stopped moving: searching the alignment
+of a big driver takes about half a second, which is exactly long enough to feel when it runs
+on every keystroke.
+
+What is chosen here comes back the next time under the settings that start with ``speaker_``;
+the drivers the user added himself live as JSON under ``speaker_drivers``.
+"""
+from __future__ import annotations
+
+import math
+
+import numpy as np
+from PySide6.QtCore import QRect, QSize, Qt, QTimer
+from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog,
+                               QDialogButtonBox, QDoubleSpinBox, QFormLayout, QHBoxLayout,
+                               QHeaderView, QLineEdit, QMessageBox, QPushButton, QScrollArea,
+                               QSizePolicy, QSpinBox, QTabBar, QTableWidget, QTableWidgetItem,
+                               QTabWidget, QVBoxLayout, QWidget)
+
+from . import speaker_box as sb, theme
+from .i18n import tr
+from .panels import note
+from .settings import flag, qsettings
+from .speaker_drivers import (SETTING_DRIVERS, Driver, drivers_from_json, drivers_to_json,
+                              find_driver, known_drivers, validate)
+
+#: setting prefix of the choices of this dialog
+SETTING = "speaker_"
+#: ms between the last change of a field and the recomputation of the curves
+REFRESH_DELAY_MS = 250
+#: the two ways out of the dialog
+SHEET, MODEL = "sheet", "model"
+
+#: the graphs, with the key of the curve in speaker_box.response and the unit of its axis
+GRAPHS = (("spl", tr("Response"), tr("dB SPL")),
+          ("excursion_mm", tr("Excursion"), "mm"),
+          ("port_ms", tr("Port velocity"), "m/s"),
+          ("impedance", tr("Impedance"), "Ω"))
+
+#: how the panels are joined, in the words of the shop
+JOINT_CHOICES = (("butt", tr("Butt joints (CNC router)")),
+                 ("fingers", tr("Finger joints (laser)")))
+
+#: the shape of the cabinet: the golden ratio, or two sizes the user holds
+SHAPES = (("golden", tr("Golden ratio")),
+          ("lock", tr("Width and height are fixed")))
+
+#: what a driver of the user is for
+DRIVER_KINDS = (("sub", tr("Subwoofer")), ("woofer", tr("Midrange / woofer")))
+
+#: where the mouth of a slot port is built
+PORT_SIDES = (("bottom", tr("along the bottom")), ("side", tr("along the side")))
+
+#: the number boxes: field, default, lowest, highest and the step of the wheel
+FIELDS = {"count": (1, 1, 4, 1),
+          "qtc": (0.707, 0.2, 4.0, 0.05),
+          "vb": (0.0, 0.0, 2000.0, 1.0),
+          "fb": (0.0, 0.0, 200.0, 1.0),
+          "thickness": (sb.THICKNESS, sb.THICKNESS_MIN, sb.THICKNESS_MAX, 0.5),
+          "lock_width": (0.0, 0.0, 3000.0, 10.0),
+          "lock_height": (0.0, 0.0, 3000.0, 10.0),
+          "extra": (0.0, 0.0, sb.BRACE_MAX, 5.0),
+          "terminal": (70.0, 0.0, 400.0, 5.0),
+          "power": (0.0, 0.0, 5000.0, 50.0),
+          "hipass": (0.0, 0.0, 200.0, 5.0),
+          "lowpass": (sb.LOWPASS_DEFAULT, 0.0, sb.LOWPASS_MAX, 5.0),
+          "port_count": (1, 1, 4, 1),
+          "port_area": (0.0, 0.0, 200000.0, 100.0)}
+
+#: the combo boxes: field, default and the table to choose from
+CHOICES = {"wiring": ("parallel", (("parallel", tr("parallel")), ("series", tr("in series")))),
+           "kind": ("sub", tuple((key, str(info["label"])) for key, info in sb.KINDS.items())),
+           "box": ("vented", tuple((key, str(sb.BOX_LABELS[key])) for key in sb.BOX_TYPES)),
+           "alignment": ("flat", tuple((key, str(sb.ALIGNMENT_LABELS[key]))
+                                       for key in sb.ALIGNMENTS)),
+           "joints": ("butt", JOINT_CHOICES),
+           "shape": ("golden", SHAPES),
+           "port_kind": ("slot", tuple((key, str(info["label"]))
+                                       for key, info in sb.PORT_KINDS.items())),
+           "port_side": ("bottom", PORT_SIDES)}
+
+#: the check boxes, with the state they start in
+FLAGS = {"printed_port": True, "free_space": False, "filters": True}
+
+#: the fields of speaker_box.Design this dialog asks for
+OPTION_FIELDS = ("count", "wiring", "kind", "box", "alignment", "qtc", "vb", "fb",
+                 "port_kind", "port_count", "port_area", "port_side", "printed_port",
+                 "thickness", "joints", "shape", "lock_width", "lock_height", "extra",
+                 "power", "free_space", "filters", "hipass", "lowpass", "terminal")
+
+#: the boxes of the pages, in the order in which they are remembered
+NUMBER_BOXES = ("count", "qtc", "vb", "fb", "thickness", "lock_width", "lock_height", "extra",
+                "terminal", "power", "hipass", "lowpass", "port_count", "port_area")
+CHOICE_BOXES = ("wiring", "kind", "box", "alignment", "joints", "shape", "port_kind",
+                "port_side")
+
+
+def defaults() -> dict:
+    """What the dialog starts with: a sub in a vented box with a slot port."""
+    out = {key: value[0] for key, value in FIELDS.items()}
+    for key, (value, _table) in CHOICES.items():
+        out[key] = value
+    out.update(FLAGS)
+    out["driver"] = default_driver().name
+    return out
+
+
+def default_driver() -> Driver:
+    """The driver the dialog falls back on: the first subwoofer Volura knows."""
+    drivers = [d for d in known_drivers() if d.kind == "sub"]
+    return (drivers or known_drivers() or [Driver()])[0]
+
+
+def user_drivers() -> list[Driver]:
+    """The drivers the user added himself, as the setting keeps them."""
+    return drivers_from_json(str(qsettings().value(SETTING_DRIVERS, "") or ""))
+
+
+def save_user_drivers(drivers: list[Driver]):
+    """Keep the drivers of the user; an empty list is no list at all."""
+    qsettings().setValue(SETTING_DRIVERS, drivers_to_json(list(drivers or [])))
+    qsettings().sync()
+
+
+def all_drivers() -> list[Driver]:
+    """Every driver to choose from: the datasheets first, then the ones the user added."""
+    return known_drivers() + user_drivers()
+
+
+def driver_named(name: str) -> Driver:
+    """The chosen driver by name; the default one when the name remembers nothing."""
+    return find_driver(str(name or ""), extra=user_drivers()) or default_driver()
+
+
+def design_from_options(options: dict) -> sb.Design:
+    """The Design of an options dict; a name that is gone falls back, a word raises."""
+    o = dict(options or {})
+    driver = driver_named(o.get("driver"))
+    fields = {key: o[key] for key in OPTION_FIELDS if key in o}
+    return sb.Design(driver.with_qts(), **fields)
+
+
+def cut_list_rows(options: dict) -> list:
+    """The panels to saw, as the rows of speaker_box.cut_list."""
+    return sb.cut_list(design_from_options(options))
+
+
+def cut_list_text(options: dict) -> str:
+    """The cut list as text for the clipboard: a header and a line per panel, tabs between."""
+    head = (tr("Panel"), tr("Width"), tr("Height"), tr("Thickness"), tr("Qty"), tr("Note"))
+    lines = ["\t".join(head)]
+    for row in cut_list_rows(options):
+        lines.append("\t".join(str(row[key]) for key in
+                               ("name", "width", "height", "thickness", "qty", "note")))
+    return "\n".join(lines)
+
+
+def _number(field) -> float:
+    """A remembered number of the dialog, or the default that belongs to the field."""
+    default = defaults()[field]
+    try:
+        return type(default)(float(qsettings().value(SETTING + field, default)))
+    except (TypeError, ValueError):
+        return default
+
+
+def _choice(field, table):
+    """The data of a remembered combo box choice; the default when it names nothing."""
+    want = str(qsettings().value(SETTING + field, "") or "")
+    for data, _label in table:
+        if str(data) == want:
+            return data
+    return CHOICES[field][0]
+
+
+def _port_entry(kind: str) -> dict:
+    """What a kind of port is worth; an unknown one is a round tube, like in the Design."""
+    return sb.PORT_KINDS.get(str(kind), sb.PORT_KINDS["round"])
+
+
+def _option_label(option: dict) -> str:
+    """A short name for a proposed port: what it is, and the tuning it asks for."""
+    text = tr("{n} x {label} {a} mm2").format(n=option["count"],
+                                              label=str(_port_entry(option["kind"])["label"]),
+                                              a=round(option["area"]))
+    if option.get("tune"):
+        text = tr("{text} at {f} Hz").format(text=text, f=round(option["fb"], 1))
+    return text
+
+
+def _nice_step(span: float, want: int = 5) -> float:
+    """A round distance between the lines of an axis that fills about `want` steps."""
+    raw = float(span) / max(1, int(want))
+    if raw <= 0:
+        return 1.0
+    base = 10.0 ** math.floor(math.log10(raw))
+    for step in (1.0, 2.0, 2.5, 5.0, 10.0):
+        if raw <= step * base:
+            return step * base
+    return 10.0 * base
+
+
+# ---------------------------------------------------------------------- the graphs
+class ResponseGraph(QWidget):
+    """One curve of the cabinet over the frequency, on the axis of a measurement.
+
+    The horizontal axis is logarithmic between 10 Hz and 1 kHz, which is the band the lumped
+    model of ``speaker_box`` is worth; the vertical one follows the curve that is shown. A
+    dashed line marks the limit that belongs to the graph - the maximum excursion of the
+    driver, the speed at which a port starts to chuff - so that the eye sees straight away
+    where the cabinet goes over the line.
+
+    On the response graph a second, gray dashed curve shows the cabinet without the filters
+    of the crossover - the same SPL with `filter_db` subtracted again - so the gap between
+    the two lines is what the subsonic filter and the low-pass do to the box. The vertical
+    range covers both curves, otherwise that line would fall outside the plot.
+
+    The plot stays light in every theme, like the sheet on the worksheet: a measurement is
+    read on white, and the blue curve and the orange limit line keep their meaning then.
+    """
+
+    LEFT, TOP, RIGHT, BOTTOM = 48, 10, 12, 24      # the margins of the plot
+    LO, HI = sb.BAND_LO, sb.FREQ_HI                # the band of the model
+    XTICKS = (10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setMinimumSize(340, 210)
+        self.setSizePolicy(QSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding))
+        self.curves = None
+        self.key = GRAPHS[0][0]
+        self.unit = GRAPHS[0][2]
+        self.limit = 0.0
+        self.message = ""
+
+    def set_curve(self, curves, key: str, unit: str = "", limit: float = 0.0,
+                  message: str = ""):
+        """Show `key` of a response dict; `message` says why there is nothing to show."""
+        self.curves = curves
+        self.key = key
+        self.unit = unit or ""
+        self.limit = float(limit or 0.0)
+        self.message = str(message or "")
+        self.update()
+
+    def sizeHint(self):
+        return QSize(520, 300)
+
+    # ------------------------------------------------------------------ painting
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor("#ffffff"))
+        area = self.rect().adjusted(self.LEFT, self.TOP, -self.RIGHT, -self.BOTTOM)
+        if area.width() < 30 or area.height() < 30:
+            return
+        data = None
+        if self.curves is not None:
+            freqs = np.asarray(self.curves["freqs"], dtype=float)
+            values = np.asarray(self.curves[self.key], dtype=float)
+            keep = np.isfinite(values) & np.isfinite(freqs) & (freqs > 0)
+            if int(keep.sum()) >= 2:
+                data = (freqs[keep], values[keep])
+        if data is None:
+            p.setPen(QColor("#666666"))
+            p.drawText(self.rect(), Qt.AlignCenter,
+                       self.message or tr("Nothing to draw yet."))
+            return
+        gray = self._no_filter()
+        lo, hi = self._limits(data[1], gray)
+        self._draw_grid(p, area, lo, hi)
+        self._draw_filter(p, area, lo, hi, gray)
+        if self.limit > 0:
+            self._draw_limit(p, area, lo, hi)
+        self._draw_curve(p, area, lo, hi, data[0], data[1], QColor("#1565c0"), False)
+        self._draw_axes(p, area, lo, hi)
+
+    def _no_filter(self):
+        """The response of the box alone: the SPL with the filters of the crossover out.
+
+        None when there is nothing to compare: another graph, no curves yet, or filters that
+        do nothing at all, because then the two lines would lie exactly on each other.
+        """
+        if self.key != "spl" or not self.curves:
+            return None
+        db = np.asarray(self.curves.get("filter_db", []), dtype=float)
+        spl = np.asarray(self.curves.get("spl", []), dtype=float)
+        if db.size == 0 or db.shape != spl.shape:
+            return None
+        keep = np.isfinite(db)
+        if not int(keep.sum()) or float(np.max(np.abs(db[keep]))) < 0.05:
+            return None
+        return spl - db
+
+    def _limits(self, values, gray=None) -> tuple:
+        """The lowest and highest value of the plot: the curves, the limit line and zero."""
+        lo, hi = float(np.min(values)), float(np.max(values))
+        if gray is not None:
+            keep = np.isfinite(gray)
+            if int(keep.sum()):
+                lo = min(lo, float(np.min(gray[keep])))
+                hi = max(hi, float(np.max(gray[keep])))
+        if self.limit > 0:
+            lo, hi = min(lo, self.limit), max(hi, self.limit)
+        if self.key != "spl":
+            lo = min(lo, 0.0)
+        if hi <= lo:
+            hi = lo + 1.0
+        pad = 0.06 * (hi - lo)
+        return lo - pad, hi + pad
+
+    def _x(self, freq: float, area) -> float:
+        """Where a frequency is on the log axis."""
+        span = math.log10(self.HI / self.LO)
+        return area.left() + area.width() * (math.log10(max(float(freq), self.LO) / self.LO)
+                                             / span)
+
+    def _y(self, value: float, area, lo: float, hi: float) -> float:
+        return area.bottom() - area.height() * (value - lo) / (hi - lo)
+
+    def _small(self, p) -> QFont:
+        font = QFont(p.font())
+        font.setPointSizeF(max(6.5, float(p.font().pointSizeF()) - 1.0))
+        return font
+
+    def _draw_grid(self, p, area, lo, hi):
+        """The thin lines of the grid, with the number of every one of them."""
+        p.setFont(self._small(p))
+        for tick in self.XTICKS:
+            if not self.LO <= tick <= self.HI:
+                continue
+            x = round(self._x(tick, area))
+            p.setPen(QPen(QColor("#e3e6ea"), 1.0))
+            p.drawLine(int(x), area.top(), int(x), area.bottom())
+            p.setPen(QColor("#666666"))
+            p.drawText(QRect(int(x) - 18, area.bottom() + 4, 36, 14),
+                       Qt.AlignHCenter | Qt.AlignTop, f"{tick:g}")
+        step = _nice_step(hi - lo)
+        value = math.ceil(lo / step) * step
+        while value <= hi + 1e-9:
+            y = round(self._y(value, area, lo, hi))
+            p.setPen(QPen(QColor("#e3e6ea"), 1.0))
+            p.drawLine(area.left(), int(y), area.right(), int(y))
+            p.setPen(QColor("#666666"))
+            p.drawText(QRect(2, int(y) - 7, self.LEFT - 6, 14),
+                       Qt.AlignRight | Qt.AlignVCenter, f"{value:g}")
+            value += step
+
+    def _draw_limit(self, p, area, lo, hi):
+        """The dashed line the cabinet should not go over, with what it is worth."""
+        y = round(self._y(self.limit, area, lo, hi))
+        p.setFont(self._small(p))
+        p.setPen(QPen(QColor(theme.color("warn")), 1.4, Qt.DashLine))
+        p.drawLine(area.left(), int(y), area.right(), int(y))
+        p.drawText(QRect(area.left() + 5, int(y) - 17, area.width() - 10, 14),
+                   Qt.AlignLeft | Qt.AlignVCenter,
+                   f"{self.limit:g} {self.unit}".strip())
+
+    def _draw_filter(self, p, area, lo, hi, gray):
+        """The gray dashed line: the box of the blue curve, but without the filters."""
+        if gray is None:
+            return
+        self._draw_curve(p, area, lo, hi, self.curves["freqs"], gray, QColor("#9aa0a6"), True)
+
+    def _draw_curve(self, p, area, lo, hi, freqs, values, colour, dashed: bool):
+        """One curve; a point outside the band or without a value is left out."""
+        freqs = np.asarray(freqs, dtype=float)
+        values = np.asarray(values, dtype=float)
+        keep = np.isfinite(values) & np.isfinite(freqs) & (freqs > 0)
+        if int(keep.sum()) < 2:
+            return
+        path = QPainterPath()
+        for i, (f, v) in enumerate(zip(freqs[keep], values[keep])):
+            x, y = self._x(f, area), self._y(v, area, lo, hi)
+            if i == 0:
+                path.moveTo(x, y)
+            else:
+                path.lineTo(x, y)
+        p.setClipRect(area)
+        p.setPen(QPen(colour, 1.2 if dashed else 1.8, Qt.DashLine if dashed else Qt.SolidLine))
+        p.drawPath(path)
+        p.setClipping(False)
+
+    def _draw_axes(self, p, area, lo, hi):
+        """The frame of the plot and what the two axes mean."""
+        p.setPen(QPen(QColor("#303030"), 1.0))
+        p.drawRect(area)
+        p.setFont(self._small(p))
+        p.drawText(QRect(area.left(), 0, area.width(), self.TOP + 2),
+                   Qt.AlignLeft | Qt.AlignBottom, self.unit)
+        p.drawText(QRect(2, area.bottom() + 2, self.LEFT - 4, 16),
+                   Qt.AlignLeft | Qt.AlignTop, "Hz")
+
+
+# ---------------------------------------------------------------------- a driver
+#: the words the number fields of a driver are shown with
+DRIVER_FIELDS = (("size_inch", tr("Size"), 1.0, 40.0, 0.5, ' "'),
+                 ("fs", tr("Fs"), 0.0, 1000.0, 1.0, " Hz"),
+                 ("qts", tr("Qts"), 0.0, 50.0, 0.01, ""),
+                 ("qes", tr("Qes"), 0.0, 50.0, 0.01, ""),
+                 ("qms", tr("Qms"), 0.0, 100.0, 0.1, ""),
+                 ("vas", tr("Vas"), 0.0, 5000.0, 1.0, " l"),
+                 ("sd", tr("Sd"), 0.0, 10000.0, 10.0, " cm2"),
+                 ("xmax", tr("Xmax"), 0.0, 100.0, 0.5, " mm"),
+                 ("re", tr("Re"), 0.0, 200.0, 0.1, " ohm"),
+                 ("le", tr("Le"), 0.0, 50.0, 0.1, " mH"),
+                 ("pe", tr("Power"), 0.0, 20000.0, 50.0, " W"),
+                 ("spl", tr("Sensitivity"), 0.0, 130.0, 0.5, " dB"),
+                 ("cutout", tr("Cutout"), 0.0, 1000.0, 1.0, " mm"),
+                 ("frame", tr("Frame"), 0.0, 1200.0, 1.0, " mm"),
+                 ("depth", tr("Mounting depth"), 0.0, 800.0, 1.0, " mm"),
+                 ("bolt_circle", tr("Bolt circle"), 0.0, 1200.0, 1.0, " mm"),
+                 ("bolt_d", tr("Bolt"), 0.0, 30.0, 0.5, " mm"),
+                 ("displacement", tr("Displacement"), 0.0, 200.0, 0.1, " l"))
+
+
+class DriverEditDialog(QDialog):
+    """One driver of the user: the Thiele-Small data of the datasheet and the sizes.
+
+    Nothing is refused here: a sheet that gives only Qts is perfectly usable, so
+    ``speaker_drivers.validate`` only says what could not be checked. A name is what is
+    needed to keep a driver, so without one there is nothing to accept.
+    """
+
+    def __init__(self, parent, driver: Driver | None = None):
+        super().__init__(parent)
+        was = driver or Driver()
+        self.setWindowTitle(tr("Driver"))
+        self.resize(420, 560)
+        outer = QVBoxLayout(self)
+        area = QScrollArea()
+        area.setWidgetResizable(True)
+        inner = QWidget()
+        lay = QFormLayout(inner)
+        area.setWidget(inner)
+        self.name = QLineEdit(was.name)
+        self.name.setToolTip(tr("What you call this driver; two drivers cannot have the "
+                                "same name"))
+        self.brand = QLineEdit(was.brand)
+        self.brand.setToolTip(tr("The manufacturer of the driver"))
+        self.kind = QComboBox()
+        for key, label in DRIVER_KINDS:
+            self.kind.addItem(label, key)
+        self.kind.setCurrentIndex(max(0, self.kind.findData(was.kind)))
+        self.kind.setToolTip(tr("A subwoofer is designed to go low; a midrange driver only "
+                                "works in a box that is tuned far above its own resonance"))
+        self.source = QLineEdit(was.source)
+        self.source.setToolTip(tr("Which datasheet the numbers came from, so you know later "
+                                  "where they are from"))
+        self.bolts = QSpinBox()
+        self.bolts.setRange(0, 16)
+        self.bolts.setValue(int(was.bolts))
+        self.bolts.setToolTip(tr("How many screws hold the driver; 0 leaves their holes out"))
+        self.boxes = {}
+        for field, _label, lo, hi, step, suffix in DRIVER_FIELDS:
+            box = QDoubleSpinBox()
+            box.setRange(lo, hi)
+            box.setDecimals(2 if step < 1 else 1)
+            box.setSingleStep(step)
+            box.setSuffix(suffix)
+            box.setValue(float(getattr(was, field)))
+            box.valueChanged.connect(self._check)
+            self.boxes[field] = box
+        self.bolts.valueChanged.connect(self._check)
+        lay.addRow(tr("Name"), self.name)
+        lay.addRow(tr("Brand"), self.brand)
+        lay.addRow(tr("Kind"), self.kind)
+        for field, label, _lo, _hi, _step, _suffix in DRIVER_FIELDS:
+            lay.addRow(label, self.boxes[field])
+        lay.addRow(tr("Bolt holes"), self.bolts)
+        lay.addRow(tr("Datasheet"), self.source)
+        outer.addWidget(area, 1)
+        self.checks = note("")
+        self.checks.setWordWrap(True)
+        outer.addWidget(self.checks)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        outer.addWidget(bb)
+        self._ok = bb.button(QDialogButtonBox.Ok)
+        self.name.textChanged.connect(self._check)
+        self._check()
+
+    def driver(self) -> Driver:
+        """What stands in the fields."""
+        return Driver(name=self.name.text().strip(), brand=self.brand.text().strip(),
+                      kind=str(self.kind.currentData() or "sub"),
+                      bolts=int(self.bolts.value()), source=self.source.text().strip(),
+                      **{field: box.value() for field, box in self.boxes.items()})
+
+    def _check(self, *_args):
+        """What the data say: the warnings of speaker_drivers, and an OK that wants a name."""
+        driver = self.driver()
+        warns = [w for w in validate(driver) if w != tr("The driver has no name.")]
+        self.checks.setText(" ".join(warns))
+        self._ok.setEnabled(bool(driver.name.strip()))
+
+
+# ---------------------------------------------------------------------- the dialog
+class SpeakerCabinetDialog(QDialog):
+    """The "Speaker Cabinet…" dialog: the driver, the box, the port, and what that makes.
+
+    The left side asks, the right side answers with the curves, the warnings and the cut
+    list. The curves are those of the cabinet that is really built: when the port does not
+    fit, ``speaker_box.built_design`` says what the box is without it and the curves follow.
+    """
+
+    SHEET = SHEET
+    MODEL = MODEL
+
+    def __init__(self, win):
+        super().__init__(win)
+        self.win = win
+        self.mode = self.SHEET
+        self._closed = False
+        self._sync = False
+        self._touched_port = False
+        self._design = None
+        self._curves = None
+        self._cuts = []
+        self._error = ""
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.setInterval(REFRESH_DELAY_MS)
+        self._timer.timeout.connect(self._recompute)
+        self.setWindowTitle(tr("Speaker Cabinet"))
+        self.resize(980, 720)
+        top = QHBoxLayout()
+        top.addWidget(self._asks(), 1)
+        top.addLayout(self._answers(), 2)
+        lay = QVBoxLayout(self)
+        lay.addLayout(top, 1)
+        lay.addLayout(self._buttons())
+        self._restore()
+        self._enable_fields()
+        self._recompute()
+
+    # ------------------------------------------------------------------ the questions
+    def _asks(self) -> QWidget:
+        """The three pages of questions: the driver, the box, the port."""
+        self.tabs = QTabWidget()
+        self.tabs.addTab(self._driver_page(), tr("Driver"))
+        self.tabs.addTab(self._cabinet_page(), tr("Cabinet"))
+        self.tabs.addTab(self._port_page(), tr("Port"))
+        self.tabs.setMaximumWidth(430)
+        return self.tabs
+
+    def _driver_page(self) -> QWidget:
+        page = QWidget()
+        lay = QFormLayout(page)
+        self.driver = QComboBox()
+        self.driver.setToolTip(tr("The driver that goes in the box; the data come from the "
+                                  "datasheet Volura knows or from one you added yourself"))
+        self.driver.currentIndexChanged.connect(self._driver_changed)
+        self.b_add = QPushButton(tr("Add"))
+        self.b_add.setToolTip(tr("Type the Thiele-Small data of a driver of your own"))
+        self.b_edit = QPushButton(tr("Edit"))
+        self.b_edit.setToolTip(tr("Change the driver you added yourself"))
+        self.b_remove = QPushButton(tr("Remove"))
+        self.b_remove.setToolTip(tr("Take the driver you added yourself away again"))
+        self.b_add.clicked.connect(self._add_driver)
+        self.b_edit.clicked.connect(self._edit_driver)
+        self.b_remove.clicked.connect(self._remove_driver)
+        row = QHBoxLayout()
+        for button in (self.b_add, self.b_edit, self.b_remove):
+            row.addWidget(button)
+        self.count = self._spin("count", decimals=0, suffix="")
+        self.count.setToolTip(tr("How many of this driver one cabinet holds"))
+        self.wiring = self._combo("wiring")
+        self.wiring.setToolTip(tr("Parallel gives a lower impedance; in series keeps the "
+                                  "impedance of a single driver"))
+        self.kind = self._combo("kind")
+        self.kind.setToolTip(tr("What the box is for; it decides the power and the band the "
+                                "curves are worked out over"))
+        self.driver_note = note("")
+        lay.addRow(tr("Driver"), self.driver)
+        lay.addRow(row)
+        lay.addRow(self.driver_note)
+        lay.addRow(tr("Drivers"), self.count)
+        lay.addRow(tr("Wiring"), self.wiring)
+        lay.addRow(tr("Cabinet for"), self.kind)
+        return page
+
+    def _cabinet_page(self) -> QWidget:
+        page = QWidget()
+        lay = QFormLayout(page)
+        self.box = self._combo("box")
+        self.box.setToolTip(tr("A sealed box is a closed air spring; in a vented one the port "
+                               "lets the box help below its own resonance"))
+        self.alignment = self._combo("alignment")
+        self.alignment.setToolTip(tr("Volura searches the volume and the tuning that give a "
+                                     "flat low end or the smallest box; you can also fill the "
+                                     "two in yourself"))
+        self.qtc = self._spin("qtc", decimals=3, suffix="")
+        self.qtc.setToolTip(tr("How damped a sealed box is; 0.707 is the flattest low end "
+                               "that still goes deep"))
+        self.vb = self._spin("vb", decimals=1, suffix=" l")
+        self.vb.setToolTip(tr("The net volume inside the box, without the driver and the port"))
+        self.fb = self._spin("fb", decimals=1, suffix=" Hz")
+        self.fb.setToolTip(tr("The frequency the port is tuned to"))
+        self.thickness = self._spin("thickness")
+        self.thickness.setToolTip(tr("The board the panels are sawn from"))
+        self.joints = self._combo("joints")
+        self.joints.setToolTip(tr("Butt joints are the normal ones for a thick board and a CNC "
+                                  "router; finger joints need a thin sheet and a laser"))
+        self.shape = self._combo("shape")
+        self.shape.setToolTip(tr("The golden ratio keeps the room modes quiet; fixed sizes fit "
+                                 "a panel that is already there"))
+        self.lock_width = self._spin("lock_width", decimals=0)
+        self.lock_width.setToolTip(tr("The outside width the cabinet must fit"))
+        self.lock_height = self._spin("lock_height", decimals=0)
+        self.lock_height.setToolTip(tr("The outside height the cabinet must fit"))
+        self.extra = self._spin("extra", decimals=0, suffix=" %")
+        self.extra.setToolTip(tr("How much of the air the bracing and the terminal may take; "
+                                 "the box becomes a little bigger for it"))
+        self.terminal = self._spin("terminal")
+        self.terminal.setToolTip(tr("The size of the connector plate in the back wall; 0 "
+                                    "leaves it out"))
+        self.power = self._spin("power", decimals=0, suffix=" W")
+        self.power.setToolTip(tr("The power the curves are computed with; 0 takes what the "
+                                 "datasheet says the driver handles"))
+        self.free_space = QCheckBox(tr("free space, not standing on the floor"))
+        self.free_space.setToolTip(tr("A cabinet on the floor radiates into a half space, "
+                                      "which is 3 dB louder down low than one in free air"))
+        self.filters = QCheckBox(tr("compute with the filters of the crossover"))
+        self.filters.setToolTip(tr("A subwoofer is high-passed below its tuning, which keeps "
+                                   "the cone from moving where the port cannot help"))
+        self.hipass = self._spin("hipass", decimals=1, suffix=" Hz")
+        self.hipass.setSpecialValueText(tr("none"))
+        self.hipass.setToolTip(tr("The high-pass of the crossover; below it the cone is "
+                                  "protected but does nothing"))
+        self.lowpass = self._spin("lowpass", decimals=1, suffix=" Hz")
+        self.lowpass.setSpecialValueText(tr("none"))
+        self.lowpass.setToolTip(tr("The low-pass above which the sub is not used; it also "
+                                    "decides how short the port has to be"))
+        lay.addRow(tr("Cabinet type"), self.box)
+        lay.addRow(tr("Alignment"), self.alignment)
+        lay.addRow(tr("Target Qtc"), self.qtc)
+        lay.addRow(tr("Net volume"), self.vb)
+        lay.addRow(tr("Tuning"), self.fb)
+        lay.addRow(tr("Panel thickness"), self.thickness)
+        lay.addRow(tr("Joints"), self.joints)
+        lay.addRow(tr("Shape"), self.shape)
+        lay.addRow(tr("Width"), self.lock_width)
+        lay.addRow(tr("Height"), self.lock_height)
+        lay.addRow(tr("Bracing"), self.extra)
+        lay.addRow(tr("Terminal plate"), self.terminal)
+        lay.addRow(tr("Power"), self.power)
+        lay.addRow(self.free_space)
+        lay.addRow(self.filters)
+        lay.addRow(tr("High-pass"), self.hipass)
+        lay.addRow(tr("Low-pass"), self.lowpass)
+        return page
+
+    def _port_page(self) -> QWidget:
+        page = QWidget()
+        lay = QFormLayout(page)
+        self.port_kind = self._combo("port_kind")
+        self.port_kind.setToolTip(tr("Round tubes are bought or printed; a slot is built from "
+                                     "two boards; corners use all four corners of the front"))
+        self.port_kind.currentIndexChanged.connect(self._port_kind_changed)
+        self.port_count = self._spin("port_count", decimals=0, suffix="")
+        self.port_count.setToolTip(tr("Two tubes of the same diameter move the same air half "
+                                      "as fast as one"))
+        self.port_area = self._spin("port_area", decimals=0, suffix=" mm2")
+        self.port_area.setSpecialValueText(tr("automatic"))
+        self.port_area.setToolTip(tr("The open area of one mouth of the port; what the tuning "
+                                      "needs is filled in by Volura"))
+        self.port_side = self._combo("port_side")
+        self.port_side.setToolTip(tr("A slot runs along one edge of the front and up the "
+                                     "inside of the back wall"))
+        self.printed_port = QCheckBox(tr("print the port tube with a flare"))
+        self.printed_port.setToolTip(tr("A printed tube is built separately and gets a flare "
+                                        "at its free mouth; only a round tube can be printed"))
+        self.port_note = note("")
+        lay.addRow(tr("Port"), self.port_kind)
+        lay.addRow(self.port_note)
+        lay.addRow(tr("Number of ports"), self.port_count)
+        lay.addRow(tr("Port area"), self.port_area)
+        lay.addRow(tr("Mouth at"), self.port_side)
+        lay.addRow(self.printed_port)
+        return page
+
+    def _spin(self, field, decimals=2, suffix=" mm"):
+        """A number box with the range and the default of its field."""
+        default, lo, hi, step = FIELDS[field]
+        if isinstance(default, int):
+            box = QSpinBox()
+            box.setRange(int(lo), int(hi))
+            box.setSingleStep(int(step))
+            box.setSuffix(suffix)
+            box.setValue(int(default))
+        else:
+            box = QDoubleSpinBox()
+            box.setDecimals(decimals)
+            box.setRange(lo, hi)
+            box.setSingleStep(step)
+            box.setSuffix(suffix)
+            box.setValue(float(default))
+        box.valueChanged.connect(self._changed)
+        return box
+
+    def _combo(self, field) -> QComboBox:
+        box = QComboBox()
+        for data, label in CHOICES[field][1]:
+            box.addItem(label, data)
+        box.currentIndexChanged.connect(self._changed)
+        return box
+
+    def _buttons(self) -> QHBoxLayout:
+        """The two ways out, like the box dialog: the worksheet or the 3D model."""
+        row = QHBoxLayout()
+        row.addStretch(1)
+        self.b_sheet = QPushButton(tr("On Worksheet"))
+        self.b_sheet.setToolTip(tr("Put the panels on the worksheet and arrange them on the "
+                                   "sheet automatically"))
+        self.b_model = QPushButton(tr("Preview in 3D"))
+        self.b_model.setToolTip(tr("Put the panels in the model, the way the glued cabinet "
+                                   "looks; the port tube is not one of them"))
+        self.b_cancel = QPushButton(tr("Cancel"))
+        self.b_sheet.clicked.connect(lambda checked=False: self._choose(self.SHEET))
+        self.b_model.clicked.connect(lambda checked=False: self._choose(self.MODEL))
+        self.b_cancel.clicked.connect(self.reject)
+        for button in (self.b_sheet, self.b_model, self.b_cancel):
+            row.addWidget(button)
+        return row
+
+    # ------------------------------------------------------------------ the answers
+    def _answers(self) -> QVBoxLayout:
+        """The curves, what is wrong with them, and what has to be sawn."""
+        col = QVBoxLayout()
+        self.graph_tabs = QTabBar()
+        self.graph_tabs.setExpanding(False)
+        for _key, label, _unit in GRAPHS:
+            self.graph_tabs.addTab(label)
+        self.graph_tabs.setAccessibleName(tr("Curves of the cabinet"))
+        self.graph_tabs.currentChanged.connect(self._draw)
+        col.addWidget(self.graph_tabs)
+        self.graph = ResponseGraph()
+        col.addWidget(self.graph, 1)
+        self.graph_note = note("")
+        col.addWidget(self.graph_note)
+        col.addWidget(self._advice_box())
+        self.warn_note = note("")
+        col.addWidget(self.warn_note)
+        col.addWidget(self._result_tabs())
+        return col
+
+    def _advice_box(self) -> QWidget:
+        """The ports that do fit, with a button for every one of them."""
+        self.advice = QWidget()
+        lay = QVBoxLayout(self.advice)
+        lay.setContentsMargins(0, 0, 0, 0)
+        self.advice_text = note("")
+        self.advice_text.setStyleSheet(f"font-weight: bold; color: "
+                                       f"{theme.color('warn')};")
+        lay.addWidget(self.advice_text)
+        self.advice_buttons = QHBoxLayout()
+        lay.addLayout(self.advice_buttons)
+        self.advice.setVisible(False)
+        return self.advice
+
+    def _result_tabs(self) -> QTabWidget:
+        """The numbers of the cabinet and the panels to saw, on two pages."""
+        tabs = QTabWidget()
+        self.summary = QTableWidget(0, 2)
+        self.summary.setHorizontalHeaderLabels((tr("Item"), tr("Value")))
+        self.summary.verticalHeader().setVisible(False)
+        self.summary.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.summary.setColumnWidth(0, 160)
+        self.summary.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(self.summary)
+        tabs.addTab(page, tr("Summary"))
+        self.cuts = QTableWidget(0, 6)
+        self.cuts.setHorizontalHeaderLabels((tr("Panel"), tr("Width"), tr("Height"),
+                                            tr("Thickness"), tr("Qty"), tr("Note")))
+        self.cuts.verticalHeader().setVisible(False)
+        self.cuts.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.cuts.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.cuts.setEditTriggers(QTableWidget.NoEditTriggers)
+        for col, width in enumerate((110, 70, 70, 70, 40, 210)):
+            self.cuts.setColumnWidth(col, width)
+        self.cuts.horizontalHeader().setSectionResizeMode(5, QHeaderView.Stretch)
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(self.cuts, 1)
+        row = QHBoxLayout()
+        self.b_copy = QPushButton(tr("Copy"))
+        self.b_copy.setToolTip(tr("Put the cut list on the clipboard, with a tab between the "
+                                  "columns, so it is a table in a spreadsheet"))
+        self.copy_note = note("")
+        self.b_copy.clicked.connect(self._copy_cuts)
+        row.addWidget(self.b_copy)
+        row.addWidget(self.copy_note, 1)
+        lay.addLayout(row)
+        tabs.addTab(page, tr("Cut list"))
+        tabs.setMaximumHeight(240)
+        return tabs
+
+    # ------------------------------------------------------------------ remembering
+    def _restore(self):
+        """What was chosen the last time this dialog was open."""
+        self._sync = True
+        try:
+            for field in CHOICE_BOXES:
+                box = getattr(self, field)
+                box.setCurrentIndex(max(0, box.findData(_choice(field, CHOICES[field][1]))))
+            for field in NUMBER_BOXES:
+                getattr(self, field).setValue(_number(field))
+            for field, start in FLAGS.items():
+                getattr(self, field).setChecked(flag(SETTING + field, start))
+            self._touched_port = flag(SETTING + "port_touched", False)
+            self.fill_drivers(str(qsettings().value(SETTING + "driver", "") or ""))
+            self._port_kind_changed()
+        finally:
+            self._sync = False
+
+    def fill_drivers(self, want: str = ""):
+        """The list of drivers: the datasheets, a line, then the ones the user added."""
+        drivers = all_drivers()
+        known = len(known_drivers())
+        self.driver.blockSignals(True)
+        self.driver.clear()
+        for i, driver in enumerate(drivers):
+            if i == known and known:
+                self.driver.insertSeparator(self.driver.count())
+            self.driver.addItem(driver.label, driver.name)
+            self.driver.setItemData(self.driver.count() - 1, i >= known, Qt.UserRole + 1)
+        row = self.driver.findData(want)
+        if row < 0:
+            row = max(0, self.driver.findData(default_driver().name))
+        self.driver.setCurrentIndex(row)
+        self.driver.blockSignals(False)
+        self._driver_changed()
+
+    def remember(self):
+        """Keep what was chosen, so the next cabinet starts where this one stopped."""
+        o = self.options()
+        q = qsettings()
+        for field in FLAGS:
+            q.setValue(SETTING + field, bool(o[field]))
+        for field in CHOICE_BOXES:
+            q.setValue(SETTING + field, str(o[field]))
+        for field in NUMBER_BOXES:
+            q.setValue(SETTING + field, float(o[field]))
+        q.setValue(SETTING + "driver", str(o["driver"]))
+        q.setValue(SETTING + "port_touched", bool(self._touched_port))
+        q.sync()
+
+    # ------------------------------------------------------------------ what is asked
+    def options(self) -> dict:
+        """What stands in the fields, as ``design_from_options`` and the window want it."""
+        o = {field: getattr(self, field).value() for field in NUMBER_BOXES}
+        for field in CHOICE_BOXES:
+            o[field] = getattr(self, field).currentData()
+        for field in FLAGS:
+            o[field] = getattr(self, field).isChecked()
+        o["driver"] = str(self.driver.currentData() or "")
+        o["mode"] = self.mode
+        return o
+
+    def design(self) -> sb.Design:
+        """The cabinet of the fields as it is really built; the last one when it cannot be."""
+        if self._design is not None:
+            return self._design
+        return sb.built_design(design_from_options(self.options()))
+
+    def warnings(self) -> list:
+        """What is wrong with the cabinet of the fields, as sentences."""
+        return list(self._warnings)
+
+    def curves(self) -> dict | None:
+        """The response dict of the cabinet, or None when it cannot be computed."""
+        return self._curves
+
+    # ------------------------------------------------------------------ the drivers
+    def _chosen_driver(self) -> Driver | None:
+        row = self.driver.currentIndex()
+        if row < 0:
+            return None
+        return find_driver(str(self.driver.itemData(row) or ""), extra=user_drivers())
+
+    def _show_driver_buttons(self):
+        """Edit and Remove are only for a driver the user added himself."""
+        row = self.driver.currentIndex()
+        some = row >= 0 and bool(self.driver.itemData(row, Qt.UserRole + 1))
+        self.b_edit.setEnabled(some)
+        self.b_remove.setEnabled(some)
+
+    def _driver_changed(self, *_args):
+        """The line under the list: what the datasheet of this driver says."""
+        self._show_driver_buttons()
+        driver = self._chosen_driver()
+        if driver is None:
+            self.driver_note.setText(tr("no datasheet known"))
+            self._changed()
+            return
+        self.driver_note.setText(
+            tr("Xmax {xmax} mm, {vas} litre, {spl} dB SPL. {source}").format(
+                xmax=f"{driver.xmax:g}", vas=f"{driver.vas:g}", spl=f"{driver.spl:g}",
+                source=driver.source or tr("no datasheet known")))
+        want = "sub" if driver.kind == "sub" else "bass"
+        if not self._sync and self.kind.currentData() != want:
+            self._set_data(self.kind, want)
+        self._changed()
+
+    def _add_driver(self):
+        """Add: the data of a driver of your own, kept under speaker_drivers."""
+        dlg = DriverEditDialog(self, Driver(name=tr("New driver")))
+        if dlg.exec() != QDialog.Accepted:
+            return
+        driver = dlg.driver()
+        if self._keep(driver, user_drivers()):
+            self.fill_drivers(driver.name)
+
+    def _edit_driver(self):
+        """Edit: one of your own drivers back in the fields of the driver dialog."""
+        name = str(self.driver.currentData() or "")
+        drivers = user_drivers()
+        here = [i for i, d in enumerate(drivers) if d.name == name]
+        if not here:
+            return
+        i = here[0]
+        dlg = DriverEditDialog(self, drivers[i])
+        if dlg.exec() != QDialog.Accepted:
+            return
+        driver = dlg.driver()
+        others = [d for j, d in enumerate(drivers) if j != i]
+        if self._keep(driver, others):
+            self.fill_drivers(driver.name)
+
+    def _keep(self, driver: Driver, others: list) -> bool:
+        """Add a driver to the list of the user and keep it; False when the name is taken."""
+        if find_driver(driver.name, extra=others) is not None:
+            QMessageBox.warning(self, tr("Driver"),
+                                tr("There is already a driver called {name}.").format(
+                                    name=driver.name))
+            return False
+        save_user_drivers(list(others) + [driver])
+        self._changed()
+        return True
+
+    def _remove_driver(self):
+        """Remove: one of your own drivers away again; a choice that used it falls back."""
+        name = str(self.driver.currentData() or "")
+        drivers = user_drivers()
+        keep = [d for d in drivers if d.name != name]
+        if len(keep) == len(drivers):
+            return
+        answer = QMessageBox.question(self, tr("Remove driver"),
+                                      tr("Remove {name} from the drivers?").format(name=name))
+        if answer != QMessageBox.Yes:
+            return
+        save_user_drivers(keep)
+        self.fill_drivers(defaults()["driver"])
+        self._changed()
+
+    # ------------------------------------------------------------------ the fields
+    def _set_data(self, box, data):
+        """Choose an entry of a combo box by its data."""
+        row = box.findData(data)
+        if row >= 0:
+            box.setCurrentIndex(row)
+
+    def _port_kind_changed(self, *_args):
+        """A slot is always one port and a corner port always four; the note says what it is."""
+        entry = _port_entry(self.port_kind.currentData())
+        lo, hi = int(entry["count"][0]), int(entry["count"][1])
+        self._sync = True
+        try:
+            self.port_count.setRange(lo, hi)
+            if not lo <= self.port_count.value() <= hi:
+                self.port_count.setValue(lo)
+        finally:
+            self._sync = False
+        self.port_note.setText(str(entry["note"]))
+        self._enable_fields()
+
+    def _enable_fields(self):
+        """Only what the chosen box and alignment can use is open for the hand."""
+        sealed = str(self.box.currentData()) == "sealed"
+        manual = str(self.alignment.currentData()) == "manual"
+        lock = str(self.shape.currentData()) == "lock"
+        kind = str(self.port_kind.currentData())
+        lo, hi = _port_entry(kind)["count"]
+        self.qtc.setEnabled(sealed)
+        self.vb.setEnabled(manual)
+        self.fb.setEnabled(manual and not sealed)
+        self.lock_width.setEnabled(lock)
+        self.lock_height.setEnabled(lock)
+        self.hipass.setEnabled(self.filters.isChecked())
+        self.lowpass.setEnabled(self.filters.isChecked())
+        self.port_kind.setEnabled(not sealed)
+        self.port_count.setEnabled(not sealed and hi > lo)
+        self.port_area.setEnabled(not sealed)
+        self.port_side.setEnabled(not sealed and kind == "slot")
+        self.printed_port.setEnabled(not sealed and kind == "round")
+
+    def _changed(self, *_args):
+        """A field is changed: the curves come back, but only when the hand stops moving."""
+        if not self._sync and self.sender() in (self.port_kind, self.port_count,
+                                                self.port_area):
+            self._touched_port = True
+        self._enable_fields()
+        self._timer.start()
+
+    def _graph_key(self) -> str:
+        """Which of the four graphs is shown now."""
+        i = self.graph_tabs.currentIndex()
+        return GRAPHS[min(max(0, i), len(GRAPHS) - 1)][0]
+
+    # ------------------------------------------------------------------ recomputing
+    def _recompute(self):
+        """The cabinet of the fields: its curves, its warnings and its panels."""
+        options = self.options()
+        try:
+            design = design_from_options(options)
+            built = sb.built_design(design)
+            curves = sb.response(built.driver, built)
+            warns = sb.warnings(design)
+            rows = sb.summary(design)
+            cuts = sb.cut_list(design)
+            refused = sb.cabinet(design)["port_layout"] == "refused"
+            advice = sb.port_options(design) if refused else []
+        except ValueError as e:                     # what the fields ask cannot be built
+            self._fail(str(e))
+            return
+        except Exception as e:                      # the model must never crash the dialog
+            self._fail(tr("The cabinet could not be computed: {error}").format(error=e))
+            return
+        self._design = built
+        self._curves = curves
+        self._warnings = list(warns)
+        self._cuts = list(cuts)
+        self._error = ""
+        self._show_summary(rows)
+        self._show_cuts(cuts)
+        self._show_advice(advice)
+        self._show_warnings(warns)
+        self._enable_buttons(True)
+        self._draw()
+
+    def _fail(self, message: str):
+        """What the fields ask is no cabinet: say it under the graph and draw nothing."""
+        self._design = None
+        self._curves = None
+        self._warnings = [message]
+        self._cuts = []
+        self._error = message
+        self._show_summary([])
+        self._show_cuts([])
+        self._show_advice([])
+        self._show_warnings([message])
+        self._enable_buttons(False)
+        self._draw()
+
+    def _enable_buttons(self, on: bool):
+        """There is only something to build when there is a cabinet."""
+        self.b_sheet.setEnabled(on)
+        self.b_model.setEnabled(on)
+
+    def _show_summary(self, rows):
+        """The numbers of the cabinet, exactly as speaker_box.summary words them."""
+        self.summary.setRowCount(0)
+        for name, value in rows:
+            r = self.summary.rowCount()
+            self.summary.insertRow(r)
+            self.summary.setItem(r, 0, QTableWidgetItem(str(name)))
+            self.summary.setItem(r, 1, QTableWidgetItem(str(value)))
+
+    def _show_cuts(self, rows):
+        """One line per panel, with what is sawn out of it in the note."""
+        self.cuts.setRowCount(0)
+        for row in rows:
+            r = self.cuts.rowCount()
+            self.cuts.insertRow(r)
+            for col, key in enumerate(("name", "width", "height", "thickness", "qty", "note")):
+                self.cuts.setItem(r, col, QTableWidgetItem(str(row[key])))
+        self.b_copy.setEnabled(bool(rows))
+        self.copy_note.setText("" if rows else tr("there is nothing to copy yet"))
+
+    def _show_warnings(self, warns):
+        """What is wrong with this cabinet, one sentence per line."""
+        self.warn_note.setText("<br>".join(
+            f'<span style="color:{theme.color("warn")}">{w}</span>' for w in warns))
+
+    def _show_advice(self, advice):
+        """The ports that do fit, but only while the chosen one does not."""
+        while self.advice_buttons.count():
+            item = self.advice_buttons.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+        if not advice:
+            self.advice.setVisible(False)
+            return
+        self.advice_text.setText(tr("The port of this box does not fit. What does fit:"))
+        for option in advice:
+            button = QPushButton(_option_label(option))
+            button.setToolTip(option["text"])
+            button.clicked.connect(lambda checked=False, o=option: self._take_option(o))
+            self.advice_buttons.addWidget(button)
+        self.advice_buttons.addStretch(1)
+        self.advice.setVisible(True)
+
+    def _take_option(self, option):
+        """One of the proposed ports: fill it in and let everything follow."""
+        self._sync = True
+        try:
+            self._set_data(self.port_kind, option["kind"])
+            self.port_count.setValue(int(option["count"]))
+            self.port_area.setValue(float(option["area"]))
+            if option.get("tune"):
+                self._set_data(self.alignment, "manual")
+                self.fb.setValue(float(option["fb"]))
+            self._port_kind_changed()
+        finally:
+            self._sync = False
+        self._touched_port = True
+        self._recompute()
+
+    def _draw(self, *_args):
+        """The chosen curve, with the limit line and the words that say what they mean."""
+        key = self._graph_key()
+        unit = next(u for k, _label, u in GRAPHS if k == key)
+        sealed = str(self.box.currentData()) == "sealed"
+        driver = self._chosen_driver()
+        limit, words = 0.0, ""
+        if key == "excursion_mm":
+            limit = driver.xmax if driver is not None else 0.0
+            words = tr("The dashed line is the maximum excursion Xmax of the driver.")
+        elif key == "port_ms":
+            limit = sb.PORT_VMAX
+            words = tr("The dashed line is {v} m/s; above it the air of the port starts to "
+                       "chuff.").format(v=f"{sb.PORT_VMAX:g}")
+        elif key == "spl":
+            words = tr("The gray line is the cabinet without the filters of the crossover.")
+        message = ""
+        if self._curves is None:
+            message = self._error or tr("Nothing to draw yet.")
+        elif key == "port_ms" and (sealed or not bool(np.any(
+                np.abs(np.asarray(self._curves["port_ms"], dtype=float)) > 1e-9))):
+            message = tr("This cabinet has no port.")
+        self.graph_note.setText(words)
+        self.graph.set_curve(None if message and self._curves is not None else self._curves,
+                             key, unit, limit, message)
+
+    # ------------------------------------------------------------------ the result
+    def _copy_cuts(self):
+        """Copy: the cut list on the clipboard, a tab between the columns."""
+        try:
+            text = cut_list_text(self.options())
+        except ValueError as e:
+            self._hint(str(e))
+            return
+        QApplication.clipboard().setText(text)
+        self.copy_note.setText(tr("the cut list is on the clipboard"))
+        self._hint(tr("The cut list of the cabinet is on the clipboard."))
+
+    def _hint(self, text: str):
+        """Something to read in the status bar, when there is a window with one."""
+        hint = getattr(self.win, "hint", None)
+        if hint is not None:
+            hint.setText(text)
+
+    def _choose(self, mode):
+        self.mode = mode
+        self.accept()
+
+    # ------------------------------------------------------------------ closing
+    def done(self, result):
+        self._leave()
+        super().done(result)
+
+    def closeEvent(self, event):
+        self._leave()
+        super().closeEvent(event)
+
+    def _leave(self):
+        """Once, by any road: the timer stops and the choices stay."""
+        if self._closed:
+            return
+        self._closed = True
+        self._timer.stop()
+        self.remember()

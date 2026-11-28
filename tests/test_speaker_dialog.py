@@ -1,0 +1,539 @@
+"""The "Speaker Cabinet…" dialog and the panels it puts in the window.
+
+``speaker_box`` is tested on its own; this file is about the things that can only go wrong
+where the dialog, the settings and the document meet. The choices of the dialog come back
+without letting one test depend on another: every speaker test starts from empty ``speaker_``
+settings and puts them back afterwards. The dialog also has edges that are easy to miss: a
+sealed cabinet has no port curve, a name that disappeared falls back to the default driver,
+broken driver JSON gives no driver instead of an exception, and a cabinet that cannot be
+built must disable the two way-out buttons rather than crash.
+
+The worksheet and model commands are checked too. One command is one undo step, the panels
+either stay side by side or are arranged on the sheet - every hole and every label with the
+panel it belongs to, and in seconds even on a big sheet of the shop - an impossible value
+leaves the document exactly as it was, and a failure inside the cabinet builder ends in the
+status bar. The graph
+is looked at where it is painted - the gray line of the box without the filters has to be
+really there - and the whole route from the action to the document is walked once for each of
+the two ways out.
+
+Run with:  python -m pytest tests/test_speaker_dialog.py
+"""
+import contextlib
+import json
+import os
+import sys
+import time
+from dataclasses import replace
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import numpy as np  # noqa: E402
+import pytest  # noqa: E402
+from PySide6.QtCore import QCoreApplication  # noqa: E402
+from PySide6.QtGui import QImage  # noqa: E402
+from PySide6.QtWidgets import (QApplication, QDialog, QMessageBox)  # noqa: E402
+
+import volura.app as app_module  # noqa: E402
+from volura import nesting, speaker_box, speaker_dialogs, window_sheet  # noqa: E402
+from volura.settings import qsettings  # noqa: E402
+from volura.speaker_dialogs import driver_named, user_drivers  # noqa: E402
+from volura.speaker_drivers import SETTING_DRIVERS, Driver  # noqa: E402
+
+_app = QApplication.instance() or QApplication(sys.argv[:1])
+
+#: A driver that is not in the list Volura knows, with enough data to keep and rebuild.
+OWN = Driver(name="Own 8", brand="Test", kind="sub", size_inch=8.0, fs=40.0, qts=0.35,
+             qes=0.38, qms=4.0, vas=20.0, sd=220.0, xmax=6.0, re=5.2, le=0.8, pe=150.0,
+             spl=92.0, cutout=187.0, frame=210.0, depth=100.0, bolts=0, bolt_circle=0.0,
+             bolt_d=0.0, source="the test sheet")
+
+
+@pytest.fixture()
+def no_speaker_settings():
+    """An empty speaker dialog, whatever a previous test left in the settings."""
+    q = qsettings()
+    old = {key: q.value(key) for key in q.allKeys() if key.startswith("speaker_")}
+    for key in old:
+        q.remove(key)
+    q.sync()
+    yield
+    for key in list(q.allKeys()):
+        if key.startswith("speaker_"):
+            q.remove(key)
+    for key, value in old.items():
+        q.setValue(key, value)
+    q.sync()
+
+
+@pytest.fixture()
+def win(monkeypatch, tmp_path):
+    monkeypatch.setattr(app_module.errors, "log_dir", lambda: str(tmp_path))
+    from volura.app import MainWindow
+    w = MainWindow()
+    w.doc.dirty = False
+    QCoreApplication.processEvents()
+    w.resize(900, 600)
+    w.set_mode("2d")
+    yield w
+    w.doc.dirty = False
+    w.close()
+
+
+@contextlib.contextmanager
+def speaker_dialog():
+    """A dialog that closes without letting its choices leak into the next test."""
+    dlg = speaker_dialogs.SpeakerCabinetDialog(None)
+    try:
+        yield dlg
+    finally:
+        dlg._leave = lambda: None
+        dlg.reject()
+        dlg.deleteLater()
+
+
+def sealed_options(**changes):
+    """A small sealed cabinet that does not need a port search."""
+    o = speaker_dialogs.defaults()
+    o.update({"driver": "8PS21", "kind": "bass", "box": "sealed", "alignment": "manual",
+              "vb": 20.0, "fb": 0.0, "thickness": 12.0, "joints": "butt", "terminal": 0.0,
+              "extra": 0.0, "power": 50.0, "filters": False, "hipass": 0.0, "lowpass": 0.0,
+              "labels": False, "mode": "sheet"})
+    o.update(changes)
+    return o
+
+
+def vented_options(**changes):
+    """A big 18" driver in a vented cabinet of the Flat alignment with a folded slot: eight
+    panels, of which the baffle carries the mouth of the port flush with its own edge."""
+    o = speaker_dialogs.defaults()
+    o.update({"driver": "18DS115", "box": "vented", "alignment": "flat",
+              "port_kind": "slot", "mode": "sheet"})
+    o.update(changes)
+    return o
+
+
+def patch_driver_edit(monkeypatch, driver):
+    """The edit dialog accepts what `driver` says, without opening a modal window."""
+    monkeypatch.setattr(speaker_dialogs.DriverEditDialog, "exec",
+                        lambda self: QDialog.Accepted)
+    monkeypatch.setattr(speaker_dialogs.DriverEditDialog, "driver", lambda self: driver)
+
+
+class Job:
+    def __init__(self, result=None, error=None, was_cancelled=False):
+        self.result = result
+        self.error = error
+        self.was_cancelled = was_cancelled
+
+
+# ------------------------------------------------------------------ the choices
+
+def test_the_dialog_starts_with_a_complete_cabinet_and_a_cut_list(no_speaker_settings):
+    o = speaker_dialogs.defaults()
+    assert o["driver"] == speaker_dialogs.default_driver().name
+    assert o["box"] == "vented" and o["port_kind"] == "slot"
+    rows = speaker_dialogs.cut_list_rows(o)
+    assert len(rows) >= 6
+    text = speaker_dialogs.cut_list_text(o).splitlines()
+    assert len(text) == len(rows) + 1
+    assert all(len(line.split("\t")) == 6 for line in text)
+
+
+def test_the_dialog_remembers_its_choices(no_speaker_settings):
+    with speaker_dialog() as first:
+        first._set_data(first.box, "sealed")
+        first._set_data(first.joints, "fingers")
+        first.thickness.setValue(18.0)
+        first.remember()
+    with speaker_dialog() as second:
+        assert second.box.currentData() == "sealed"
+        assert second.joints.currentData() == "fingers"
+        assert second.thickness.value() == pytest.approx(18.0)
+
+
+def test_a_driver_that_is_gone_falls_back_to_the_default():
+    assert driver_named("gone").name == speaker_dialogs.default_driver().name
+    assert driver_named("").name == speaker_dialogs.default_driver().name
+    assert speaker_dialogs.design_from_options(None).box == "vented"
+
+
+def test_broken_driver_data_gives_no_driver_rather_than_an_exception(no_speaker_settings):
+    q = qsettings()
+    q.setValue(SETTING_DRIVERS, "not json")
+    assert user_drivers() == []
+    q.setValue(SETTING_DRIVERS, json.dumps([{"name": "", "fs": 40}]))
+    assert user_drivers() == []
+
+
+def test_a_sealed_cabinet_says_that_it_has_no_port(no_speaker_settings):
+    with speaker_dialog() as dlg:
+        dlg._set_data(dlg.box, "sealed")
+        dlg._recompute()
+        dlg.graph_tabs.setCurrentIndex(2)
+        assert dlg.curves() is not None
+        assert dlg.graph.message == "This cabinet has no port."
+
+
+def test_impossible_fields_disable_the_two_ways_out(no_speaker_settings):
+    with speaker_dialog() as dlg:
+        dlg._set_data(dlg.box, "sealed")
+        dlg._set_data(dlg.alignment, "manual")
+        dlg.vb.setValue(20.0)
+        dlg.remember()
+        dlg._recompute()
+        assert dlg.curves() is not None
+
+        broken = sealed_options(vb="geen")
+        dlg.options = lambda: broken
+        dlg._recompute()
+        assert dlg.curves() is None
+        assert not dlg.b_sheet.isEnabled() and not dlg.b_model.isEnabled()
+        assert not dlg.b_copy.isEnabled()
+
+
+# ------------------------------------------------------------------ own drivers
+
+def test_a_user_driver_can_be_added_edited_and_removed(no_speaker_settings, monkeypatch):
+    with speaker_dialog() as dlg:
+        assert not dlg.b_edit.isEnabled() and not dlg.b_remove.isEnabled()
+
+        patch_driver_edit(monkeypatch, OWN)
+        dlg._add_driver()
+        assert [d.name for d in user_drivers()] == [OWN.name]
+        assert dlg.driver.findData(OWN.name) >= 0
+        assert dlg.b_edit.isEnabled() and dlg.b_remove.isEnabled()
+
+        shown = []
+        monkeypatch.setattr(speaker_dialogs.QMessageBox, "warning",
+                            lambda *args: shown.append(args[-1]))
+        dlg._add_driver()
+        assert shown and OWN.name in shown[-1]
+        assert [d.name for d in user_drivers()] == [OWN.name]
+
+        edited = replace(OWN, brand="Edited")
+        patch_driver_edit(monkeypatch, edited)
+        dlg._edit_driver()
+        assert driver_named(OWN.name).brand == "Edited"
+
+        monkeypatch.setattr(speaker_dialogs.QMessageBox, "question",
+                            lambda *args: QMessageBox.Yes)
+        dlg._remove_driver()
+        assert user_drivers() == []
+        assert dlg.driver.findData(OWN.name) < 0
+
+
+# ------------------------------------------------------------------ the worksheet
+
+#: mm, a big sheet from the shop, on which the search for a place is not a walk in centimetres
+BIG_SHEET = (2500.0, 1250.0)
+
+
+def big_sheet(win):
+    """The document of `win` on a big sheet of the shop, with the usual margin and gap."""
+    sheet = win.doc.sheet
+    sheet.sheet_w, sheet.sheet_h = BIG_SHEET
+    sheet.sheet_margin, sheet.sheet_gap = 5.0, 2.0
+    sheet.sheet_count = 1
+    return sheet
+
+
+def lies_within(inner, outer, tol=1e-6) -> bool:
+    """Does `inner` lie on `outer`: its box within that box and its middle in the polygon.
+    A hole that lies flush with the edge is allowed to touch it."""
+    a, b = np.asarray(inner, dtype=float), np.asarray(outer, dtype=float)
+    if not len(a) or not len(b):
+        return not len(a)
+    if (a[:, 0].min() < b[:, 0].min() - tol or a[:, 1].min() < b[:, 1].min() - tol
+            or a[:, 0].max() > b[:, 0].max() + tol or a[:, 1].max() > b[:, 1].max() + tol):
+        return False
+    return nesting._point_in_poly(b, a.mean(axis=0))
+
+
+def sheet_seconds(win, options):
+    """How many seconds the worksheet command took, or None when nothing was built."""
+    big_sheet(win)
+    start = time.perf_counter()
+    made = win.make_speaker_sheet(options)
+    dt = time.perf_counter() - start
+    return dt if made else None
+
+
+def test_the_window_puts_the_panels_on_the_worksheet_and_undoes_once(win):
+    sheet = win.doc.sheet
+    sheet.sheet_w = sheet.sheet_h = None
+    paths, layers, steps = len(sheet.paths), list(sheet.layers), len(win.doc.undo_stack)
+    added = win.make_speaker_sheet(sealed_options())
+    assert added and "speaker cabinet" in win.hint.text().lower()
+    assert "no sheet size" in win.hint.text()
+    assert len(win.doc.undo_stack) == steps + 1 and len(sheet.paths) == paths + len(added)
+    win.doc.undo()
+    assert len(sheet.paths) == paths and list(sheet.layers) == layers
+    assert len(win.doc.undo_stack) == steps
+
+
+def test_the_panels_stay_on_the_sheet_when_they_fit(win):
+    sheet = win.doc.sheet
+    sheet.sheet_w, sheet.sheet_h = 1000.0, 800.0
+    sheet.sheet_margin, sheet.sheet_gap = 5.0, 2.0
+    sheet.sheet_count = 1
+    added = win.make_speaker_sheet(sealed_options())
+    assert added
+    import numpy as np
+    pts = np.vstack([np.asarray(p.pts, dtype=float) for p in added])
+    assert float(pts[:, 0].min()) >= 0.0 and float(pts[:, 1].min()) >= 0.0
+    assert float(pts[:, 0].max()) <= 1000.0 + 1e-9
+    assert float(pts[:, 1].max()) <= 800.0 + 1e-9
+
+
+def test_a_sheet_that_is_far_too_small_still_gets_its_panels(win):
+    sheet = win.doc.sheet
+    sheet.sheet_w, sheet.sheet_h = 10.0, 10.0
+    added = win.make_speaker_sheet(sealed_options())
+    assert added and "speaker cabinet" in win.hint.text().lower()
+    assert len(sheet.paths) >= len(added)
+
+
+def test_a_bad_cabinet_leaves_the_worksheet_untouched(win):
+    sheet = win.doc.sheet
+    paths, steps = len(sheet.paths), len(win.doc.undo_stack)
+    assert win.make_speaker_sheet(sealed_options(vb="geen")) is None
+    assert len(sheet.paths) == paths and len(win.doc.undo_stack) == steps
+    assert win.hint.text()
+
+
+def test_a_failure_in_the_builder_goes_to_the_status_bar(win, monkeypatch):
+    def boom(_design):
+        raise RuntimeError("test failure")
+
+    monkeypatch.setattr(window_sheet.speaker_box, "cabinet", boom)
+    sheet = win.doc.sheet
+    paths, steps = len(sheet.paths), len(win.doc.undo_stack)
+    assert win.make_speaker_sheet(sealed_options()) is None
+    assert win.hint.text().startswith("The speaker cabinet failed")
+    assert len(sheet.paths) == paths and len(win.doc.undo_stack) == steps
+
+
+def test_a_cancelled_job_says_so(win):
+    assert win._speaker_result(Job(was_cancelled=True), "note", "message") is None
+    assert win.hint.text() == "The speaker cabinet was cancelled."
+
+
+# ------------------------------------------------------------------ the model
+
+def test_the_window_puts_every_panel_in_the_model_and_undoes_once(win):
+    groups, steps = len(win.doc.groups), len(win.doc.undo_stack)
+    made = win.make_speaker_model(sealed_options(mode="model"))
+    assert made and all(g.name.startswith("Speaker cabinet -") for g in made)
+    assert len(win.doc.groups) == groups + len(made)
+    assert len(win.doc.undo_stack) == steps + 1
+    win.doc.undo()
+    assert len(win.doc.groups) == groups and len(win.doc.undo_stack) == steps
+
+
+def test_a_bad_cabinet_leaves_the_model_untouched(win):
+    groups, steps = len(win.doc.groups), len(win.doc.undo_stack)
+    assert win.make_speaker_model(sealed_options(mode="model", vb="geen")) is None
+    assert len(win.doc.groups) == groups and len(win.doc.undo_stack) == steps
+
+
+# ------------------------------------------------------------------ the response graph
+
+def _pixels(widget):
+    """A widget as (height, width, 4): the RGBA bytes it is painted with, 0..255."""
+    img = widget.grab().toImage().convertToFormat(QImage.Format_RGBA8888)
+    line = img.bytesPerLine()
+    # .copy(): the bytes of a QImage are gone when the QImage is, and this array outlives it
+    rows = np.frombuffer(img.constBits(), dtype=np.uint8, count=line * img.height()).copy()
+    return rows.reshape(img.height(), line)[:, :img.width() * 4].reshape(
+        img.height(), img.width(), 4)
+
+
+def _gray(px):
+    """How many pixels are a middle gray: the dashed line of the box without the filters is
+    #9aa0a6, while the grid is lighter, the axes darker and both curves are coloured."""
+    rgb = px[..., :3].astype(int)
+    mean = rgb.mean(axis=-1)
+    return int(np.count_nonzero((rgb.max(axis=-1) - rgb.min(axis=-1) <= 16)
+                                & (mean > 110) & (mean < 200)))
+
+
+def test_the_gray_line_of_the_box_without_the_filters_is_really_drawn(no_speaker_settings):
+    """The dialog promises a gray line of the cabinet as it is without the crossover. It has
+    to be drawn and the axis has to make room for it, or the promise is an empty one."""
+    with speaker_dialog() as dlg:
+        dlg._recompute()
+        assert dlg.curves() is not None
+        spl = np.asarray(dlg.curves()["spl"], dtype=float)
+        gray = dlg.graph._no_filter()
+        assert gray is not None
+        lo, hi = dlg.graph._limits(spl, gray)
+        assert lo <= float(np.min(gray)) and hi >= float(np.max(gray))
+        dlg.graph.resize(520, 300)
+        area = dlg.graph.rect().adjusted(dlg.graph.LEFT, dlg.graph.TOP,
+                                         -dlg.graph.RIGHT, -dlg.graph.BOTTOM)
+        plot = _pixels(dlg.graph)[area.top():area.bottom(), area.left():area.right()]
+        assert _gray(plot) > 0.25 * area.width()      # a line over almost the whole width
+
+
+def test_the_gray_line_is_left_away_when_there_is_nothing_to_compare(no_speaker_settings):
+    """Without the filters the two lines would lie exactly on each other, and on the other
+    graphs there is no filter to take out; in both cases the second line is simply not there."""
+    with speaker_dialog() as dlg:
+        dlg._recompute()
+        assert dlg.graph._no_filter() is not None
+        dlg.filters.setChecked(False)
+        dlg._recompute()
+        assert dlg.graph._no_filter() is None
+        dlg.filters.setChecked(True)
+        dlg._recompute()
+        dlg.graph_tabs.setCurrentIndex(1)
+        assert dlg.graph._no_filter() is None
+        assert not dlg.graph.grab().isNull()
+
+
+# ------------------------------------------------------------------ dialog to document
+
+def pick_flat_18(dlg):
+    """A big 18" driver in a vented cabinet of the Flat alignment, with a folded slot."""
+    dlg._set_data(dlg.driver, "18DS115")
+    dlg._set_data(dlg.box, "vented")
+    dlg._set_data(dlg.alignment, "flat")
+    dlg._set_data(dlg.port_kind, "slot")
+    dlg._recompute()
+
+
+def press_a_button(monkeypatch, button, choose=None):
+    """Close the dialog of the action by pressing one of its own buttons.
+
+    Only `exec()` is taken away: the dialog is the real one with the real fields, and the
+    command that follows it runs as it does when a user presses the button. The dialogs that
+    were opened come back, so the test can close them afterwards.
+    """
+    opened = []
+
+    def show(self):
+        opened.append(self)
+        if choose is not None:
+            choose(self)
+        getattr(self, button).click()
+        return QDialog.Accepted
+
+    monkeypatch.setattr(speaker_dialogs.SpeakerCabinetDialog, "exec", show, raising=False)
+    return opened
+
+
+def close_dialogs(opened):
+    """The dialogs a patched `exec()` left behind, without letting them save their choices."""
+    for dlg in opened:
+        dlg._leave = lambda: None
+        dlg.reject()
+        dlg.deleteLater()
+
+
+def panels_of(dlg):
+    """The cabinet the choices of `dlg` stand for, and the panels `speaker_box` cuts from it."""
+    built = speaker_box.built_design(speaker_dialogs.design_from_options(dlg.options()))
+    return built, [it["label"] for it in speaker_box.design_panels(built)]
+
+
+def test_the_dialog_alone_builds_a_whole_cabinet_in_the_model(win, no_speaker_settings,
+                                                             monkeypatch):
+    """From the action to the groups: what the user chose is what comes back, as one group per
+    panel of a cabinet that stands in the box it was planned for, in a single undo step."""
+    opened = press_a_button(monkeypatch, "b_model", pick_flat_18)
+    steps = len(win.doc.undo_stack)
+    try:
+        win.a_speaker.trigger()
+        assert len(opened) == 1
+        built, labels = panels_of(opened[0])
+        outer = np.asarray(speaker_box.cabinet(built)["outer"], dtype=float)
+        groups = list(win.doc.groups)
+        assert len(labels) == 8 and len(groups) == len(labels)
+        assert "Port shelf" in labels and "Port back panel" in labels
+        assert {g.name for g in groups} == {f"Speaker cabinet - {label}" for label in labels}
+        assert len(win.doc.undo_stack) == steps + 1
+        pts = np.asarray([g.bbox() for g in groups], dtype=float).reshape(-1, 3)
+        origin = pts.min(axis=0)
+        assert np.all(pts >= origin - 1e-6)
+        assert np.all(pts - origin <= outer + 1e-6)     # the cabinet is no bigger than planned
+        win.doc.undo()
+        assert len(win.doc.groups) == 0 and len(win.doc.undo_stack) == steps
+    finally:
+        close_dialogs(opened)
+
+
+def test_the_dialog_alone_puts_the_panels_and_their_labels_on_the_sheet(win,
+                                                                       no_speaker_settings,
+                                                                       monkeypatch):
+    """The way out to the worksheet: every panel of the cabinet arranged on a big sheet, each
+    with its own name engraved on it, in a single undo step. The holes and the engraving
+    belong to their panel - the mouth of the slot lies flush with the edge of the baffle -
+    so they move along and lie where their panel lies."""
+    sheet = big_sheet(win)
+    engrave = sheet.default_layer("engrave")
+    opened = press_a_button(monkeypatch, "b_sheet", pick_flat_18)
+    paths, steps = len(sheet.paths), len(win.doc.undo_stack)
+    try:
+        win.a_speaker.trigger()
+        assert len(opened) == 1
+        _built, labels = panels_of(opened[0])
+        added = list(sheet.paths)[paths:]
+        assert len(labels) == 8 and len(added) and len(win.doc.undo_stack) == steps + 1
+        assert "speaker cabinet" in win.hint.text().lower()
+        assert "arranged on" in win.hint.text()
+        assert nesting.outside_paths(sheet) == []         # nothing hangs outside a sheet
+        marked = {int(p.src) for p in added if p.layer == engrave}
+        assert marked == set(range(1, len(labels) + 1))   # one name per panel, none twice
+        panel = {int(p.src): np.asarray(p.pts, dtype=float) for p in added
+                 if int(p.src) in marked and p.filled and p.layer != engrave}
+        assert len(panel) == len(labels)                  # every panel came with an outline
+        for p in added:
+            src = int(p.src)
+            if src in panel:
+                assert lies_within(p.pts, panel[src]), f"src {src} lies off its own panel"
+        win.doc.undo()
+        assert len(sheet.paths) == paths and len(win.doc.undo_stack) == steps
+    finally:
+        close_dialogs(opened)
+
+
+def test_a_big_cabinet_on_a_big_sheet_is_arranged_in_seconds(win):
+    """The search for a place may not turn into a walk over every millimetre of the sheet:
+    the baffle with the flush mouth of its slot is arranged as fast as the plain rectangles."""
+    dt = sheet_seconds(win, vented_options())
+    assert dt is not None
+    assert dt < 10.0, f"arranging the panels took {dt:.1f} s"
+    assert nesting.outside_paths(win.doc.sheet) == []
+
+
+def test_the_corner_ports_of_a_big_cabinet_are_arranged_in_seconds(win):
+    """Four corner ports take the room of four bevelled corner panels: those are arranged as
+    quickly as the six rectangles. A cabinet that is refused tells nothing about a search, so
+    the round port of the same driver takes its place."""
+    dt = sheet_seconds(win, vented_options(driver="21DS115", port_kind="corners"))
+    if dt is None:
+        dt = sheet_seconds(win, vented_options(driver="21DS115", port_kind="round"))
+    assert dt is not None
+    assert dt < 10.0, f"arranging the panels took {dt:.1f} s"
+    assert nesting.outside_paths(win.doc.sheet) == []
+
+
+def test_a_cabinet_without_engraved_names_still_keeps_its_holes_on_the_panel(win):
+    """Without names nothing is engraved on a panel, but the holes of the baffle - one of them
+    flush with its own edge - still move along with it and nothing hangs outside a sheet."""
+    sheet = big_sheet(win)
+    engrave = sheet.default_layer("engrave")
+    before = len(sheet.paths)
+    assert win.make_speaker_sheet(vented_options(labels=False))
+    added = list(sheet.paths)[before:]
+    assert added and nesting.outside_paths(sheet) == []
+    assert not [p for p in added if p.layer == engrave]          # no names at all
+    panel = {int(p.src): np.asarray(p.pts, dtype=float) for p in added
+             if p.filled and p.layer != engrave}
+    assert len(panel) == 8
+    for p in added:
+        src = int(p.src)
+        if src in panel:
+            assert lies_within(p.pts, panel[src]), f"src {src} lies off its own panel"

@@ -36,6 +36,9 @@ EPS = 1e-9            # touching boxes do not count as overlap
 AREA_EPS = 1e-6       # an intersection smaller than this (mm²) is not an overlap
 #: the most sheets `nest` will fill before it says that the parts do not fit
 MAX_SHEETS = 20
+#: the most positions the fallback grid of `_try_place` walks on a sheet; on a larger
+#: sheet the grid goes by coarser steps, so a part that does not fit is found quickly
+MAX_GRID = 4000
 
 
 # --------------------------------------------------------------------------
@@ -184,6 +187,41 @@ def _owner(spot, outer_index) -> Part | None:
     return None
 
 
+def parts_by_source(drawing, paths=None) -> list[Part]:
+    """Group paths into parts by their source number: one element, one part.
+
+    `parts_of` follows the geometry, and a hole that lies flush with the edge of its
+    panel is then not inside that panel: the mouth of a slot port is such a hole, and
+    every hole of that panel becomes a part of its own. Where the paths carry the
+    source number of their element - the panels of a speaker cabinet number their holes
+    and their labels - that number says what belongs together. The largest closed path
+    of a number is the shape that is laid on the sheet; the rest moves along with it.
+    """
+    paths = list(paths if paths is not None else drawing.paths)
+    groups: dict[int, list] = {}
+    for p in paths:
+        if len(p.pts):
+            groups.setdefault(int(p.src or 0), []).append(p)
+
+    parts: list[Part] = []
+    for ps in groups.values():
+        poly, area = None, 0.0
+        for p in ps:
+            if not cam._is_shape(p):
+                continue
+            q = np.asarray(p.pts, dtype=float)
+            a = abs(polygon_area(q))
+            if a > area:
+                poly, area = q, a
+        if poly is not None and polygon_area(poly) < 0:
+            poly = poly[::-1].copy()
+        part = Part(paths=ps, outline=poly)
+        part.bbox = _bbox_of(ps)
+        part.area = area if poly is not None else _bbox_area(part.bbox)
+        parts.append(part)
+    return parts
+
+
 # --------------------------------------------------------------------------
 #  transformation of a placement
 # --------------------------------------------------------------------------
@@ -254,10 +292,22 @@ def _edge_candidates(placed, margin, gap):
 
 
 def _grid_candidates(margin, sheet_w, sheet_h, step):
-    """Coarse grid as a fallback for shapes whose corner does not fall on a box corner."""
+    """Coarse grid as a fallback for shapes whose corner does not fall on a box corner.
+
+    At most `MAX_GRID` positions are walked: on a large sheet the steps grow with the
+    sheet, because a part that does not fit anywhere would else be looked for in millions
+    of places. A sheet that is small enough keeps the steps it was given."""
     step = max(float(step), 1.0)
-    xs = np.arange(margin, sheet_w - margin + EPS, step)
-    ys = np.arange(margin, sheet_h - margin + EPS, step)
+    wide = max(0.0, float(sheet_w) - 2 * margin)
+    high = max(0.0, float(sheet_h) - 2 * margin)
+    if wide * high > MAX_GRID * step * step:
+        aspect = math.sqrt(max(wide, high) / max(min(wide, high), EPS))
+        nx = max(1, min(MAX_GRID, int(math.sqrt(MAX_GRID) * aspect)))
+        xs = np.linspace(margin, margin + wide, nx)
+        ys = np.linspace(margin, margin + high, max(1, MAX_GRID // nx))
+    else:
+        xs = np.arange(margin, float(sheet_w) - margin + EPS, step)
+        ys = np.arange(margin, float(sheet_h) - margin + EPS, step)
     return [(float(x), float(y)) for y in ys for x in xs]
 
 

@@ -3857,4 +3857,322 @@ TRANSLATIONS = {
     'above, and clicking it again shows the whole print':
         'Wat elk onderdeel van deze print kost; klik op een regel om te zien welk onderdeel het '
         'hierboven in de print is, en klik nog eens op dezelfde regel voor de hele print',
+    # Speaker cabinets: the data of a driver, the box around it, the port and the curves
+    # (volura/speaker_box.py, volura/speaker_drivers.py)
+    'Subwoofer (PA)': 'Subwoofer (PA)',
+    'Bass / full range': 'Bas / full-range',
+    'Round tubes': 'Ronde buizen',
+    'flanged at the baffle (0.85) and free in the box (0.61)':
+        'met flens in het front (0,85) en vrij in de box (0,61)',
+    'one slot along the bottom or the side, both mouths at a wall (2 x 0.85)':
+        'één sleuf langs de bodem of de zijkant, beide mondingen tegen een wand (2 x 0,85)',
+    'Corners': 'Hoeken',
+    'four triangular ports in the corners of the baffle, both mouths at a wall (2 x 0.85)':
+        'vier driehoekige poorten in de hoeken van het front, beide mondingen tegen een wand '
+        '(2 x 0,85)',
+    'Butt joints': 'Lapnaden',
+    'Finger joints': 'Vingerverbindingen',
+    'Sealed': 'Gesloten',
+    'Vented': 'Bassreflex',
+    'Flat alignment': 'Vlakke afstemming',
+    'Compact alignment': 'Compacte afstemming',
+    'Manual alignment': 'Handmatige afstemming',
+    'straight to the back wall': 'rechtstreeks naar de achterwand',
+    'along the bottom and up the inside of the back wall':
+        'langs de bodem en de binnenkant van de achterwand op',
+    'straight in a cabinet that is deep enough': 'rechtstreeks in een kast die diep genoeg is',
+    'too long for this cabinet': 'te lang voor deze kast',
+    'Driver': 'Luidspreker',
+    'Drivers': 'Luidsprekers',
+    'Fs': 'Fs',
+    'Qes and Qms are missing, so Qts ({qts}) cannot be checked.':
+        'Qes en Qms ontbreken, dus Qts ({qts}) is niet te controleren.',
+    'Qts': 'Qts',
+    'Qts ({qts}) does not match Qes and Qms ({check}), over 5% apart.':
+        'Qts ({qts}) klopt niet met Qes en Qms ({check}): meer dan 5% verschil.',
+    'Qts was computed from Qes and Qms: {qts}.': 'Qts is berekend uit Qes en Qms: {qts}.',
+    'Vas': 'Vas',
+    'Sd': 'Sd',
+    'Re': 'Re',
+    'Qtc': 'Qtc',
+    'The driver has no name.': 'De luidspreker heeft geen naam.',
+    'The driver has no resonance frequency Fs.': 'De luidspreker heeft geen resonantiefrequentie Fs.',
+    'The driver has no voice coil resistance Re.': 'De luidspreker heeft geen zwadraadweerstand Re.',
+    'The driver has no equivalent volume Vas.': 'De luidspreker heeft geen equivalent volume Vas.',
+    'The driver has no radiating area Sd.': 'De luidspreker heeft geen stralingsoppervlak Sd.',
+    'The driver has no excursion Xmax.': 'De luidspreker heeft geen uitwijking Xmax.',
+    'The driver has no cutout diameter.': 'De luidspreker heeft geen uitsparingdiameter.',
+    'The frame is smaller than the cutout.': 'Het frame is kleiner dan de uitsparing.',
+    'A cabinet holds one to four drivers.': 'Een kast houdt één tot vier luidsprekers.',
+    'The drivers are wired "parallel" or "series".':
+        'De luidsprekers staan "parallel" of "in serie".',
+    'A sealed box cannot reach Qtc {qtc}: this driver already has Qts {qts}.':
+        'Een gesloten box kan Qtc {qtc} niet halen: deze luidspreker heeft zelf al Qts {qts}.',
+    'The volume of the box is not filled in.': 'Het volume van de box is niet ingevuld.',
+    'The volume and the tuning of the box must be filled in before the port can be sized.':
+        'Het volume en de afstemming van de box moeten ingevuld zijn voordat de poort '
+        'berekend kan worden.',
+    'A sealed box has no port.': 'Een gesloten box heeft geen poort.',
+    'The driver has no {name}, so there is no model of it.':
+        'De luidspreker heeft geen {name}, dus er is geen model van.',
+    '{name} must be a number.': '{name} moet een getal zijn.',
+    'The air in the port goes {v} m/s; that is over {max} m/s and will chuff. Make the port '
+    'bigger or add one.':
+        'De lucht in de poort gaat {v} m/s; dat is meer dan {max} m/s en gaat ruisen. Maak de '
+        'poort groter of neem er een bij.',
+    'The air in the port almost reaches {max} m/s.':
+        'De lucht in de poort haalt bijna {max} m/s.',
+    'The port is {len} mm long, so the tube itself rings at {pipe} Hz; the low-pass of {lp} '
+    'Hz is only {times} times below that and has barely begun there, so it does not damp the '
+    'ringing. A steeper low-pass does.':
+        'De poort is {len} mm lang en de buis zelf gonst op {pipe} Hz; de laagdoorlaat van '
+        '{lp} Hz zit maar {times} keer onder die noot en is daar nog maar net bezig, dus hij '
+        'dempt het gonzen niet. Een steilere laagdoorlaat doet dat wél.',
+    'The port is {len} mm long, so the tube itself rings at {pipe} Hz; a port should stay '
+    'above {need} Hz, and without a low-pass nothing damps the ringing.':
+        'De poort is {len} mm lang en de buis zelf gonst op {pipe} Hz; een poort moet boven '
+        'de {need} Hz blijven en zonder laagdoorlaat wordt het gonzen door niets gedempt.',
+    'A mouth of {area} cm2 shortens the tube to {len} mm and lifts the note to {pipe} Hz, '
+    'with the air at {v} m/s.':
+        'Een monding van {area} cm2 verkort de buis tot {len} mm en tilt de noot naar {pipe} '
+        'Hz, met de lucht op {v} m/s.',
+    'Only a higher tuning is short enough here: {fb} Hz brings the tube to {len} mm and the '
+    'note to {pipe} Hz.':
+        'Hier is alleen een hogere afstemming kort genoeg: bij {fb} Hz wordt de buis {len} mm '
+        'en de noot {pipe} Hz.',
+    'Only a smaller mouth or a higher tuning lifts the note; a bigger mouth makes the tube '
+    'longer, not shorter.':
+        'Alleen een kleinere monding of een hogere afstemming tilt de noot omhoog; een '
+        'grotere monding maakt de buis langer, niet korter.',
+    'With this area the port would have to be shorter than the air at its mouths: the tuning of '
+    '{fb} Hz cannot be reached with a {kind} port here.':
+        'Met dit oppervlak zou de poort korter moeten worden dan de lucht bij zijn mondingen: '
+        'de afstemming van {fb} Hz is hier met een {kind}-poort niet te halen.',
+    'The port is {len} mm long and the cabinet can hold at most {room} mm{fold}; nothing of it '
+    'is built. What fits in its place: {what}.':
+        'De poort is {len} mm lang en de kast heeft op zijn meest {room} mm{fold}; er wordt '
+        'niets van gebouwd. Wat er wél op past: {what}.',
+    '(it folds up the inside of the back wall)':
+        '(die vouwt zich langs de binnenkant van de achterwand op)',
+    ', even when the tube folds back': ', ook als de buis terugvouwt',
+    'a round tube of {d} mm': 'een ronde buis van {d} mm',
+    'a slot port of {a} mm2': 'een sleufpoort van {a} mm2',
+    '{n} round tubes of {d} mm': '{n} ronde buizen van {d} mm',
+    'corner ports of {a} mm2, one in every corner': 'hoekpoorten van {a} mm2, één in elke hoek',
+    ', with the air at {v} m/s': ', met de lucht op {v} m/s',
+    'or tune the box {f} Hz or higher, so that the tube is short enough':
+        'of stem de box op {f} Hz of hoger, zodat de buis kort genoeg is',
+    'nothing fits here, so the only way is a bigger cabinet or no port at all':
+        'hier past niets, dus de enige weg is een grotere kast of helemaal geen poort',
+    'The mouth of a {kind} lies against the edge of the baffle and cuts away its finger joints: '
+    'butt joints are the right choice for this port.':
+        'De monding van een {kind} ligt tegen de rand van het front en snijdt de '
+        'vingerverbindingen ervan af: lapnaden zijn voor deze poort de juiste keuze.',
+    'The holes of {panels} do not fit with {m} mm of margin: this cabinet is too small for this '
+    'driver and port.':
+        'De gaten van {panels} passen niet met {m} mm ruimte eromheen: deze kast is te klein '
+        'voor deze luidspreker en poort.',
+    'The cabinet holds {net} litre, not the {want} litre of the alignment, so it will come '
+    'lower than the curve says.':
+        'De kast houdt {net} liter, niet de {want} liter van de afstemming, dus hij komt lager '
+        'dan de curve zegt.',
+    'The cabinet holds {net} litre instead of the {want} litre of the alignment: the driver and '
+    'its port need a front of {wide} x {high} mm, so it cannot be smaller. The curves show this '
+    'cabinet.':
+        'De kast houdt {net} liter in plaats van de {want} liter van de afstemming: de '
+        'luidspreker en zijn poort hebben een front van {wide} x {high} mm nodig, dus kleiner '
+        'kan niet. De curves tonen deze kast.',
+    'The datasheet says {want} dB but the Thiele-Small data of this driver give {got} dB for '
+    'this box; the alignment is computed on the model.':
+        'Het datasheet zegt {want} dB, maar de Thiele-Small-gegevens van deze luidspreker geven '
+        '{got} dB voor deze box; de afstemming is op het model berekend.',
+    'Panel thickness': 'Paneeldikte',
+    'Bracing': 'Versteviging',
+    'Cutout': 'Uitsparing',
+    'Frame': 'Frame',
+    'Bolt circle': 'Boutcirkel',
+    'Bolt': 'Bout',
+    'Port shelf': 'Poortplank',
+    'Port back panel': 'Achterwand van de poort',
+    'Corner panel': 'Hoekpaneel',
+    'Terminal plate': 'Aansluitplaatje',
+    'driver seat Ø {d} mm': 'luidsprekerzitting Ø {d} mm',
+    'port mouth {a} mm2': 'poortmonding {a} mm2',
+    'terminal plate {s} mm': 'aansluitplaatje {s} mm',
+    'port duct {l} mm': 'poortkanaal {l} mm',
+    'edges at 45 degrees': 'randen onder 45 graden',
+    'Panel': 'Paneel',
+    'Note': 'Notitie',
+    'High-pass': 'Hoogdoorlaat',
+    'Low-pass': 'Laagdoorlaat',
+    'Target Qtc': 'Doel-Qtc',
+    'Port area': 'Poortoppervlak',
+    'unknown': 'onbekend',
+    '{brand}{name} ({size}, {fs} Hz)': '{brand}{name} ({size}, {fs} Hz)',
+    'Cabinet type': 'Type kast',
+    'Net volume': 'Netto inhoud',
+    '{v} litre': '{v} liter',
+    'Cabinet size': 'Afmetingen van de kast',
+    'Tuning': 'Afstemming',
+    '{f} Hz': '{f} Hz',
+    '{n} x {label} {a} mm2, {len} mm long': '{n} x {label} {a} mm2, {len} mm lang',
+    'Port layout': 'Ligging van de poort',
+    'Resonance': 'Resonantie',
+    'Low end -3 dB': 'Ondergrens -3 dB',
+    'Low end -10 dB': 'Ondergrens -10 dB',
+    'Sensitivity': 'Gevoeligheid',
+    '{v} dB SPL 1 W / 1 m': '{v} dB SPL 1 W / 1 m',
+    'Impedance': 'Impedantie',
+    '{v} ohm minimum': '{v} ohm minimaal',
+    # The dialog around it: the driver you add, the cabinet you build and what you cut
+    '&Speaker Cabinet…': '&Luidsprekerkast…',
+    'Loudspeaker cabinet from the Thiele-Small data of a driver, on the worksheet or as a preview in 3D':
+        'Luidsprekerkast van de Thiele-Small-gegevens van een luidspreker, op het werkblad of als voorbeeld in 3D',
+    'Speaker Cabinet': 'Luidsprekerkast',
+    'Speaker cabinet - {name}': 'Luidsprekerkast - {name}',
+    'Cabinet': 'Kast',
+    'Cabinet for': 'Kast voor',
+    'What the box is for; it decides the power and the band the curves are worked out over':
+        'Waar de box voor gebruikt wordt; het bepaalt het vermogen en het gebied waar de curves over berekend worden',
+    'Midrange / woofer': 'Midrange / woofer',
+    'Subwoofer': 'Subwoofer',
+    'Wiring': 'Bedrading',
+    'Parallel gives a lower impedance; in series keeps the impedance of a single driver':
+        'Parallel geeft een lagere impedantie; in serie houd je de impedantie van één luidspreker over',
+    'in series': 'in serie',
+    'parallel': 'parallel',
+    'automatic': 'automatisch',
+    'none': 'geen',
+    'The driver that goes in the box; the data come from the datasheet Volura knows or from one you added yourself':
+        'De luidspreker die in de box gaat; de gegevens komen uit een datasheet dat Volura kent of uit een datasheet dat je zelf hebt toegevoegd',
+    'New driver': 'Nieuwe luidspreker',
+    'Change the driver you added yourself': 'De luidspreker die je zelf hebt toegevoegd, wijzigen',
+    'Remove driver': 'Luidspreker verwijderen',
+    'Take the driver you added yourself away again': 'De luidspreker die je zelf hebt toegevoegd, weer verwijderen',
+    'Remove {name} from the drivers?': '{name} uit de luidsprekers halen?',
+    'There is already a driver called {name}.': 'Er is al een luidspreker genaamd {name}.',
+    'Type the Thiele-Small data of a driver of your own': 'Typ de Thiele-Small-gegevens van een eigen luidspreker',
+    'What you call this driver; two drivers cannot have the same name':
+        'Hoe je deze luidspreker noemt; twee luidsprekers kunnen niet dezelfde naam hebben',
+    'Brand': 'Merk',
+    'The manufacturer of the driver': 'De fabrikant van de luidspreker',
+    'Datasheet': 'Datasheet',
+    'Which datasheet the numbers came from, so you know later where they are from':
+        'Uit welk datasheet de cijfers komen, zodat je later weet waar ze vandaan komen',
+    'A subwoofer is designed to go low; a midrange driver only works in a box that is tuned far above its own resonance':
+        'Een subwoofer is gemaakt om laag te gaan; een midrange werkt alleen in een box die ver boven zijn eigen resonantie is afgestemd',
+    'Qes': 'Qes',
+    'Qms': 'Qms',
+    'Le': 'Le',
+    'Xmax': 'Xmax',
+    'Mounting depth': 'Inbouwdiepte',
+    'Displacement': 'Verplaatsing',
+    'Bolt holes': 'Boutgaten',
+    'How many screws hold the driver; 0 leaves their holes out':
+        'Hoeveel schroeven de luidspreker houden; bij 0 vallen hun gaten weg',
+    'Xmax {xmax} mm, {vas} litre, {spl} dB SPL. {source}':
+        'Xmax {xmax} mm, {vas} liter, {spl} dB SPL. {source}',
+    'no datasheet known': 'geen datasheet bekend',
+    'Summary': 'Overzicht',
+    'Curves of the cabinet': 'Curves van de kast',
+    'Response': 'Respons',
+    'dB SPL': 'dB SPL',
+    'Excursion': 'Uitwijking',
+    'Port velocity': 'Poortsnelheid',
+    'The dashed line is the maximum excursion Xmax of the driver.':
+        'De stippellijn is de maximale uitwijking Xmax van de luidspreker.',
+    'The dashed line is {v} m/s; above it the air of the port starts to chuff.':
+        'De stippellijn is {v} m/s; daarboven begint de lucht in de poort te ruisen.',
+    'The gray line is the cabinet without the filters of the crossover.':
+        'De grijze lijn is de kast zonder de filters van de crossover.',
+    'Nothing to draw yet.': 'Nog niets te tekenen.',
+    'This cabinet has no port.': 'Deze kast heeft geen poort.',
+    'compute with the filters of the crossover': 'berekenen met de filters van de crossover',
+    'The power the curves are computed with; 0 takes what the datasheet says the driver handles':
+        'Het vermogen waarmee de curves berekend worden; bij 0 neemt Volura wat het datasheet zegt dat de luidspreker aankan',
+    'free space, not standing on the floor': 'vrije ruimte, niet staand op de vloer',
+    'A cabinet on the floor radiates into a half space, which is 3 dB louder down low than one in free air':
+        'Een kast op de vloer straalt in een halve ruimte uit, wat in de lage tonen 3 dB harder is dan vrij in de lucht',
+    'A sealed box is a closed air spring; in a vented one the port lets the box help below its own resonance':
+        'Een gesloten box is een luchtdrukveer; bij een bassreflex laat de poort de box onder zijn eigen resonantie meewerken',
+    'How damped a sealed box is; 0.707 is the flattest low end that still goes deep':
+        'Hoe sterk een gesloten box gedempt is; 0,707 is de vlakste laagweergave die nog diep gaat',
+    'Volura searches the volume and the tuning that give a flat low end or the smallest box; you can also fill the two in yourself':
+        'Volura zoekt het volume en de afstemming die een vlakke laagweergave of de kleinste kast geven; je kunt ze ook zelf invullen',
+    'A subwoofer is high-passed below its tuning, which keeps the cone from moving where the port cannot help':
+        'Een subwoofer wordt onder zijn afstemming hoogdoorlaat gemaakt, zodat de membraan niet meer beweegt waar de poort niet kan helpen',
+    'Width and height are fixed': 'Breedte en hoogte zijn vast',
+    'The outside width the cabinet must fit': 'De buitenbreedte waar de kast in moet passen',
+    'The outside height the cabinet must fit': 'De buitenhoogte waar de kast in moet passen',
+    'Golden ratio': 'Gulden snede',
+    'The golden ratio keeps the room modes quiet; fixed sizes fit a panel that is already there':
+        'De gulden snede houdt de ruimtemodes rustig; vaste maten passen bij een paneel dat er al is',
+    'The net volume inside the box, without the driver and the port':
+        'Het netto volume in de box, zonder de luidspreker en de poort',
+    'The frequency the port is tuned to': 'De frequentie waarop de poort is afgestemd',
+    'Number of ports': 'Aantal poorten',
+    'The open area of one mouth of the port; what the tuning needs is filled in by Volura':
+        'Het open oppervlak van één monding van de poort; wat de afstemming nodig heeft, vult Volura in',
+    'Round tubes are bought or printed; a slot is built from two boards; corners use all four corners of the front':
+        'Ronde buizen zijn gekocht of geprint; een sleuf wordt uit twee planken gemaakt; hoeken gebruiken alle vier de hoeken van het front',
+    'A slot runs along one edge of the front and up the inside of the back wall':
+        'Een sleuf loopt langs één rand van het front en langs de binnenkant van de achterwand omhoog',
+    'Mouth at': 'Monding bij',
+    'along the bottom': 'langs de bodem',
+    'along the side': 'langs de zijkant',
+    'print the port tube with a flare': 'print de poortbuis met een trechter',
+    'A printed tube is built separately and gets a flare at its free mouth; only a round tube can be printed':
+        'Een geprinte buis wordt apart gemaakt en krijgt een trechter aan zijn vrije monding; alleen een ronde buis kan printen',
+    'Two tubes of the same diameter move the same air half as fast as one':
+        'Twee buizen van dezelfde diameter verplaatsen dezelfde lucht half zo snel als één',
+    'The port of this box does not fit. What does fit:':
+        'De poort van deze box past niet. Wat wél past:',
+    'Butt joints (CNC router)': 'Lapnaden (CNC-frees)',
+    'Finger joints (laser)': 'Vingerverbindingen (laser)',
+    'Joints': 'Verbindingen',
+    'Butt joints are the normal ones for a thick board and a CNC router; finger joints need a thin sheet and a laser':
+        'Lapnaden zijn de normale keuze voor een dikke plaat en een CNC-frees; vingerverbindingen vragen een dunne plaat en een laser',
+    'The board the panels are sawn from': 'De plaat waar de panelen uit gezaagd worden',
+    'How much of the air the bracing and the terminal may take; the box becomes a little bigger for it':
+        'Hoeveel lucht de versteviging en het aansluitplaatje mogen innemen; de box wordt er iets groter door',
+    'The size of the connector plate in the back wall; 0 leaves it out':
+        'De maat van het aansluitplaatje in de achterwand; bij 0 valt het weg',
+    'The high-pass of the crossover; below it the cone is protected but does nothing':
+        'De hoogdoorlaat van de crossover; daaronder wordt de membraan beschermd, maar doet hij niets',
+    'The low-pass above which the sub is not used; it also decides how short the port has to be':
+        'De laagdoorlaat waarboven de sub niet meer gebruikt wordt; hij bepaalt ook hoe kort de poort moet zijn',
+    'Cut list': 'Zaaglijst',
+    'Item': 'Onderdeel',
+    'Qty': 'Aantal',
+    'Copy': 'Kopiëren',
+    'Put the cut list on the clipboard, with a tab between the columns, so it is a table in a spreadsheet':
+        'Zet de zaaglijst op het klembord, met een tab tussen de kolommen, zodat het in een spreadsheet een tabel wordt',
+    'there is nothing to copy yet': 'er is nog niets om te kopiëren',
+    'the cut list is on the clipboard': 'de zaaglijst staat op het klembord',
+    'The cut list of the cabinet is on the clipboard.': 'De zaaglijst van de kast staat op het klembord.',
+    '{n} x {label} {a} mm2': '{n} x {label} {a} mm2',
+    '{text} at {f} Hz': '{text} bij {f} Hz',
+    'Put the panels on the worksheet and arrange them on the sheet automatically':
+        'Zet de panelen op het werkblad en schik ze automatisch op de plaat',
+    'Put the panels in the model, the way the glued cabinet looks; the port tube is not one of them':
+        'Zet de panelen in het model, zoals de verlijmde kast eruitziet; de poortbuis is er niet een van',
+    'The cabinet could not be computed: {error}': 'De kast kon niet berekend worden: {error}',
+    'Building the speaker cabinet…': 'Luidsprekerkast opbouwen…',
+    'Drawing the panels…': 'Panelen tekenen…',
+    'Arranging the panels…': 'Panelen schikken…',
+    'Building the panels…': 'Panelen opbouwen…',
+    'the panels do not match their volumes': 'de panelen komen niet overeen met hun volumes',
+    'The speaker cabinet failed: {error}': 'De luidsprekerkast is mislukt: {error}',
+    'The speaker cabinet was cancelled.': 'De luidsprekerkast is afgebroken.',
+    'There are no panels to put on the worksheet.':
+        'Er zijn geen panelen om op het werkblad te zetten.',
+    '{n} panels of the speaker cabinet on the worksheet ({w:g} × {d:g} × {h:g} mm){note}':
+        '{n} panelen van de luidsprekerkast op het werkblad ({w:g} × {d:g} × {h:g} mm){note}',
+    '{n} panels of the speaker cabinet on the worksheet ({w:g} × {d:g} × {h:g} mm), arranged on {used} sheet{note}':
+        '{n} panelen van de luidsprekerkast op het werkblad ({w:g} × {d:g} × {h:g} mm), geschikt op {used} plaat{note}',
+    '{n} panels of the speaker cabinet on the worksheet ({w:g} × {d:g} × {h:g} mm), arranged on {used} sheets{note}':
+        '{n} panelen van de luidsprekerkast op het werkblad ({w:g} × {d:g} × {h:g} mm), geschikt op {used} platen{note}',
+    '{n} panels of the speaker cabinet placed in the model ({w:g} × {d:g} × {h:g} mm)':
+        '{n} panelen van de luidsprekerkast in het model geplaatst ({w:g} × {d:g} × {h:g} mm)',
+    'How many of this driver one cabinet holds': 'Hoeveel van deze luidspreker één kast bevat',
 }

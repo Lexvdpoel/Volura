@@ -1079,6 +1079,71 @@ def test_a_sound_design_has_nothing_to_complain_about():
     assert sb.warnings(SLOT) == []                     # for, or one that folds up inside
 
 
+PIPE_TUNE = FOLDED.with_(fb=25.0)          # a tube so long that only the tuning saves it
+
+
+def test_a_port_that_rings_under_the_low_pass_is_said_with_its_own_numbers():
+    """The tube of a long port is a horn in its own right: the warning has to say which note
+    it rings on and how far the low-pass is below that, and never a bigger mouth - a bigger
+    mouth only makes the tube longer and the note comes closer."""
+    port = sb.port_of(sb.cabinet(FOLDED)["design"])
+    said = sb.port_warnings(FOLDED)
+    assert len(said) == 1
+    text = said[0]
+    assert f"{round(port['lphys'])} mm long" in text
+    assert f"rings at {round(port['pipe'])} Hz" in text
+    assert f"low-pass of {round(sb.LOWPASS_DEFAULT)} Hz" in text
+    assert f"{round(port['pipe'] / sb.LOWPASS_DEFAULT, 1)} times" in text
+    assert "steeper low-pass" in text
+    assert "bigger" not in text
+
+
+def test_the_mouth_a_ringing_port_is_offered_really_lifts_its_note():
+    """What the sentence offers has to be the truth: the mouth it names lifts the note over
+    `pipe_limit` and keeps the air under the speed where a port starts to chuff."""
+    d = sb.cabinet(FOLDED)["design"]
+    text = sb.port_warnings(FOLDED)[0]
+    area = float(re.search(r"mouth of (\d+(?:\.\d+)?) cm2", text).group(1)) * 100.0
+    fixed = sb.port_of(d.with_(port_area=area))
+    assert fixed["pipe"] >= sb.pipe_limit(d) - 2.0      # the cm2 of the text is rounded
+    assert fixed["velocity"] <= sb.PORT_VMAX
+    assert f"{round(fixed['velocity'], 1)} m/s" in text
+    assert f"{round(fixed['lphys'])} mm" in text
+
+
+def test_a_port_that_only_a_higher_tuning_can_save_is_offered_that_tuning():
+    """Here the mouth would have to become so small that the air chuffs, so only the tuning
+    is offered - and the tube and the note it brings are said with it."""
+    built = sb.cabinet(PIPE_TUNE)["design"]
+    port = sb.port_of(built)
+    text = sb.port_warnings(PIPE_TUNE)[0]
+    assert "Only a higher tuning" in text
+    assert "cm2" not in text
+    fb = float(re.search(r"(\d+) Hz brings the tube", text).group(1))
+    lens = int(re.search(r"brings the tube to (\d+) mm", text).group(1))
+    note = int(re.search(r"the note to (\d+) Hz", text).group(1))
+    assert fb > PIPE_TUNE.fb                        # it is tuned up, not down
+    assert lens < round(port["lphys"])              # and that really shortens the tube
+    assert note >= sb.pipe_limit(PIPE_TUNE)         # to a note that is high enough
+    fixed = sb.port_of(built.with_(fb=fb))          # what the tuning of the text brings
+    assert fixed["pipe"] >= sb.pipe_limit(PIPE_TUNE) - 5.0
+    assert abs(fixed["lphys"] - lens) <= 15.0
+
+
+def test_a_ringing_port_without_a_low_pass_says_there_is_nothing_to_damp_it():
+    text = sb.port_warnings(FOLDED.with_(filters=False))[0]
+    assert f"above {round(sb.pipe_limit(sb.cabinet(FOLDED)['design']))} Hz" in text
+    assert "without a low-pass nothing damps" in text
+    assert "steeper low-pass" not in text
+
+
+def test_a_ringing_port_with_nowhere_to_go_says_what_is_left(monkeypatch):
+    monkeypatch.setattr(sb, "_pipe_fix", lambda *args: None)
+    text = sb.port_warnings(FOLDED)[0]
+    assert "Only a smaller mouth or a higher tuning" in text
+    assert "a bigger mouth makes the tube longer, not shorter" in text
+
+
 def test_a_datasheet_that_is_far_off_the_model_is_reported():
     off = replace(DRV, spl=135.0)
     said = sb.warnings(SEALED.with_(driver=off))
@@ -1197,6 +1262,43 @@ def test_the_flat_alignment_makes_a_passband_that_is_flat():
     assert flat.vb > 0.0 and flat.fb > 0.0
     assert band["ripple"] <= sb.FLAT_RIPPLE
     assert band["f3"] > 0.0
+
+
+#: the cabinet of the Flat alignment per built-in driver, searched once for the tests below
+_FLAT = {}
+
+
+def _flat_of(drv):
+    """The cabinet the Flat alignment chooses for a built-in driver, and its low end."""
+    if drv.name not in _FLAT:
+        built = sb.built_design(sb.Design(drv, box="vented", alignment="flat", power=100.0))
+        _FLAT[drv.name] = (built, sb.bandwidth(built))
+    return _FLAT[drv.name]
+
+
+@pytest.mark.parametrize("drv", KNOWN, ids=[d.name for d in KNOWN])
+def test_the_flat_alignment_of_a_built_in_driver_stays_within_a_decibel(drv):
+    """What the Flat alignment promises the user: of the band it is tuned for, and without
+    the filters of the crossover, the box itself does not hump more than a decibel."""
+    _built, band = _flat_of(drv)
+    assert band["f3"] > 0.0
+    assert band["ripple"] <= 1.0
+
+
+@pytest.mark.parametrize("drv", KNOWN, ids=[d.name for d in KNOWN])
+def test_the_hump_of_a_sub_comes_from_the_low_pass_and_not_from_the_box(drv):
+    """Above the passband the box on its own stays within a decibel of the level it climbed
+    to, so the hump that people point at is the low-pass of the crossover pulling the curve
+    down again - which is what the gray line of the dialog, the box without the filters, is
+    there to tell apart."""
+    built, band = _flat_of(drv)
+    bare = sb.response(drv, built.with_(filters=False),
+                       np.logspace(np.log10(band["f3"]), np.log10(100.0), 97))["spl"]
+    top = np.array([float(sb.BAND_TOP)])
+    up = sb.response(drv, built.with_(filters=False), top)["spl"]
+    down = sb.response(drv, built, top)["spl"]
+    assert float(up[0]) >= float(np.max(bare)) - 1.0      # the box does not come back down
+    assert float(np.max(bare)) - float(down[0]) > 30.0    # the low-pass is what makes it fall
 
 
 def test_a_compact_alignment_trades_low_end_for_room():
