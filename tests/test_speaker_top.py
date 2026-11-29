@@ -1,0 +1,448 @@
+"""A two-way top: a woofer in its box, a horn driver on a waveguide and the network between.
+
+``speaker_top`` adds the top half of a PA cabinet to the box of part 1: a compression driver
+with its data, the printed waveguide it screws on, and the passive crossover that hands every
+frequency to one of the two drivers. As in ``test_speaker_box`` and ``test_speaker_horn``
+nothing here trusts the module with its own arithmetic.
+
+*The data and the rules.* A hand-written driver entry survives text, unknown keys and nonsense
+without losing the driver; a missing choice falls back to a value Volura can build; the
+crossover frequency, the pattern frequency and the length of the waveguide follow their rules
+unless the user sets them by hand.
+
+*The network.* The LR2 and LR4 ladders reproduce their closed forms for a resistive load, are
+flat together in their own polarity, and meet at -6 dB; a reversed branch opens the hole the
+crossover is supposed to avoid. The L-pad keeps its input resistance while it takes its dB, and
+the subsonic filter of the box stands in front of both branches.
+
+*The sound.* One volt at the terminals of the woofer branch is one volt at the terminals of
+the model of part 1; the offset of the horn driver is a delay without a change in level; the
+finished curve stays finite, also for a driver whose numbers are all blank.
+
+Run with:  python -m pytest tests/test_speaker_top.py
+"""
+import math
+import os
+import sys
+from dataclasses import replace
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import numpy as np  # noqa: E402
+import pytest  # noqa: E402
+
+from volura import speaker_box as sb  # noqa: E402
+from volura import speaker_top as st  # noqa: E402
+from volura.speaker_drivers import Driver  # noqa: E402
+
+#: an 8" woofer with round numbers and no datasheet sensitivity, so the model may not complain
+#: about one (see `test_a_clean_top_has_nothing_to_complain_about`)
+DRV = Driver(name="Test 8", brand="Tested", size_inch=8.0, fs=45.0, qts=0.5, qes=0.6, qms=4.0,
+             vas=12.0, sd=230.0, xmax=3.5, re=6.0, le=0.4, pe=200.0, spl=0.0,
+             cutout=183.0, frame=195.0, depth=95.0, bolts=4, bolt_circle=176.0, bolt_d=5.0)
+
+#: a horn driver whose sensitivity is only a little above the woofer, so the pad of the design
+#: stays within the ratings a resistor is wound in
+CD = st.CompressionDriver(name="Test CD", brand="Tested", exit_mm=25.4, re=8.0, le=0.05,
+                          fs=900.0, sens=92.0, f_min=1000.0, f_top=18000.0, power=40.0,
+                          bolts=2, bolt_circle=76.0, body_d=120.0, depth=90.0)
+
+BASE = st.Design(DRV, CD, box="sealed", alignment="manual", vb=35.0, qtc=0.7,
+                 filters=False, power=20.0)
+FLAT = BASE.with_(cd=replace(CD, sens=0.0))
+VENT = BASE.with_(box="vented", fb=50.0, filters=True)
+TINY = BASE.with_(th_h=40.0, th_v=40.0, length=st.LENGTH_MIN, fx=500.0)
+RESP = st.response(BASE)
+CURVES = ("spl", "spl_ideal", "woofer", "cd", "impedance")
+
+
+def lr_transfer(order: str, branch: str, f, r: float = 8.0, fx: float = 1000.0):
+    """the transfer of one LR ladder of `st._LR` in front of the resistance `r`."""
+    w0 = 2.0 * math.pi * fx
+    elems = [(("s" if i % 2 == 0 else "p"), kind,
+              g * r / w0 if kind == "L" else g / (w0 * r))
+             for i, (g, kind) in enumerate(st._LR[order][branch])]
+    h, _z = st.ladder(elems, complex(r), 2.0 * np.pi * np.asarray(f, dtype=float))
+    return h
+
+
+def lr_closed(order: str, branch: str, f, fx: float = 1000.0):
+    """the textbook transfer of the same ladder, for a load that is exactly `r`."""
+    s = 1j * np.asarray(f, dtype=float) / fx
+    if order == "LR2":
+        base = (1.0 + s) ** 2
+        return 1.0 / base if branch == "lp" else s ** 2 / base
+    den = (1.0 + st.SQRT2 * s + s * s) ** 2
+    return 1.0 / den if branch == "lp" else s ** 4 / den
+
+
+def in_e12(value: float) -> bool:
+    """whether this is one of the values capacitors and resistors are made in."""
+    if not value > 0:
+        return True
+    k = 10.0 ** math.floor(math.log10(value))
+    return any(abs(value - m * k) <= 1e-9 * k for m in st.E12 + (10.0,))
+
+
+def branch_sum_dip(design: st.Design, reverse: bool) -> float:
+    """the dip of the two branches, this time with the chosen polarity of the horn branch."""
+    r = st.response(design)
+    f = r["freqs"]
+    lo = st.woofer_pressure(design, f) * st.network(f, design)["h_lp"] * r["volts"]
+    hi = st.cd_pressure(design, f) * st.network(f, design)["h_hp"] * r["volts"]
+    spl = st._spl(lo - hi if reverse else lo + hi)
+    near = (f >= r["fx"] / 2.0) & (f <= 2.0 * r["fx"])
+    return max(0.0, float(st.plateau(f, spl, design) - np.min(spl[near])))
+
+
+# ------------------------------------------------------------------ the drivers and rules
+
+def test_a_hand_written_driver_entry_survives_what_a_hand_types():
+    cd = st.CompressionDriver.from_dict({"name": "A", "brand": None, "exit_mm": "25.4",
+                                         "re": 6.2, "bolts": "4.8", "depth": "geen",
+                                         "onbekend": 1})
+    assert cd.name == "A" and cd.brand == ""
+    assert cd.exit_mm == pytest.approx(25.4) and cd.re == pytest.approx(6.2)
+    assert cd.bolts == 4 and cd.depth == 0.0
+
+    text = st.cds_to_json([cd])
+    assert st.cds_from_json(text)[0].to_dict() == cd.to_dict()
+    assert st.cds_from_json("") == []
+    assert st.cds_from_json("geen json") == []
+    assert st.cds_from_json('{"name": "geen lijst"}') == []
+    assert st.cds_from_json('[{"name": ""}, "geen dict"]') == []
+
+    known = st.known_cd()
+    assert [d.name for d in known] == [d.name for d in st.KNOWN_CD]
+    known[0].sens = 0.0
+    assert st.default_cd().sens > 0
+    assert st.find_cd("nope") is None
+    extra = st.CompressionDriver(name="Extra")
+    assert st.find_cd("Extra", [extra]).name == "Extra"
+
+
+def test_a_name_volura_does_not_know_falls_back_to_the_default_of_that_choice():
+    d = st.Design(DRV, CD, wiring="triode", box="keuken", order="LR8", space="none",
+                  port_side="ceiling", alignment="magic")
+    assert d.wiring == "parallel" and d.box == "vented" and d.order == "LR4"
+    assert d.space == "half" and d.port_side == "bottom" and d.alignment == "flat"
+
+
+def test_a_number_that_is_no_number_is_refused():
+    with pytest.raises(ValueError):
+        st.Design(DRV, CD, fx="duizend")
+    with pytest.raises(ValueError):
+        st._num("40,5", "Vb")             # the fields hold numbers, not locale text
+    assert st._num("40", "Vb") == 40.0
+    assert st._num(40.5, "Vb") == 40.5
+
+
+def test_the_settings_are_clamped_to_the_band_a_top_can_be_built_from():
+    d = st.Design(DRV, CD, count=9, box="keuken", port_count=9, th_h=5.0, th_v=200.0,
+                  f_ctrl=1.0, length=-1.0, fx=-5.0, pad=99.0, cd_offset=-2.0,
+                  vb=-1.0, power=-1.0, space="none")
+    c = st.clamp(d)
+    assert c.count == 4 and c.box == "vented" and c.port_count == 4
+    assert c.th_h == st.TH_H_MIN and c.th_v == st.TH_V_MAX
+    assert c.f_ctrl == st.F_CTRL_MIN and c.length == 0.0 and c.fx == 0.0
+    assert c.pad == st.PAD_MAX and c.cd_offset == 0.0
+    assert c.vb == 0.0 and c.power == 0.0 and c.space == "half"
+
+    big = st.clamp(d.with_(length=900.0, fx=9000.0, cd_offset=900.0, f_ctrl=90000.0))
+    assert big.length == st.LENGTH_MAX and big.fx == st.FX_MAX
+    assert big.cd_offset == st.OFFSET_MAX and big.f_ctrl == st.FREQ_TOP
+
+
+def test_the_rules_fill_the_settings_the_user_left_on_zero():
+    low = st.Design(DRV, replace(CD, f_min=1420.0), box="vented",
+                    alignment="manual", fb=40.0)
+    assert low.fx_used == 1500.0
+    assert low.f_ctrl_used == 1500.0
+    assert low.hipass_used == pytest.approx(sb.HIPASS_FACTOR * 40.0)
+    assert st.Design(DRV, replace(CD, f_min=0.0)).fx_used == st.FX_DEFAULT
+    assert st.Design(DRV, CD, box="sealed", alignment="manual", vb=30.0,
+                    filters=False).hipass_used == 0.0
+    assert BASE.with_(power=0.0).power_used == DRV.pe
+    assert BASE.power_used == 20.0
+
+
+def test_with_makes_a_copy_and_keeps_the_rest_of_the_design():
+    d = BASE.with_(vb=50.0, box="sealed", pad=3.0)
+    assert d.vb == 50.0 and d.box == "sealed" and d.pad == 3.0
+    assert d.qtc == BASE.qtc and d.cd is BASE.cd and d.driver is BASE.driver
+
+
+# ----------------------------------------------------------------------- the waveguide
+
+def test_the_waveguide_holds_its_pattern_where_the_design_asks():
+    d = BASE.with_(f_ctrl=1000.0)
+    wg = st.waveguide(d)
+    assert wg["f_ctrl"] == 1000.0
+    rule_h = st.mouth_width(d.th_h, 1000.0)
+    rule_v = st.mouth_width(d.th_v, 1000.0)
+    want = max(st.rule_length(wg["r0"], d.th_h, rule_h),
+               st.rule_length(wg["r0"], d.th_v, rule_v))
+    assert wg["L"] == pytest.approx(min(st.LENGTH_MAX, max(st.LENGTH_MIN, want)))
+    assert wg["rule_w"] == pytest.approx(2.0 * 500.0 * rule_h)
+    assert wg["rule_h"] == pytest.approx(2.0 * 500.0 * rule_v)
+    assert wg["throat_area"] == pytest.approx(math.pi * wg["r0"] ** 2 * 1e-6)
+    assert wg["mouth_area"] == pytest.approx(st.superellipse_area(
+        wg["mouth_w"] / 2.0, wg["mouth_h"] / 2.0, st.N_MOUTH) * 1e-6)
+
+    previous = 0.0
+    for z, _a, _b, _n, area in wg["table"]:
+        assert z >= 0.0 and area > 0.0 and area >= previous * (1.0 - 1e-12)
+        previous = area
+
+    short = st.waveguide(d.with_(length=120.0))
+    assert short["L"] == 120.0
+    assert short["mouth_w"] <= wg["rule_w"] and short["mouth_h"] <= wg["rule_h"]
+    assert short["mouth_area"] > wg["throat_area"]
+
+    z = st.waveguide_load(wg, np.array([1000.0, 5000.0]))
+    assert np.all(np.isfinite(z)) and np.all(np.real(z) > 0.0)
+    assert 0.0 < st.waveguide_cutoff(d) < d.fx_used
+
+
+# ------------------------------------------------------------------- the crossover tables
+
+def test_the_crossover_ladders_are_the_exact_linkwitz_riley_filters():
+    f = np.concatenate((np.array([1000.0]), np.geomspace(50.0, 20000.0, 240)))
+    for order in st.ORDERS:
+        lp = lr_transfer(order, "lp", f)
+        hp = lr_transfer(order, "hp", f)
+        assert np.max(abs(lp - lr_closed(order, "lp", f))) < 1e-12
+        assert np.max(abs(hp - lr_closed(order, "hp", f))) < 1e-12
+        assert 20.0 * math.log10(abs(lp[0])) == pytest.approx(-6.0206, abs=0.001)
+        assert 20.0 * math.log10(abs(hp[0])) == pytest.approx(-6.0206, abs=0.001)
+
+        right = lp - hp if order == "LR2" else lp + hp
+        wrong = lp + hp if order == "LR2" else lp - hp
+        assert np.max(abs(abs(right) - 1.0)) < 1e-8
+        assert np.min(abs(wrong)) < 1e-8
+
+
+def test_the_ladder_uses_the_resistance_behind_it_to_size_its_components():
+    for order in st.ORDERS:
+        p = st.parts(FLAT.with_(order=order))
+        assert p["fx"] == pytest.approx(FLAT.fx_used)
+        assert p["woofer_ohm"] == pytest.approx(DRV.re)
+        assert p["cd_ohm"] == pytest.approx(CD.re)
+        w0 = 2.0 * math.pi * p["fx"]
+        for branch, r in (("lp", p["woofer_ohm"]), ("hp", p["cd_ohm"])):
+            ideal = p[branch]
+            assert len(ideal) == len(st._LR[order][branch])
+            for i, ((pos, kind, value), (g, wanted)) in enumerate(
+                    zip(ideal, st._LR[order][branch])):
+                assert pos == ("s" if i % 2 == 0 else "p")
+                assert kind == wanted
+                assert value == pytest.approx(
+                    g * r / w0 if kind == "L" else g / (w0 * r))
+
+    parallel = st.parts(FLAT.with_(count=2, wiring="parallel"))
+    series = st.parts(FLAT.with_(count=2, wiring="series"))
+    assert parallel["woofer_ohm"] == pytest.approx(DRV.re / 2.0)
+    assert series["woofer_ohm"] == pytest.approx(DRV.re * 2.0)
+
+
+def test_the_rounded_components_are_the_values_the_shop_has():
+    p = st.parts(FLAT.with_(order="LR4"))
+    for branch in ("lp_real", "hp_real"):
+        for _pos, kind, value in p[branch]:
+            assert value > 0.0
+            if kind == "L":
+                assert abs(value * 1e5 - round(value * 1e5)) < 1e-9
+            else:
+                assert in_e12(value)
+
+
+# ----------------------------------------------------------------- pad, Zobel and numbers
+
+def test_the_pad_takes_its_decibels_without_changing_the_load():
+    d = BASE.with_(pad=6.0)
+    pad = st.pad_of(d)
+    r = CD.re
+    n = 10.0 ** (6.0 / 20.0)
+    assert pad["series"] == pytest.approx(r * (n - 1.0) / n)
+    assert pad["parallel"] == pytest.approx(r / (n - 1.0))
+
+    load = 1.0 / (1.0 / r + 1.0 / pad["parallel"])
+    h, z = st.ladder([("s", "R", pad["series"])], load,
+                     2.0 * np.pi * np.array([1000.0, 5000.0]))
+    assert np.all(abs(h) == pytest.approx(10.0 ** (-6.0 / 20.0)))
+    assert np.all(abs(z) == pytest.approx(r))
+
+    assert st.pad_of(FLAT.with_(pad=0.0))["db"] == 0.0
+    assert st.pad_db(BASE.with_(pad=st.PAD_MAX + 10.0)) == st.PAD_MAX
+
+
+def test_the_attenuation_is_the_difference_between_the_two_sensitivities():
+    model = sb.model_sensitivity(st.box_design(FLAT))
+    matched = st.Design(DRV, replace(CD, sens=model + 5.0), box=FLAT.box,
+                        alignment=FLAT.alignment, vb=FLAT.vb, qtc=FLAT.qtc,
+                        filters=False, power=20.0)
+    assert st.pad_need(matched) == pytest.approx(5.0)
+    assert st.pad_need(BASE) == pytest.approx(RESP["pad_need"])
+    assert RESP["pad_db"] == pytest.approx(RESP["pad_need"])
+
+
+def test_the_components_say_what_resistors_must_take():
+    rows = st.elements(BASE.with_(pad=6.0, zobel=True, order="LR4"))
+    lc = [r for r in rows if r["what"] in ("Coil", "Capacitor")]
+    resistors = [r for r in rows if r["what"] == "Resistor"]
+    assert len(lc) == 8
+    assert len(resistors) == 2
+    assert [r for r in rows if r["what"] == "Zobel network"]
+    assert all(row["value"].strip() and "{" not in row["value"] for row in rows)
+    assert all(row["watts"] == 0.0 and row["rating"] == 0.0 for row in lc)
+    assert all(row["watts"] > 0.0 and row["rating"] in st.POWER_RATINGS
+               for row in resistors)
+    assert max(row["watts"] for row in resistors) == pytest.approx(
+        st.pad_of(BASE.with_(pad=6.0))["watts_series"])
+
+    too_much = [r for r in st.elements(BASE.with_(pad=24.0, zobel=False, power=300.0))
+                if r["what"] == "Resistor"]
+    assert any(r["rating"] == 0.0 for r in too_much)
+    assert st.fmt("L", 0.0001234) == "0.12 mH"
+    assert st.fmt("C", 2.2e-5) == "22.0 uF"
+    assert st.fmt("R", 6.8) == "6.8 ohm"
+
+
+def test_the_rounding_is_the_series_and_rating_of_the_shop():
+    assert st.preferred(-1.0) == 0.0 and st.preferred(0.0) == 0.0
+    assert st.preferred(1.51) == pytest.approx(1.5)
+    assert st.preferred(7.1) == pytest.approx(6.8)
+    assert st.coil(0.0) == 0.0
+    assert st.coil(0.0001234) == pytest.approx(0.00012)
+    assert st.rating(0.0) == 5.0 and st.rating(4.0) == 5.0
+    assert st.rating(5.0) == 5.0 and st.rating(5.1) == 10.0
+    assert st.rating(51.0) == 0.0
+    assert st.nominal(0.0) == st.NOMINALS[-1]
+    assert st.nominal(3.2) == 4.0 and st.nominal(6.4) == 8.0
+
+
+# --------------------------------------------------------------------- the network solver
+
+def test_the_subsonic_filter_stands_in_front_of_both_branches():
+    fc = VENT.hipass_used
+    f = np.array([fc * 0.25, fc, fc * 2.0, fc * 4.0])
+    pre = st.prefilter(f, VENT)
+    assert fc > 0.0
+    assert np.all(np.diff(abs(pre)) > 0.0)
+    assert abs(pre[0]) < 0.01 and abs(abs(pre[1]) - 1.0 / math.sqrt(2.0)) < 0.01
+    assert abs(pre[-1]) > 0.99
+
+    off = VENT.with_(filters=False)
+    assert np.all(abs(st.prefilter(f, off)) == pytest.approx(1.0))
+    n0, n1 = st.network(f, off), st.network(f, VENT)
+    for branch in ("h_lp", "h_hp"):
+        assert np.allclose(n1[branch], pre * n0[branch], rtol=1e-12, atol=0.0)
+
+    assert st.Design(DRV, CD, box="vented", alignment="manual", fb=40.0,
+                     hipass=100.0).hipass_used == 100.0
+
+
+def test_the_box_of_the_woofer_carries_the_crossover_instead_of_its_own_filters():
+    bd = st.box_design(BASE.with_(filters=True))
+    assert bd.kind == "bass"
+    assert bd.kind in sb.KINDS
+    assert bd.filters is False
+    assert bd.lowpass_used == 0.0
+    assert bd.hipass_used == 0.0
+    assert bd.count == BASE.count
+
+
+# ---------------------------------------------------------------------- the two branches
+
+def test_one_volt_at_the_woofers_is_one_volt_at_the_model_of_part_1():
+    bd = st.box_design(FLAT)
+    e = sb.elements(bd)
+    want = sb.model_sensitivity(bd) + 20.0 * math.log10(1.0 / math.sqrt(e["re_amp"]))
+    p = st.woofer_pressure(FLAT, np.array([400.0]))[0]
+    assert 20.0 * math.log10(abs(p) / sb.P_REF) == pytest.approx(want, abs=0.1)
+
+    f = np.array([1000.0, 2000.0])
+    one = st.response(BASE, freqs=f, volts=1.0)
+    two = st.response(BASE, freqs=f, volts=2.0)
+    assert np.all(two["spl"] - one["spl"] == pytest.approx(20.0 * math.log10(2.0), abs=1e-9))
+
+
+def test_the_offset_of_the_horn_driver_is_a_delay_and_nothing_else():
+    f = np.array([2000.0, 4000.0])
+    a = st.cd_pressure(BASE, f)
+    b = st.cd_pressure(BASE.with_(cd_offset=17.0), f)
+    assert np.all(abs(b) == pytest.approx(abs(a), rel=1e-12))
+    want = -2.0 * math.pi * f * 0.017 / st.C_AIR
+    assert np.allclose(np.angle(b / a), want, atol=1e-9)
+
+
+def test_the_branches_need_their_own_polarity_to_stay_together():
+    for order in st.ORDERS:
+        d = BASE.with_(order=order)
+        right = st.response(d)["dip"]
+        wrong = branch_sum_dip(d, order != "LR2")
+        assert right <= st.DIP_WARN
+        assert wrong > right + 2.0
+        assert wrong > st.DIP_WARN
+
+
+def test_the_finished_top_is_a_finite_curve_at_its_own_level():
+    assert all(np.all(np.isfinite(RESP[key])) for key in CURVES)
+    assert 80.0 < RESP["sensitivity"] < 90.0
+    assert RESP["z_min"] > 0.0 and RESP["z_nominal"] in st.NOMINALS
+    assert RESP["dip"] <= st.DIP_WARN
+    assert RESP["pad_db"] == pytest.approx(
+        CD.sens - sb.model_sensitivity(st.box_design(BASE)))
+
+
+# ------------------------------------------------------------------ warnings and summary
+
+def test_a_clean_top_has_nothing_to_complain_about():
+    assert st.warnings(BASE) == []
+
+
+def test_the_warnings_point_at_the_obvious_mistakes():
+    cases = [
+        ("not made to play below", BASE.with_(fx=900.0)),
+        ("only starts loading", TINY),
+        ("falls at", BASE.with_(cd=replace(CD, f_top=1500.0))),
+        ("above the woofer", BASE.with_(cd=replace(CD, sens=120.0))),
+        ("W into this top", BASE.with_(power=50.0, cd=replace(CD, power=20.0))),
+        ("series resistor of the pad burns", BASE.with_(pad=24.0, power=300.0)),
+    ]
+    for needle, design in cases:
+        assert any(needle in s for s in st.warnings(design)), needle
+
+
+def test_the_summary_and_the_parts_are_ready_to_show():
+    rows = dict(st.summary(BASE))
+    assert len(rows) >= 10
+    assert all(value.strip() and "{" not in value for value in rows.values())
+    assert rows["Woofer"] == "Tested Test 8"
+    assert rows["Drivers"] == "1"
+    assert rows["Crossover"] == "1000 Hz, 24 dB Linkwitz-Riley"
+    assert rows["Pattern frequency"] == "1000 Hz"
+    assert "dB SPL 2.83 V / 1 m" in rows["Sensitivity"]
+    assert "ohm nominal" in rows["Impedance"]
+
+
+# ----------------------------------------------------------------- empty and blank values
+
+def test_a_horn_driver_without_data_still_gives_curves():
+    blank = st.CompressionDriver(name="blank")
+    d = st.Design(DRV, blank, box="sealed", alignment="manual", vb=35.0, qtc=0.7,
+                  filters=False, power=0.0, pad=0.0)
+    r = st.response(d)
+    assert all(np.all(np.isfinite(r[key])) for key in CURVES)
+    assert r["pad_db"] == 0.0
+    p = st.cd_pressure(d, np.array([2000.0]))[0]
+    assert np.isfinite(abs(p)) and abs(p) > 0.0
+    for _name, value in st.summary(d):
+        assert isinstance(value, str) and "{" not in value
+
+
+def test_an_empty_frequency_array_is_a_finite_empty_answer():
+    r = st.response(BASE, freqs=np.array([]))
+    assert all(r[key].size == 0 for key in CURVES)
+    assert r["sensitivity"] == 0.0 and r["dip"] == 0.0
+    assert r["z_min"] == 0.0 and r["z_nominal"] == st.NOMINALS[-1]

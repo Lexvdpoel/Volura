@@ -4426,4 +4426,63 @@ TRANSLATIONS = {
         'De buitendiepte waar de hoorn hoogstens in past; Volura kiest hem als je hem vrij laat',
     'The outside height the horn must fit at the most; Volura chooses it when you leave it free':
         'De buitenhoogte waar de hoorn hoogstens in past; Volura kiest hem als je hem vrij laat',
+    # The two-way top on the horn driver (volura/speaker_top.py)
+    'Woofer': 'Woofer',
+    'Horn driver': 'Hoornluidspreker',
+    'Coverage': 'Spreidingshoek',
+    '{h:g} x {v:g} degrees': '{h:g} x {v:g} graden',
+    'Waveguide': 'Hoorn',
+    'Waveguide length': 'Lengte van de hoorn',
+    '{w} x {h} mm mouth, {l} mm long': 'monding {w} x {h} mm, {l} mm lang',
+    'Pattern frequency': 'Frequentie van de spreidingshoek',
+    'Cutoff': 'Ondergrens',
+    'Crossover': 'Crossover',
+    'Crossover frequency': 'Frequentie van de crossover',
+    '{f} Hz, {order}': '{f} Hz, {order}',
+    '12 dB Linkwitz-Riley': '12 dB Linkwitz-Riley',
+    '24 dB Linkwitz-Riley': '24 dB Linkwitz-Riley',
+    'Attenuation': 'Demping',
+    '{v} dB': '{v} dB',
+    'Driver offset': 'Verspringing van de luidspreker',
+    '{v} dB SPL {volts} V / 1 m': '{v} dB SPL {volts} V / 1 m',
+    '{nom} ohm nominal, {min} ohm minimum': '{nom} ohm nominaal, {min} ohm minimaal',
+    'Voltage': 'Spanning',
+    '{brand}{name} ({exit} mm exit)': '{brand}{name} ({exit} mm uitgang)',
+    'Series': 'In serie',
+    'Coil': 'Spoel',
+    'Capacitor': 'Condensator',
+    'Resistor': 'Weerstand',
+    'Zobel network': 'Zobel-netwerk',
+    'The crossover is at {f} Hz while the horn driver is not made to play below {min} Hz; the '
+    'resonance of its diaphragm will be heard.':
+        'De crossover staat op {f} Hz terwijl de hoornluidspreker niet gemaakt is om onder '
+        '{min} Hz te spelen; je hoort dan de resonantie van zijn membraan.',
+    'The waveguide only starts loading the driver at {f} Hz, above the crossover of {fx} Hz: a '
+    'longer waveguide or a higher crossover fixes it.':
+        'De hoorn gaat de luidspreker pas bij {f} Hz laden, boven de crossover van {fx} Hz: een '
+        'langere hoorn of een hogere crossover lost het op.',
+    'The response of the horn driver falls at {top} Hz, which is close to the crossover of '
+    '{fx} Hz: this top will be missing its top end.':
+        'De respons van de hoornluidspreker valt weg bij {top} Hz, wat dicht bij de crossover '
+        'van {fx} Hz ligt: deze top mist dan zijn hoogte.',
+    'The horn driver is {v} dB above the woofer, more than the {max} dB an L-pad takes away: '
+    'choose a horn driver with a lower sensitivity.':
+        'De hoornluidspreker is {v} dB luider dan de woofer, meer dan de {max} dB die een L-pad '
+        'eraf haalt: kies een hoornluidspreker met een lagere gevoeligheid.',
+    'The two branches take {v} dB from each other around the crossover: the offset of the horn '
+    'driver or the crossover frequency is not right.':
+        'De twee takken nemen elkaar rond de crossover {v} dB: de verspringing van de '
+        'hoornluidspreker of de frequentie van de crossover klopt niet.',
+    'The impedance falls to {v} ohm, which is low for a load rated {nom} ohm; an amplifier does '
+    'not like that.':
+        'De impedantie daalt tot {v} ohm, wat laag is voor een belasting van {nom} ohm; een '
+        'versterker houdt daar niet van.',
+    'The amplifier puts {w} W into this top while the horn driver takes {p} W: the coil of the '
+    'diaphragm will not last long.':
+        'De versterker stuurt {w} W naar deze top terwijl de hoornluidspreker {p} W aankan: de '
+        'spoel van het membraan houdt dat niet lang vol.',
+    'The series resistor of the pad burns {v} W at full power, more than the biggest rating that '
+    'is wound; take the level off in the amplifier instead.':
+        'De weerstand in serie van de pad verbrandt {v} W op vol vermogen, meer dan de grootste '
+        'uitvoering die gewikkeld wordt; haal het niveau liever van de versterker af.',
 }
