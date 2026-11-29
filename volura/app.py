@@ -27,7 +27,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QColorDialog, QComboBox,
 
 from . import (__version__, background, bag_clip, ball_joint, battery_holder, bin_rack,
                bit_holder, boxgen, bracket, braille,
-               cable_chain, cable_clip, cable_comb, cable_winder, calibrations, cam, card_holder,
+               cable_chain, cable_clip, cable_comb, cable_gland, cable_winder, calibrations, cam, card_holder,
                coaster, cookie_cutter,
                desk_hook, door_wedge, drawer_organizer,
                dxf, enclosure, errors, face_text, fan_guard, filament_clip,
@@ -197,8 +197,8 @@ PART_CATEGORIES = (
                               "a_snap_fit",
                               "a_spool_adapter", "a_spring", "a_spur_gear_3d", "a_standoff",
                               "a_timing_pulley")),
-    (tr_noop("&Cables"), ("a_cable_chain", "a_cable_clip", "a_cable_comb", "a_cable_winder",
-                          "a_tie_mount")),
+    (tr_noop("&Cables"), ("a_cable_chain", "a_cable_clip", "a_cable_comb", "a_cable_gland",
+                          "a_cable_winder", "a_tie_mount")),
     (tr_noop("&Storage"), ("a_battery_holder", "a_bin_rack", "a_bit_holder",
                            "a_drawer_organizer", "a_gridfinity", "a_hex_key_holder",
                            "a_card_holder", "a_pegboard", "a_project_box", "a_screw_jar",
@@ -1518,6 +1518,27 @@ class Settings:
         self.pulley_nut = self._bool("pulley_nut", True)
         self.pulley_bearing = self._bool("pulley_bearing", True)
         for key, default, lo, hi in (
+                ("cable_gland_cable", 6.0, cable_gland.CABLE_MIN, cable_gland.CABLE_MAX),
+                ("cable_gland_wall", cable_gland.WALL_DEFAULT, cable_gland.WALL_MIN,
+                 cable_gland.WALL_MAX),
+                ("cable_gland_squeeze", cable_gland.SQUEEZE_DEFAULT, cable_gland.SQUEEZE_MIN,
+                 cable_gland.SQUEEZE_MAX)):
+            try:
+                value = float(self.q.value(key, default))
+            except (TypeError, ValueError):
+                value = default
+            setattr(self, key, max(lo, min(hi, value)))
+        self.cable_gland_size = str(self.q.value("cable_gland_size", "")).strip().upper()
+        if self.cable_gland_size and self.cable_gland_size not in cable_gland.RANGE_LO:
+            self.cable_gland_size = ""
+        try:
+            fingers = int(self.q.value("cable_gland_fingers", cable_gland.FINGERS_MAX))
+        except (TypeError, ValueError):
+            fingers = cable_gland.FINGERS_MAX
+        self.cable_gland_fingers = max(cable_gland.FINGERS_MIN,
+                                       min(cable_gland.FINGERS_MAX, fingers))
+        self.cable_gland_seal = self._bool("cable_gland_seal", True)
+        for key, default, lo, hi in (
                 ("drawer_organizer_length", 200.0, drawer_organizer.LENGTH_MIN,
                  drawer_organizer.LENGTH_MAX),
                 ("drawer_organizer_width", 150.0, drawer_organizer.WIDTH_MIN,
@@ -2142,6 +2163,9 @@ class Settings:
                     "pulley_clearance", "pulley_flanges", "pulley_flange", "pulley_hub",
                     "pulley_hub_d", "pulley_hub_h", "pulley_bore", "pulley_flat", "pulley_nut",
                     "pulley_bearing"):
+            self.q.setValue(key, getattr(self, key))
+        for key in ("cable_gland_cable", "cable_gland_wall", "cable_gland_size",
+                    "cable_gland_seal", "cable_gland_squeeze", "cable_gland_fingers"):
             self.q.setValue(key, getattr(self, key))
         for key in ("drawer_organizer_length", "drawer_organizer_width", "drawer_organizer_height",
                     "drawer_organizer_clearance", "drawer_organizer_cols", "drawer_organizer_rows",
@@ -3722,6 +3746,16 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                                  "narrower than the cable, so the bundle stays in line behind your PC "
                                  "instead of tangling in one knot; it prints lying flat, so nothing "
                                  "needs support"))
+        # ---- cable gland
+        self.a_cable_gland = A(tr("Cable Gland…"),
+                               lambda checked=False: self.cable_gland_dialog(), None,
+                               "cable_gland", False,
+                               tr("Add a gland that leads a cable through the wall of an enclosure: "
+                                  "a body with two metric threads, a lock nut that holds it in the "
+                                  "wall, a tube that is cut into fingers the dome cap closes round "
+                                  "the cable, and the sleeve that goes between them - print that one "
+                                  "in TPU; every part prints standing on a face of its own, with no "
+                                  "support but in the threads"))
         # ---- holding tabs
         self.a_holding_tabs = A(tr("Holding &Tabs…"),
                                 lambda checked=False: self.holding_tabs_dialog(), None, "tabs",

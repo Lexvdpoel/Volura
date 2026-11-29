@@ -26,7 +26,8 @@ import pytest  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from volura import (bag_clip, battery_holder, bin_rack, bit_holder, bracket, bridge_test,  # noqa: E402
-                    cable_chain, cable_clip, cable_comb, cable_winder, calibration_cube,
+                    cable_chain, cable_clip, cable_comb, cable_gland, cable_winder,
+                    calibration_cube,
                     card_holder, coaster, cookie_cutter, desk_hook, door_wedge, drawer_organizer,
                     enclosure,
                     fan_guard, filament_clip, first_layer_test,
@@ -436,6 +437,12 @@ CASES = [
     ("spur gear default", lambda: gear(12)),
     ("spur gear with bore", lambda: gear(20, module=1.5, thickness=6.0, bore=8.0)),
     ("spur gear many teeth", lambda: gear(48, module=1.0, thickness=10.0, backlash=0.2)),
+
+    ("cable gland default", lambda: [m for _n, m in cable_gland.cable_gland()]),
+    ("cable gland smallest with seal", lambda: [m for _n, m in cable_gland.cable_gland(
+        cable=6.5, wall=1.0, size="M12")]),
+    ("cable gland large without seal", lambda: [m for _n, m in cable_gland.cable_gland(
+        cable=22.0, wall=10.0, size="M32", seal=False, squeeze=1.5, fingers=6)]),
 
     ("timing pulley default", lambda: [pulley.timing_pulley()]),
     ("timing pulley one collar bush with a flat", lambda: [pulley.timing_pulley(

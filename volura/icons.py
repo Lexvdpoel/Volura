@@ -464,6 +464,16 @@ SVG = {
                      f'stroke-linecap="round"/>'
                      f'<circle cx="12" cy="12" r="5.4" fill="#cfe0f5" {S()}/>'
                      f'<path d="M9.7 13.4 A2.7 2.7 0 1 1 14.3 13.4 Z" fill="#fff" {S(w=1.2)}/>',
+    # cable gland: the hexagon body, its thread, the dome cap and the cable through the middle
+    "cable_gland": f'<path d="M1.6 12 L6.6 12" {N} stroke="#9a9a9a" stroke-width="2.6" '
+                   f'stroke-linecap="round"/>'
+                   f'<rect x="6.2" y="6.8" width="4.8" height="10.4" rx="1.2" fill="#eef2f7" {S()}/>'
+                   f'<path d="M11.4 9.4 L14.6 9.4 M11.4 12 L14.6 12 M11.4 14.6 L14.6 14.6" {N} '
+                   f'stroke="#3b7dd8" stroke-width="1.4" stroke-linecap="round"/>'
+                   f'<path d="M14.4 5.8 L17.8 5.8 Q21.2 5.8 21.2 9.2 L21.2 14.8 Q21.2 18.2 17.8 '
+                   f'18.2 L14.4 18.2 Z" fill="#cfe0f5" {S()}/>'
+                   f'<path d="M21.2 12 L22.8 12" {N} stroke="#9a9a9a" stroke-width="2.6" '
+                   f'stroke-linecap="round"/>',
     # drawer organizer: a tray with rounded corners, divided into compartments, with finger notches
     "drawer_organizer": f'<rect x="2.5" y="5" width="19" height="14" rx="3" fill="#eef2f7" {S()}/>'
                         f'<path d="M12 5 L12 19 M2.5 12 L21.5 12" {N} stroke="#9a9a9a" '

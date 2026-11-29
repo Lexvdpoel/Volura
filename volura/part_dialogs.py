@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QColorDialog, QDialog, QDia
                                QSpinBox, QWidget)
 
 from . import (bag_clip, ball_joint, battery_holder, bin_rack, bit_holder, bracket, braille,
-               cable_chain, cable_clip, cable_comb, cable_winder, card_holder, coaster,
+               cable_chain, cable_clip, cable_comb, cable_gland, cable_winder, card_holder, coaster,
                cookie_cutter, desk_hook, door_wedge, drawer_organizer, enclosure, face_text,
                fan_guard, filament_clip, fonts, gears, gridfinity, grommet, hex_key_holder,
                hinge, hose_adapter, hose_clamp, knob, label_plate, lithophane, pegboard, pen_cup,
@@ -322,6 +322,123 @@ class PulleyDialog(QDialog):
                 "bore": round(self.bore.value(), 6), "flat": round(self.flat.value(), 6),
                 "nut": bool(self.screw.isChecked() and self._wheel()),
                 "bearing": bool(self.bearing.isChecked() and not self._wheel())}
+
+
+class CableGlandDialog(QDialog):
+    """The "Cable Gland…" dialog: a gland that leads a cable through the wall of an enclosure.
+
+    The user fills in the cable and the wall, because those are what the gland has to fit; the size
+    of the thread follows from the cable - the smallest size whose range takes it - unless a size of
+    its own is asked for. The seal is the sleeve that is printed in TPU; without it the fingers close
+    on the cable itself. Under the fields the gland stands in figures, because that is what the user
+    checks it against: the hole to drill in the wall, how far the cap closes the clamp and how tall
+    the body comes out of the wall. The values come from Settings and the new ones are remembered.
+    """
+
+    def __init__(self, win):
+        super().__init__(win)
+        s = win.settings
+        self.setWindowTitle(tr("Cable Gland"))
+        lay = QFormLayout(self)
+
+        def spin(lo, hi, value, step=0.5, dec=1):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(dec)
+            sp.setSingleStep(step)
+            sp.setSuffix(" mm")
+            sp.setValue(float(value))
+            return sp
+
+        self.cable = spin(cable_gland.CABLE_MIN, cable_gland.CABLE_MAX, s.cable_gland_cable, 0.5)
+        self.cable.setToolTip(tr("How thick the cable is that goes through the wall; every size of "
+                                 "gland takes a range of cables, the way a supplier's table says"))
+        self.wall = spin(cable_gland.WALL_MIN, cable_gland.WALL_MAX, s.cable_gland_wall, 0.5)
+        self.wall.setToolTip(tr("How thick the wall is that the gland goes through; the nut and the "
+                                "hexagon hold it between them"))
+        self.size = QComboBox()
+        self.size.addItem(tr("Smallest that fits"), "")
+        for name, (_lo, hi) in cable_gland.SIZES:
+            self.size.addItem(tr("{size} - up to {cable} mm").format(size=name, cable=f"{hi:g}"),
+                              name)
+        self.size.setCurrentIndex(max(0, self.size.findData(str(s.cable_gland_size or ""))))
+        self.size.setToolTip(tr("The thread of the gland; a gland is named after its thread and "
+                                "every size here has a pitch of 1.5 mm"))
+        self.seal = QCheckBox(tr("Seal sleeve (print it in TPU)"))
+        self.seal.setChecked(bool(s.cable_gland_seal))
+        self.seal.setToolTip(tr("The loose sleeve between the fingers and the cable: the fingers "
+                                "squeeze the sleeve and the sleeve grips the cable; without it the "
+                                "fingers close on the cable itself"))
+        self.squeeze = spin(cable_gland.SQUEEZE_MIN, cable_gland.SQUEEZE_MAX,
+                            s.cable_gland_squeeze, 0.1, 2)
+        self.squeeze.setToolTip(tr("How far the cap squeezes that sleeve on the radius; flexible "
+                                   "material takes more than you would think"))
+        self.fingers = QSpinBox()
+        self.fingers.setRange(cable_gland.FINGERS_MIN, cable_gland.FINGERS_MAX)
+        self.fingers.setValue(int(s.cable_gland_fingers))
+        self.fingers.setToolTip(tr("How many fingers the tube is cut into; a small gland cannot take "
+                                   "many, because the slots have to fit round its bore"))
+        self.info = QLabel()
+        self.info.setWordWrap(True)
+        lay.addRow(tr("Cable"), self.cable)
+        lay.addRow(tr("Wall thickness"), self.wall)
+        lay.addRow(tr("Thread"), self.size)
+        lay.addRow("", self.seal)
+        lay.addRow(tr("Squeeze"), self.squeeze)
+        lay.addRow(tr("Fingers"), self.fingers)
+        lay.addRow(self.info)
+        for w in (self.cable, self.wall, self.squeeze):
+            w.valueChanged.connect(self._changed)
+        self.size.currentIndexChanged.connect(self._changed)
+        self.fingers.valueChanged.connect(self._changed)
+        self.seal.toggled.connect(self._changed)
+        self.bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        self.bb.accepted.connect(self.accept)
+        self.bb.rejected.connect(self.reject)
+        lay.addRow(self.bb)
+        self._changed()
+
+    def _changed(self, *_):
+        """The hole to drill, the clamp the cap closes and what was taken from what was asked."""
+        self.squeeze.setEnabled(self.seal.isChecked())
+        try:
+            n = cable_gland.sizes(**self.options())
+        except ValueError as exc:
+            self.info.setStyleSheet(f"color: {theme.color('warn')};")
+            self.info.setText("<i>" + str(exc) + "</i>")
+            self.bb.button(QDialogButtonBox.Ok).setEnabled(False)
+            return
+        self.bb.button(QDialogButtonBox.Ok).setEnabled(True)
+        parts = [tr("An {size} gland of {pitch:g} mm pitch for a cable of Ø{cable:g} mm in a wall of "
+                    "{wall:g} mm: {drill}. The body stands {above:.1f} mm out of the wall and the "
+                    "clamp closes to Ø{close:.1f} mm{how}.")
+                 .format(size=n["size"], pitch=n["pitch"], cable=n["cable"], wall=n["wall"],
+                         drill=cable_gland.drill_text(n["major"]),
+                         above=n["cap_len"] + n["finger_len"], close=2.0 * (n["r_bore"] - n["close"]),
+                         how=tr(", which is {s:g} mm on the radius off the sleeve of Ø{bore:.1f} mm"
+                                ).format(s=n["squeeze"], bore=n["bore"]) if n["seal"]
+                         else tr(", on the cable itself"))]
+        warned = False
+        if n["cable"] > n["range_hi"] + 1e-6:
+            warned = True
+            parts.append(tr("The clamp of an {size} gland is made for cables of {lo:g} to {hi:g} mm;"
+                            " a cable of {cable:g} mm is better led through a {want} gland.")
+                         .format(size=n["size"], lo=n["range_lo"], hi=n["range_hi"],
+                                 cable=n["cable"], want=cable_gland.pick(n["cable"])))
+        if n["fingers"] < self.fingers.value():
+            warned = True
+            parts.append(tr("A bore of Ø{bore:.1f} mm has no room for {ask} slots of {w:g} mm, so "
+                            "the tube is cut into {got} fingers.")
+                         .format(bore=n["bore"], ask=self.fingers.value(), w=cable_gland.SLOT_W,
+                                 got=n["fingers"]))
+        self.info.setStyleSheet(f"color: {theme.color('warn')};" if warned else "")
+        self.info.setText("<i>" + " ".join(parts) + "</i>")
+
+    def options(self) -> dict:
+        return {"cable": round(self.cable.value(), 6), "wall": round(self.wall.value(), 6),
+                "size": str(self.size.currentData() or "") or None,
+                "seal": bool(self.seal.isChecked()),
+                "squeeze": round(self.squeeze.value(), 6), "fingers": int(self.fingers.value())}
 
 
 class ProjectBoxDialog(QDialog):

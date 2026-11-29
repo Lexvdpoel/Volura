@@ -614,6 +614,28 @@ gets for free.
   catches the cable and guides it into its seat. The plate keeps 3.5 mm of plastic all round and
   rounds its corners with 2 mm, and the number of cables is taken back to what fits 250 mm. It prints
   lying flat - every face is vertical or horizontal - so nothing overhangs and nothing needs support
+- **Cable Gland** (Draw > Parts): a gland that leads a cable through the wall of an enclosure and
+  clamps it there, so the cable cannot be pulled out or twisted round and the hole is sealed. You enter
+  the cable (2 to 25 mm) and the wall (1 to 10 mm) and the gland picks the smallest of its five metric
+  sizes that takes that cable - M12 for 3 to 6.5 mm, M16 for 4 to 8, M20 for 6 to 12, M25 for 10 to 16
+  and M32 for 15 to 22, all with a pitch of 1.5 mm - or you name a size of your own. The dialog says
+  the hole to drill in the wall, which is the thread plus 0.3 mm so the gland turns into it, how far the
+  body stands out of the wall and to what diameter the cap closes the clamp. The body is a hexagon with
+  two threads on one axis: the wall thread, long enough to come a millimetre through the wall, the ring
+  of the nut and the nut, and the cap thread, above which stands the tube that is cut into six to eight
+  fingers. The dome cap screws on over those fingers; its inside carries the matching thread and a cone
+  of 15 degrees that catches the fingers, runs past their tips and presses them together - never past
+  the cable that lies between them, so a cable of the asked diameter always comes through - and its
+  skirt is cut into six flats you turn
+  it by by hand. Between the fingers and the cable lies the seal - a sleeve whose inside is half a
+  millimetre under the cable, which you print in TPU; without it the fingers close on the cable itself.
+  The lock nut is the slim counter nut of its size, with a raised ring outside the thread that rests on
+  the face of the wall round the hole, so the nut holds the wall between it and the flange and cannot
+  wander off the thread before the gland is in the wall. The mouth of the cap stands a turn of the
+  thread clear of the nut, so the cap can still be turned tight by hand. The
+  four parts come into the model side by side in one undo step, each named for what it is, and every one
+  of them prints standing on a face of its own: the flanks of the threads are the only faces that look
+  down by more than 45 degrees, and a slice without support confirms it
 - **Elephant Foot Chamfer** (3D Printing): a small chamfer along the bottom edges of the
   selected groups, or of all visible groups when nothing is selected, so the squashed first layer of
   the print no longer sticks out ("elephant's foot"); the size is 0.4 mm by default and is

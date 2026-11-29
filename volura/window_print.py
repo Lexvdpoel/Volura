@@ -28,7 +28,8 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox,
 
 from . import (background, bag_clip, ball_joint, battery_holder, bin_rack, bit_holder, bracket,
                braille,
-               bridge_test, cable_chain, cable_clip, cable_comb, cable_winder, calibration_cube,
+               bridge_test, cable_chain, cable_clip, cable_comb, cable_gland, cable_winder,
+               calibration_cube,
                card_holder, coaster, cookie_cutter, desk_hook, door_wedge, drawer_organizer,
                enclosure, face_text, fan_guard, fileio, filament_clip, first_layer_test,
                flow_rate_test, gears, gridfinity, grommet, hex_key_holder, hinge, hose_adapter,
@@ -49,7 +50,8 @@ from .inference import GeoCache
 from .model import ROOT
 from .part_dialogs import (BagClipDialog, BallJointDialog, BatteryHolderDialog, BinRackDialog,
                            BitHolderDialog, BrailleLabelDialog, BracketDialog,
-                           CableChainDialog, CableClipDialog, CableCombDialog, CableWinderDialog,
+                           CableChainDialog, CableClipDialog, CableCombDialog, CableGlandDialog,
+                           CableWinderDialog,
                            CardHolderDialog, CoasterDialog, CookieCutterDialog, DeskHookDialog,
                            DoorWedgeDialog, DrawerOrganizerDialog, FaceTextDialog,
                            FanGuardDialog, FilamentClipDialog,
@@ -931,6 +933,65 @@ class PrintMixin:
             self.view.set_status(failed.format(error=exc))
 
         background.run(self, work, text=build, on_done=done, on_error=gone)
+
+    # ------------------------------------------------------------ cable gland
+    def cable_gland_dialog(self):
+        """Draw > Parts > Cables > Cable Gland…: a gland that leads a cable through a wall."""
+        dlg = CableGlandDialog(self)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        for key in ("cable", "wall", "size", "seal", "squeeze", "fingers"):
+            setattr(self.settings, "cable_gland_" + key, options[key])
+        self.settings.save()
+        made = self.make_cable_gland_model(options)
+        self.setFocus()
+        return made
+
+    def make_cable_gland_model(self, options):
+        """The four parts of a gland on the bed as they print: one undo step, next to the model.
+
+        The two threads, the slots of the fingers and the funnel inside the cap are booleans, so the
+        gland is built in the background, like the pulley. The parts come back side by side and each
+        stands on the face it prints on: the body on its hexagon with its threads up, the cap on its
+        dome with its mouth in the air, the seal on the end that goes in first and the nut on the face
+        that is printed last. They keep the names of what they are, so the seal is not printed in the
+        wrong material, and the hole to drill in the wall is said with them.
+        """
+        self.set_mode("3d")
+        doc = self.doc
+        size = {k: options[k] for k in ("cable", "wall", "size", "seal", "squeeze", "fingers")}
+        bb = doc.model_bbox()
+        bx, by, _bz = self.settings.bed_size
+
+        def work(report):
+            report(0.1, tr("Building the cable gland…"))
+            parts = cable_gland.cable_gland(**size)
+            for _name, m in parts:
+                if m.status() != mf.Error.NoError or m.is_empty():
+                    raise ValueError(tr("the result is not a valid volume"))
+            boxes = [np.asarray(m.bounding_box(), dtype=float) for _name, m in parts]
+            left, right = min(b[0] for b in boxes), max(b[3] for b in boxes)
+            if float(right - left) > bx - 2.0 * cable_gland.BED_GAP:
+                raise ValueError(tr("the parts of the gland are too wide for this bed"))
+            x = (0.5 * bx - 0.5 * (right + left)) if bb is None else float(bb[1][0]) + 10.0 - left
+            return [(name, m.translate((x, 0.5 * by, 0.0))) for name, m in parts]
+
+        def done(parts):
+            doc.checkpoint()                # one undo takes the whole gland away again
+            color = self.settings.current_color
+            groups = [ops.group_from_manifold(doc, m, color, name) for name, m in parts]
+            doc.set_selection([("g", g.id, g.id) for g in groups])
+            doc.notify()
+            self.view.set_status(tr("Cable gland added: {drill}").format(
+                drill=cable_gland.drill_text(cable_gland.sizes(**size)["major"])))
+
+        def failed(exc):
+            self.view.set_status(tr("Cable gland failed: {error}").format(error=exc))
+
+        background.run(self, work, text=tr("Building the cable gland…"), on_done=done,
+                       on_error=failed)
 
     # ------------------------------------------------------------ snap-fit clip
     def snap_fit_dialog(self):
