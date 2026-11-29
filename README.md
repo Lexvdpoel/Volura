@@ -799,6 +799,13 @@ gets for free.
     them, warned beforehand when it does not. What a
     print used goes off those spools when the print starts on the printer, or from *Mark as
     printed* when you start the print yourself from an SD card or a USB stick
+    - makers who keep their rolls on a [Spoolman](https://github.com/Donkie/Spoolman) server type
+      its address under *Spoolman server* there and press *Load from Spoolman*: those rolls come on
+      the list, marked *(Spoolman)*, beside your own, and asking again replaces what the server
+      gave before and leaves your own spools alone. Those rolls belong to Spoolman, so *Edit*,
+      *Set left…* and *Remove* leave them alone - you change them in Spoolman - and what a print
+      took off one of them is handed back to the server when the print starts. A server that does
+      not answer is said in the window, and the grams still come off the spool here
   - **Print History** (*Window > Print History…*): every print you made, the newest first, with
     the moment it was made, the model it was sliced from, the printer that took it, what became
     of it and what it used in grams and hours of printing; under the list stands what really ran,
@@ -1149,6 +1156,8 @@ volura/
   bed_mesh.py   the numbers and colours of a bed mesh; bed_mesh_dialog.py is Window > Bed Mesh…
   spools.py     the rolls of filament on the shelf and what is left on each; spools_dialog.py is
                 Window > Spools…
+  spoolman.py   the rolls of filament that stand on a Spoolman server instead of on your own
+                shelf, and what a print handed back to that server
   print_history.py  the prints you made and the G-codes Volura kept of them;
                 print_history_dialog.py is Window > Print History…
   print_queue.py  the prints that wait for the first printer that is free, and the rule that

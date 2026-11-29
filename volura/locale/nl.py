@@ -3734,6 +3734,34 @@ TRANSLATIONS = {
         'Haal wat deze print verbruikte van de spoelen hierboven, voor een print die vanaf een '
         'sd-kaart of usb-stick is begonnen',
     'Taken from the spools': 'Van de spoelen afgenomen',
+    # Spoolman: the spools of a server, beside your own (volura/spoolman.py)
+    'Spoolman server': 'Spoolman-server',
+    'The address of the Spoolman server that keeps your spools; empty means Volura keeps them '
+    'all itself':
+        'Het adres van de Spoolman-server die je spoelen bijhoudt; leeg betekent dat Volura ze '
+        'allemaal zelf bijhoudt',
+    'Load from Spoolman': 'Laden van Spoolman',
+    'Put the spools of that server on the list, beside your own; you change them in Spoolman':
+        'Zet de spoelen van die server op de lijst, naast die van jou; in Spoolman verander je '
+        'ze',
+    '(Spoolman)': '(Spoolman)',
+    'Edit this spool in Spoolman': 'Verander deze spoel in Spoolman',
+    'Fill in the address of the Spoolman server first.':
+        'Typ eerst het adres van de Spoolman-server.',
+    'Speaking to Spoolman…': 'Spoolman aanspreken…',
+    '{n} spools loaded from Spoolman.': '{n} spoelen geladen van Spoolman.',
+    'Spoolman was not updated: {error}': 'Spoolman is niet bijgewerkt: {error}',
+    'Nothing answers at {url}. Is Spoolman running, and is the address right?':
+        'Op {url} antwoordt niets. Draait Spoolman, en klopt het adres?',
+    '{url} is not the address of a Spoolman server.':
+        '{url} is niet het adres van een Spoolman-server.',
+    '{url} does not answer as Spoolman does.': '{url} antwoordt niet zoals Spoolman doet.',
+    '{url} answered something that is not a list of spools.':
+        '{url} antwoordde met iets dat geen lijst van spoelen is.',
+    '{text} is not the address of a Spoolman server. Type for example 192.168.1.50:7912 or '
+    'spoolman.home.':
+        '{text} is niet het adres van een Spoolman-server. Typ bijvoorbeeld 192.168.1.50:7912 '
+        'of spoolman.home.',
     # Print History: Window > Print History… and what the print preview writes there
     # (volura/print_history.py)
     'Saved': 'Opgeslagen',

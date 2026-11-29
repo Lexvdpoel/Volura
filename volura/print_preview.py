@@ -27,7 +27,8 @@ Every print has its spool beside it: which roll on the shelf its filament comes 
 that roll still holds enough for the print (Window > Spools…, volura.spools) - one row for a
 print of one filament, one row per filament when the print uses more. A print that starts on a
 printer through Volura has its grams taken off those spools, and so has one the user started by
-hand with Mark as printed.
+hand with Mark as printed. A roll that stands on a Spoolman server is weighed the same way and
+the server is told what came off it, so the two do not drift apart (volura.spoolman).
 """
 from __future__ import annotations
 
@@ -44,7 +45,8 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, 
                                QMessageBox, QPushButton, QSlider, QTableWidget,
                                QTableWidgetItem, QVBoxLayout)
 
-from . import (background, errors, printer_link, print_history, print_queue, spools, theme)
+from . import (background, errors, printer_link, print_history, print_queue, spools, spoolman,
+               theme)
 from . import gcode_preview as gp
 from .camera import Camera
 from .i18n import tr, tr_noop
@@ -636,6 +638,7 @@ class PrintPreviewDialog(QDialog):
         self.row_count = max(preview.materials, len(self.filaments)) if self.by_filament \
             else (1 if self.filaments else 0)
         self.spool_combos, self.spool_notes = [], []      # one of each per filament
+        self._spoolman_job = None             # the server that is told what this print used
         self.mark = None                      # only when the print says what it used
         self.taken_note = None                # "Taken from the spools", once they are lighter
         self._taken = False                   # what this print used came off the spools
@@ -932,10 +935,12 @@ class PrintPreviewDialog(QDialog):
                 need[spool_id] = need.get(spool_id, 0.0) + grams
         if not need:
             return []
-        took, kept = [], []
+        took, kept, server = [], [], []
         for spool in spools.records(self._read_spools()):
             if spool.id in need:
                 took.append((spool.name or spool.id, need[spool.id]))
+                if spoolman.is_spoolman(spool.id):
+                    server.append((spool.id, need[spool.id]))
                 kept.append(spools.take(spool, need[spool.id]))
             else:
                 kept.append(spool)
@@ -944,10 +949,45 @@ class PrintPreviewDialog(QDialog):
         self.spools = kept
         self._taken = True
         self._keep_spools()
+        self._tell_spoolman(server)
         for i in range(len(self.spool_notes)):
             self._show_spool(i)
         self._show_taken()
         return took
+
+    def _tell_spoolman(self, used: list):
+        """Tell a Spoolman server what came off its spools, so it stays right about them.
+
+        The server is a program on the network, so it is asked off the GUI thread. A server that
+        does not answer does not hold the print up either: the grams are off the spools here
+        whatever it hears, every roll of this print is asked in its turn, and the status bar says
+        the first thing it did not hear."""
+        if not used:
+            return
+        where = str(getattr(self.settings, "spoolman_url", "") or "")
+        if not where:
+            return
+
+        def work(report):
+            wrong = None
+            for spool_id, grams in used:
+                try:
+                    spoolman.use(where, spool_id, grams)
+                except spoolman.SpoolmanError as exc:
+                    wrong = wrong or exc       # the first is what the user can do something with
+            if wrong is not None:              # every roll was asked, also when one refused
+                raise wrong
+
+        def failed(exc):
+            if not background.alive(self.win):
+                return
+            hint = getattr(self.win, "hint", None)
+            if hint is not None:
+                hint.setText(tr("Spoolman was not updated: {error}").format(error=exc))
+
+        self._spoolman_job = background.run(None, work, text=tr("Speaking to Spoolman…"),
+                                            can_cancel=False, show_dialog=False,
+                                            on_error=failed)
 
     def _mark_printed(self):
         """Mark as printed: this print was started by hand, so the grams come off here."""

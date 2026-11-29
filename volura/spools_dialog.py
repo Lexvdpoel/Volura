@@ -13,6 +13,13 @@ preview uses to put the right spools on top of the list of a filament.
 
 What is put here is kept right away, under `spools` in the settings (volura.spools), the same
 way the printers of Window > Preferences > Printers are kept.
+
+Many makers keep their rolls on a Spoolman server instead (volura.spoolman). Its address stands
+under *Spoolman server* and *Load from Spoolman* puts its spools on the list, marked
+"(Spoolman)"; what it gave before is then replaced by what it has now, while your own spools
+stay. Those rolls belong to the server, so Edit, Set left… and Remove do not touch them - you
+change them in Spoolman - and the print preview hands back to the server what a print took off
+one of them.
 """
 from __future__ import annotations
 
@@ -20,10 +27,11 @@ from PySide6.QtCore import QSize
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (QAbstractItemView, QColorDialog, QComboBox, QDialog,
                                QDialogButtonBox, QDoubleSpinBox, QFormLayout, QHBoxLayout,
-                               QHeaderView, QLineEdit, QInputDialog, QMessageBox, QProgressBar,
-                               QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout)
+                               QHeaderView, QLabel, QLineEdit, QInputDialog, QMessageBox,
+                               QProgressBar, QPushButton, QTableWidget, QTableWidgetItem,
+                               QVBoxLayout)
 
-from . import spools
+from . import background, spools, spoolman
 from .app_dialogs import FILAMENT_MATERIALS
 from .i18n import tr
 from .panels import note, swatch
@@ -123,7 +131,9 @@ class SpoolsDialog(QDialog):
     """Window > Spools…: every roll of filament on the shelf, with Add, Edit and Set left…
 
     Changes are kept right away, like the layers panel of the Default Tray keeps its own,
-    because a spool is weighed between prints and there is nothing to undo."""
+    because a spool is weighed between prints and there is nothing to undo. Rolls that stand on
+    a Spoolman server are of that server: they are on the list to print from, but only there to
+    change (see volura.spoolman)."""
 
     WIDTHS = (26, 190, 90, 185, 105)     # colour, name, material, what is left, how full
 
@@ -133,6 +143,7 @@ class SpoolsDialog(QDialog):
         self.setWindowTitle(tr("Spools"))
         self.resize(640, 420)
         self.spools = spools.records(getattr(getattr(win, "settings", None), "spools", None))
+        self._job = None                  # the server that is being asked, if one is
         lay = QVBoxLayout(self)
         row = QHBoxLayout()
         self.table = QTableWidget(0, len(self.WIDTHS))
@@ -167,9 +178,29 @@ class SpoolsDialog(QDialog):
         self.b_remove.clicked.connect(self._remove_spool)
         for button in (self.b_add, self.b_edit, self.b_left, self.b_remove):
             side.addWidget(button)
+        # what those buttons say when the spool is yours; a spool of a server says something else
+        self._own_tips = {button: button.toolTip()
+                          for button in (self.b_edit, self.b_left, self.b_remove)}
         side.addStretch(1)
         row.addLayout(side)
         lay.addLayout(row, 1)
+        server = QHBoxLayout()
+        server.addWidget(QLabel(tr("Spoolman server")))
+        self.spm_url = QLineEdit(str(getattr(getattr(win, "settings", None), "spoolman_url",
+                                             "") or ""))
+        self.spm_url.setPlaceholderText("192.168.1.50:7912")
+        self.spm_url.setToolTip(tr("The address of the Spoolman server that keeps your spools; "
+                                   "empty means Volura keeps them all itself"))
+        self.b_load = QPushButton(tr("Load from Spoolman"))
+        self.b_load.setToolTip(tr("Put the spools of that server on the list, beside your own; "
+                                  "you change them in Spoolman"))
+        self.b_load.clicked.connect(self._load_spoolman)
+        server.addWidget(self.spm_url, 1)
+        server.addWidget(self.b_load)
+        lay.addLayout(server)
+        self.spm_answer = QLabel()
+        self.spm_answer.setWordWrap(True)
+        lay.addWidget(self.spm_answer)
         lay.addWidget(note(tr("The print preview takes what a print uses off the spool you "
                               "point every filament at, and says beforehand whether that spool "
                               "still has enough. Weigh a spool with Set left… and the weight of "
@@ -181,6 +212,13 @@ class SpoolsDialog(QDialog):
         self._reload(0)
 
     # ------------------------------------------------------------------ the rows
+    def _name_text(self, spool) -> str:
+        """How a spool stands in the list; one that came from a Spoolman server says so, because
+        it is also changed there."""
+        if not spoolman.is_spoolman(spool.id):
+            return spool.name
+        return " ".join(part for part in (spool.name, tr("(Spoolman)")) if part)
+
     def _bar(self, spool) -> QProgressBar:
         """The little bar on a row: how full this spool still is."""
         bar = QProgressBar()
@@ -203,7 +241,7 @@ class SpoolsDialog(QDialog):
             r = self.table.rowCount()
             self.table.insertRow(r)
             self.table.setItem(r, 0, QTableWidgetItem(swatch(spool.colour), ""))
-            self.table.setItem(r, 1, QTableWidgetItem(spool.name))
+            self.table.setItem(r, 1, QTableWidgetItem(self._name_text(spool)))
             self.table.setItem(r, 2, QTableWidgetItem(spool.material))
             self.table.setItem(r, 3, QTableWidgetItem(spools.left_text(spool)))
             self.table.setCellWidget(r, 4, self._bar(spool))
@@ -217,11 +255,20 @@ class SpoolsDialog(QDialog):
         row = self.table.currentRow()
         return row if 0 <= row < len(self.spools) else -1
 
+    def _is_server_spool(self, row) -> bool:
+        """Whether the spool at `row` stands on a Spoolman server: what happens to it happens
+        there, so the buttons of the own shelf have nothing to do with it."""
+        return 0 <= row < len(self.spools) and spoolman.is_spoolman(self.spools[row].id)
+
     def _show_buttons(self):
-        """There is something to edit, weigh or remove only with a spool chosen."""
-        some = 0 <= self._chosen() < len(self.spools)
+        """There is something to edit, weigh or remove only with a spool chosen, and a spool of
+        a Spoolman server is changed on that server instead of here."""
+        row = self._chosen()
+        server = self._is_server_spool(row)
         for button in (self.b_edit, self.b_left, self.b_remove):
-            button.setEnabled(some)
+            button.setEnabled(0 <= row < len(self.spools) and not server)
+            button.setToolTip(tr("Edit this spool in Spoolman") if server
+                              else self._own_tips[button])
 
     # ------------------------------------------------------------------ the buttons
     def _add_spool(self):
@@ -234,9 +281,10 @@ class SpoolsDialog(QDialog):
         self._reload(len(self.spools) - 1)
 
     def _edit_spool(self):
-        """Edit: the chosen spool in the fields, back on the row what the fields say."""
+        """Edit: the chosen spool in the fields, back on the row what the fields say. A spool of
+        a Spoolman server is not in the fields at all: it is changed there."""
         row = self._chosen()
-        if row < 0:
+        if row < 0 or self._is_server_spool(row):
             return
         dlg = SpoolEditDialog(self, self.spools[row])
         if dlg.exec() != QDialog.Accepted:
@@ -247,9 +295,10 @@ class SpoolsDialog(QDialog):
 
     def _remove_spool(self):
         """Remove: the chosen spool off the shelf, asking first; a filament slot that
-        remembers it simply has no spool again (volura.spools.find)."""
+        remembers it simply has no spool again (volura.spools.find). A spool of a Spoolman
+        server is not yours to take off a shelf."""
         row = self._chosen()
-        if row < 0:
+        if row < 0 or self._is_server_spool(row):
             return
         name = self.spools[row].name or self.spools[row].id
         answer = QMessageBox.question(self, tr("Remove spool"),
@@ -261,9 +310,10 @@ class SpoolsDialog(QDialog):
         self._reload(row)
 
     def _set_left(self):
-        """Set left…: the scale reading of the whole spool in, what is left on it out."""
+        """Set left…: the scale reading of the whole spool in, what is left on it out. What is
+        left on a spool of a Spoolman server is what that server says."""
         row = self._chosen()
-        if row < 0:
+        if row < 0 or self._is_server_spool(row):
             return
         spool = self.spools[row]
         question = tr("What does the scale say for {name}? The weight of the empty spool "
@@ -276,6 +326,65 @@ class SpoolsDialog(QDialog):
         self.spools[row] = spools.set_left(spool, got)
         self._save()
         self._reload(row)
+
+    # ------------------------------------------------------------------ Spoolman
+    def _load_spoolman(self):
+        """Load from Spoolman: the rolls of that server come on the list, in the place of the
+        ones it gave before, and your own spools stay.
+
+        A server is a program on the network, so it is asked off the GUI thread; what it cannot
+        hear stands under the field and nothing else changes."""
+        try:
+            address = spoolman.normalise_url(self.spm_url.text())
+        except ValueError as exc:
+            self.spm_answer.setText(str(exc))
+            return
+        if not address:
+            self.spm_answer.setText(tr("Fill in the address of the Spoolman server first."))
+            return
+        self._keep_url(address)
+        self.spm_answer.setText(tr("Speaking to Spoolman…"))
+        self.b_load.setEnabled(False)
+
+        def work(report):
+            return spoolman.fetch(address)
+
+        def loaded(found):
+            self._job = None
+            # this dialog is closed as easily as a server is slow; what it did not see in time
+            # is of no use to anyone, so a gone dialog leaves the shelf as it left it
+            if background.alive(self):
+                self._show_spoolman(found)
+
+        def failed(exc):
+            self._job = None
+            if background.alive(self):
+                self.spm_answer.setText(str(exc))
+                self.b_load.setEnabled(True)
+
+        self._job = background.run(None, work, text=tr("Speaking to Spoolman…"),
+                                   can_cancel=False, show_dialog=False,
+                                   on_done=loaded, on_error=failed)
+
+    def _show_spoolman(self, found):
+        """What the server has on its shelf, on the list: what it gave with the last asking is
+        forgotten, what you keep yourself stands where it stood."""
+        own = [spool for spool in self.spools if not spoolman.is_spoolman(spool.id)]
+        got = list(found or [])
+        self.spools = own + got
+        self._save()
+        self._reload(len(own))
+        self.b_load.setEnabled(True)
+        self.spm_answer.setText(tr("{n} spools loaded from Spoolman.").format(n=len(got)))
+
+    def _keep_url(self, address):
+        """The address of the server as the settings keep it; the print preview reads it from
+        there to tell Spoolman what a print took off one of its spools."""
+        settings = getattr(self.win, "settings", None)
+        if settings is None:
+            return
+        settings.spoolman_url = address
+        settings.save()
 
     # ------------------------------------------------------------------ keeping it
     def _save(self):

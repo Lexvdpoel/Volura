@@ -1865,6 +1865,9 @@ class Settings:
         # print preview comes off; a slot with no spool is an empty string there.
         self.spools = spools.from_lines(self.q.value("spools", []) or [])
         self.spool_for_slot = spools.slot_ids(self.q.value("spool_for_slot", []))
+        # the Spoolman server whose spools stand beside the own ones (volura.spoolman); empty
+        # says there is no such server, and the shelf is only what you put on it yourself
+        self.spoolman_url = str(self.q.value("spoolman_url", "") or "")
         # every print Volura made, newest first (volura.print_history); Window > Print
         # History… shows them and sends the G-code of one of them to a printer again
         self.print_history = print_history.from_values(self.q.value("print_history", []) or [])
@@ -2240,6 +2243,7 @@ class Settings:
         self.q.setValue("printer_cameras_on", self.printer_cameras_on)
         self.q.setValue("spools", spools.to_lines(self.spools))
         self.q.setValue("spool_for_slot", spools.slot_ids(self.spool_for_slot))
+        self.q.setValue("spoolman_url", str(self.spoolman_url or ""))
         self.q.setValue("print_history", print_history.from_values(self.print_history))
         self.q.setValue("print_queue", print_queue.from_values(self.print_queue))
         self.q.setValue("calibrations", calibrations.to_lines(self.calibrations))
