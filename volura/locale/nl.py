@@ -4211,4 +4211,103 @@ TRANSLATIONS = {
     '{n} panels of the speaker cabinet placed in the model ({w:g} × {d:g} × {h:g} mm)':
         '{n} panelen van de luidsprekerkast in het model geplaatst ({w:g} × {d:g} × {h:g} mm)',
     'How many of this driver one cabinet holds': 'Hoeveel van deze luidspreker één kast bevat',
+    # Bass horns: the flare of the duct, the folds it is laid in and the cabinet around it
+    # (volura/speaker_horn.py)
+    'Horn': 'Hoorn',
+    'Front loaded': 'Frontgeladen',
+    'Tapped': 'Getapt',
+    'Flare': 'Uitloping',
+    'Flare shape': 'Vorm van de uitloping',
+    'Exponential': 'Exponentieel',
+    'Conical': 'Conisch',
+    'Hyperbolic': 'Hyperbolisch',
+    'Fold table': 'Vouwtabel',
+    'Throat': 'Keel',
+    'Throat area': 'Keeloppervlak',
+    'Throat chamber': 'Keelruimte',
+    'Throat compression': 'Keelcompressie',
+    'Throat step': 'Keelplank',
+    'Mouth': 'Monding',
+    'Mouth area': 'Mondingsoppervlak',
+    'Mouth size': 'Formaat van de monding',
+    'Mouth margin': 'Ruimte rond de monding',
+    'Horn length': 'Lengte van de hoorn',
+    'Horn and chambers': 'Hoorn en ruimtes',
+    'Low cutoff': 'Ondergrens',
+    'Fold gap': 'Vouwruimte',
+    'Tap': 'Aftakking',
+    'Tap point': 'Plaats van de aftakking',
+    'Rear chamber': 'Ruimte achter de luidspreker',
+    'Driver panel': 'Luidsprekerplank',
+    'Shelf {n}': 'Plank {n}',
+    'gap {g} mm at the end': 'sparing van {g} mm aan het eind',
+    'mouth {w} x {h} mm': 'monding {w} x {h} mm',
+    '{a} cm2': '{a} cm2',
+    '{v} mm': '{v} mm',
+    'On the floor': 'Op de vloer',
+    'Against a wall': 'Tegen een wand',
+    'In a corner': 'In een hoek',
+    'The fold table is empty.': 'De vouwtabel is leeg.',
+    'The fold table has fewer than two areas.': 'De vouwtabel heeft minder dan twee oppervlakken.',
+    'A fold table needs two positions or more: the first is the throat and the last is the '
+    'mouth.':
+        'Een vouwtabel heeft twee standen of meer nodig: de eerste is de keel en de laatste is '
+        'de monding.',
+    'The horn has no length, so there is nothing to build.':
+        'De hoorn heeft geen lengte, dus er is niets te bouwen.',
+    'The mouth of the horn must be bigger than its throat.':
+        'De monding van de hoorn moet groter zijn dan zijn keel.',
+    'The horn is shorter than the tap, so it has no duct at all.':
+        'De hoorn is korter dan de aftakking, dus er is helemaal geen kanaal over.',
+    'These folds do not fit in a cabinet of {w} mm wide.':
+        'Deze vouwen passen niet in een kast van {w} mm breed.',
+    'These folds do not fit in a cabinet up to {w} mm wide.':
+        'Deze vouwen passen niet in een kast tot {w} mm breed.',
+    'These folds do not fit in a cabinet at all: the horn is too long for the room the folds '
+    'leave. Make the horn shorter, the throat bigger or the driver smaller.':
+        'Deze vouwen passen helemaal niet in een kast: de hoorn is te lang voor de ruimte die '
+        'de vouwen overhouden. Maak de hoorn korter, de keel groter of de luidspreker kleiner.',
+    'This horn does not fit in a cabinet: it needs at least {w} x {d} x {h} mm.':
+        'Deze hoorn past niet in een kast: hij heeft minstens {w} x {d} x {h} mm nodig.',
+    'The holes of {panels} do not fit with {m} mm of margin: this cabinet is too small for this '
+    'driver.':
+        'De gaten van {panels} passen niet met {m} mm ruimte eromheen: deze kast is te klein '
+        'voor deze luidspreker.',
+    'The staircase of {n} folds grows by {step} times per fold instead of the {max} the flare '
+    'asks for: the cabinet cannot hold more folds, so the horn will not follow its curve as '
+    'closely.':
+        'De trap van {n} vouwen groeit met {step} keer per vouw in plaats van de {max} die de '
+        'uitloping vraagt: de kast houdt niet meer vouwen, dus de hoorn volgt zijn curve '
+        'minder goed.',
+    '{v} litre of the cabinet are closed off above the duct of the fold with the driver and '
+    'breathe with nothing.':
+        '{v} liter van de kast ligt afgesloten boven het kanaal van de vouw met de luidspreker '
+        'en ademt met niets mee.',
+    'The cabinet holds {net} litre, not the {want} litre of the horn and its chambers, so it '
+    'will not come as low as the curve says.':
+        'De kast houdt {net} liter, niet de {want} liter van de hoorn en zijn ruimtes, dus hij '
+        'komt niet zo laag als de curve zegt.',
+    'The room of the driver takes the whole fold it stands in, so almost nothing of the path is '
+    'left closed: a tapped horn needs a closed end of its own, so make the horn longer or the '
+    'chamber smaller.':
+        'De ruimte van de luidspreker vult de hele vouw waarin hij staat, dus er blijft bijna '
+        'niets van het kanaal gesloten: een getapte hoorn heeft een eigen gesloten einde nodig, '
+        'dus maak de hoorn langer of de ruimte kleiner.',
+    'The datasheet says {want} dB but the Thiele-Small data of this driver give {got} dB for '
+    'this horn; the curve is computed on the model.':
+        'Het datasheet zegt {want} dB, maar de Thiele-Small-gegevens van deze luidspreker geven '
+        '{got} dB voor deze hoorn; de curve is op het model berekend.',
+    'Mouth of the matched one': 'Monding van de werkelijk gepaste',
+    'Low end set by': 'Ondergrens bepaald door',
+    'the pipe resonance of {f} Hz': 'de buisresonantie van {f} Hz',
+    'the rear chamber of {v} litre at {f} Hz':
+        'de ruimte achter de luidspreker van {v} liter op {f} Hz',
+    'the cutoff of the flare at {f} Hz': 'de ondergrens van de uitloping op {f} Hz',
+    'the mouth of {a} cm2, {p} % of the matched one':
+        'de monding van {a} cm2, {p} % van de werkelijk gepaste',
+    'This horn stops at {f3} Hz instead of the {fc} Hz it was made for: {by} holds the low '
+    'end here, and the lowest corner this driver can reach in a horn is {aim} Hz.':
+        'Deze hoorn stopt op {f3} Hz in plaats van de {fc} Hz waarvoor hij gemaakt is: {by} '
+        'houdt hier de ondergrens, en de laagste ondergrens die deze luidspreker in een hoorn '
+        'kan halen is {aim} Hz.',
 }
