@@ -22,7 +22,7 @@ from PySide6.QtWidgets import QDialog
 
 from . import (background, boxgen, cam, dxf, errors, gcode, gcode_mill, gears, linking,
                nesting, ops, sheet3d, sheet_image, sheettools, speaker_box, speaker_dialogs,
-               svg, vector_export)
+               speaker_horn, svg, vector_export)
 from .brep import Entities
 from .i18n import tr, trn
 from .icons import icon
@@ -48,6 +48,18 @@ FACE_PLANE_TOL = 1e-3
 
 #: mm: the width a picture gets on the worksheet, unless the sheet is narrower than that
 PICTURE_WIDTH = 100.0
+
+
+def _speaker_source(design):
+    """The module a design belongs to and the design its panels, drawing and volumes come from.
+
+    A cabinet is drawn from the box it is really built as - the port may have been refused -
+    while a horn is folded straight out of what was asked for, so its panels follow the design
+    itself and the search behind it is done only once.
+    """
+    if isinstance(design, speaker_horn.Design):
+        return speaker_horn, design
+    return speaker_box, speaker_box.built_design(design)
 
 
 class SheetMixin:
@@ -271,16 +283,16 @@ class SheetMixin:
         def work(report):
             report(0.05, tr("Building the speaker cabinet…"))
             design = speaker_dialogs.design_from_options(options)
-            cab = speaker_box.cabinet(design)
-            built = speaker_box.built_design(design)
+            mod, geom = _speaker_source(design)
+            cab = mod.cabinet(design)
             report(0.45, tr("Drawing the panels…"))
-            drawing = speaker_box.cabinet_drawing(
-                built, layer=layer, label_layer=label_layer,
+            drawing = mod.cabinet_drawing(
+                geom, layer=layer, label_layer=label_layer,
                 labels=bool(options.get("labels", True)))
             if not drawing.paths:
                 return None
             outer = tuple(float(v) for v in cab["outer"])
-            panel_count = len(speaker_box.design_panels(built))
+            panel_count = len(mod.design_panels(geom))
             placements, extra = None, ""
             if sheet.sheet_w and sheet.sheet_h:
                 report(0.7, tr("Arranging the panels…"))
@@ -337,11 +349,11 @@ class SheetMixin:
         def work(report):
             report(0.1, tr("Building the speaker cabinet…"))
             design = speaker_dialogs.design_from_options(options)
-            cab = speaker_box.cabinet(design)
-            built = speaker_box.built_design(design)
-            panels = speaker_box.design_panels(built)
+            mod, geom = _speaker_source(design)
+            cab = mod.cabinet(design)
+            panels = mod.design_panels(geom)
             report(0.5, tr("Building the panels…"))
-            manifolds = speaker_box.cabinet_manifolds(built)
+            manifolds = mod.cabinet_manifolds(geom)
             if len(manifolds) != len(panels):
                 raise ValueError(tr("the panels do not match their volumes"))
             outer = tuple(float(v) for v in cab["outer"])

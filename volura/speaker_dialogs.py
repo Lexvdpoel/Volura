@@ -22,15 +22,15 @@ from __future__ import annotations
 import math
 
 import numpy as np
-from PySide6.QtCore import QRect, QSize, Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
+from PySide6.QtCore import QPointF, QRect, QSize, Qt, QTimer
+from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog,
                                QDialogButtonBox, QDoubleSpinBox, QFormLayout, QHBoxLayout,
                                QHeaderView, QLineEdit, QMessageBox, QPushButton, QScrollArea,
                                QSizePolicy, QSpinBox, QTabBar, QTableWidget, QTableWidgetItem,
                                QTabWidget, QVBoxLayout, QWidget)
 
-from . import speaker_box as sb, theme
+from . import speaker_box as sb, speaker_horn as sh, theme
 from .i18n import tr
 from .panels import note
 from .settings import flag, qsettings
@@ -64,6 +64,20 @@ DRIVER_KINDS = (("sub", tr("Subwoofer")), ("woofer", tr("Midrange / woofer")))
 #: where the mouth of a slot port is built
 PORT_SIDES = (("bottom", tr("along the bottom")), ("side", tr("along the side")))
 
+#: the extra cabinet types of the bass horn, with the kind of horn they stand for
+HORN_BOXES = {"front_horn": "front", "tapped_horn": "tapped"}
+
+
+def is_horn(kind) -> bool:
+    """Is this cabinet type one of the two bass horns?"""
+    return str(kind) in HORN_BOXES
+
+
+#: the choices of the cabinet type combo: the two boxes of part 1 and the two horns
+BOX_CHOICES = (tuple((key, str(sb.BOX_LABELS[key])) for key in sb.BOX_TYPES)
+               + tuple((box, tr("{h} horn").format(h=str(sh.HORN_LABELS[kind])))
+                       for box, kind in HORN_BOXES.items()))
+
 #: the number boxes: field, default, lowest, highest and the step of the wheel
 FIELDS = {"count": (1, 1, 4, 1),
           "qtc": (0.707, 0.2, 4.0, 0.05),
@@ -78,19 +92,35 @@ FIELDS = {"count": (1, 1, 4, 1),
           "hipass": (0.0, 0.0, 200.0, 5.0),
           "lowpass": (sb.LOWPASS_DEFAULT, 0.0, sb.LOWPASS_MAX, 5.0),
           "port_count": (1, 1, 4, 1),
-          "port_area": (0.0, 0.0, 200000.0, 100.0)}
+          "port_area": (0.0, 0.0, 200000.0, 100.0),
+          "fc": (sh.FC_DEFAULT, sh.FC_MIN, sh.FC_MAX, 1.0),
+          "size": (sh.MOUTH_SIZE, sh.MOUTH_SIZE_MIN, sh.MOUTH_SIZE_MAX, 5.0),
+          "compression": (sh.COMPRESSION, sh.COMPRESSION_MIN, sh.COMPRESSION_MAX, 0.1),
+          "tap": (0.0, 0.0, sh.TAP_MAX, 0.05),
+          "st_cm2": (0.0, 0.0, 50000.0, 10.0),
+          "sm_cm2": (0.0, 0.0, 500000.0, 100.0),
+          "length": (0.0, 0.0, sh.LENGTH_MAX, 50.0),
+          "vrc": (0.0, 0.0, 2000.0, 1.0),
+          "vtc": (0.0, 0.0, 2000.0, 1.0),
+          "horn_width": (0.0, 0.0, 3000.0, 10.0),
+          "horn_depth": (0.0, 0.0, 3000.0, 10.0),
+          "horn_height": (0.0, 0.0, 3000.0, 10.0)}
 
 #: the combo boxes: field, default and the table to choose from
 CHOICES = {"wiring": ("parallel", (("parallel", tr("parallel")), ("series", tr("in series")))),
            "kind": ("sub", tuple((key, str(info["label"])) for key, info in sb.KINDS.items())),
-           "box": ("vented", tuple((key, str(sb.BOX_LABELS[key])) for key in sb.BOX_TYPES)),
+           "box": ("vented", BOX_CHOICES),
            "alignment": ("flat", tuple((key, str(sb.ALIGNMENT_LABELS[key]))
                                        for key in sb.ALIGNMENTS)),
            "joints": ("butt", JOINT_CHOICES),
            "shape": ("golden", SHAPES),
            "port_kind": ("slot", tuple((key, str(info["label"]))
                                        for key, info in sb.PORT_KINDS.items())),
-           "port_side": ("bottom", PORT_SIDES)}
+           "port_side": ("bottom", PORT_SIDES),
+           "flare": ("exponential", tuple((key, str(sh.FLARE_LABELS[key]))
+                                          for key in sh.FLARES)),
+           "space": ("half", tuple((key, str(info["label"]))
+                                   for key, info in sh.SPACES.items()))}
 
 #: the check boxes, with the state they start in
 FLAGS = {"printed_port": True, "free_space": False, "filters": True}
@@ -101,11 +131,19 @@ OPTION_FIELDS = ("count", "wiring", "kind", "box", "alignment", "qtc", "vb", "fb
                  "thickness", "joints", "shape", "lock_width", "lock_height", "extra",
                  "power", "free_space", "filters", "hipass", "lowpass", "terminal")
 
+#: the fields of speaker_horn.Design the horn page asks for, beside the shared ones; the areas
+#: and the sizes come from the dialog as cm2 and as outer millimetres and are turned over below
+HORN_OPTION_FIELDS = ("count", "wiring", "power", "filters", "hipass", "lowpass", "thickness",
+                      "joints", "terminal", "fc", "size", "flare", "compression", "st", "sm",
+                      "length", "tap", "vtc", "vrc", "space", "width", "depth", "height")
+
 #: the boxes of the pages, in the order in which they are remembered
 NUMBER_BOXES = ("count", "qtc", "vb", "fb", "thickness", "lock_width", "lock_height", "extra",
-                "terminal", "power", "hipass", "lowpass", "port_count", "port_area")
+                "terminal", "power", "hipass", "lowpass", "port_count", "port_area",
+                "fc", "size", "compression", "tap", "st_cm2", "sm_cm2", "length", "vrc", "vtc",
+                "horn_width", "horn_depth", "horn_height")
 CHOICE_BOXES = ("wiring", "kind", "box", "alignment", "joints", "shape", "port_kind",
-                "port_side")
+                "port_side", "flare", "space")
 
 
 def defaults() -> dict:
@@ -145,17 +183,61 @@ def driver_named(name: str) -> Driver:
     return find_driver(str(name or ""), extra=user_drivers()) or default_driver()
 
 
-def design_from_options(options: dict) -> sb.Design:
-    """The Design of an options dict; a name that is gone falls back, a word raises."""
+def _horn_design(o: dict, driver) -> sh.Design:
+    """The Design of a horn from the options dict.
+
+    The dialog asks the throat and mouth areas in cm2 and the size as the outer box, while the
+    Design wants m2 and the inner room the horn is folded in; a value of 0 is left for `rules`
+    or for a free size, exactly as in the Design itself.
+    """
+    t = float(o.get("thickness", defaults()["thickness"]))
+
+    def inner(outer) -> float:
+        outer = float(outer or 0.0)
+        return max(0.0, outer - 2.0 * t) if outer > 0 else 0.0
+
+    return sh.Design(driver.with_qts(),
+                     horn=HORN_BOXES.get(str(o.get("box")), "front"),
+                     count=o.get("count", 1),
+                     wiring=o.get("wiring", "parallel"),
+                     power=o.get("power", 0.0),
+                     filters=bool(o.get("filters", True)),
+                     hipass=o.get("hipass", 0.0),
+                     lowpass=o.get("lowpass", 0.0),
+                     thickness=t,
+                     joints=o.get("joints", "butt"),
+                     terminal=o.get("terminal", 70.0),
+                     fc=o.get("fc", sh.FC_DEFAULT),
+                     size=o.get("size", sh.MOUTH_SIZE),
+                     flare=o.get("flare", "exponential"),
+                     compression=o.get("compression", sh.COMPRESSION),
+                     st=float(o.get("st_cm2", 0.0) or 0.0) / 1e4,
+                     sm=float(o.get("sm_cm2", 0.0) or 0.0) / 1e4,
+                     length=o.get("length", 0.0),
+                     tap=o.get("tap", 0.0),
+                     vtc=o.get("vtc", 0.0),
+                     vrc=o.get("vrc", 0.0),
+                     space=o.get("space", "half"),
+                     width=inner(o.get("horn_width", 0.0)),
+                     depth=inner(o.get("horn_depth", 0.0)),
+                     height=inner(o.get("horn_height", 0.0)))
+
+
+def design_from_options(options: dict):
+    """The Design of an options dict; a horn box gives a horn, the rest a cabinet."""
     o = dict(options or {})
     driver = driver_named(o.get("driver"))
+    if is_horn(o.get("box")):
+        return _horn_design(o, driver)
     fields = {key: o[key] for key in OPTION_FIELDS if key in o}
     return sb.Design(driver.with_qts(), **fields)
 
 
 def cut_list_rows(options: dict) -> list:
-    """The panels to saw, as the rows of speaker_box.cut_list."""
-    return sb.cut_list(design_from_options(options))
+    """The panels to saw, as the rows of the cut list of the box or the horn."""
+    design = design_from_options(options)
+    mod = sh if isinstance(design, sh.Design) else sb
+    return mod.cut_list(design)
 
 
 def cut_list_text(options: dict) -> str:
@@ -405,6 +487,92 @@ class ResponseGraph(QWidget):
                    Qt.AlignLeft | Qt.AlignTop, "Hz")
 
 
+class HornSectionGraph(QWidget):
+    """The horn cut open along the folds, in the same millimetres as ``speaker_horn`` gives it.
+
+    The plane of the section is the middle of the width, so what is drawn is the (depth, height)
+    of the inside: the air of every fold in blue, the wood of every board in brown, the mouth as
+    a thick line on the baffle and the driver as a dashed circle. The whole is scaled to fit, so
+    a small horn is not drawn as a dot in a corner of the widget.
+    """
+
+    MARGIN = 14                                            # a little room around the cabinet
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setMinimumSize(340, 210)
+        self.setSizePolicy(QSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding))
+        self.section = None
+        self.message = ""
+
+    def set_section(self, section, message: str = ""):
+        """Show the output of ``speaker_horn.horn_section``; `message` says why there is none."""
+        self.section = section
+        self.message = str(message or "")
+        self.update()
+
+    def sizeHint(self):
+        return QSize(520, 300)
+
+    # ------------------------------------------------------------------ painting
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor("#ffffff"))
+        area = self.rect().adjusted(self.MARGIN, self.MARGIN, -self.MARGIN, -self.MARGIN)
+        if self.section is None or area.width() < 30 or area.height() < 30:
+            p.setPen(QColor("#666666"))
+            p.drawText(self.rect(), Qt.AlignCenter,
+                       self.message or tr("Nothing to draw yet."))
+            return
+        depth = max(1.0, float(self.section.get("depth") or 0.0))
+        height = max(1.0, float(self.section.get("height") or 0.0))
+        scale = min(area.width() / depth, area.height() / height)
+        ox = area.left() + 0.5 * (area.width() - depth * scale)
+        oy = area.bottom() - 0.5 * (area.height() - height * scale)
+
+        def pt(u, v) -> QPointF:
+            return QPointF(ox + u * scale, oy - v * scale)
+
+        for loop in self.section.get("air", ()):
+            self._shape(p, loop, pt, QColor("#dbe7f4"), QColor("#9bb8d6"))
+        for loop in self.section.get("wood", ()):
+            self._shape(p, loop, pt, QColor("#c8a165"), QColor("#8a6a34"))
+        p.setPen(QPen(QColor("#303030"), 1.2))
+        p.setBrush(Qt.NoBrush)
+        p.drawRect(QRect(int(round(ox)), int(round(oy - height * scale)),
+                         int(round(depth * scale)), int(round(height * scale))))
+        self._draw_mouth(p, pt)
+        self._draw_driver(p, pt, scale)
+
+    @staticmethod
+    def _shape(p, loop, pt, fill, edge):
+        pts = [pt(float(u), float(v)) for u, v in np.asarray(loop, dtype=float)]
+        if len(pts) < 3:
+            return
+        p.setPen(QPen(edge, 0.8))
+        p.setBrush(fill)
+        p.drawPolygon(QPolygonF(pts))
+
+    def _draw_mouth(self, p, pt):
+        mouth = self.section.get("mouth") or {}
+        if "v0" not in mouth:
+            return
+        u = float(mouth.get("u", 0.0))
+        p.setPen(QPen(QColor("#c62828"), 3.0))
+        p.drawLine(pt(u, float(mouth["v0"])), pt(u, float(mouth["v1"])))
+
+    def _draw_driver(self, p, pt, scale):
+        driver = self.section.get("driver") or {}
+        if "u" not in driver or not float(driver.get("dia", 0.0)) > 0.0:
+            return
+        r = 0.5 * float(driver["dia"]) * scale
+        c = pt(float(driver["u"]), float(driver["v"]))
+        p.setPen(QPen(QColor("#1565c0"), 1.2, Qt.DashLine))
+        p.setBrush(Qt.NoBrush)
+        p.drawEllipse(c, r, r)
+
+
 # ---------------------------------------------------------------------- a driver
 #: the words the number fields of a driver are shown with
 DRIVER_FIELDS = (("size_inch", tr("Size"), 1.0, 40.0, 0.5, ' "'),
@@ -550,11 +718,12 @@ class SpeakerCabinetDialog(QDialog):
 
     # ------------------------------------------------------------------ the questions
     def _asks(self) -> QWidget:
-        """The three pages of questions: the driver, the box, the port."""
+        """The pages of questions: the driver, the box, the port and the horn."""
         self.tabs = QTabWidget()
         self.tabs.addTab(self._driver_page(), tr("Driver"))
         self.tabs.addTab(self._cabinet_page(), tr("Cabinet"))
-        self.tabs.addTab(self._port_page(), tr("Port"))
+        self._port_tab = self.tabs.addTab(self._port_page(), tr("Port"))
+        self._horn_tab = self.tabs.addTab(self._horn_page(), tr("Horn"))
         self.tabs.setMaximumWidth(430)
         return self.tabs
 
@@ -694,6 +863,74 @@ class SpeakerCabinetDialog(QDialog):
         lay.addRow(self.printed_port)
         return page
 
+    def _horn_page(self) -> QWidget:
+        page = QWidget()
+        lay = QFormLayout(page)
+        self.fc = self._spin("fc", decimals=1, suffix=" Hz")
+        self.fc.setToolTip(tr("The frequency the horn is built to come down to"))
+        self.size = self._spin("size", decimals=0, suffix=" %")
+        self.size.setToolTip(tr("How big the mouth is of the one the rules would pick for this "
+                                "cutoff; a smaller mouth makes a shorter, quieter horn"))
+        self.flare = self._combo("flare")
+        self.flare.setToolTip(tr("How the air of the duct grows from the throat to the mouth"))
+        self.space = self._combo("space")
+        self.space.setToolTip(tr("The room the horn stands in: the floor, a wall or a corner "
+                                 "make the low end louder"))
+        self.compression = self._spin("compression", decimals=2, suffix=" x")
+        self.compression.setToolTip(tr("How much harder the throat drives the duct than the "
+                                       "mouth; only a front loaded horn uses it"))
+        self.tap = self._spin("tap", decimals=2, suffix="")
+        self.tap.setSpecialValueText(tr("rules"))
+        self.tap.setToolTip(tr("How far along the path the driver opens into a tapped horn; "
+                                "Volura searches the best place when you leave it"))
+        self.st_cm2 = self._spin("st_cm2", decimals=0, suffix=" cm2")
+        self.st_cm2.setSpecialValueText(tr("automatic"))
+        self.st_cm2.setToolTip(tr("The area of the throat; the size of the driver decides it "
+                                   "when you leave it"))
+        self.sm_cm2 = self._spin("sm_cm2", decimals=0, suffix=" cm2")
+        self.sm_cm2.setSpecialValueText(tr("automatic"))
+        self.sm_cm2.setToolTip(tr("The area of the mouth; the cutoff decides it when you "
+                                   "leave it"))
+        self.length = self._spin("length", decimals=0, suffix=" mm")
+        self.length.setSpecialValueText(tr("automatic"))
+        self.length.setToolTip(tr("The length of the duct along its middle; the cutoff decides "
+                                   "it when you leave it"))
+        self.vrc = self._spin("vrc", decimals=1, suffix=" l")
+        self.vrc.setSpecialValueText(tr("automatic"))
+        self.vrc.setToolTip(tr("The room behind the cone of a front loaded horn; it loads the "
+                                 "cone where the duct alone would leave it free"))
+        self.vtc = self._spin("vtc", decimals=1, suffix=" l")
+        self.vtc.setSpecialValueText(tr("automatic"))
+        self.vtc.setToolTip(tr("The room round the throat; it softens the step the air makes "
+                                "as it leaves the cone"))
+        self.horn_width = self._spin("horn_width", decimals=0)
+        self.horn_width.setSpecialValueText(tr("free"))
+        self.horn_width.setToolTip(tr("The outside width the horn must fit; Volura chooses it "
+                                       "when you leave it free"))
+        self.horn_depth = self._spin("horn_depth", decimals=0)
+        self.horn_depth.setSpecialValueText(tr("free"))
+        self.horn_depth.setToolTip(tr("The outside depth the horn must fit at the most; Volura "
+                                       "chooses it when you leave it free"))
+        self.horn_height = self._spin("horn_height", decimals=0)
+        self.horn_height.setSpecialValueText(tr("free"))
+        self.horn_height.setToolTip(tr("The outside height the horn must fit at the most; "
+                                        "Volura chooses it when you leave it free"))
+        lay.addRow(tr("Low cutoff"), self.fc)
+        lay.addRow(tr("Mouth size"), self.size)
+        lay.addRow(tr("Flare"), self.flare)
+        lay.addRow(tr("Room"), self.space)
+        lay.addRow(tr("Throat compression"), self.compression)
+        lay.addRow(tr("Tap point"), self.tap)
+        lay.addRow(tr("Throat area"), self.st_cm2)
+        lay.addRow(tr("Mouth area"), self.sm_cm2)
+        lay.addRow(tr("Horn length"), self.length)
+        lay.addRow(tr("Throat chamber"), self.vtc)
+        lay.addRow(tr("Rear chamber"), self.vrc)
+        lay.addRow(tr("Width"), self.horn_width)
+        lay.addRow(tr("Depth"), self.horn_depth)
+        lay.addRow(tr("Height"), self.horn_height)
+        return page
+
     def _spin(self, field, decimals=2, suffix=" mm"):
         """A number box with the range and the default of its field."""
         default, lo, hi, step = FIELDS[field]
@@ -811,7 +1048,16 @@ class SpeakerCabinetDialog(QDialog):
         row.addWidget(self.copy_note, 1)
         lay.addLayout(row)
         tabs.addTab(page, tr("Cut list"))
+        self.section = HornSectionGraph()
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(self.section, 1)
+        lay.addWidget(note(tr("The horn cut through the middle: the air of the folds in blue "
+                              "and the wood between them in brown.")))
+        self._section_tab = tabs.addTab(page, tr("Horn section"))
         tabs.setMaximumHeight(240)
+        self.result_tabs = tabs
         return tabs
 
     # ------------------------------------------------------------------ remembering
@@ -876,11 +1122,13 @@ class SpeakerCabinetDialog(QDialog):
         o["mode"] = self.mode
         return o
 
-    def design(self) -> sb.Design:
+    def design(self):
         """The cabinet of the fields as it is really built; the last one when it cannot be."""
         if self._design is not None:
             return self._design
-        return sb.built_design(design_from_options(self.options()))
+        design = design_from_options(self.options())
+        mod = sh if isinstance(design, sh.Design) else sb
+        return mod.built_design(design)
 
     def warnings(self) -> list:
         """What is wrong with the cabinet of the fields, as sentences."""
@@ -995,23 +1243,36 @@ class SpeakerCabinetDialog(QDialog):
 
     def _enable_fields(self):
         """Only what the chosen box and alignment can use is open for the hand."""
-        sealed = str(self.box.currentData()) == "sealed"
+        box = str(self.box.currentData())
+        horn = is_horn(box)
+        sealed = box == "sealed"
         manual = str(self.alignment.currentData()) == "manual"
         lock = str(self.shape.currentData()) == "lock"
         kind = str(self.port_kind.currentData())
         lo, hi = _port_entry(kind)["count"]
-        self.qtc.setEnabled(sealed)
-        self.vb.setEnabled(manual)
-        self.fb.setEnabled(manual and not sealed)
-        self.lock_width.setEnabled(lock)
-        self.lock_height.setEnabled(lock)
+        self.tabs.setTabVisible(self._port_tab, not horn)
+        self.tabs.setTabVisible(self._horn_tab, horn)
+        self.alignment.setEnabled(not horn)
+        self.shape.setEnabled(not horn)
+        self.extra.setEnabled(not horn)
+        self.qtc.setEnabled(sealed and not horn)
+        self.vb.setEnabled(manual and not horn)
+        self.fb.setEnabled(manual and not sealed and not horn)
+        self.lock_width.setEnabled(lock and not horn)
+        self.lock_height.setEnabled(lock and not horn)
         self.hipass.setEnabled(self.filters.isChecked())
         self.lowpass.setEnabled(self.filters.isChecked())
-        self.port_kind.setEnabled(not sealed)
-        self.port_count.setEnabled(not sealed and hi > lo)
-        self.port_area.setEnabled(not sealed)
-        self.port_side.setEnabled(not sealed and kind == "slot")
-        self.printed_port.setEnabled(not sealed and kind == "round")
+        self.port_kind.setEnabled(not sealed and not horn)
+        self.port_count.setEnabled(not sealed and not horn and hi > lo)
+        self.port_area.setEnabled(not sealed and not horn)
+        self.port_side.setEnabled(not sealed and not horn and kind == "slot")
+        self.printed_port.setEnabled(not sealed and not horn and kind == "round")
+        if horn:
+            front = HORN_BOXES.get(box) == "front"
+            self.compression.setEnabled(front)
+            self.tap.setEnabled(not front)
+            self.vrc.setEnabled(front)
+        self.result_tabs.setTabVisible(self._section_tab, horn)
 
     def _changed(self, *_args):
         """A field is changed: the curves come back, but only when the hand stops moving."""
@@ -1032,13 +1293,21 @@ class SpeakerCabinetDialog(QDialog):
         options = self.options()
         try:
             design = design_from_options(options)
-            built = sb.built_design(design)
-            curves = sb.response(built.driver, built)
-            warns = sb.warnings(design)
-            rows = sb.summary(design)
-            cuts = sb.cut_list(design)
-            refused = sb.cabinet(design)["port_layout"] == "refused"
-            advice = sb.port_options(design) if refused else []
+            if isinstance(design, sh.Design):
+                built = sh.built_design(design)
+                curves = sh.response(built.driver, built)
+                warns = sh.warnings(design)
+                rows = sh.summary(design)
+                cuts = sh.cut_list(design)
+                advice = []
+            else:
+                built = sb.built_design(design)
+                curves = sb.response(built.driver, built)
+                warns = sb.warnings(design)
+                rows = sb.summary(design)
+                cuts = sb.cut_list(design)
+                refused = sb.cabinet(design)["port_layout"] == "refused"
+                advice = sb.port_options(design) if refused else []
         except ValueError as e:                     # what the fields ask cannot be built
             self._fail(str(e))
             return
@@ -1054,8 +1323,19 @@ class SpeakerCabinetDialog(QDialog):
         self._show_cuts(cuts)
         self._show_advice(advice)
         self._show_warnings(warns)
+        self._show_section(design)
         self._enable_buttons(True)
         self._draw()
+
+    def _show_section(self, design):
+        """The horn cut open, or nothing at all when the box is not a horn."""
+        if isinstance(design, sh.Design):
+            try:
+                self.section.set_section(sh.horn_section(design))
+            except Exception:                       # a horn that grew while we looked
+                self.section.set_section(None, tr("The horn could not be drawn."))
+        else:
+            self.section.set_section(None)
 
     def _fail(self, message: str):
         """What the fields ask is no cabinet: say it under the graph and draw nothing."""
@@ -1068,6 +1348,7 @@ class SpeakerCabinetDialog(QDialog):
         self._show_cuts([])
         self._show_advice([])
         self._show_warnings([message])
+        self.section.set_section(None)
         self._enable_buttons(False)
         self._draw()
 
@@ -1140,22 +1421,29 @@ class SpeakerCabinetDialog(QDialog):
         """The chosen curve, with the limit line and the words that say what they mean."""
         key = self._graph_key()
         unit = next(u for k, _label, u in GRAPHS if k == key)
-        sealed = str(self.box.currentData()) == "sealed"
+        box = str(self.box.currentData())
+        horn = is_horn(box)
+        sealed = box == "sealed"
         driver = self._chosen_driver()
         limit, words = 0.0, ""
         if key == "excursion_mm":
             limit = driver.xmax if driver is not None else 0.0
             words = tr("The dashed line is the maximum excursion Xmax of the driver.")
         elif key == "port_ms":
-            limit = sb.PORT_VMAX
-            words = tr("The dashed line is {v} m/s; above it the air of the port starts to "
-                       "chuff.").format(v=f"{sb.PORT_VMAX:g}")
+            if horn:
+                limit = sh.MOUTH_VMAX
+                words = tr("The dashed line is {v} m/s; above it the air of the horn starts to "
+                           "make noise.").format(v=f"{sh.MOUTH_VMAX:g}")
+            else:
+                limit = sb.PORT_VMAX
+                words = tr("The dashed line is {v} m/s; above it the air of the port starts to "
+                           "chuff.").format(v=f"{sb.PORT_VMAX:g}")
         elif key == "spl":
             words = tr("The gray line is the cabinet without the filters of the crossover.")
         message = ""
         if self._curves is None:
             message = self._error or tr("Nothing to draw yet.")
-        elif key == "port_ms" and (sealed or not bool(np.any(
+        elif key == "port_ms" and not horn and (sealed or not bool(np.any(
                 np.abs(np.asarray(self._curves["port_ms"], dtype=float)) > 1e-9))):
             message = tr("This cabinet has no port.")
         self.graph_note.setText(words)

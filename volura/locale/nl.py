@@ -4345,4 +4345,57 @@ TRANSLATIONS = {
         'Deze hoorn stopt op {f3} Hz in plaats van de {fc} Hz waarvoor hij gemaakt is: {by} '
         'houdt hier de ondergrens, en de laagste ondergrens die deze luidspreker in een hoorn '
         'kan halen is {aim} Hz.',
+    # The two horns in the cabinet dialog (volura/speaker_dialogs.py)
+    '{h} horn': '{h} hoorn',
+    'Room': 'Ruimte',
+    'rules': 'regels',
+    'free': 'vrij',
+    'Horn section': 'Doorsnede van de hoorn',
+    'The horn cut through the middle: the air of the folds in blue and the wood between them '
+    'in brown.':
+        'De hoorn doormidden gesneden: de lucht van de vouwen in het blauw en het hout ertussen '
+        'in het bruin.',
+    'The horn could not be drawn.': 'De hoorn kon niet getekend worden.',
+    'The dashed line is {v} m/s; above it the air of the horn starts to make noise.':
+        'De stippellijn is {v} m/s; daarboven begint de lucht van de hoorn ruis te maken.',
+    'The frequency the horn is built to come down to':
+        'De frequentie waar de hoorn tot naar toe gebouwd is',
+    'How big the mouth is of the one the rules would pick for this cutoff; a smaller mouth '
+    'makes a shorter, quieter horn':
+        'Hoe groot de monding is van die welke de regels voor deze ondergrens zouden kiezen; '
+        'een kleinere monding geeft een kortere, stillere hoorn',
+    'How the air of the duct grows from the throat to the mouth':
+        'Hoe de lucht van het kanaal van de keel naar de monding groeit',
+    'The room the horn stands in: the floor, a wall or a corner make the low end louder':
+        'De ruimte waarin de hoorn staat: de vloer, een wand of een hoek maken de onderkant '
+        'luider',
+    'How much harder the throat drives the duct than the mouth; only a front loaded horn uses '
+    'it':
+        'Hoeveel harder de keel het kanaal aandrijft dan de monding; alleen een frontgeladen '
+        'hoorn gebruikt het',
+    'How far along the path the driver opens into a tapped horn; Volura searches the best place '
+    'when you leave it':
+        'Hoe ver langs het pad de luidspreker in een getapte hoorn uitkomt; Volura zoekt de '
+        'beste plaats als je het overlaat',
+    'The area of the throat; the size of the driver decides it when you leave it':
+        'Het oppervlak van de keel; het formaat van de luidspreker bepaalt het als je het '
+        'overlaat',
+    'The area of the mouth; the cutoff decides it when you leave it':
+        'Het oppervlak van de monding; de ondergrens bepaalt het als je het overlaat',
+    'The length of the duct along its middle; the cutoff decides it when you leave it':
+        'De lengte van het kanaal langs zijn midden; de ondergrens bepaalt het als je het '
+        'overlaat',
+    'The room behind the cone of a front loaded horn; it loads the cone where the duct alone '
+    'would leave it free':
+        'De ruimte achter de conus van een frontgeladen hoorn; hij belast de conus waar het '
+        'kanaal alleen hem vrij zou laten',
+    'The room round the throat; it softens the step the air makes as it leaves the cone':
+        'De ruimte rond de keel; hij verzacht de sprong die de lucht maakt als hij de conus '
+        'verlaat',
+    'The outside width the horn must fit; Volura chooses it when you leave it free':
+        'De buitenbreedte waar de hoorn in moet; Volura kiest hem als je hem vrij laat',
+    'The outside depth the horn must fit at the most; Volura chooses it when you leave it free':
+        'De buitendiepte waar de hoorn hoogstens in past; Volura kiest hem als je hem vrij laat',
+    'The outside height the horn must fit at the most; Volura chooses it when you leave it free':
+        'De buitenhoogte waar de hoorn hoogstens in past; Volura kiest hem als je hem vrij laat',
 }
