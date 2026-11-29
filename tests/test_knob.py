@@ -285,9 +285,10 @@ def test_a_knob_that_cannot_be_built_is_a_clear_text(win):
     assert win.doc.groups == []
 
 
-def test_the_knob_follows_the_hose_adapter_in_parts(win):
+def test_the_knob_follows_the_hose_clamp_in_parts(win):
     labels = [clean(a.text()) for a in win.flat_actions(win.parts_category("Mechanical"))]
-    assert labels.index("Knob") == labels.index("Hose Adapter") + 1
+    at = labels.index("Hose Adapter")
+    assert labels[at:at + 3] == ["Hose Adapter", "Hose Clamp", "Knob"]
 
 
 def test_the_dialog_starts_at_the_last_values_and_remembers_the_new_ones(win, monkeypatch):

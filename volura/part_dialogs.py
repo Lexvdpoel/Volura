@@ -26,7 +26,7 @@ from . import (bag_clip, ball_joint, battery_holder, bin_rack, bit_holder, brack
                cable_chain, cable_clip, cable_comb, cable_winder, card_holder, coaster,
                cookie_cutter, desk_hook, door_wedge, drawer_organizer, enclosure, face_text,
                fan_guard, filament_clip, fonts, gears, gridfinity, grommet, hex_key_holder,
-               hinge, hose_adapter, knob, label_plate, lithophane, pegboard, pen_cup,
+               hinge, hose_adapter, hose_clamp, knob, label_plate, lithophane, pegboard, pen_cup,
                phone_stand, plant_label, plant_pot, pulley, screw_jar, snap_fit, soap_dish,
                spool_adapter, spring, standoff, storage_bin, text3d, theme, threads, tie_mount,
                vector_import, wall_hook)
@@ -4093,6 +4093,107 @@ class HoseAdapterDialog(QDialog):
         return {"d1": round(self.d1.value(), 6), "d2": round(self.d2.value(), 6),
                 "wall": round(self.wall.value(), 6), "barbs": int(self.barbs.value()),
                 "straight": self.straight.isChecked()}
+
+
+class HoseClampDialog(QDialog):
+    """The "Hose Clamp…" dialog: a ratchet band that closes round a hose.
+
+    The diameter is the hose the clamp must hold; the band is the wall of plastic and the width how
+    high it stands on the bed. The clamp prints open by `larger` millimetres and can still be drawn
+    `smaller` millimetres under the hose, while the working squeeze says where it is meant to grip.
+    The pitch is the distance between two teeth, so one tooth moves the latch by that distance over
+    pi millimetres in diameter. Under the fields the catches the latch has and the diameter of the
+    nominal one. The material only says which warning to show: PLA creeps and loses its grip.
+    The values come from Settings and are remembered.
+    """
+
+    def __init__(self, win):
+        super().__init__(win)
+        s = win.settings
+        self.setWindowTitle(tr("Hose clamp"))
+        lay = QFormLayout(self)
+
+        def spin(lo, hi, value, step=0.5):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(2)
+            sp.setSingleStep(step)
+            sp.setSuffix(" mm")
+            sp.setValue(float(value))
+            return sp
+
+        self.diameter = spin(hose_clamp.DIAMETER_MIN, hose_clamp.DIAMETER_MAX,
+                             s.hose_clamp_diameter)
+        self.diameter.setToolTip(tr("The diameter of the hose or pipe that the clamp closes round"))
+        self.thickness = spin(hose_clamp.THICKNESS_MIN, hose_clamp.THICKNESS_MAX,
+                              s.hose_clamp_thickness, 0.1)
+        self.thickness.setToolTip(tr("How thick the band is; it carries the teeth of the latch"))
+        self.width = spin(hose_clamp.WIDTH_MIN, hose_clamp.WIDTH_MAX, s.hose_clamp_width)
+        self.width.setToolTip(tr("How high the band stands on the bed; the clamp prints lying flat"))
+        self.smaller = spin(hose_clamp.RANGE_MIN, hose_clamp.RANGE_MAX, s.hose_clamp_smaller, 0.1)
+        self.smaller.setToolTip(tr("How much smaller than the hose the clamp can still be drawn"))
+        self.larger = spin(hose_clamp.RANGE_MIN, hose_clamp.RANGE_MAX, s.hose_clamp_larger, 0.1)
+        self.larger.setToolTip(tr("How much larger than the hose the clamp is printed open"))
+        self.squeeze = spin(0.0, hose_clamp.RANGE_MAX, s.hose_clamp_squeeze, 0.1)
+        self.squeeze.setToolTip(tr("The diameter below the hose at which the latch is meant to "
+                                   "grip"))
+        self.pitch = spin(hose_clamp.PITCH_MIN, hose_clamp.PITCH_MAX, s.hose_clamp_pitch, 0.1)
+        self.pitch.setToolTip(tr("The distance between two teeth; one tooth moves the latch by "
+                                 "that distance over pi millimetres in diameter"))
+        self.material = QComboBox()
+        for name in hose_clamp.MATERIALS:
+            self.material.addItem(name, name)
+        self.material.setCurrentIndex(max(0, self.material.findData(str(s.hose_clamp_material))))
+        self.material.setToolTip(tr("The plastic the clamp is printed in"))
+        self.info = QLabel()
+        self.info.setWordWrap(True)
+        lay.addRow(tr("Hose"), self.diameter)
+        lay.addRow(tr("Band thickness"), self.thickness)
+        lay.addRow(tr("Band width"), self.width)
+        lay.addRow(tr("Closes smaller"), self.smaller)
+        lay.addRow(tr("Opens larger"), self.larger)
+        lay.addRow(tr("Working squeeze"), self.squeeze)
+        lay.addRow(tr("Tooth pitch"), self.pitch)
+        lay.addRow(tr("Material"), self.material)
+        lay.addRow(self.info)
+        for w in (self.diameter, self.thickness, self.width, self.smaller, self.larger,
+                  self.squeeze, self.pitch):
+            w.valueChanged.connect(self._changed)
+        self.material.currentIndexChanged.connect(self._changed)
+        self.bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        self.bb.accepted.connect(self.accept)
+        self.bb.rejected.connect(self.reject)
+        lay.addRow(self.bb)
+        self._changed()
+
+    def _changed(self, *_):
+        try:
+            s = hose_clamp.sizes(**self.options())
+        except ValueError as e:
+            self.info.setStyleSheet(f"color: {theme.color('warn')};")
+            self.info.setText("<i>" + str(e) + "</i>")
+            self.bb.button(QDialogButtonBox.Ok).setEnabled(False)
+            return
+        self.bb.button(QDialogButtonBox.Ok).setEnabled(True)
+        parts = [tr("{n} catches from Ø{max:.1f} down to Ø{min:.1f} mm, the nominal one at "
+                    "Ø{nom:.1f} mm; {out:.1f} mm across on the bed")
+                 .format(n=s["teeth"], max=s["latches"][0], min=s["latches"][-1],
+                         nom=s["nominal"], out=s["outside"])]
+        warned = s["material"] == "PLA"
+        if warned:
+            parts.append(tr("PLA creeps and breaks when bent; use PETG or nylon"))
+        self.info.setStyleSheet(f"color: {theme.color('warn')};" if warned else "")
+        self.info.setText("<i>" + " ".join(parts) + "</i>")
+
+    def options(self) -> dict:
+        return {"diameter": round(self.diameter.value(), 6),
+                "thickness": round(self.thickness.value(), 6),
+                "width": round(self.width.value(), 6),
+                "smaller": round(self.smaller.value(), 6),
+                "larger": round(self.larger.value(), 6),
+                "squeeze": round(self.squeeze.value(), 6),
+                "pitch": round(self.pitch.value(), 6),
+                "material": str(self.material.currentData())}
 
 
 class GridfinityDialog(QDialog):

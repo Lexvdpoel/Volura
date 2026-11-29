@@ -32,6 +32,7 @@ from . import (background, bag_clip, ball_joint, battery_holder, bin_rack, bit_h
                card_holder, coaster, cookie_cutter, desk_hook, door_wedge, drawer_organizer,
                enclosure, face_text, fan_guard, fileio, filament_clip, first_layer_test,
                flow_rate_test, gears, gridfinity, grommet, hex_key_holder, hinge, hose_adapter,
+               hose_clamp,
                joints, knob, label_plate, lithophane, max_speed_test, ops, paint_split,
                part_favourites, pegboard,
                pen_cup, phone_stand, plant_label, plant_pot, plates, pressure_advance_test,
@@ -53,7 +54,8 @@ from .part_dialogs import (BagClipDialog, BallJointDialog, BatteryHolderDialog, 
                            DoorWedgeDialog, DrawerOrganizerDialog, FaceTextDialog,
                            FanGuardDialog, FilamentClipDialog,
                            GridfinityDialog, GrommetDialog, HexKeyHolderDialog,
-                           HingeDialog, HoseAdapterDialog, KnobDialog, LabelPlateDialog,
+                           HingeDialog, HoseAdapterDialog, HoseClampDialog, KnobDialog,
+                           LabelPlateDialog,
                            LithophaneDialog, PegboardDialog, PenCupDialog, PhoneStandDialog,
                            PlantLabelDialog, PlantPotDialog, ProjectBoxDialog, PulleyDialog,
                            ScrewJarDialog,
@@ -3377,6 +3379,54 @@ class PrintMixin:
             self.view.set_status(tr("Hose adapter failed: {error}").format(error=exc))
 
         background.run(self, work, text=tr("Building the hose adapter…"), on_done=done,
+                       on_error=failed)
+
+    # ------------------------------------------------------------ hose clamp
+    def hose_clamp_dialog(self):
+        """Draw > Parts > Mechanical > Hose Clamp…: a ratchet band round a hose."""
+        dlg = HoseClampDialog(self)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        for key in ("diameter", "thickness", "width", "smaller", "larger", "squeeze",
+                    "pitch", "material"):
+            setattr(self.settings, "hose_clamp_" + key, options[key])
+        self.settings.save()
+        made = self.make_hose_clamp_model(options)
+        self.setFocus()
+        return made
+
+    def make_hose_clamp_model(self, options):
+        """The clamp lying flat as it prints: one undo step, next to the model."""
+        self.set_mode("3d")
+        doc = self.doc
+        size = {k: options[k] for k in ("diameter", "thickness", "width", "smaller", "larger",
+                                         "squeeze", "pitch", "material")}
+        bb = doc.model_bbox()
+        bx, by, _bz = self.settings.bed_size
+
+        def work(report):
+            report(0.1, tr("Building the hose clamp…"))
+            m = hose_clamp.hose_clamp(**size)
+            if m.status() != mf.Error.NoError or m.is_empty():
+                raise ValueError(tr("the hose clamp did not become one valid volume"))
+            lo, hi = np.asarray(m.bounding_box()[:3]), np.asarray(m.bounding_box()[3:])
+            mid = 0.5 * (lo + hi)
+            x = 0.5 * bx if bb is None else float(bb[1][0]) + 10.0 + 0.5 * (hi[0] - lo[0])
+            return m.translate((x - mid[0], 0.5 * by - mid[1], -lo[2]))
+
+        def done(m):
+            doc.checkpoint()                # one undo takes the clamp away again
+            g = ops.group_from_manifold(doc, m, self.settings.current_color, tr("Hose clamp"))
+            doc.set_selection([("g", g.id, g.id)])
+            doc.notify()
+            self.view.set_status(tr("Hose clamp added."))
+
+        def failed(exc):
+            self.view.set_status(tr("Hose clamp failed: {error}").format(error=exc))
+
+        background.run(self, work, text=tr("Building the hose clamp…"), on_done=done,
                        on_error=failed)
 
     # ------------------------------------------------------------ gridfinity

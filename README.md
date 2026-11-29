@@ -378,6 +378,9 @@ gets for free.
 - **Hose Adapter** (Draw > Parts): a reducer between two hoses of the inside diameters you enter,
   with barbs that grip each hose or plain ends for push-on tube, and a collar the hoses stop
   against. It prints upright without support and keeps its wall all the way round the water way
+- **Hose Clamp** (Draw > Parts): a ratchet band that closes round a hose of the diameter you enter,
+  with sawtooth teeth on the tail and facing teeth in the head that catch the tail over the range
+  you choose. It prints lying flat without support
 - **Fan Guard** (Draw > Parts): a guard for a square fan of 40 to 140 mm, with the screw holes of
   the fan at their standard spacing and a grille of rings, spokes or a grid; rings and a grid
   leave no opening wider than you enter, so fingers stay out

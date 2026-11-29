@@ -599,6 +599,14 @@ SVG = {
             f'<path d="M9 11 L9 2.5 L15 2.5 L15 11" fill="#eef2f7" {S()}/>'
             f'<path d="M7 18 L9.5 16.5 M17 18 L14.5 16.5 M9 7 L10.5 5.5 M15 7 L13.5 5.5" {N} '
             f'stroke="#3b7dd8" stroke-width="1.4" stroke-linecap="round"/>',
+    # hose clamp: the band seen from the end, its head outside and a row of latch teeth
+    "hose_clamp": f'<circle cx="12" cy="12" r="6.7" {N} stroke="#eef2f7" stroke-width="3.4"/>'
+                  f'<circle cx="12" cy="12" r="6.7" {N} {S(w=1.2)}/>'
+                  f'<path d="M17.8 6.2 A9.3 9.3 0 0 1 20.6 14.4" {N} stroke="#cfe0f5" '
+                  f'stroke-width="2.7"/>'
+                  f'<path d="M17.8 6.2 A9.3 9.3 0 0 1 20.6 14.4" {N} {S(w=1.1)}/>'
+                  f'<path d="M6.2 7.6 L5.2 8.6 M5.1 10.6 L3.9 11.1 M4.8 13.7 L3.7 14.5" {N} '
+                  f'stroke="#3b7dd8" stroke-width="1.4" stroke-linecap="round"/>',
     # gridfinity: a baseplate of four squares, with a bin standing in one of them
     "gridfinity": f'<path d="M2.5 13 L21.5 13 L21.5 21 L2.5 21 Z" fill="#eef2f7" {S()}/>'
                   f'<path d="M12 13 L12 21 M2.5 17 L21.5 17" {N} {S(w=1.2)}/>'

@@ -32,7 +32,7 @@ from . import (__version__, background, bag_clip, ball_joint, battery_holder, bi
                desk_hook, door_wedge, drawer_organizer,
                dxf, enclosure, errors, face_text, fan_guard, filament_clip,
                fileio, gcode, gcode_mill, gcode_thumbnail, gears, gridfinity, grommet,
-               hex_key_holder, hinge, hose_adapter, i18n, joints,
+               hex_key_holder, hinge, hose_adapter, hose_clamp, i18n, joints,
                keyschemes, knob, label_plate, linking, lithophane, soap_dish, screw_jar, snap_fit,
                nesting, ops, part_favourites, pegboard, pen_cup, phone_stand, plant_label, plant_pot, pulley,
                plates, printer_link, print_history, print_queue, print_watch,
@@ -192,7 +192,8 @@ PANELS = (PANEL_INFO, PANEL_COLORS, PANEL_MATERIALS, PANEL_OUTLINER, PANEL_PRINT
 # shortcut paths and the tests of tests/test_parts_menu.py follow from the table.
 PART_CATEGORIES = (
     (tr_noop("&Mechanical"), ("a_bracket", "a_grommet", "a_fan_guard", "a_filament_clip",
-                              "a_hose_adapter", "a_knob", "a_print_ball_joint", "a_print_hinge",
+                              "a_hose_adapter", "a_hose_clamp", "a_knob",
+                              "a_print_ball_joint", "a_print_hinge",
                               "a_snap_fit",
                               "a_spool_adapter", "a_spring", "a_spur_gear_3d", "a_standoff",
                               "a_timing_pulley")),
@@ -1244,6 +1245,23 @@ class Settings:
             barbs = 3
         self.hose_barbs = max(hose_adapter.BARBS_MIN, min(hose_adapter.BARBS_MAX, barbs))
         self.hose_straight = self._bool("hose_straight", False)
+        for key, default, lo, hi in (
+                ("hose_clamp_diameter", 20.0, hose_clamp.DIAMETER_MIN, hose_clamp.DIAMETER_MAX),
+                ("hose_clamp_thickness", 1.6, hose_clamp.THICKNESS_MIN,
+                 hose_clamp.THICKNESS_MAX),
+                ("hose_clamp_width", 8.0, hose_clamp.WIDTH_MIN, hose_clamp.WIDTH_MAX),
+                ("hose_clamp_smaller", 2.0, hose_clamp.RANGE_MIN, hose_clamp.RANGE_MAX),
+                ("hose_clamp_larger", 1.0, hose_clamp.RANGE_MIN, hose_clamp.RANGE_MAX),
+                ("hose_clamp_squeeze", 0.6, 0.0, hose_clamp.RANGE_MAX),
+                ("hose_clamp_pitch", 1.2, hose_clamp.PITCH_MIN, hose_clamp.PITCH_MAX)):
+            try:
+                value = float(self.q.value(key, default))
+            except (TypeError, ValueError):
+                value = default
+            setattr(self, key, max(lo, min(hi, value)))
+        self.hose_clamp_material = (str(self.q.value("hose_clamp_material", "PETG") or "PETG"))
+        if self.hose_clamp_material not in hose_clamp.MATERIALS:
+            self.hose_clamp_material = "PETG"
         try:
             fan = int(self.q.value("fan_size", 80))
         except (TypeError, ValueError):
@@ -2071,6 +2089,10 @@ class Settings:
                     "peg_rows", "peg_standoff"):
             self.q.setValue(key, getattr(self, key))
         for key in ("hose_d1", "hose_d2", "hose_wall", "hose_barbs", "hose_straight"):
+            self.q.setValue(key, getattr(self, key))
+        for key in ("hose_clamp_diameter", "hose_clamp_thickness", "hose_clamp_width",
+                    "hose_clamp_smaller", "hose_clamp_larger", "hose_clamp_squeeze",
+                    "hose_clamp_pitch", "hose_clamp_material"):
             self.q.setValue(key, getattr(self, key))
         for key in ("fan_size", "fan_pattern", "fan_thickness", "fan_bar", "fan_gap"):
             self.q.setValue(key, getattr(self, key))
@@ -3481,6 +3503,13 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                                 tr("Add a reducer between two hoses, with barbs or plain ends "
                                    "and a collar between them: it prints upright without "
                                    "support"))
+        # ---- hose clamp
+        self.a_hose_clamp = A(tr("Hose Clamp…"),
+                              lambda checked=False: self.hose_clamp_dialog(), None,
+                              "hose_clamp", False,
+                              tr("Add a printable hose clamp to the model: a ratchet band that "
+                                 "closes round a hose or a pipe of the diameter you enter and "
+                                 "keeps its grip over the range you choose"))
         # ---- fan guard
         self.a_fan_guard = A(tr("Fan Guard…"), lambda checked=False: self.fan_guard_dialog(),
                              None, "fan", False,
