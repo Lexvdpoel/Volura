@@ -3,6 +3,28 @@
 What changed in each version of Volura. Downloads are on the
 [releases page](https://github.com/Lexvdpoel/Volura/releases).
 
+## 0.2.85 — 2026-11-29
+
+### New
+- **Speaker Cabinet** (*Draw > Speaker Cabinet…*, next to the box with finger joints): design a
+  sealed or vented bass or PA subwoofer cabinet from the Thiele-Small data of the driver, with live
+  graphs of the response, the cone excursion, the port air speed and the impedance, advice when a
+  port does not fit, a cut list, your own drivers, and the panels on the worksheet for the CNC
+  router or laser or as a 3D model. Ports are round tubes (also printed), a slot or corner ports.
+- **Horn-loaded subwoofers** in the same dialog: front-loaded and tapped horns, calculated as a
+  duct of the flare you choose with a radiating mouth and a rear chamber after Keele, folded into
+  panels you can cut, with a side section of the folds.
+- **Cable Gland** (*Draw > Parts > Cables*): a gland with a real thread, a lock nut that holds it
+  on the wall of an enclosure and fingers that the cap presses round the cable, with or without a
+  TPU sleeve that seals it, sized for the cable.
+- **Hose Clamp** (*Draw > Parts > Mechanical*): a printable ratchet clamp, one open strip that
+  closes round a hose or pipe of the diameter you enter and keeps its grip over the range you
+  choose; squeeze the two tabs with pliers to close it.
+- **Spoolman** (*Window > Spools…*): load your spools from a Spoolman server next to your own, and
+  every print reports the filament it used back to the server. When the server cannot be reached,
+  the grams still come off here and the status bar says so. (GitHub discussion #5, suggested by
+  @huizebruin)
+
 ## 0.2.84 — 2026-11-28
 
 ### New
