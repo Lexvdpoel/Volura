@@ -27,9 +27,9 @@ from . import (bag_clip, ball_joint, battery_holder, bin_rack, bit_holder, brack
                cookie_cutter, desk_hook, door_wedge, drawer_organizer, enclosure, face_text,
                fan_guard, filament_clip, fonts, gears, gridfinity, grommet, hex_key_holder,
                hinge, hose_adapter, hose_clamp, knob, label_plate, lithophane, pegboard, pen_cup,
-               phone_stand, plant_label, plant_pot, pulley, qr, screw_jar, snap_fit, soap_dish,
-               spool_adapter, spring, standoff, storage_bin, text3d, theme, threads, tie_mount,
-               vector_import, wall_hook)
+               phone_stand, planetary, plant_label, plant_pot, pulley, qr, screw_jar, snap_fit,
+               soap_dish, spool_adapter, spring, standoff, storage_bin, text3d, theme, threads,
+               tie_mount, vector_import, wall_hook)
 from .geom import MeshData
 from .i18n import tr, trn
 from .panels import swatch
@@ -4746,3 +4746,131 @@ class BinRackDialog(QDialog):
                 "cell_h": round(self.cell_h.value(), 6),
                 "plate": round(self.plate.value(), 6),
                 "screw": str(self.screw.currentData())}
+
+
+class PlanetaryGearboxDialog(QDialog):
+    """The "Planetary Gearbox…" dialog: a gear train of a sun, planets and a ring.
+
+    The user asks for a ratio and a module; the teeth are what the gearbox has to be built from,
+    so the dialog does not ask for them but searches them out: whole wheels of the chosen module
+    whose teeth add up to the ratio, whose planets stand on whole places and whose teeth also stand
+    between the spaces of the ring. What it finds stands in figures under the fields - the teeth of
+    every stage, the ratio that comes out of them and how big the box comes - and a ratio that no
+    set of wheels can reach is said there in the warning colour. Two stages are for a ratio that is
+    too high for one set: the carrier of the first carries the sun of the second and the two ratios
+    multiply.
+
+    The rest is what the gearbox has to connect to: how the input shaft is held in the sun, and
+    whether the carrier leaves through the lid on a stub or takes a shaft with a flat. The values
+    come from Settings and the new ones are remembered.
+    """
+
+    def __init__(self, win):
+        super().__init__(win)
+        s = win.settings
+        self.setWindowTitle(tr("Planetary Gearbox"))
+        lay = QFormLayout(self)
+
+        def spin(lo, hi, value, step=0.5, dec=1, suffix=" mm"):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(dec)
+            sp.setSingleStep(step)
+            sp.setSuffix(suffix)
+            sp.setValue(float(value))
+            return sp
+
+        self.ratio = spin(planetary.RATIO_MIN, planetary.RATIO_MAX, s.planetary_ratio, 0.5, 2,
+                          " : 1")
+        self.ratio.setToolTip(tr("How many turns of the input make one turn of the output; what "
+                                 "comes out is a whole number of teeth, so it can stand a little "
+                                 "off what is asked"))
+        self.stages = QComboBox()
+        for n in planetary.STAGES:
+            self.stages.addItem(trn("{n} stage", "{n} stages", n).format(n=n), n)
+        self.stages.setCurrentIndex(max(0, self.stages.findData(int(s.planetary_stages))))
+        self.stages.setToolTip(tr("Two stages reach a ratio that no single set of wheels can: the "
+                                  "carrier of the first carries the sun of the second, and the two "
+                                  "ratios multiply"))
+        self.module = spin(planetary.MODULE_MIN, planetary.MODULE_MAX, s.planetary_module, 0.25, 2)
+        self.module.setToolTip(tr("The pitch diameter per tooth; a small module is finer and "
+                                  "prints smaller, a large one is stronger"))
+        self.planets = QSpinBox()
+        self.planets.setRange(planetary.PLANETS_MIN, planetary.PLANETS_MAX)
+        self.planets.setValue(int(s.planetary_planets))
+        self.planets.setToolTip(tr("How many planets share the load; they stand evenly round the "
+                                   "sun, and not every ratio can be built with every number of them"))
+        self.width = spin(planetary.WIDTH_MIN, planetary.WIDTH_MAX, s.planetary_width, 0.5)
+        self.width.setToolTip(tr("How wide the teeth are, and with that how thick the gearbox can "
+                                 "carry"))
+        self.input = QComboBox()
+        self.input.addItem(tr("Round shaft"), planetary.INPUT_ROUND)
+        self.input.addItem(tr("Shaft with a flat"), planetary.INPUT_D_SHAFT)
+        self.input.addItem(tr("NEMA 17 motor"), planetary.INPUT_MOTOR)
+        self.input.setCurrentIndex(max(0, self.input.findData(str(s.planetary_input))))
+        self.input.setToolTip(tr("How the sun is driven: a hole for a round shaft, a D-shaped hole "
+                                 "for a shaft that is filed flat, or the face of a NEMA 17 motor "
+                                 "that bolts to the sun"))
+        self.shaft = spin(planetary.SHAFT_MIN, planetary.SHAFT_MAX, s.planetary_shaft, 0.5)
+        self.shaft.setToolTip(tr("The diameter of the shaft that goes into the sun"))
+        self.output = QComboBox()
+        self.output.addItem(tr("Stub of {d:g} mm").format(d=planetary.STUB_D),
+                            planetary.OUTPUT_STUB)
+        self.output.addItem(tr("Bore of {d:g} mm with a flat").format(d=planetary.DSHAFT_D),
+                            planetary.OUTPUT_D_BORE)
+        self.output.setCurrentIndex(max(0, self.output.findData(str(s.planetary_output))))
+        self.output.setToolTip(tr("How the output leaves through the lid: a stub that a coupling "
+                                  "goes over, or a bore with a flat that a shaft is driven into"))
+        self.info = QLabel()
+        self.info.setWordWrap(True)
+        lay.addRow(tr("Ratio"), self.ratio)
+        lay.addRow(tr("Stages"), self.stages)
+        lay.addRow(tr("Module"), self.module)
+        lay.addRow(tr("Planets"), self.planets)
+        lay.addRow(tr("Width"), self.width)
+        lay.addRow(tr("Input"), self.input)
+        lay.addRow(tr("Shaft"), self.shaft)
+        lay.addRow(tr("Output"), self.output)
+        lay.addRow(self.info)
+        for w in (self.ratio, self.module, self.width, self.shaft, self.planets):
+            w.valueChanged.connect(self._changed)
+        for w in (self.stages, self.input, self.output):
+            w.currentIndexChanged.connect(self._changed)
+        self.bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        self.bb.accepted.connect(self.accept)
+        self.bb.rejected.connect(self.reject)
+        lay.addRow(self.bb)
+        self._changed()
+
+    def _changed(self, *_):
+        """The wheels the search found, the size of the box and how far the ratio stands off what
+        was asked; nothing here can be refused, because the search always finds the nearest set."""
+        self.shaft.setEnabled(str(self.input.currentData()) != planetary.INPUT_MOTOR)
+        asked = float(self.ratio.value())
+        try:
+            n = planetary.summary(**self.options())
+        except ValueError as exc:
+            self.info.setStyleSheet(f"color: {theme.color('warn')};")
+            self.info.setText("<i>" + str(exc) + "</i>")
+            self.bb.button(QDialogButtonBox.Ok).setEnabled(False)
+            return
+        self.bb.button(QDialogButtonBox.Ok).setEnabled(True)
+        text = tr("{line} - {od} mm across the housing, {height} mm high").format(
+            line=n["line"], od=f"{n['od']:.1f}", height=f"{n['height']:.1f}")
+        far = abs(n["ratio"] - asked) > 0.05 * asked
+        if far:
+            text += " " + tr("No set of wheels reaches 1 : {asked} with these numbers; the "
+                             "nearest that fits is 1 : {ratio}.").format(
+                asked=f"{asked:g}", ratio=f"{n['ratio']:.3f}")
+        self.info.setStyleSheet(f"color: {theme.color('warn')};" if far else "")
+        self.info.setText("<i>" + text + "</i>")
+
+    def options(self) -> dict:
+        return {"ratio": round(self.ratio.value(), 6),
+                "module": round(self.module.value(), 6),
+                "planets": int(self.planets.value()),
+                "stages": int(self.stages.currentData()),
+                "width": round(self.width.value(), 6),
+                "input": str(self.input.currentData()),
+                "shaft": round(self.shaft.value(), 6),
+                "output": str(self.output.currentData())}

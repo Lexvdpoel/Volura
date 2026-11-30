@@ -464,6 +464,16 @@ SVG = {
                      f'stroke-linecap="round"/>'
                      f'<circle cx="12" cy="12" r="5.4" fill="#cfe0f5" {S()}/>'
                      f'<path d="M9.7 13.4 A2.7 2.7 0 1 1 14.3 13.4 Z" fill="#fff" {S(w=1.2)}/>',
+    # planetary gearbox: the ring with its teeth, three planets and the sun on the same axis
+    "planetary_gearbox": f'<circle cx="12" cy="12" r="9.7" fill="#eef2f7" {S()}/>'
+                         f'<circle cx="12" cy="12" r="7.3" fill="#fff" {S(w=1.2)} '
+                         f'stroke-dasharray="1.7 1.2"/>'
+                         f'<circle cx="12" cy="5.9" r="2.2" fill="#cfe0f5" {S(w=1.2)}/>'
+                         f'<circle cx="6.7" cy="15.1" r="2.2" fill="#cfe0f5" {S(w=1.2)}/>'
+                         f'<circle cx="17.3" cy="15.1" r="2.2" fill="#cfe0f5" {S(w=1.2)}/>'
+                         f'<circle cx="12" cy="12" r="3.1" fill="#cfe0f5" {S(w=1.2)}/>'
+                         f'<path d="M12 10.6 L12 8.1 M10 13.2 L8.2 14.3 M14 13.2 L15.8 14.3" {N} '
+                         f'stroke="#3b7dd8" stroke-width="1.3" stroke-linecap="round"/>',
     # cable gland: the hexagon body, its thread, the dome cap and the cable through the middle
     "cable_gland": f'<path d="M1.6 12 L6.6 12" {N} stroke="#9a9a9a" stroke-width="2.6" '
                    f'stroke-linecap="round"/>'

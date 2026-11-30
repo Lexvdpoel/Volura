@@ -34,7 +34,8 @@ from . import (__version__, background, bag_clip, ball_joint, battery_holder, bi
                fileio, gcode, gcode_mill, gcode_thumbnail, gears, gridfinity, grommet,
                hex_key_holder, hinge, hose_adapter, hose_clamp, i18n, joints,
                keyschemes, knob, label_plate, linking, lithophane, soap_dish, screw_jar, snap_fit,
-               nesting, ops, part_favourites, pegboard, pen_cup, phone_stand, plant_label, plant_pot, pulley,
+               nesting, ops, part_favourites, pegboard, pen_cup, phone_stand, planetary,
+               plant_label, plant_pot, pulley,
                qr,
                plates, printer_link, print_history, print_queue, print_watch,
                sheet3d, sheettools, slice_presets, svg,
@@ -194,6 +195,7 @@ PANELS = (PANEL_INFO, PANEL_COLORS, PANEL_MATERIALS, PANEL_OUTLINER, PANEL_PRINT
 PART_CATEGORIES = (
     (tr_noop("&Mechanical"), ("a_bracket", "a_grommet", "a_fan_guard", "a_filament_clip",
                               "a_hose_adapter", "a_hose_clamp", "a_knob",
+                              "a_planetary_gearbox",
                               "a_print_ball_joint", "a_print_hinge",
                               "a_snap_fit",
                               "a_spool_adapter", "a_spring", "a_spur_gear_3d", "a_standoff",
@@ -1589,6 +1591,36 @@ class Settings:
                                        min(cable_gland.FINGERS_MAX, fingers))
         self.cable_gland_seal = self._bool("cable_gland_seal", True)
         for key, default, lo, hi in (
+                ("planetary_ratio", planetary.RATIO_DEFAULT, planetary.RATIO_MIN,
+                 planetary.RATIO_MAX),
+                ("planetary_module", planetary.MODULE_DEFAULT, planetary.MODULE_MIN,
+                 planetary.MODULE_MAX),
+                ("planetary_width", planetary.WIDTH_DEFAULT, planetary.WIDTH_MIN,
+                 planetary.WIDTH_MAX),
+                ("planetary_shaft", planetary.SHAFT_DEFAULT, planetary.SHAFT_MIN,
+                 planetary.SHAFT_MAX)):
+            try:
+                value = float(self.q.value(key, default))
+            except (TypeError, ValueError):
+                value = default
+            setattr(self, key, max(lo, min(hi, value)))
+        try:
+            planets = int(self.q.value("planetary_planets", 3))
+        except (TypeError, ValueError):
+            planets = 3
+        self.planetary_planets = max(planetary.PLANETS_MIN, min(planetary.PLANETS_MAX, planets))
+        try:
+            stages = int(self.q.value("planetary_stages", 1))
+        except (TypeError, ValueError):
+            stages = 1
+        self.planetary_stages = stages if stages in planetary.STAGES else 1
+        self.planetary_input = str(self.q.value("planetary_input", planetary.INPUT_ROUND))
+        if self.planetary_input not in planetary.INPUTS:
+            self.planetary_input = planetary.INPUT_ROUND
+        self.planetary_output = str(self.q.value("planetary_output", planetary.OUTPUT_STUB))
+        if self.planetary_output not in planetary.OUTPUTS:
+            self.planetary_output = planetary.OUTPUT_STUB
+        for key, default, lo, hi in (
                 ("drawer_organizer_length", 200.0, drawer_organizer.LENGTH_MIN,
                  drawer_organizer.LENGTH_MAX),
                 ("drawer_organizer_width", 150.0, drawer_organizer.WIDTH_MIN,
@@ -2232,6 +2264,10 @@ class Settings:
             self.q.setValue(key, getattr(self, key))
         for key in ("cable_gland_cable", "cable_gland_wall", "cable_gland_size",
                     "cable_gland_seal", "cable_gland_squeeze", "cable_gland_fingers"):
+            self.q.setValue(key, getattr(self, key))
+        for key in ("planetary_ratio", "planetary_stages", "planetary_module",
+                    "planetary_planets", "planetary_width", "planetary_input",
+                    "planetary_shaft", "planetary_output"):
             self.q.setValue(key, getattr(self, key))
         for key in ("drawer_organizer_length", "drawer_organizer_width", "drawer_organizer_height",
                     "drawer_organizer_clearance", "drawer_organizer_cols", "drawer_organizer_rows",
@@ -3833,6 +3869,17 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                                   "the cable, and the sleeve that goes between them - print that one "
                                   "in TPU; every part prints standing on a face of its own, with no "
                                   "support but in the threads"))
+        # ---- planetary gearbox
+        self.a_planetary_gearbox = A(tr("Planetary Gearbox…"),
+                                     lambda checked=False: self.planetary_gearbox_dialog(), None,
+                                     "planetary_gearbox", False,
+                                     tr("Add a gear train of a sun, three planets and an internal "
+                                        "ring: the planets share the load and the output turns on "
+                                        "the same axis the input comes in on, so a big reduction "
+                                        "fits in one round box; the wheels are searched from the "
+                                        "ratio you ask - whole teeth that also stand between the "
+                                        "spaces of the ring - and two stages multiply to reach what "
+                                        "no single set can"))
         # ---- holding tabs
         self.a_holding_tabs = A(tr("Holding &Tabs…"),
                                 lambda checked=False: self.holding_tabs_dialog(), None, "tabs",

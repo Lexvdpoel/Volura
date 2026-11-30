@@ -319,6 +319,18 @@ gets for free.
   the cable in and it stays, on a foot you screw to a wall or under a desk. The clip prints lying
   on its side, so the ring needs no support. Up to twelve clips print in one row that you break
   apart afterwards, on the bed to the right of your model as one undo step
+- **Planetary Gearbox** (Draw > Parts): a printable step-down gearbox in a round
+  box: a sun in the middle, three to five planets on their pins and an internal ring in
+  its housing, all on one axis so input and output stand in the same line. You type the
+  ratio and the module and the teeth are searched out — whole wheels of that module
+  whose teeth add up to the ratio, whose planets stand on whole places and whose teeth
+  fall in the spaces of the ring on every one of them — and a ratio no set of wheels
+  reaches is said in the dialog with the nearest that fits. Two stages multiply their
+  ratios for a ratio too high for one set of wheels. The sun takes a round shaft, a
+  shaft with a flat or the face of a NEMA 17 motor that bolts to it, and the output
+  leaves through the lid on a stub or in a bore with a flat. The parts come as they
+  print, in as many rows as your bed needs and to the right of your model as one undo
+  step, and four screws outside the band hold lid and housing together
 - **Print-in-Place Ball Joint** (Draw > Parts): a printable ball joint that comes off the
   printer ready to turn: a ball in a socket with a floor, a wall and a neck that catches the ball,
   and a stem you turn by hand. The ball stands on a slender foot while it prints, which you break

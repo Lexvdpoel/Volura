@@ -36,7 +36,8 @@ from . import (background, bag_clip, ball_joint, battery_holder, bin_rack, bit_h
                hose_clamp,
                joints, knob, label_plate, lithophane, max_speed_test, ops, paint_split,
                part_favourites, pegboard,
-               pen_cup, phone_stand, plant_label, plant_pot, plates, pressure_advance_test,
+               pen_cup, phone_stand, planetary, plant_label, plant_pot, plates,
+               pressure_advance_test,
                print_queue, pulley, qr, retraction_test, screw_jar, snap_fit, soap_dish, slicer,
                spool_adapter, spring,
                standoff, storage_bin, stringing_test, temperature_tower, text3d, theme, threads,
@@ -59,7 +60,8 @@ from .part_dialogs import (BagClipDialog, BallJointDialog, BatteryHolderDialog, 
                            HingeDialog, HoseAdapterDialog, HoseClampDialog, KnobDialog,
                            LabelPlateDialog,
                            LithophaneDialog, PegboardDialog, PenCupDialog, PhoneStandDialog,
-                           PlantLabelDialog, PlantPotDialog, ProjectBoxDialog, PulleyDialog,
+                           PlanetaryGearboxDialog, PlantLabelDialog, PlantPotDialog,
+                           ProjectBoxDialog, PulleyDialog,
                            QRCodeTagDialog, ScrewJarDialog,
                            SnapFitDialog, SoapDishDialog, SpoolAdapterDialog, SpringDialog,
                            StandoffDialog, StorageBinDialog,
@@ -1068,6 +1070,71 @@ class PrintMixin:
             self.view.set_status(tr("Cable gland failed: {error}").format(error=exc))
 
         background.run(self, work, text=tr("Building the cable gland…"), on_done=done,
+                       on_error=failed)
+
+    # ------------------------------------------------------------ planetary gearbox
+    def planetary_gearbox_dialog(self):
+        """Draw > Parts > Mechanical > Planetary Gearbox…: a sun, its planets and a ring."""
+        dlg = PlanetaryGearboxDialog(self)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        for key in ("ratio", "stages", "module", "planets", "width", "input", "shaft", "output"):
+            setattr(self.settings, "planetary_" + key, options[key])
+        self.settings.save()
+        made = self.make_planetary_gearbox_model(options)
+        self.setFocus()
+        return made
+
+    def make_planetary_gearbox_model(self, options):
+        """The parts of a gearbox in rows on the bed: one undo step, next to the model.
+
+        The ring is cut out of its own band and the bores of the sun and the planets are turned out
+        of the wheels, so the gearbox is built in the background, like the pulley and the gland. The
+        parts come back as they print, each on the face it prints on - the ring on its flange, the
+        sun on its face or its motor plate, the planets on a face, the carrier on the tips of its
+        pins and the lid on its plate - in as many rows as the bed needs, and they keep the name of
+        what they are, so the carrier is not mistaken for the lid on the bed. The ratio that comes
+        out of the whole teeth is said with them, because that is what the user asked for.
+        """
+        self.set_mode("3d")
+        doc = self.doc
+        size = {k: options[k] for k in ("ratio", "stages", "module", "planets", "width", "input",
+                                        "shaft", "output")}
+        bb = doc.model_bbox()
+        bx, _by, _bz = self.settings.bed_size
+
+        def work(report):
+            report(0.1, tr("Building the planetary gearbox…"))
+            made = planetary.gearbox_parts(**size)
+            for _name, m in made:
+                if m.status() != mf.Error.NoError or m.is_empty():
+                    raise ValueError(tr("the result is not a valid volume"))
+            parts = planetary.on_bed(made, self.settings.bed_size)
+            boxes = [np.asarray(m.bounding_box(), dtype=float) for _name, m in parts]
+            left, right = min(b[0] for b in boxes), max(b[3] for b in boxes)
+            shift = 0.0 if bb is None else float(bb[1][0]) + 10.0 - left
+            if shift > 0.0:
+                if right + shift > bx - planetary.BED_GAP:
+                    raise ValueError(tr("there is no room left on this bed next to the model"))
+                parts = [(name, m.translate((shift, 0.0, 0.0))) for name, m in parts]
+            return parts
+
+        def done(parts):
+            doc.checkpoint()                # one undo takes the whole gearbox away again
+            color = self.settings.current_color
+            groups = [ops.group_from_manifold(doc, m, color, name) for name, m in parts]
+            doc.set_selection([("g", g.id, g.id) for g in groups])
+            doc.notify()
+            n = planetary.summary(**size)
+            self.view.set_status(tr("Planetary gearbox added: 1 : {ratio}, {parts} parts").format(
+                ratio=f"{n['ratio']:.3f}", parts=len(parts)))
+
+        def failed(exc):
+            self.view.set_status(tr("Planetary gearbox failed: {error}").format(error=exc))
+
+        background.run(self, work, text=tr("Building the planetary gearbox…"), on_done=done,
                        on_error=failed)
 
     # ------------------------------------------------------------ snap-fit clip

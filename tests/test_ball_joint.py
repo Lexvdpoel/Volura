@@ -386,7 +386,8 @@ def test_the_two_parts_keep_where_they_print_and_move_on_the_bed_together(win):
 
 def test_the_ball_joint_follows_the_knob_in_parts(win):
     labels = [clean(a.text()) for a in win.flat_actions(win.parts_category("Mechanical"))]
-    assert labels.index("Print-in-Place Ball Joint") == labels.index("Knob") + 1
+    assert labels.index("Print-in-Place Ball Joint") == labels.index("Planetary Gearbox") + 1
+    assert labels.index("Planetary Gearbox") == labels.index("Knob") + 1
 
 
 def test_the_dialog_starts_at_the_last_values_and_remembers_the_new_ones(win, monkeypatch):
