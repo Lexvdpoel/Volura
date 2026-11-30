@@ -17,6 +17,8 @@ What changed in each version of Volura. Downloads are on the
 - **Speaker cabinets in 3D** (*Preview in 3D*): the cabinet always comes in, with the woofers,
   the horn driver and the waveguide mounted where they go; parts that run into a panel, a port
   or each other turn red and are named.
+- **Cabinet sketches**: every cabinet type in the speaker dialog has a picture beside its name,
+  and the chosen one is drawn under the list - where the driver sits and where the air comes out.
 - **Recessed front**: the baffle can stand up to 60 mm behind the front edges, so a grille fits
   flush in the frame in front of it; the cut list gives the grille's size.
 - **Better cabinets**, after what measurements and builders report:
