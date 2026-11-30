@@ -18,7 +18,9 @@ What changed in each version of Volura. Downloads are on the
   the horn driver and the waveguide mounted where they go; parts that run into a panel, a port
   or each other turn red and are named.
 - **Cabinet sketches**: every cabinet type in the speaker dialog has a picture beside its name,
-  and the chosen one is drawn under the list - where the driver sits and where the air comes out.
+  and under the list a cut through the cabinet you are designing, drawn from its geometry: the
+  driver, the port or the folds of the horn, the braces, and where the air comes out. The Port
+  page only shows for a cabinet that has a port.
 - **Recessed front**: the baffle can stand up to 60 mm behind the front edges, so a grille fits
   flush in the frame in front of it; the cut list gives the grille's size.
 - **Better cabinets**, after what measurements and builders report:
@@ -34,6 +36,8 @@ What changed in each version of Volura. Downloads are on the
 - A vented cabinet of the *Compact* alignment could come out closed, without its port: the
   alignment tuned it so low that the port no longer fitted. It now tunes up just as far as the
   port needs.
+- A top of the *Compact* alignment showed no port: its woofer box is now tuned against the
+  cabinet the top really builds.
 - A horn against a wall or in a corner was given a mouth four times too big and never fitted;
   in a corner it is now about half the size of the same horn on the floor.
 - A wide waveguide of a top ran through the side panels, and a long one through the back panel.
