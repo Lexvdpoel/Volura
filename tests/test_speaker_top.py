@@ -35,7 +35,7 @@ import pytest  # noqa: E402
 from volura import joints  # noqa: E402
 from volura import speaker_box as sb  # noqa: E402
 from volura import speaker_top as st  # noqa: E402
-from volura.speaker_drivers import Driver  # noqa: E402
+from volura.speaker_drivers import Driver, find_driver  # noqa: E402
 from volura.vector2d import polygon_area  # noqa: E402
 
 #: an 8" woofer with round numbers and no datasheet sensitivity, so the model may not complain
@@ -725,6 +725,61 @@ def test_a_locked_top_grows_to_the_size_the_horn_needs():
     assert locked["inner"] == whole["inner"]
     assert locked["design"].lock_width >= 50.0
     assert locked["design"].lock_height >= 50.0
+
+
+def long_wg_design(**changes):
+    """A big top whose waveguide is long: two 18 inch subs and a 1 inch driver down to 700 Hz."""
+    sub, cd = find_driver("PA460-8"), st.find_cd("1 inch exit (typical)")
+    assert sub is not None and cd is not None
+    d = st.Design(sub, cd, count=2, box="sealed", alignment="manual", vb=80.0, qtc=0.7,
+                  filters=False, power=20.0, th_h=100.0, th_v=40.0, f_ctrl=700.0)
+    return d.with_(**changes)
+
+
+def wg_back_depth(design) -> float:
+    """mm, how deep behind the inside of the front the waveguide with its driver reaches."""
+    d = st.clamp(design)
+    length = float(st.waveguide(d)["L"])
+    body = max(20.0, d.cd.body_d, d.cd.exit_mm + 2.0 * st.THROAT_EDGE)
+    cd_len = max(20.0, d.cd.depth, max(body, d.cd.exit_mm + 2.0 * st.THROAT_EDGE))
+    return length + st.THROAT_PLATE + cd_len
+
+
+def test_a_long_waveguide_deepens_the_box_instead_of_sticking_through_the_back():
+    assert wg_back_depth(TINY) < 200.0  # the quick tops of these tests stay short
+    for d in (long_wg_design(), long_wg_design(th_h=90.0, th_v=60.0, f_ctrl=0.0),
+              long_wg_design(th_h=90.0, f_ctrl=0.0), long_wg_design(th_h=60.0, f_ctrl=0.0)):
+        cab = st.cabinet(d)
+        assert float(st.waveguide(st.clamp(d))["L"]) > float(st.waveguide(TINY)["L"])
+        behind = wg_back_depth(d) - float(cab["thickness"])
+        need = behind + sb.DRIVER_CLEAR
+        assert float(cab["inner"][1]) + 1e-6 >= need, (
+            f"{d.th_h:g} x {d.th_v:g}: the waveguide reaches {behind:.0f} mm behind the "
+            f"inside of the front, the box is only {float(cab['inner'][1]):.0f} mm deep")
+
+
+def test_the_hole_in_the_front_fits_the_printed_mouth():
+    for d in (long_wg_design(), long_wg_design(th_h=90.0, f_ctrl=0.0),
+              long_wg_design(th_h=60.0, f_ctrl=0.0)):
+        ring = st.waveguide_outer_mouth(d)
+        rw = float(ring[:, 0].max() - ring[:, 0].min())
+        rh = float(ring[:, 1].max() - ring[:, 1].min())
+        _loop, cw, ch = st._top_front_loop(st.clamp(d))
+        assert cw + 1e-6 >= rw and ch + 1e-6 >= rh, (
+            f"{d.th_h:g} x {d.th_v:g}: the printed mouth is {rw:.0f} x {rh:.0f} mm and the "
+            f"hole in the front is only {cw:.0f} x {ch:.0f} mm")
+        cab = st.cabinet(d)
+        assert float(cab["inner"][0]) + 1e-6 >= cw
+        assert float(cab["inner"][2]) + 1e-6 >= ch
+
+
+def test_the_dialog_says_when_the_box_grew_for_the_waveguide():
+    assert not any("litres bigger" in s for s in st.warnings(BASE))
+    deep = long_wg_design(box="vented", alignment="flat", vb=0.0)
+    air = st.cabinet(deep)["air"]
+    assert float(air["depth_extra"]) > 0.0, "the flat alignment box should be too shallow"
+    assert float(air["net"]) - float(air["depth_extra"]) <= 1.1 * float(air["target"])
+    assert any("litres bigger" in s for s in st.warnings(deep))
 
 
 def test_a_top_without_horn_driver_data_still_gets_a_cabinet():

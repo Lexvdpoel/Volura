@@ -4427,13 +4427,18 @@ TRANSLATIONS = {
     '{text} at {f} Hz': '{text} bij {f} Hz',
     'Put the panels on the worksheet and arrange them on the sheet automatically':
         'Zet de panelen op het werkblad en schik ze automatisch op de plaat',
-    'Put the panels in the model, the way the glued cabinet looks; the port tube is not one of them':
-        'Zet de panelen in het model, zoals de verlijmde kast eruitziet; de poortbuis is er niet een van',
+    'Put the cabinet in the model with dummy drivers, the mounted waveguide of a top and the '
+    'printed pieces that fit the bed':
+        'Zet de kast met dummy-luidsprekers in het model, met de gemonteerde hoorn van een top '
+    'en de geprinte stukken die op het bed passen',
     'The cabinet could not be computed: {error}': 'De kast kon niet berekend worden: {error}',
     'Building the speaker cabinet…': 'Luidsprekerkast opbouwen…',
     'Drawing the panels…': 'Panelen tekenen…',
     'Arranging the panels…': 'Panelen schikken…',
     'Building the panels…': 'Panelen opbouwen…',
+    'Placing the drivers…': 'Luidsprekers plaatsen…',
+    'Mounting the waveguide…': 'De hoorn monteren…',
+    'Checking the preview…': 'Het voorbeeld controleren…',
     'the panels do not match their volumes': 'de panelen komen niet overeen met hun volumes',
     'The speaker cabinet failed: {error}': 'De luidsprekerkast is mislukt: {error}',
     'The speaker cabinet was cancelled.': 'De luidsprekerkast is afgebroken.',
@@ -4447,6 +4452,12 @@ TRANSLATIONS = {
         '{n} panelen van de luidsprekerkast op het werkblad ({w:g} × {d:g} × {h:g} mm), geschikt op {used} platen{note}',
     '{n} panels of the speaker cabinet placed in the model ({w:g} × {d:g} × {h:g} mm)':
         '{n} panelen van de luidsprekerkast in het model geplaatst ({w:g} × {d:g} × {h:g} mm)',
+    '{n} panels and {drivers} placed in the model ({w:g} × {d:g} × {h:g} mm)':
+        '{n} panelen en {drivers} in het model geplaatst ({w:g} × {d:g} × {h:g} mm)',
+    '{n} part of the preview clashes: {parts}':
+        '{n} deel van het voorbeeld staat in een ander deel: {parts}',
+    '{n} parts of the preview clash: {parts}':
+        '{n} delen van het voorbeeld staan in elkaar: {parts}',
     'How many of this driver one cabinet holds': 'Hoeveel van deze luidspreker één kast bevat',
     # Bass horns: the flare of the duct, the folds it is laid in and the cabinet around it
     # (volura/speaker_horn.py)
@@ -4602,6 +4613,8 @@ TRANSLATIONS = {
         'De buitenhoogte waar de hoorn hoogstens in past; Volura kiest hem als je hem vrij laat',
     # The two-way top on the horn driver (volura/speaker_top.py)
     'Woofer': 'Woofer',
+    'Woofer {n}': 'Woofer {n}',
+    'Compression driver': 'Compressiedriver',
     'Horn driver': 'Hoornluidspreker',
     'Coverage': 'Spreidingshoek',
     '{h:g} x {v:g} degrees': '{h:g} x {v:g} graden',
@@ -4631,6 +4644,10 @@ TRANSLATIONS = {
     'resonance of its diaphragm will be heard.':
         'De crossover staat op {f} Hz terwijl de hoornluidspreker niet gemaakt is om onder '
         '{min} Hz te spelen; je hoort dan de resonantie van zijn membraan.',
+    'The box is {v} litres bigger than the alignment asked for, because the waveguide needs '
+    'that depth to fit inside it.':
+        'De kast is {v} liter groter dan de afstemming vroeg, want de hoorn heeft die diepte '
+        'nodig om erin te passen.',
     'The waveguide only starts loading the driver at {f} Hz, above the crossover of {fx} Hz: a '
     'longer waveguide or a higher crossover fixes it.':
         'De hoorn gaat de luidspreker pas bij {f} Hz laden, boven de crossover van {fx} Hz: een '
@@ -4781,8 +4798,16 @@ TRANSLATIONS = {
         'De onderdelen van de crossover op het klembord zetten, met een tab tussen de kolommen, '
         'dus als tabel in een spreadsheet',
     'Building the waveguide…': 'De hoorn opbouwen…',
-    '{n} panels of the speaker cabinet placed in the model ({w:g} × {d:g} × {h:g} mm), with {p} '
-    'printed pieces of the waveguide':
-        '{n} panelen van de luidsprekerkast in het model geplaatst ({w:g} × {d:g} × {h:g} mm), '
-        'met {p} geprinte stukken van de hoorn',
+    '{p} dummy driver': '{p} dummy-luidspreker',
+    '{p} dummy drivers': '{p} dummy-luidsprekers',
+    '{q} printed piece of the waveguide': '{q} geprint deel van de hoorn',
+    '{q} printed pieces of the waveguide': '{q} geprinte delen van de hoorn',
+    '{n} panels, {drivers} and the mounted waveguide placed in the model '
+    '({w:g} × {d:g} × {h:g} mm)':
+        '{n} panelen, {drivers} en de gemonteerde hoorn in het model geplaatst '
+        '({w:g} × {d:g} × {h:g} mm)',
+    '{n} panels, {drivers} and the mounted waveguide placed in the model '
+    '({w:g} × {d:g} × {h:g} mm), with {pieces}':
+        '{n} panelen, {drivers} en de gemonteerde hoorn in het model geplaatst '
+        '({w:g} × {d:g} × {h:g} mm), met {pieces}',
 }

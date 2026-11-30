@@ -20,9 +20,9 @@ import manifold3d as mf
 import numpy as np
 from PySide6.QtWidgets import QDialog
 
-from . import (background, boxgen, cam, dxf, errors, gcode, gcode_mill, gears, linking,
-               nesting, ops, sheet3d, sheet_image, sheettools, speaker_box, speaker_dialogs,
-               speaker_horn, speaker_top, svg, vector_export)
+from . import (background, boxgen, cam, collisions, dxf, errors, gcode, gcode_mill, gears,
+               linking, nesting, ops, sheet3d, sheet_image, sheettools, speaker_box,
+               speaker_dialogs, speaker_horn, speaker_top, svg, vector_export)
 from .brep import Entities
 from .i18n import tr, trn
 from .icons import icon
@@ -52,6 +52,16 @@ PICTURE_WIDTH = 100.0
 
 #: mm between the cabinet and the printed pieces of a top in the 3D preview
 WAVEGUIDE_GAP_MM = 6.0
+
+#: mm³, the overlap of two parts of the speaker preview that is no longer a modelling sliver
+SPEAKER_CLASH_MM3 = 1.0
+
+#: the colour of a part of the preview that stands in another part
+SPEAKER_CLASH_COLOR = "#c62828"
+
+#: mm, the maximum deviation of a dummy driver or mounted waveguide in the model: they are
+#: only there to look at, and a wide waveguide is tessellated far finer than that shows
+SPEAKER_DUMMY_TOL = 0.5
 
 
 def _speaker_source(design):
@@ -108,6 +118,48 @@ def _waveguide_model(design, options, outer, shift, bed):
                                                    -float(box[2])))))
         x, row = x + w + WAVEGUIDE_GAP_MM, max(row, d)
     return placed
+
+
+def _speaker_group_names(solids):
+    """The group names of dummy drivers or the mounted waveguide, under the cabinet they are in."""
+    return [(tr("Speaker cabinet - {name}").format(name=name), man) for name, man in solids]
+
+
+def _speaker_front(panels, manifolds):
+    """The front panel already in the model, or None when the cabinet has none."""
+    front = boxgen.PANEL_LABELS["front"]
+    for item, man in zip(panels, manifolds):
+        if str(item.get("label", "")) == front:
+            return man
+    return None
+
+
+def _speaker_solids(solids, shift, trim=None):
+    """Dummy drivers or a mounted waveguide in the model, with the panel they lie on away."""
+    out = []
+    for name, man in solids:
+        try:
+            man = man.translate(shift)
+            if trim is not None:
+                man = man - trim
+        except Exception:
+            continue
+        if man.status() != mf.Error.NoError or man.is_empty() or man.volume() <= 0.0:
+            continue
+        out.append((str(name), man))
+    return out
+
+
+def _speaker_clashes(solids, dynamic):
+    """The names of the moving parts in the preview that stand in another part."""
+    if not dynamic or not solids:
+        return set()
+    try:
+        hits = collisions.collisions(solids, min_volume=SPEAKER_CLASH_MM3)
+    except Exception:
+        return set()
+    dynamic = set(dynamic)
+    return {name for hit in hits for name in (hit["a"], hit["b"]) if name in dynamic}
 
 
 class SheetMixin:
@@ -390,17 +442,23 @@ class SheetMixin:
         return added
 
     def make_speaker_model(self, options):
-        """"Preview in 3D": every panel as its own group, in its place in the cabinet."""
+        """"Preview in 3D": the cabinet in the model, with the drivers and waveguide in place.
+
+        The panels become the groups of the cabinet, the drivers and a mounted waveguide are
+        dummies that stand where they will be screwed, and the printed pieces of a top join the
+        model only when they fit the bed. A waveguide that does not fit still leaves the
+        assembled cabinet behind; its size is added to the text that says what it would need.
+        """
         self.set_mode("3d")
         bx, by, bz = self.settings.bed_size
 
         def work(report):
-            report(0.1, tr("Building the speaker cabinet…"))
+            report(0.05, tr("Building the speaker cabinet…"))
             design = speaker_dialogs.design_from_options(options)
             mod, geom = _speaker_source(design)
             cab = mod.cabinet(design)
             panels = mod.design_panels(geom)
-            report(0.5, tr("Building the panels…"))
+            report(0.25, tr("Building the panels…"))
             manifolds = mod.cabinet_manifolds(geom)
             if len(manifolds) != len(panels):
                 raise ValueError(tr("the panels do not match their volumes"))
@@ -408,42 +466,115 @@ class SheetMixin:
             shift = (bx / 2.0 - outer[0] / 2.0, by / 2.0 - outer[1] / 2.0, 0.0)
             moved = []
             for i, man in enumerate(manifolds, 1):
-                report(i / len(manifolds), tr("Building the panels…"))
+                report(0.25 + 0.25 * i / len(manifolds), tr("Building the panels…"))
                 moved.append(man.translate(shift))
-            waveguide = []
+            names = [tr("Speaker cabinet - {name}").format(name=it["label"]) for it in panels]
+            front = _speaker_front(panels, moved)
+            drivers, mounted = [], []
+            if mod is speaker_box:
+                report(0.55, tr("Placing the drivers…"))
+                drivers = _speaker_group_names(
+                    _speaker_solids(speaker_box.driver_solids(geom, cab), shift, trim=front))
+            elif mod is speaker_top:
+                report(0.55, tr("Placing the drivers…"))
+                drivers = _speaker_group_names(
+                    _speaker_solids(speaker_top.driver_solids(geom, cab), shift, trim=front))
+                report(0.7, tr("Mounting the waveguide…"))
+                mounted = _speaker_group_names(
+                    _speaker_solids(speaker_top.mounted_solids(geom, cab), shift, trim=front))
+            waveguide, note = [], ""
             if mod is speaker_top:
                 report(0.8, tr("Building the waveguide…"))
-                waveguide = _waveguide_model(geom, options, outer, shift, (bx, by, bz))
-            return outer, list(zip(panels, moved)), waveguide
+                try:
+                    waveguide = _waveguide_model(geom, options, outer, shift, (bx, by, bz))
+                except ValueError as e:
+                    note = str(e)
+            report(0.95, tr("Checking the preview…"))
+            ports = []
+            if drivers or mounted or waveguide or mod is speaker_top:
+                try:
+                    for i, man in enumerate(speaker_box.port_solids(cab["design"], cab), 1):
+                        man = man.translate(shift)
+                        if (man.status() == mf.Error.NoError and not man.is_empty()
+                                and man.volume() > 0.0):
+                            ports.append((f"port {i}", man))
+                except Exception:
+                    ports = []
+            dynamic = ([name for name, _m in drivers] + [name for name, _m in mounted]
+                       + [name for name, _m in waveguide])
+            clashes = _speaker_clashes(list(zip(names, moved)) + drivers + mounted
+                                       + waveguide + ports, dynamic)
+            return outer, list(zip(names, moved)), drivers, mounted, waveguide, clashes, note
 
         job = background.run(self, work, text=tr("Building the speaker cabinet…"), wait=True)
         result = self._speaker_result(job, "the speaker cabinet",
                                       tr("The speaker cabinet failed: {error}"))
         if result is None:
             return None
-        outer, placed, waveguide = result
+        outer, placed, drivers, mounted, waveguide, clashes, note = result
         self.doc.checkpoint()
         groups = []
-        for it, man in placed:
+
+        def add(name, man, dummy=False):
+            if dummy:
+                # a dummy is only there to look at: a wide waveguide comes out of the loft
+                # with far more triangles than that shows, and the document pays for every
+                # one of them when it indexes the group
+                light = man.simplify(SPEAKER_DUMMY_TOL)
+                if (light.status() == mf.Error.NoError and not light.is_empty()
+                        and light.num_tri() < man.num_tri()):
+                    man = light
             groups.append(ops.group_from_manifold(
-                self.doc, man, self.settings.current_color,
-                tr("Speaker cabinet - {name}").format(name=it["label"])))
+                self.doc, man, SPEAKER_CLASH_COLOR if name in clashes else
+                self.settings.current_color, name))
+
+        for name, man in placed:
+            add(name, man)
+        for name, man in drivers:
+            add(name, man, dummy=True)
+        for name, man in mounted:
+            add(name, man, dummy=True)
         for name, man in waveguide:
-            groups.append(ops.group_from_manifold(self.doc, man, self.settings.current_color,
-                                                  name))
+            add(name, man)
         self.doc.set_selection([("g", g.id, g.id) for g in groups])
         self.doc.notify()
         self.view.zoom_extents()
-        if waveguide:
-            self.hint.setText(tr("{n} panels of the speaker cabinet placed in the model "
-                                 "({w:g} × {d:g} × {h:g} mm), with {p} printed pieces of the "
-                                 "waveguide")
-                              .format(n=len(placed), w=outer[0], d=outer[1], h=outer[2],
-                                      p=len(waveguide)))
+        size = {"w": outer[0], "d": outer[1], "h": outer[2]}
+        driver_count = trn("{p} dummy driver", "{p} dummy drivers",
+                           len(drivers)).format(p=len(drivers))
+        if mounted and waveguide:
+            message = tr("{n} panels, {drivers} and the mounted waveguide placed in the "
+                         "model ({w:g} × {d:g} × {h:g} mm), with {pieces}")
+            piece_count = trn("{q} printed piece of the waveguide",
+                              "{q} printed pieces of the waveguide",
+                              len(waveguide)).format(q=len(waveguide))
+            text = message.format(n=len(placed), drivers=driver_count,
+                                  w=outer[0], d=outer[1], h=outer[2], pieces=piece_count)
+        elif mounted:
+            message = tr("{n} panels, {drivers} and the mounted waveguide placed in the "
+                         "model ({w:g} × {d:g} × {h:g} mm)")
+            text = message.format(n=len(placed), drivers=driver_count,
+                                  w=outer[0], d=outer[1], h=outer[2])
+        elif drivers:
+            message = tr("{n} panels and {drivers} placed in the model "
+                         "({w:g} × {d:g} × {h:g} mm)")
+            text = message.format(n=len(placed), drivers=driver_count,
+                                  w=outer[0], d=outer[1], h=outer[2])
         else:
-            self.hint.setText(tr("{n} panels of the speaker cabinet placed in the model "
-                                 "({w:g} × {d:g} × {h:g} mm)")
-                              .format(n=len(groups), w=outer[0], d=outer[1], h=outer[2]))
+            message = tr("{n} panels of the speaker cabinet placed in the model "
+                         "({w:g} × {d:g} × {h:g} mm)")
+            text = message.format(n=len(placed), w=outer[0], d=outer[1], h=outer[2])
+        notes = []
+        if note:
+            notes.append(note)
+        if clashes:
+            notes.append(trn("{n} part of the preview clashes: {parts}",
+                             "{n} parts of the preview clash: {parts}",
+                             len(clashes)).format(n=len(clashes),
+                                                  parts=", ".join(sorted(clashes))))
+        if notes:
+            text = ". ".join([text.rstrip(".")] + [n.rstrip(".") for n in notes])
+        self.hint.setText(text)
         return groups
 
     # ------------------------------------------------------------ living hinge

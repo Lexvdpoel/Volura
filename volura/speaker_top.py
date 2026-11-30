@@ -112,6 +112,9 @@ MOUTH_PLAY = 1.0
 BED_DEFAULT = (220.0, 220.0, 250.0)
 #: mm, the bed `warnings` uses: a waveguide is a printed part, not a board cut for a small bed
 WARN_BED = (420.0, 420.0, 420.0)
+#: the part by which the box may exceed the alignment for the depth of the waveguide
+#: before `warnings` says so in the dialog
+VOLUME_DEPTH = 0.10
 
 #: the two crossovers; LR2 plays the horn driver in reverse, LR4 in phase
 ORDERS = ("LR2", "LR4")
@@ -518,24 +521,53 @@ def _annular_loft(inner: list[np.ndarray], outer: list[np.ndarray], z: np.ndarra
     return np.asarray(verts), np.asarray(tris, dtype=np.uint64)
 
 
-def _waveguide_rings(design: Design, wall: float, segments: int):
-    """The inner and outer rings of the waveguide, from throat `z = 0` to mouth `z = L`."""
-    d = clamp(design)
+def _printed_length(d: Design) -> tuple:
+    """(length, throat radius) of the printed waveguide of a clamped design, in mm."""
     r0 = 0.5 * max(1.0, d.cd.exit_mm)
     fc = d.f_ctrl_used
     wh, wv = mouth_width(d.th_h, fc), mouth_width(d.th_v, fc)
     length = max(rule_length(r0, d.th_h, wh), rule_length(r0, d.th_v, wv))
     if d.length > 0:
         length = d.length
-    length = min(LENGTH_MAX, max(LENGTH_MIN, length))
-    th, tv = tan_half(d.th_h), tan_half(d.th_v)
+    return min(LENGTH_MAX, max(LENGTH_MIN, length)), r0
+
+
+def _cd_dummy(d: Design) -> tuple:
+    """(body diameter, length) in mm of the horn driver as the preview stands it behind the throat."""
+    cd = d.cd
+    body = max(20.0, float(cd.body_d), float(cd.exit_mm) + 2.0 * THROAT_EDGE)
+    return body, max(20.0, float(cd.depth), max(body, float(cd.exit_mm) + 2.0 * THROAT_EDGE))
+
+
+def _waveguide_depth(d: Design) -> float:
+    """mm, the inside depth that the waveguide, its throat plate and the horn driver need together.
+
+    The mouth stands flush with the outside of the front, so what reaches behind the inside of
+    that front is the length `L` minus the panel; behind it come the throat plate, the body of
+    the horn driver and the same clearance `speaker_box` gives the magnet of a woofer.
+    """
+    length, _r0 = _printed_length(d)
+    _body, cd_len = _cd_dummy(d)
+    return (max(0.0, length - float(d.thickness)) + THROAT_PLATE + cd_len
+            + sb.DRIVER_CLEAR)
+
+
+def _inner_ring(d: Design, z: float, length: float, r0: float, segments: int) -> np.ndarray:
+    """The inside of the printed waveguide at `z` mm from its throat."""
+    a = math.sqrt(r0 * r0 + (z * tan_half(d.th_h)) ** 2)
+    b = math.sqrt(r0 * r0 + (z * tan_half(d.th_v)) ** 2)
+    n = 2.0 + (N_MOUTH - 2.0) * (z / max(length, 1e-6)) ** 2
+    return _ring(a, b, n, segments)
+
+
+def _waveguide_rings(design: Design, wall: float, segments: int):
+    """The inner and outer rings of the waveguide, from throat `z = 0` to mouth `z = L`."""
+    d = clamp(design)
+    length, r0 = _printed_length(d)
     rows = max(33, min(256, int(math.ceil(length / 1.5)) + 1))
     inner, outer, zs = [], [], np.linspace(0.0, length, rows)
     for z in zs:
-        a = math.sqrt(r0 * r0 + (z * th) ** 2)
-        b = math.sqrt(r0 * r0 + (z * tv) ** 2)
-        n = 2.0 + (N_MOUTH - 2.0) * (z / max(length, 1e-6)) ** 2
-        q = _ring(a, b, n, segments)
+        q = _inner_ring(d, z, length, r0, segments)
         inner.append(q)
         outer.append(_offset_ring(q, wall))
     return inner, outer, zs, length, r0
@@ -601,20 +633,18 @@ def _mouth_screws(path: np.ndarray) -> list[tuple[float, float]]:
 
 def waveguide_outer_mouth(design: Design, wall: float = WALL_DEFAULT,
                           segments: int = 96) -> np.ndarray:
-    """mm, the closed outline of the outside of the waveguide mouth."""
+    """mm, the closed outline of the outside of the waveguide mouth.
+
+    It is the last outer ring of the printed waveguide itself (`_waveguide_rings`), so the hole
+    the front is cut with always fits the waveguide that is printed: a mouth that was worked
+    out apart from the solid once stayed at the capped size of the rule while the printed one
+    opened wider, and a wide coverage ran through the sides of the cabinet."""
     wall = min(WALL_MAX, max(WALL_MIN, _num(wall, tr("Wall thickness"))))
     segments = max(16, int(segments))
     d = clamp(design)
-    wg = waveguide(d)
-    z = wg["L"]
-    th, tv = tan_half(d.th_h), tan_half(d.th_v)
-    fc = d.f_ctrl_used
-    ah, av = max(500.0 * mouth_width(d.th_h, fc), 0.5 * max(1.0, d.cd.exit_mm)), \
-             max(500.0 * mouth_width(d.th_v, fc), 0.5 * max(1.0, d.cd.exit_mm))
-    a = min(math.sqrt(wg["r0"] ** 2 + (z * th) ** 2), ah)
-    b = min(math.sqrt(wg["r0"] ** 2 + (z * tv) ** 2), av)
-    n = 2.0 + (N_MOUTH - 2.0)
-    return np.vstack([_ring(a, b, n, segments), _ring(a, b, n, segments)[:1]])
+    length, r0 = _printed_length(d)
+    q = _offset_ring(_inner_ring(d, length, length, r0, segments), wall)
+    return np.vstack([q, q[:1]])
 
 
 #: the printed waveguides worked out so far: the loft and the boolean cuts are not cheap and
@@ -702,6 +732,15 @@ def _box_dims(m: mf.Manifold) -> np.ndarray:
     return bb[3:] - bb[:3]
 
 
+def _rotated_dims(bb: np.ndarray, R: np.ndarray) -> np.ndarray:
+    """The bounding box dimensions a piece gets in a turn; exact for the 90° turns we try.
+
+    Turning a box around an axis only swaps its width, depth and height around, so searching
+    the bed for a place does not need to transform the whole waveguide for every turn."""
+    d = np.asarray(bb, dtype=float)[3:] - np.asarray(bb, dtype=float)[:3]
+    return np.abs(np.asarray(R, dtype=float)) @ d
+
+
 def _fits_bed(m: mf.Manifold, bed: tuple, tol: float = 1e-6) -> bool:
     return bool(np.all(_box_dims(m) <= np.asarray(bed, dtype=float) + tol))
 
@@ -747,21 +786,24 @@ def _axis_orientations() -> list[np.ndarray]:
     return out
 
 
-def _fit_orientation(m: mf.Manifold, bed: tuple, orientations=None):
+def _fit_orientation(m: mf.Manifold, bed: tuple, orientations=None, bb=None):
     """The orientation that lays this piece on the bed, or None if none of them fits."""
     if not _is_valid(m):
         return None
+    bb = np.asarray(m.bounding_box(), dtype=float) if bb is None else np.asarray(bb, dtype=float)
+    bed_a = np.asarray(bed, dtype=float)
     for R in (orientations or _axis_orientations()):
-        if _fits_bed(_orient_place(m, R), bed):
+        if np.all(_rotated_dims(bb, R) <= bed_a + 1e-6):
             return R
     return None
 
 
-def _best_dimensions(m: mf.Manifold, orientations=None) -> np.ndarray:
+def _best_dimensions(m: mf.Manifold, orientations=None, bb=None) -> np.ndarray:
     """The smallest bounding box a piece gets in any of its orientations."""
+    bb = np.asarray(m.bounding_box(), dtype=float) if bb is None else np.asarray(bb, dtype=float)
     best = None
     for R in (orientations or _axis_orientations()):
-        dims = _box_dims(_orient_place(m, R))
+        dims = _rotated_dims(bb, R)
         if best is None or float(np.max(dims)) < float(np.max(best)):
             best = dims
     return np.asarray(best if best is not None else _box_dims(m), dtype=float)
@@ -877,21 +919,24 @@ def waveguide_pieces(design: Design, bed=BED_DEFAULT, joint: str = "pennen"
         left_name = tr("Waveguide - left")
         right_name = tr("Waveguide - right")
 
+        bb_solid = np.asarray(solid.bounding_box(), dtype=float)
+        bed_a = np.asarray(bed, dtype=float)
         for R in _printing_orientations():
-            base = _orient_place(solid, R)
-            if _fits_bed(base, bed):
-                return store([(whole, base)])
+            if np.all(_rotated_dims(bb_solid, R) <= bed_a + 1e-6):
+                return store([(whole, _orient_place(solid, R))])
 
-        needed = _best_dimensions(solid)
+        needed = _best_dimensions(solid, bb=bb_solid)
         for R in _printing_orientations():
             base = _orient_place(solid, R)
             bb = np.asarray(base.bounding_box(), dtype=float)
             ox = 0.5 * (bb[0] + bb[3])
             left_raw, right_raw = _cut_raw(base, (ox, 0.0, 0.0), (1.0, 0.0, 0.0))
             halves = [_to_origin(left_raw), _to_origin(right_raw)]
+            half_bbs = [np.asarray(h.bounding_box(), dtype=float) for h in halves]
             needed = np.minimum(needed, np.max(
-                np.asarray([_best_dimensions(h) for h in halves]), axis=0))
-            turns = [_fit_orientation(h, bed) for h in halves]
+                np.asarray([_best_dimensions(h, bb=b) for h, b in zip(halves, half_bbs)]),
+                axis=0))
+            turns = [_fit_orientation(h, bed, bb=b) for h, b in zip(halves, half_bbs)]
             if all(x is not None for x in turns):
                 left, right = _split_final(base, (ox, 0.0, 0.0), (1.0, 0.0, 0.0), joint)
                 if _is_valid(left) and _is_valid(right):
@@ -915,15 +960,18 @@ def waveguide_pieces(design: Design, bed=BED_DEFAULT, joint: str = "pennen"
                 if not all(_is_valid(p) for p in parts):
                     ok = False
                     break
+                part_bbs = [np.asarray(p.bounding_box(), dtype=float) for p in parts]
                 names = [_piece_label(side_name, _side_from_center(p, oy, 1)) for p in parts]
-                quarter_turns = [_fit_orientation(p, bed) for p in parts]
+                quarter_turns = [_fit_orientation(p, bed, bb=pb)
+                                 for p, pb in zip(parts, part_bbs)]
                 if any(x is None for x in quarter_turns):
                     ok = False
                     break
                 quarters.extend(list(zip(names, parts)))
                 turns.extend([x for x in quarter_turns if x is not None])
                 needed = np.minimum(needed, np.max(
-                    np.asarray([_best_dimensions(p) for p in parts]), axis=0))
+                    np.asarray([_best_dimensions(p, bb=pb) for p, pb in zip(parts, part_bbs)]),
+                    axis=0))
             if not ok or not quarters:
                 continue
             left, right = _split_final(base, (ox, 0.0, 0.0), (1.0, 0.0, 0.0), joint)
@@ -1244,7 +1292,9 @@ def cabinet(design: Design) -> dict:
     have `BAFFLE_MARGIN` all round them. What the waveguide takes out of the box is air too:
     its printed volume stands behind the front and is subtracted from the net, after which
     the depth is the one that leaves the volume the alignment asked for. With `shape` "lock"
-    what the user filled in is the minimum, never a size the waveguide no longer fits in.
+    what the user filled in is the minimum, never a size the waveguide no longer fits in. A
+    waveguide longer than the box is deep makes the box deeper instead of sticking through the
+    back panel; `warnings` says how much bigger that made the box than the alignment asked for.
 
     Like `speaker_box.cabinet`, the answer is remembered for the drivers and the settings.
     """
@@ -1256,15 +1306,31 @@ def cabinet(design: Design) -> dict:
     boxd = box_design(d, aligned=True)
     bw, bh, cw, ch = _top_baffle_size(d)
     wg_volume = max(0.0, float(waveguide_solid(d).volume()) * 1e-6)
-    locked = boxd.with_(shape="lock", lock_width=bw, lock_height=bh,
-                        vb=max(0.0, boxd.vb + wg_volume))
+    vb = max(0.0, boxd.vb + wg_volume)
+    locked = boxd.with_(shape="lock", lock_width=bw, lock_height=bh, vb=vb)
     cab = sb.cabinet(locked)
+    net0 = float(cab["air"]["net"]) - wg_volume
+    need = _waveguide_depth(d)
+    for _ in range(4):
+        # a waveguide longer than the box is deep does not go through the back panel: the
+        # box grows instead, and `warnings` says how much bigger it became for that
+        bw_i, bd_i, bh_i = (float(v) for v in cab["inner"])
+        if bd_i + 1e-6 >= need:
+            break
+        air0 = cab["air"]
+        brace = (float(air0["bracing"]) / float(air0["gross"])
+                 if float(air0["gross"]) > 0.0 else 0.0)
+        vb = max(vb, need * bw_i * bh_i * 1e-6 * (1.0 - brace)
+                 + float(air0["port"]) - float(air0["driver"]))
+        locked = boxd.with_(shape="lock", lock_width=bw, lock_height=bh, vb=vb)
+        cab = sb.cabinet(locked)
     bw, bd, bh = (float(v) for v in cab["inner"])
     air = dict(cab["air"])
     air["target"] = float(boxd.vb)
     air["waveguide"] = wg_volume
     air["net"] = max(0.0, float(air["gross"]) - float(air["driver"]) - float(air["port"])
                      - float(air["bracing"]) - wg_volume)
+    air["depth_extra"] = max(0.0, float(air["net"]) - net0)
     m = sb.BAFFLE_MARGIN
     _aw, ah = _top_front_allowance(d)
     lower_h = max(2.0 * m, bh - ah - m)
@@ -1288,6 +1354,59 @@ def cabinet(design: Design) -> dict:
 def air_volume(design: Design) -> dict:
     """The litres of the top: the part-1 rows plus the volume the printed waveguide takes."""
     return dict(cabinet(design)["air"])
+
+
+def _front_transform(m: mf.Manifold, R: np.ndarray, off: np.ndarray) -> mf.Manifold:
+    """A solid of the front into the space of the model: first the axes of the front, then its place."""
+    M = np.concatenate([R, np.asarray(off, dtype=float).reshape(3, 1)], axis=1)
+    return m.transform(np.ascontiguousarray(M, dtype=np.float64))
+
+
+def _waveguide_mount(design: Design, cab: dict = None) -> tuple:
+    """The transform that stands the waveguide in its hole, and the surface of that hole."""
+    cab = cabinet(design) if cab is None else cab
+    R, origin, zcol = sb._front_axes(float(cab["thickness"]))
+    cx, cy = (float(v) for v in cab["cd_center"])
+    surface = origin + R @ np.array([cx, cy, 0.0], dtype=float)
+    L = float(waveguide(clamp(design))["L"])
+    return R, surface, surface - L * np.asarray(zcol, dtype=float)
+
+
+def mounted_solids(design: Design, cab: dict = None,
+                   trim: mf.Manifold = None) -> list:
+    """The printed waveguide as it is mounted in the front, as volumes in the space of the model.
+
+    Its mouth stands flush with the outside of the front and its throat is as far back as the
+    waveguide is long, which is where it will sit once it is screwed on. With `trim` the front
+    panel is taken away from the solid, so the rim that lies against it is not mistaken for
+    a collision.
+    """
+    cab = cabinet(design) if cab is None else cab
+    R, _surface, off = _waveguide_mount(design, cab)
+    m = _front_transform(waveguide_solid(clamp(design)), R, off)
+    if trim is not None:
+        m = m - trim
+    return [(tr("Waveguide"), m)]
+
+
+def _compression_driver_solid(design: Design, cab: dict, R: np.ndarray,
+                              off: np.ndarray) -> mf.Manifold:
+    """The body of the horn driver behind the throat of the waveguide, as a dummy."""
+    d = clamp(design)
+    body, length = _cd_dummy(d)
+    seg = sb._preview_segments(body)
+    m = mf.Manifold.cylinder(length, 0.5 * body, 0.5 * body, seg)
+    m = m.translate((0.0, 0.0, -(THROAT_PLATE + length)))
+    return _front_transform(m, R, off)
+
+
+def driver_solids(design: Design, cab: dict = None, trim: mf.Manifold = None) -> list:
+    """The woofer and the horn driver of the top where they sit, as volumes for the preview."""
+    cab = cabinet(design) if cab is None else cab
+    out = sb.driver_solids(cab["design"], cab, trim=trim)
+    R, _surface, off = _waveguide_mount(design, cab)
+    out.append((tr("Compression driver"), _compression_driver_solid(design, cab, R, off)))
+    return out
 
 
 def top_panel_holes(design: Design, cab: dict = None) -> dict:
@@ -1818,6 +1937,14 @@ def warnings(design: Design) -> list:
     d = clamp(design)
     r = response(d)
     out = []
+    air = cabinet(d)["air"]
+    extra = float(air["depth_extra"])
+    margin = (1.0 + VOLUME_DEPTH) * float(air["target"])
+    if (extra > 1e-9 and float(air["target"]) > 0.0 and float(air["net"]) > margin
+            and float(air["net"]) - extra <= margin):
+        out.append(tr("The box is {v} litres bigger than the alignment asked for, because "
+                      "the waveguide needs that depth to fit inside it.").format(
+                          v=round(float(air["net"]) - float(air["target"]), 1)))
     if d.cd.f_min > 0 and d.fx_used < d.cd.f_min:
         out.append(tr("The crossover is at {f} Hz while the horn driver is not made to play "
                       "below {min} Hz; the resonance of its diaphragm will be heard.").format(

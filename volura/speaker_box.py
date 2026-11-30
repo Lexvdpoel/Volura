@@ -1184,6 +1184,66 @@ def _driver_od(driver: Driver) -> float:
                + _num(driver.bolt_d, tr("Bolt")))
 
 
+#: mm, the thickness of the frame disc of a dummy driver in the 3D preview
+PREVIEW_FRAME = 3.0
+
+
+def _preview_segments(dia: float) -> int:
+    """How round a dummy driver is in the preview: enough for 100 mm, never too heavy."""
+    return int(max(32, min(128, 0.8 * max(1.0, float(dia)))))
+
+
+def _front_axes(thickness: float) -> tuple:
+    """The front of the cabinet in the space of the model: its axes and its outer face.
+
+    The front of `boxgen` is made of the baffle coordinates `x` to the right and `y` upwards,
+    and it is extruded outward along `-Y`. The cabinet itself stands in `+Y`, so this is the
+    same frame the driver centres of `driver_layout` and the holes of `panel_holes` use.
+    """
+    R = np.column_stack([boxgen.X, boxgen.Z, -boxgen.Y])
+    origin = np.array([thickness, 0.0, thickness], dtype=float)
+    return R, origin, -boxgen.Y.copy()
+
+
+def driver_solids(design: Design, cab: dict = None, trim: mf.Manifold = None) -> list:
+    """The drivers of the cabinet where they are mounted, as volumes in the space of the model.
+
+    These are dummies for the 3D preview, not parts to cut: a frame disc in front of the
+    baffle and a barrel of the seat through the hole and back to the mounting depth. With
+    `trim` the panel they sit in is taken away again, so a part that lies flush against it
+    does not report itself as a collision.
+    """
+    cab = cabinet(design) if cab is None else cab
+    d = cab["design"]
+    lay = cab.get("layout") or {}
+    if not lay.get("drivers"):
+        bw, _bd, bh = (float(v) for v in cab["inner"])
+        lay = driver_layout(d, width=bw, height=bh, port=cab["port"], inner=cab["inner"])
+    drivers = lay.get("drivers") or []
+    if not drivers:
+        return []
+    R, origin, _ = _front_axes(float(cab["thickness"]))
+    seat = max(1.0, _num(d.driver.cutout, tr("Cutout")) + CUT_CLEAR)
+    frame = max(1.0, _driver_od(d.driver))
+    depth = max(0.0, _num(d.driver.depth, tr("Depth")))
+    seg = _preview_segments(max(frame, seat))
+    out = []
+    for i, (cx, cy) in enumerate(drivers, 1):
+        name = tr("Woofer") if len(drivers) == 1 else tr("Woofer {n}").format(n=i)
+        disc = mf.Manifold.cylinder(PREVIEW_FRAME, 0.5 * frame, 0.5 * frame, seg)
+        if depth > 0.0:
+            barrel = mf.Manifold.cylinder(depth, 0.5 * seat, 0.5 * seat, seg)
+            disc = mf.Manifold.batch_boolean([disc, barrel.translate((0.0, 0.0, -depth))],
+                                             mf.OpType.Add)
+        off = origin + R @ np.array([float(cx), float(cy), 0.0], dtype=float)
+        m = disc.transform(np.ascontiguousarray(np.concatenate([R, off.reshape(3, 1)], axis=1),
+                                                dtype=np.float64))
+        if trim is not None:
+            m = m - trim
+        out.append((name, m))
+    return out
+
+
 def port_volume(design: Design, port: dict = None, inner=None) -> float:
     """litre, what the port takes from the air of the box.
 

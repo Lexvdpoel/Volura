@@ -574,55 +574,164 @@ def test_a_bad_top_leaves_the_worksheet_untouched(win):
 
 def test_the_model_stands_the_waveguide_next_to_the_cabinet(win):
     own_cd()
-    options = top_options(mode="model")
+    bed = (1200.0, 600.0, 400.0)
+    options = top_options(mode="model", bed_w=bed[0], bed_d=bed[1], bed_h=bed[2])
     design = speaker_dialogs.design_from_options(options)
     items = speaker_top.design_panels(design)
-    pieces = speaker_top.waveguide_pieces(design, (220.0, 220.0, 250.0), "pennen")
-    want = sum(m.volume() for m in speaker_top.cabinet_manifolds(design))
-    want += sum(m.volume() for _name, m in pieces)
+    dummies = [f"Speaker cabinet - {name}"
+               for name, _m in speaker_top.driver_solids(design)]
+    mounted = [f"Speaker cabinet - {name}"
+               for name, _m in speaker_top.mounted_solids(design)]
+    pieces = speaker_top.waveguide_pieces(design, bed, "pennen")
+    want_panels = sum(m.volume() for m in speaker_top.cabinet_manifolds(design))
+    want_pieces = sum(m.volume() for _name, m in pieces)
     groups, steps = len(win.doc.groups), len(win.doc.undo_stack)
-    made = win.make_speaker_model(options)
-    assert made and len(made) == len(items) + len(pieces)
+    was_bed = win.settings.bed_size
+    win.settings.bed_size = bed
+    try:
+        made = win.make_speaker_model(options)
+    finally:
+        win.settings.bed_size = was_bed
+    assert made and len(made) == len(items) + len(dummies) + len(mounted) + len(pieces)
     assert len(win.doc.groups) == groups + len(made)
     assert len(win.doc.undo_stack) == steps + 1, "cabinet and waveguide are one command"
-    assert all(g.name.startswith("Speaker cabinet -") for g in made[:len(items)])
-    assert {g.name for g in made[len(items):]} == {name for name, _m in pieces}
-    assert "printed pieces of the waveguide" in win.hint.text()
-    got = sum(g.ents.to_manifold().volume() for g in made)
-    assert got == pytest.approx(want, rel=1e-6)
+    panel_end, dummy_end = len(items), len(items) + len(dummies)
+    assert [g.name for g in made[:panel_end]] == [f"Speaker cabinet - {it['label']}"
+                                                   for it in items]
+    assert [g.name for g in made[dummy_end:dummy_end + len(mounted)]] == mounted
+    assert {g.name for g in made[-len(pieces):]} == {name for name, _m in pieces}
+    piece_text = (f"{len(pieces)} printed piece" if len(pieces) == 1
+                  else f"{len(pieces)} printed pieces")
+    assert piece_text in win.hint.text()
+    assert not any(g.color == "#c62828" for g in made), win.hint.text()
+    got_panels = sum(g.ents.to_manifold().volume() for g in made[:panel_end])
+    got_pieces = sum(g.ents.to_manifold().volume() for g in made[-len(pieces):])
+    assert got_panels == pytest.approx(want_panels, rel=1e-6)
+    assert got_pieces == pytest.approx(want_pieces, rel=1e-6)
     win.doc.undo()
     assert len(win.doc.groups) == groups and len(win.doc.undo_stack) == steps
 
 
-def test_a_waveguide_that_does_not_fit_the_bed_fails_the_model(win):
+def test_a_waveguide_that_does_not_fit_the_bed_still_leaves_the_cabinet(win):
     own_cd()
+    options = top_options(mode="model", wg_length=300.0, bed_w=100.0, bed_d=100.0,
+                          bed_h=100.0)
+    design = speaker_dialogs.design_from_options(options)
+    labels = [it["label"] for it in speaker_top.design_panels(design)]
     groups, steps = len(win.doc.groups), len(win.doc.undo_stack)
-    assert win.make_speaker_model(top_options(mode="model", wg_length=300.0,
-                                              bed_w=100.0, bed_d=100.0, bed_h=100.0)) is None
-    assert win.hint.text().startswith("The waveguide does not fit")
-    assert "needs at least" in win.hint.text()
-    assert "100 x 100 x 100 mm" in win.hint.text()
+    made = win.make_speaker_model(options)
+    assert made
+    names = [g.name for g in made]
+    assert names[:len(labels)] == [f"Speaker cabinet - {label}" for label in labels]
+    assert "Speaker cabinet - Waveguide" in names
+    assert "Speaker cabinet - Woofer" in names
+    assert "Speaker cabinet - Compression driver" in names
+    assert not any(name.startswith("Waveguide") for name in names)
+    assert not any(g.color == "#c62828" for g in made), win.hint.text()
+    hint = win.hint.text()
+    assert "mm). The waveguide does not fit in 100 x 100 x 100 mm" in hint
+    assert "needs at least" in hint
+    assert len(win.doc.groups) == groups + len(made)
+    assert len(win.doc.undo_stack) == steps + 1
+    win.doc.undo()
     assert len(win.doc.groups) == groups and len(win.doc.undo_stack) == steps
+
+
+def test_a_long_waveguide_in_the_model_clashes_with_nothing(win):
+    own_cd()
+    options = top_options(mode="model", driver="PA460-8", count=2.0, vb=80.0,
+                          th_h=100.0, th_v=40.0, f_ctrl=700.0, wg_length=0.0)
+    design = speaker_dialogs.design_from_options(options)
+    cab = speaker_top.cabinet(design)
+    assert cab["air"]["depth_extra"] > 0.0        # the box really grew for the waveguide
+    made = win.make_speaker_model(options)
+    assert made
+    assert not any(g.color == "#c62828" for g in made), win.hint.text()
+    assert "clash" not in win.hint.text()
+    win.doc.undo()
+
+
+def test_the_waveguide_and_the_drivers_stand_where_the_cabinet_says(win):
+    own_cd()
+    options = top_options(mode="model")
+    design = speaker_dialogs.design_from_options(options)
+    cab = speaker_top.cabinet(design)
+    t = float(cab["thickness"])
+    cx, cy = (float(v) for v in cab["cd_center"])
+    bx, by, _bz = win.settings.bed_size
+    shift = (bx / 2.0 - float(cab["outer"][0]) / 2.0, by / 2.0 - float(cab["outer"][1]) / 2.0,
+             0.0)
+    horned = dict(speaker_top.mounted_solids(design, cab))["Waveguide"].bounding_box()
+    assert abs(horned[1]) < 0.5                    # the mouth is flush with the outside front
+    assert abs((horned[0] + horned[3]) / 2.0 - (t + cx)) < 0.5
+    assert abs((horned[2] + horned[5]) / 2.0 - (t + cy)) < 0.5
+    seated = dict(speaker_top.driver_solids(design, cab))["Woofer"].bounding_box()
+    made = win.make_speaker_model(options)
+    assert made
+    boxes = {g.name: tuple(g.ents.to_manifold().bounding_box()) for g in made}
+    horn = boxes["Speaker cabinet - Waveguide"]
+    assert abs(horn[1] - shift[1]) < 0.5           # in the model the mouth stays flush with the front
+    assert abs((horn[0] + horn[3]) / 2.0 - (shift[0] + t + cx)) < 0.5
+    assert abs((horn[2] + horn[5]) / 2.0 - (shift[2] + t + cy)) < 0.5
+    woofer = boxes["Speaker cabinet - Woofer"]
+    assert abs((woofer[0] + woofer[3]) / 2.0 - ((seated[0] + seated[3]) / 2.0 + shift[0])) < 0.5
+    assert abs((woofer[2] + woofer[5]) / 2.0 - ((seated[2] + seated[5]) / 2.0 + shift[2])) < 0.5
+    assert abs(woofer[4] - (shift[1] + design.driver.depth)) < 0.5
+    win.doc.undo()
 
 
 def test_the_pieces_of_the_waveguide_lie_next_to_the_cabinet(win, monkeypatch):
     own_cd()
     fake_pieces(monkeypatch, 3)
+    bed = (1200.0, 600.0, 400.0)
+    options = top_options(mode="model", bed_w=bed[0], bed_d=bed[1], bed_h=bed[2])
+    design = speaker_dialogs.design_from_options(options)
+    items = speaker_top.design_panels(design)
+    dummies = [f"Speaker cabinet - {name}"
+               for name, _m in speaker_top.driver_solids(design)]
+    mounted = [f"Speaker cabinet - {name}"
+               for name, _m in speaker_top.mounted_solids(design)]
+    panel_names = {f"Speaker cabinet - {it['label']}" for it in items}
     was_bed = win.settings.bed_size                 # the row starts beside the cabinet on the bed
-    win.settings.bed_size = (600.0, 600.0, 400.0)
+    win.settings.bed_size = bed
     try:
-        made = win.make_speaker_model(top_options(mode="model", bed_w=1200.0, bed_d=600.0,
-                                                  bed_h=400.0))
+        made = win.make_speaker_model(options)
     finally:
         win.settings.bed_size = was_bed
-    assert made and len(made) >= 4
+    assert made and len(made) == len(items) + len(dummies) + len(mounted) + 3
     boxes = [tuple(g.ents.to_manifold().bounding_box()) for g in made]
-    cab = [b for b, g in zip(boxes, made) if g.name.startswith("Speaker cabinet -")]
+    cab = [b for b, g in zip(boxes, made) if g.name in panel_names]
     wg = [b for b, g in zip(boxes, made) if not g.name.startswith("Speaker cabinet -")]
+    assert len(cab) == len(items)
     assert len(wg) == 3
+    assert "3 printed pieces" in win.hint.text()
+    assert not any(g.color == "#c62828" for g in made), win.hint.text()
     right = max(b[3] for b in cab)                 # every piece starts beside the cabinet
     assert all(b[0] >= right for b in wg)
     assert all(b[1] >= 0.0 and b[4] <= 600.0 and abs(b[2]) < 1e-6 for b in wg)
+    win.doc.undo()
+
+
+def test_a_clash_in_the_preview_is_named_and_coloured_red(win, monkeypatch):
+    own_cd()
+    fake_pieces(monkeypatch, 0)
+    overlap = mf.Manifold.cube([20.0, 20.0, 20.0]).translate((100.0, -10.0, 100.0))
+
+    def dummies(_design, _cab=None, trim=None):
+        return [("Woofer", overlap)]
+
+    def mounted(_design, _cab=None, trim=None):
+        return [("Waveguide", overlap)]
+
+    monkeypatch.setattr(speaker_top, "driver_solids", dummies)
+    monkeypatch.setattr(speaker_top, "mounted_solids", mounted)
+    made = win.make_speaker_model(top_options(mode="model"))
+    assert made
+    red = {g.name for g in made if g.color == "#c62828"}
+    assert {"Speaker cabinet - Woofer", "Speaker cabinet - Waveguide"} <= red
+    assert "2 parts of the preview clash" in win.hint.text()
+    assert "Speaker cabinet - Woofer" in win.hint.text()
+    assert "Speaker cabinet - Waveguide" in win.hint.text()
     win.doc.undo()
 
 

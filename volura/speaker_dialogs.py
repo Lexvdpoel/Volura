@@ -1569,8 +1569,8 @@ class SpeakerCabinetDialog(QDialog):
         self.b_sheet.setToolTip(tr("Put the panels on the worksheet and arrange them on the "
                                    "sheet automatically"))
         self.b_model = QPushButton(tr("Preview in 3D"))
-        self.b_model.setToolTip(tr("Put the panels in the model, the way the glued cabinet "
-                                   "looks; the port tube is not one of them"))
+        self.b_model.setToolTip(tr("Put the cabinet in the model with dummy drivers, the mounted "
+                                   "waveguide of a top and the printed pieces that fit the bed"))
         self.b_cancel = QPushButton(tr("Cancel"))
         self.b_sheet.clicked.connect(lambda checked=False: self._choose(self.SHEET))
         self.b_model.clicked.connect(lambda checked=False: self._choose(self.MODEL))

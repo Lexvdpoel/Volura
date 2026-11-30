@@ -326,6 +326,22 @@ def test_the_window_puts_every_panel_in_the_model_and_undoes_once(win):
     groups, steps = len(win.doc.groups), len(win.doc.undo_stack)
     made = win.make_speaker_model(sealed_options(mode="model"))
     assert made and all(g.name.startswith("Speaker cabinet -") for g in made)
+    assert not any(g.color == "#c62828" for g in made), win.hint.text()
+    assert len(win.doc.groups) == groups + len(made)
+    assert len(win.doc.undo_stack) == steps + 1
+    win.doc.undo()
+    assert len(win.doc.groups) == groups and len(win.doc.undo_stack) == steps
+
+
+def test_the_model_also_places_the_drivers_of_a_vented_cabinet(win):
+    options = vented_options(mode="model")
+    dummies = {f"Speaker cabinet - {name}" for name, _m in speaker_box.driver_solids(
+        speaker_dialogs.design_from_options(options))}
+    assert dummies
+    groups, steps = len(win.doc.groups), len(win.doc.undo_stack)
+    made = win.make_speaker_model(options)
+    assert made and dummies <= {g.name for g in made}
+    assert not any(g.color == "#c62828" for g in made), win.hint.text()
     assert len(win.doc.groups) == groups + len(made)
     assert len(win.doc.undo_stack) == steps + 1
     win.doc.undo()
@@ -450,11 +466,14 @@ def test_the_dialog_alone_builds_a_whole_cabinet_in_the_model(win, no_speaker_se
         built, labels = panels_of(opened[0])
         outer = np.asarray(speaker_box.cabinet(built)["outer"], dtype=float)
         groups = list(win.doc.groups)
-        assert len(labels) == 8 and len(groups) == len(labels)
+        dummy_names = [f"Speaker cabinet - {name}"
+                       for name, _man in speaker_box.driver_solids(built)]
+        want = [f"Speaker cabinet - {label}" for label in labels] + dummy_names
+        assert len(labels) == 8 and len(groups) == len(want)
         assert "Port shelf" in labels and "Port back panel" in labels
-        assert {g.name for g in groups} == {f"Speaker cabinet - {label}" for label in labels}
+        assert [g.name for g in groups] == want
         assert len(win.doc.undo_stack) == steps + 1
-        pts = np.asarray([g.bbox() for g in groups], dtype=float).reshape(-1, 3)
+        pts = np.asarray([g.bbox() for g in groups[:len(labels)]], dtype=float).reshape(-1, 3)
         origin = pts.min(axis=0)
         assert np.all(pts >= origin - 1e-6)
         assert np.all(pts - origin <= outer + 1e-6)     # the cabinet is no bigger than planned

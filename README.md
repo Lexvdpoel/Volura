@@ -902,8 +902,11 @@ gets for free.
   waveguide and a compression driver - with the response (also as the cabinet stands without
   the crossover filters), excursion, port or mouth velocity and impedance, warnings, a cut list,
   the parts of the crossover of the top, and for a horn a cut through the middle of the duct;
-  the panels go on the worksheet or into the model as a 3D preview, with the printed pieces of
-  the waveguide next to the cabinet (Draw > *Speaker Cabinet…*)
+  the panels go on the worksheet or into the model as an assembled 3D preview with dummy drivers,
+  where a top also shows its mounted waveguide and the printed pieces that fit the bed; a
+  waveguide longer than the box is deep makes the box deeper instead of standing through the
+  back panel, and the warnings say how much bigger the box became for that
+  (Draw > *Speaker Cabinet…*)
 - **Living hinges**: fill a selected rectangle with staggered slits, so plywood or MDF
   bends there when it is cut
 - **Vent pattern**: fill a selected closed contour with a honeycomb of hexagons, a field
