@@ -294,7 +294,7 @@ def test_the_cabinet_holds_at_least_the_air_the_alignment_asked_for():
         air = sb.air_volume(d)
         assert air["net"] >= air["target"] - 0.5
         assert air["net"] == pytest.approx(air["gross"] - air["driver"] - air["port"]
-                                           - air["bracing"])
+                                           - air["bracing"] - air["braces"])
         assert air["driver"] == pytest.approx(d.count * sb.driver_displacement(DRV))
         assert air["gross"] > air["net"] > 0.0
 
@@ -706,10 +706,11 @@ def test_a_corner_port_gets_four_panels_at_forty_five_degrees():
 # ------------------------------------------------------------------ the joints
 
 def test_a_butt_cabinet_is_six_plain_rectangles():
-    cab = sb.cabinet(SEALED)
+    plain = SEALED.with_(braces=False)              # the walls, not the braces inside them
+    cab = sb.cabinet(plain)
     t = cab["thickness"]
     ow, od, oh = cab["outer"]
-    items = {it["name"]: it for it in sb.design_panels(SEALED)}
+    items = {it["name"]: it for it in sb.design_panels(plain)}
     assert set(items) == set(sb.PANELS)
     size = {}
     for key, it in items.items():
@@ -725,9 +726,86 @@ def test_a_butt_cabinet_is_six_plain_rectangles():
     assert all(not it["panel"].edges for it in items.values())  # square edges, no fingers
 
 
+# ------------------------------------------------------------- the window braces
+
+def test_a_thicker_board_may_span_further_between_its_braces():
+    assert sb.brace_span(18.0) == pytest.approx(sb.BRACE_SPAN)
+    assert sb.brace_span(36.0) == pytest.approx(sb.BRACE_SPAN * math.sqrt(2.0))
+    assert sb.brace_span(9.0) < sb.brace_span(18.0)
+
+
+def _bands(d, cab):
+    """(lo, hi) of every driver, round port and the terminal plate, as heights in the box."""
+    bw, bd, bh = cab["inner"]
+    lay = sb.driver_layout(cab["design"], bw, bh, cab["port"], cab["inner"])
+    od = sb._driver_od(cab["design"].driver)
+    out = [(cy - od / 2, cy + od / 2) for _cx, cy in lay["drivers"]]
+    if cab["port"] is not None and cab["port"]["kind"] == "round":
+        m = sb.port_mouth(cab["design"], cab["port"], cab["inner"])
+        out += [(cy - m["hole"] / 2, cy + m["hole"] / 2) for _cx, cy in lay["port"]]
+    plate = cab["design"].terminal
+    out.append((0.25 * bh - plate / 2, 0.25 * bh + plate / 2))
+    return out
+
+
+@pytest.mark.parametrize("name,kind", (("18LW2400", "slot"), ("15PS100", "round"),
+                                       ("12PS100", "slot"), ("B&C 15TBX100", "round")))
+def test_the_braces_of_a_tall_box_stand_clear_of_drivers_ports_and_plate(name, kind):
+    drv = next(x for x in KNOWN if x.name == name or f"{x.brand} {x.name}" == name)
+    d = sb.align(sb.Design(drv, box="vented", alignment="flat", port_kind=kind))
+    cab = sb.cabinet(d)
+    bw, bd, bh = cab["inner"]
+    t = cab["thickness"]
+    zs = cab["braces"]
+    if bh <= sb.brace_span(t):
+        assert zs == []
+        return
+    assert zs, "a box taller than a panel may span gets braces"
+    assert len(zs) <= math.ceil(bh / sb.brace_span(t)) - 1
+    for z in zs:
+        assert t < z < bh - 2 * t
+        for lo, hi in _bands(d, cab):
+            assert z + t <= lo - sb.BRACE_CLEAR + 1e-6 or z >= hi + sb.BRACE_CLEAR - 1e-6, (z, lo, hi)
+    spans = np.diff([0.0] + list(zs) + [bh])
+    assert len(set(np.round(spans))) == len(spans), "no two spans alike"
+
+
+def test_the_braces_are_wood_the_box_grows_round_so_the_air_stays():
+    tall = next(x for x in KNOWN if x.name == "18LW2400")   # a box tall enough for braces
+    d = sb.align(sb.Design(tall, box="vented", alignment="flat", port_kind="slot"))
+    cab, plain = sb.cabinet(d), sb.cabinet(d.with_(braces=False))
+    assert cab["braces"] and plain["braces"] == []
+    air = cab["air"]
+    assert air["braces"] > 0.0
+    assert air["net"] == pytest.approx(plain["air"]["net"], abs=0.5)    # the same air
+    assert air["gross"] > plain["air"]["gross"]                         # in a bigger box
+    names = [sb.tr("Brace {n}").format(n=k + 1) for k in range(len(cab["braces"]))]
+    items = [it for it in sb.design_panels(d) if it["name"] in names]
+    mans = [m for it, m in zip(sb.design_panels(d), sb.cabinet_manifolds(d)) if it["name"] in names]
+    assert len(items) == len(mans) == len(cab["braces"])
+    assert sum(m.volume() for m in mans) * 1e-6 == pytest.approx(air["braces"], rel=0.01)
+    every = sb.cabinet_manifolds(d)
+    whole = mf.Manifold.batch_boolean(every, mf.OpType.Add)
+    assert whole.volume() == pytest.approx(sum(m.volume() for m in every), rel=1e-6), \
+        "a brace touches the walls but does not run into them"
+    rim = sb.brace_rim(cab["inner"], cab["thickness"])
+    hole = items[0]["holes"][0]
+    bw, bd, _bh = cab["inner"]
+    assert hole[:, 0].min() == pytest.approx(rim, abs=0.5) and hole[:, 0].max() == pytest.approx(bw - rim, abs=0.5)
+    assert hole[:, 1].min() == pytest.approx(rim, abs=0.5) and hole[:, 1].max() == pytest.approx(bd - rim, abs=0.5)
+    assert rim >= sb.BRACE_RIM
+
+
+def test_a_top_and_a_short_box_get_no_braces():
+    small = sb.align(sb.Design(next(x for x in KNOWN if x.name == "8PS21"), box="sealed"))
+    assert sb.cabinet(small)["braces"] == []                 # its panels are short enough
+    assert sb.cabinet(VENTED.with_(braces=False))["braces"] == []
+
+
 def test_the_butt_panels_close_the_box_and_do_not_overlap():
-    cab = sb.cabinet(SEALED)
-    mans = sb.cabinet_manifolds(SEALED)
+    plain = SEALED.with_(braces=False)              # the shell of the six walls alone
+    cab = sb.cabinet(plain)
+    mans = sb.cabinet_manifolds(plain)
     whole = mf.Manifold.batch_boolean(mans, mf.OpType.Add)
     assert whole.volume() == pytest.approx(sum(m.volume() for m in mans), rel=1e-9)
     v = np.array([[p[0], p[1], p[2]] for p in whole.to_mesh().vert_properties])
@@ -755,12 +833,12 @@ def test_the_butt_box_is_the_size_of_the_cabinet_for_every_port(d):
 
 
 def test_a_finger_jointed_cabinet_is_the_box_of_boxgen():
-    d = SEALED.with_(joints="fingers")
+    d = SEALED.with_(joints="fingers", braces=False)
     cab = sb.cabinet(d)
     items = sb.design_panels(d)
     assert [it["name"] for it in items] == list(sb.PANELS)
     assert all(it["fits"] for it in items)
-    assert cab["outer"] == sb.cabinet(SEALED)["outer"]         # the same box, other joints
+    assert cab["outer"] == sb.cabinet(SEALED.with_(braces=False))["outer"]   # other joints
     bottom = [it for it in items if it["name"] == "bottom"][0]
     pts = np.asarray(bottom["panel"].points, dtype=float)
     x0, y0, x1, y1 = sb._inner_rect("bottom", *cab["inner"], cab["thickness"], "fingers")
@@ -827,7 +905,8 @@ def test_the_model_leaves_exactly_the_air_the_physics_works_on(d):
     assert sum(s.volume() for s in solids) * 1e-6 == pytest.approx(cab["air"]["port"],
                                                                    rel=0.01)
     left = (box_solid(cab) - mf.Manifold.batch_boolean(solids, mf.OpType.Add)).volume()
-    want = cab["air"]["net"] + cab["air"]["driver"] + cab["air"]["bracing"]
+    want = (cab["air"]["net"] + cab["air"]["driver"] + cab["air"]["bracing"]
+            + cab["air"]["braces"])                      # the braces are not port solids
     assert left * 1e-6 == pytest.approx(want, rel=0.01)
 
 
@@ -1003,8 +1082,9 @@ def test_a_box_without_a_tube_has_no_port_panels_and_no_solids():
     assert sb.port_panels(SEALED) == []
     assert sb.port_solids(SEALED) == []
     assert sb.port_solids(SEALED, sb.cabinet(SEALED)) == []
-    assert len(sb.design_panels(SEALED)) == len(sb.PANELS)
-    assert len(sb.cut_list(SEALED)) == len(sb.PANELS)
+    braces = len(sb.cabinet(SEALED)["braces"])             # the only boards past the walls
+    assert len(sb.design_panels(SEALED)) == len(sb.PANELS) + braces
+    assert len(sb.cut_list(SEALED)) == len(sb.PANELS) + braces
 
 
 def test_a_port_that_barely_needs_a_tube_is_still_a_printable_one():
@@ -1021,8 +1101,9 @@ def test_a_port_that_barely_needs_a_tube_is_still_a_printable_one():
 # --------------------------------------------------- the cut list, the saw and the 3D
 
 def test_the_cut_list_has_one_row_per_panel_with_room_for_the_fingers():
-    rows = sb.cut_list(VENTED)
-    cab = sb.cabinet(VENTED)
+    plain = VENTED.with_(braces=False)
+    rows = sb.cut_list(plain)
+    cab = sb.cabinet(plain)
     bw, bd, bh = cab["inner"]
     assert [r["name"] for r in rows] == [str(boxgen.PANEL_LABELS[k]) for k in sb.PANELS]
     assert [r["qty"] for r in rows] == [1] * 6
@@ -1034,11 +1115,12 @@ def test_the_cut_list_has_one_row_per_panel_with_room_for_the_fingers():
 
 
 def test_the_cut_list_text_is_a_table_of_those_rows():
-    lines = sb.cut_list_text(VENTED).splitlines()
+    plain = VENTED.with_(braces=False)
+    lines = sb.cut_list_text(plain).splitlines()
     assert len(lines) == 7
     head = lines[0].split()
     assert len(head) >= 5
-    for line, row in zip(lines[1:], sb.cut_list(VENTED)):
+    for line, row in zip(lines[1:], sb.cut_list(plain)):
         assert line.split()[-1] == str(row["width"]) or str(row["width"]) in line.split()
         assert row["name"] in line
 
@@ -1048,6 +1130,7 @@ def test_the_port_panels_come_along_on_the_sheet():
         d = VENTED.with_(port_kind=kind, fb=46.0)    # ducts that are built here
         # a duct that turns up the inside of the back wall brings a panel for that leg too
         extra += sb.cabinet(d)["port_layout"] == "folded"
+        extra += len(sb.cabinet(d)["braces"])            # and the window braces inside
         assert len(sb.design_panels(d)) == 6 + extra
         rows = sb.cut_list(d)
         assert len(rows) == 6 + extra
@@ -1109,8 +1192,9 @@ def test_the_drawing_uses_the_layers_of_the_sheet_it_joins():
 
 
 def test_the_manifolds_are_the_panels_with_their_holes_cut_through():
-    mans = sb.cabinet_manifolds(VENTED)
-    items = sb.design_panels(VENTED)
+    plain = VENTED.with_(braces=False)
+    mans = sb.cabinet_manifolds(plain)
+    items = sb.design_panels(plain)
     assert len(mans) == len(items) == 6
     assert all(m.volume() > 0.0 for m in mans)
     total = sum(m.volume() for m in mans)
@@ -1263,12 +1347,15 @@ def test_every_built_in_driver_gives_a_cabinet_that_can_be_cut(box):
         air = sb.air_volume(d)
         assert air["net"] >= air["target"] - 0.5, drv.name
         assert air["net"] == pytest.approx(air["gross"] - air["driver"] - air["port"]
-                                           - air["bracing"])
+                                           - air["bracing"] - air["braces"])
         items = sb.design_panels(d)
-        assert [it["name"] for it in items] == list(sb.PANELS)
+        braces = len(sb.cabinet(d)["braces"])          # after the walls, and nothing else
+        assert [it["name"] for it in items][:6] == list(sb.PANELS)
+        assert [it["name"] for it in items][6:] == [sb.tr("Brace {n}").format(n=k + 1)
+                                                    for k in range(braces)]
         assert all(it["fits"] for it in items), drv.name
-        assert len(sb.cut_list(d)) == 6
-        assert len(sb.cabinet_manifolds(d)) == 6
+        assert len(sb.cut_list(d)) == 6 + braces
+        assert len(sb.cabinet_manifolds(d)) == 6 + braces
 
 
 def test_a_duct_is_built_in_full_for_every_built_in_driver():
@@ -1309,7 +1396,8 @@ def test_no_cabinet_of_a_built_in_driver_is_stretched_for_a_duct():
             assert air["net"] >= air["target"] - 0.5, (drv.name, kind)
             need = cab["layout"]["need"]
             front = need[0] * need[1] * (drv.depth + sb.DRIVER_CLEAR) * 1e-6
-            want = air["target"] + air["driver"] + air["port"] + air["bracing"]
+            want = (air["target"] + air["driver"] + air["port"] + air["bracing"]
+                    + air["braces"])
             assert air["gross"] <= max(want, front) * 1.03, (drv.name, kind)
             if cab["port_layout"] == "deeper":         # deeper only within the alignment
                 assert air["net"] <= max(air["target"] * (1.0 + sb.VOLUME_DEEP), front) + 0.5

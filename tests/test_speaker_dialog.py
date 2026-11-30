@@ -469,7 +469,8 @@ def test_the_dialog_alone_builds_a_whole_cabinet_in_the_model(win, no_speaker_se
         dummy_names = [f"Speaker cabinet - {name}"
                        for name, _man in speaker_box.driver_solids(built)]
         want = [f"Speaker cabinet - {label}" for label in labels] + dummy_names
-        assert len(labels) == 8 and len(groups) == len(want)
+        braces = len(speaker_box.cabinet(built)["braces"])
+        assert len(labels) == 8 + braces and len(groups) == len(want)
         assert "Port shelf" in labels and "Port back panel" in labels
         assert [g.name for g in groups] == want
         assert len(win.doc.undo_stack) == steps + 1
@@ -497,9 +498,10 @@ def test_the_dialog_alone_puts_the_panels_and_their_labels_on_the_sheet(win,
     try:
         win.a_speaker.trigger()
         assert len(opened) == 1
-        _built, labels = panels_of(opened[0])
+        built, labels = panels_of(opened[0])
         added = list(sheet.paths)[paths:]
-        assert len(labels) == 8 and len(added) and len(win.doc.undo_stack) == steps + 1
+        braces = len(speaker_box.cabinet(built)["braces"])
+        assert len(labels) == 8 + braces and len(added) and len(win.doc.undo_stack) == steps + 1
         assert "speaker cabinet" in win.hint.text().lower()
         assert "arranged on" in win.hint.text()
         assert nesting.outside_paths(sheet) == []         # nothing hangs outside a sheet
@@ -551,7 +553,9 @@ def test_a_cabinet_without_engraved_names_still_keeps_its_holes_on_the_panel(win
     assert not [p for p in added if p.layer == engrave]          # no names at all
     panel = {int(p.src): np.asarray(p.pts, dtype=float) for p in added
              if p.filled and p.layer != engrave}
-    assert len(panel) == 8
+    braces = len(speaker_box.cabinet(speaker_dialogs.design_from_options(
+        vented_options(labels=False)))["braces"])
+    assert len(panel) == 8 + braces
     for p in added:
         src = int(p.src)
         if src in panel:

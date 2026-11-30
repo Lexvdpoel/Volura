@@ -1307,7 +1307,7 @@ def cabinet(design: Design) -> dict:
     bw, bh, cw, ch = _top_baffle_size(d)
     wg_volume = max(0.0, float(waveguide_solid(d).volume()) * 1e-6)
     vb = max(0.0, boxd.vb + wg_volume)
-    locked = boxd.with_(shape="lock", lock_width=bw, lock_height=bh, vb=vb)
+    locked = boxd.with_(shape="lock", lock_width=bw, lock_height=bh, vb=vb, braces=False)
     cab = sb.cabinet(locked)
     net0 = float(cab["air"]["net"]) - wg_volume
     need = _waveguide_depth(d)
@@ -1322,7 +1322,7 @@ def cabinet(design: Design) -> dict:
                  if float(air0["gross"]) > 0.0 else 0.0)
         vb = max(vb, need * bw_i * bh_i * 1e-6 * (1.0 - brace)
                  + float(air0["port"]) - float(air0["driver"]))
-        locked = boxd.with_(shape="lock", lock_width=bw, lock_height=bh, vb=vb)
+        locked = boxd.with_(shape="lock", lock_width=bw, lock_height=bh, vb=vb, braces=False)
         cab = sb.cabinet(locked)
     bw, bd, bh = (float(v) for v in cab["inner"])
     air = dict(cab["air"])

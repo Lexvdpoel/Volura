@@ -649,7 +649,7 @@ def test_the_volume_of_the_printed_waveguide_still_counts_as_air():
     waveguide = st.waveguide_solid(TINY).volume() * 1e-6
     bw, bh, _cw, _ch = st._top_baffle_size(st.clamp(TINY))
     base = sb.cabinet(boxd.with_(shape="lock", lock_width=bw, lock_height=bh,
-                                 vb=boxd.vb + waveguide))
+                                 vb=boxd.vb + waveguide, braces=False))
 
     assert cab["air"]["waveguide"] == pytest.approx(waveguide)
     assert cab["air"]["target"] == pytest.approx(boxd.vb)

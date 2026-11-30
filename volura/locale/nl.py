@@ -4549,6 +4549,9 @@ TRANSLATIONS = {
     'rip {w} mm wide, then bevel both long edges at 45 degrees; it lies in a corner of a turn':
         'zaag {w} mm breed en schuin dan beide lange kanten af onder 45 graden; hij ligt in een hoek van een bocht',
     'Shelf {n}': 'Plank {n}',
+    'Brace {n}': 'Versteviging {n}',
+    'window brace at {z} mm from the bottom, rim {r} mm':
+        'raamschot op {z} mm van de bodem, rand {r} mm',
     'gap {g} mm at the end': 'sparing van {g} mm aan het eind',
     'mouth {w} x {h} mm': 'monding {w} x {h} mm',
     '{a} cm2': '{a} cm2',

@@ -210,10 +210,11 @@ class Design:
                  power: float = 0.0, free_space: bool = False, filters: bool = True,
                  hipass: float = 0.0, lowpass: float = 0.0, ql: float = 0.0,
                  qp: float = QP, terminal: float = 70.0, tnuts: bool = False,
-                 show_driver: bool = True):
+                 show_driver: bool = True, braces: bool = True):
         self.driver = driver
         self.count = int(count)
         self.wiring = wiring if wiring in ("parallel", "series") else "parallel"
+        self.braces = bool(braces)
         self.kind = kind if kind in KINDS else "sub"
         self.box = box if box in BOX_TYPES else "vented"
         self.alignment = alignment if alignment in ALIGNMENTS else "flat"
@@ -286,7 +287,7 @@ _DESIGN_FIELDS = (
     "count", "wiring", "kind", "box", "alignment", "qtc", "vb", "fb", "port_kind",
     "port_count", "port_area", "port_side", "printed_port", "thickness", "joints",
     "shape", "lock_width", "lock_height", "extra", "power", "free_space", "filters",
-    "hipass", "lowpass", "ql", "qp", "terminal", "tnuts", "show_driver",
+    "hipass", "lowpass", "ql", "qp", "terminal", "tnuts", "show_driver", "braces",
 )
 
 
@@ -1754,6 +1755,125 @@ def _port_fit(design: Design, port: dict, lay: dict, driver: float, brace: float
     return bw, bd, bh, layout, legs, taken
 
 
+#: mm, the longest span of a panel of 18 mm plywood that is left unbraced. A panel rings at a
+#: frequency that goes with its thickness over the square of its span, so a thicker board may
+#: span the root of its thickness ratio further (`brace_span`)
+BRACE_SPAN, BRACE_REF = 350.0, 18.0
+#: mm, the rim a window brace keeps along the walls, at least, and as a multiple of the board
+BRACE_RIM, BRACE_RIM_T = 40.0, 3.0
+#: mm, what a brace keeps clear of a driver, a port or the terminal plate above and below it
+BRACE_CLEAR = 15.0
+
+
+def brace_span(thickness: float) -> float:
+    """mm, the span a panel of `thickness` mm may have between its braces."""
+    return BRACE_SPAN * math.sqrt(max(1.0, float(thickness)) / BRACE_REF)
+
+
+def _brace_free(d: Design, p, lay: dict, inner, t: float) -> list:
+    """The heights (z from the inside of the bottom) where a horizontal brace may stand: the
+    inside of the box less the bands of the drivers, the round ports, the duct of a slot or a
+    corner port, the leg of a folded slot and the terminal plate, each with BRACE_CLEAR."""
+    bw, bd, bh = (float(v) for v in inner)
+    c = BRACE_CLEAR
+    taken = [(-1.0, c + t), (bh - c - t, bh + 1.0)]
+    od = _driver_od(d.driver)
+    for (_cx, cy) in lay.get("drivers", []):
+        taken.append((cy - 0.5 * od - c, cy + 0.5 * od + c))
+    if p is not None:
+        m = port_mouth(d, p, inner)
+        if m["kind"] == "round":
+            for (_cx, cy) in lay.get("port", []):
+                taken.append((cy - 0.5 * m["hole"] - c, cy + 0.5 * m["hole"] + c))
+        elif m["kind"] == "slot":
+            if m.get("side") != "bottom":
+                return []                          # a slot up the side runs through them all
+            taken.append((-1.0, m["narrow"] + t + c))
+        else:
+            leg = m["width"] + t
+            taken += [(-1.0, leg + c), (bh - leg - c, bh + 1.0)]
+    plate = max(0.0, float(d.terminal))
+    if plate > 0.0:
+        taken.append((0.25 * bh - 0.5 * plate - c, 0.25 * bh + 0.5 * plate + c))
+    taken.sort()
+    free, z = [], 0.0
+    for lo, hi in taken:
+        if lo > z + t:
+            free.append((z, lo - t))               # a board of t has to fit below `lo`
+        z = max(z, hi)
+    if z < bh:
+        free.append((z, bh - t))
+    return [(a, b) for a, b in free if b > a]
+
+
+def brace_plan(d: Design, p, lay: dict, inner, t: float, legs=(0.0, 0.0)) -> list:
+    """The heights of the window braces of a cabinet of `inner`: none when its panels are no
+    taller than `brace_span`, otherwise as many as split the height into spans that are, set at
+    unequal places - each span a fifth longer than the one below, so no two panels ring alike -
+    and moved to the nearest height where no driver, port or plate is in the way."""
+    if not getattr(d, "braces", True):
+        return []
+    bw, bd, bh = (float(v) for v in inner)
+    span = brace_span(t)
+    n = max(0, math.ceil(bh / span) - 1)
+    if n == 0:
+        return []
+    free = _brace_free(d, p, lay, inner, t)
+    if p is not None and legs and legs[1] > 0.0:          # the leg of a folded slot
+        m = port_mouth(d, p, inner)
+        top = legs[1] + m["narrow"] + t + BRACE_CLEAR
+        free = [(max(a, top), b) for a, b in free if b > top]
+    weights = [1.2 ** k for k in range(n + 1)]
+    total = sum(weights)
+    want, acc = [], 0.0
+    for w in weights[:-1]:
+        acc += w
+        want.append(bh * acc / total)
+    out = []
+    for z in want:
+        best = None
+        for a, b in free:
+            q = min(max(z, a), b)
+            if best is None or abs(q - z) < abs(best - z):
+                best = q
+        if best is None:
+            continue
+        if all(abs(best - o) >= t + 2.0 * BRACE_CLEAR for o in out):
+            out.append(best)
+    return sorted(out)
+
+
+def brace_rim(inner, t: float) -> float:
+    """mm, the rim a window brace keeps along the walls of a cabinet of `inner`."""
+    bw, bd, _bh = (float(v) for v in inner)
+    return min(max(BRACE_RIM, BRACE_RIM_T * t), 0.25 * min(bw, bd))
+
+
+def brace_window(inner, t: float) -> np.ndarray:
+    """The opening of a window brace in its own plane (u over the width, v over the depth):
+    the inside less the rim, its corners rounded with half the rim so a router cuts it."""
+    bw, bd, _bh = (float(v) for v in inner)
+    r = brace_rim(inner, t)
+    u0, v0, u1, v1 = r, r, bw - r, bd - r
+    rad = min(0.5 * r, 0.5 * (u1 - u0), 0.5 * (v1 - v0))
+    pts = []
+    for cx, cy, a0 in ((u1 - rad, v0 + rad, -90.0), (u1 - rad, v1 - rad, 0.0),
+                       (u0 + rad, v1 - rad, 90.0), (u0 + rad, v0 + rad, 180.0)):
+        for k in range(7):
+            a = math.radians(a0 + 15.0 * k)
+            pts.append((cx + rad * math.cos(a), cy + rad * math.sin(a)))
+    return np.asarray(pts, dtype=float)
+
+
+def brace_volume(inner, t: float, count: int) -> float:
+    """litre, the wood of `count` window braces in a cabinet of `inner`."""
+    bw, bd, _bh = (float(v) for v in inner)
+    if count <= 0:
+        return 0.0
+    hole = abs(float(polygon_area(brace_window(inner, t))))
+    return count * (bw * bd - hole) * t * 1e-6
+
+
 def cabinet(design: Design) -> dict:
     """The size of the cabinet, what is cut in it and what is left of its air.
 
@@ -1784,10 +1904,25 @@ def cabinet(design: Design) -> dict:
     brace = min(BRACE_MAX, max(0.0, d.extra)) / 100.0
     depth_min = _num(d.driver.depth, tr("Depth")) + DRIVER_CLEAR
     bw, bd, bh, layout, legs, port = _port_fit(d, p, lay, driver, brace, depth_min)
+    # the window braces are wood in the box like the driver is: the box grows round them, so
+    # the net air stays what the alignment asked for (twice, so their number settles)
+    braces, wood = [], 0.0
+    for _ in range(2):
+        lay_in = driver_layout(d, bw, bh, p, (bw, bd, bh))
+        braces = brace_plan(d, p, lay_in, (bw, bd, bh), t, legs)
+        wood_now = brace_volume((bw, bd, bh), t, len(braces))
+        if abs(wood_now - wood) < 1e-9:
+            break
+        wood = wood_now
+        bw, bd, bh, layout, legs, port = _port_fit(d, p, lay, driver + wood, brace, depth_min)
+    lay_in = driver_layout(d, bw, bh, p, (bw, bd, bh))
+    braces = brace_plan(d, p, lay_in, (bw, bd, bh), t, legs)
+    wood = brace_volume((bw, bd, bh), t, len(braces))
     inner = bw * bd * bh * 1e-6                                        # mm3 -> litre
     bracing = brace * inner
     air = {"target": d.vb, "gross": inner, "driver": driver, "port": port,
-           "bracing": bracing, "net": max(0.0, inner - driver - port - bracing)}
+           "bracing": bracing, "braces": wood,
+           "net": max(0.0, inner - driver - port - bracing - wood)}
     m = port_mouth(d, p, (bw, bd, bh)) if p is not None else None
     clear = port_clear(p, m)
     room = bd - clear
@@ -1797,7 +1932,7 @@ def cabinet(design: Design) -> dict:
     out = {"design": d, "port": p, "thickness": t, "inner": (bw, bd, bh),
            "outer": boxgen.box_size(bw, bd, bh, t, inner=True, lid="closed"),
            "air": air, "layout": lay,
-           "port_room": room, "port_layout": layout, "port_legs": legs}
+           "port_room": room, "port_layout": layout, "port_legs": legs, "braces": braces}
     if len(_CABINETS) > 64:
         _CABINETS.clear()
     _CABINETS[key] = out
@@ -2099,6 +2234,15 @@ def design_panels(design: Design) -> list:
         items.append({"panel": panel, "holes": holes[key]["loops"], "name": key,
                       "label": str(boxgen.PANEL_LABELS[key]),
                       "note": holes[key]["note"], "fits": holes[key]["fits"]})
+    window = brace_window(cab["inner"], t)
+    for k, z in enumerate(cab.get("braces", [])):
+        panel = _rect_panel(tr("Brace {n}").format(n=k + 1), bw, bd, boxgen.X, boxgen.Y,
+                            boxgen.Z, (t, t, t + z), t)
+        items.append({"panel": panel, "holes": [window], "name": str(panel.name),
+                      "label": str(panel.name),
+                      "note": tr("window brace at {z} mm from the bottom, rim {r} mm").format(
+                          z=round(z), r=round(brace_rim(cab["inner"], t))),
+                      "fits": True})
     for panel in port_panels(cab["design"], cab):
         note = tr("port duct {l} mm").format(l=round(cab["port"]["lphys"]))
         if str(panel.name) == str(tr("Corner panel")):
