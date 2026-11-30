@@ -116,6 +116,8 @@ THICKNESS, THICKNESS_MIN, THICKNESS_MAX = 18.0, 6.0, 40.0
 DRIVER_CLEAR, BAFFLE_MARGIN = 50.0, 15.0
 #: mm, the least room a port end keeps to the back wall
 PORT_BACK = 50.0
+#: mm, the deepest a baffle may stand behind the front edges of the cabinet for a grille
+RECESS_MAX = 60.0
 #: the room the free end of a duct keeps to the wall in front of it, as a part of its opening
 #: (`port_clear`). The air leaves the end through the gap between the end and the wall, a
 #: cylinder of the opening's circumference times the distance: at a quarter of the opening
@@ -210,11 +212,12 @@ class Design:
                  power: float = 0.0, free_space: bool = False, filters: bool = True,
                  hipass: float = 0.0, lowpass: float = 0.0, ql: float = 0.0,
                  qp: float = QP, terminal: float = 70.0, tnuts: bool = False,
-                 show_driver: bool = True, braces: bool = True):
+                 show_driver: bool = True, braces: bool = True, recess: float = 0.0):
         self.driver = driver
         self.count = int(count)
         self.wiring = wiring if wiring in ("parallel", "series") else "parallel"
         self.braces = bool(braces)
+        self.recess = _num(recess, tr("Front recess"))
         self.kind = kind if kind in KINDS else "sub"
         self.box = box if box in BOX_TYPES else "vented"
         self.alignment = alignment if alignment in ALIGNMENTS else "flat"
@@ -287,7 +290,7 @@ _DESIGN_FIELDS = (
     "count", "wiring", "kind", "box", "alignment", "qtc", "vb", "fb", "port_kind",
     "port_count", "port_area", "port_side", "printed_port", "thickness", "joints",
     "shape", "lock_width", "lock_height", "extra", "power", "free_space", "filters",
-    "hipass", "lowpass", "ql", "qp", "terminal", "tnuts", "show_driver", "braces",
+    "hipass", "lowpass", "ql", "qp", "terminal", "tnuts", "show_driver", "braces", "recess",
 )
 
 
@@ -315,6 +318,10 @@ def clamp(design: Design) -> Design:
     out.port_area = max(0.0, design.port_area)
     out.extra = max(0.0, design.extra)
     out.terminal = max(0.0, design.terminal)
+    # the frame in front of a recessed baffle is the bottom, the lid and the sides running on;
+    # the finger joints of a laser box cannot run on past the baffle, so their front is flush
+    out.recess = (0.0 if out.joints == "fingers"
+                  else min(RECESS_MAX, max(0.0, float(getattr(design, "recess", 0.0)))))
     out.qp = max(1.0, design.qp)
     return out
 
@@ -1982,7 +1989,8 @@ def cabinet(design: Design) -> dict:
         # a slot that lies along the bottom can turn up the inside of the back wall
         room = max(room, bd + bh - m["narrow"] - t - clear)
     out = {"design": d, "port": p, "thickness": t, "inner": (bw, bd, bh),
-           "outer": boxgen.box_size(bw, bd, bh, t, inner=True, lid="closed"),
+           "outer": _outer(boxgen.box_size(bw, bd, bh, t, inner=True, lid="closed"),
+                           d.recess),
            "air": air, "layout": lay,
            "port_room": room, "port_layout": layout, "port_legs": legs, "braces": braces}
     if len(_CABINETS) > 64:
@@ -2077,7 +2085,7 @@ def _rect_panel(name: str, wide: float, high: float, x_col, y_col, z_col, off,
     return boxgen.Panel(name, VPath(np.ascontiguousarray(pts), True, filled=True), M, t, {})
 
 
-def butt_panels(bw: float, bd: float, bh: float, t: float) -> list:
+def butt_panels(bw: float, bd: float, bh: float, t: float, recess: float = 0.0) -> list:
     """The six panels of the cabinet with butt joints, in the order of `PANELS`.
 
     The bottom and the lid own the whole footprint of the box, the sides stand between
@@ -2088,16 +2096,37 @@ def butt_panels(bw: float, bd: float, bh: float, t: float) -> list:
     thin sheet the finger joints of `boxgen` are the better choice, see `joints`.
     """
     W, D, H = bw + 2.0 * t, bd + 2.0 * t, bh + 2.0 * t
+    r = max(0.0, float(recess))
     lab = boxgen.PANEL_LABELS
+    # with a recess the bottom, the lid and the sides run `r` further forward than the baffle,
+    # which stays where it is: everything inside the box is where it was, the frame in front
+    # of it is new (it starts at y = -r)
     return [
-        _rect_panel(lab["bottom"], W, D, boxgen.X, boxgen.Y, boxgen.Z, (0.0, 0.0, 0.0), t),
+        _rect_panel(lab["bottom"], W, D + r, boxgen.X, boxgen.Y, boxgen.Z, (0.0, -r, 0.0), t),
         _rect_panel(lab["front"], bw, bh, boxgen.X, boxgen.Z, -boxgen.Y, (t, t, t), t),
         _rect_panel(lab["back"], bw, bh, -boxgen.X, boxgen.Z, boxgen.Y,
                     (W - t, D - t, t), t),
-        _rect_panel(lab["left"], D, bh, boxgen.Y, boxgen.Z, boxgen.X, (0.0, 0.0, t), t),
-        _rect_panel(lab["right"], D, bh, -boxgen.Y, boxgen.Z, -boxgen.X, (W, D, t), t),
-        _rect_panel(lab["lid"], W, D, boxgen.X, boxgen.Y, boxgen.Z, (0.0, 0.0, H - t), t),
+        _rect_panel(lab["left"], D + r, bh, boxgen.Y, boxgen.Z, boxgen.X, (0.0, -r, t), t),
+        _rect_panel(lab["right"], D + r, bh, -boxgen.Y, boxgen.Z, -boxgen.X, (W, D, t), t),
+        _rect_panel(lab["lid"], W, D + r, boxgen.X, boxgen.Y, boxgen.Z, (0.0, -r, H - t), t),
     ]
+
+
+def _outer(size, recess: float) -> tuple:
+    """The outside of the cabinet: a recessed front makes it that much deeper."""
+    w, dpt, h = (float(v) for v in size)
+    return (w, dpt + max(0.0, float(recess)), h)
+
+
+def grille_note(design: Design, inner, t: float) -> str:
+    """What the cut list says on the baffle of a recessed front: how deep and the grille."""
+    r = float(getattr(design, "recess", 0.0))
+    if r <= 0.0:
+        return ""
+    bw, _bd, bh = (float(v) for v in inner)
+    return tr("set back {r} mm behind the front edges: room for a grille of {w} x {h} mm, at "
+              "most {r} mm deep less what the driver frames stand out").format(
+                  r=round(r), w=round(bw), h=round(bh))
 
 
 def _duct_length(cab: dict) -> float:
@@ -2280,12 +2309,16 @@ def design_panels(design: Design) -> list:
     if cab["design"].joints == "fingers":
         panels = boxgen.box_panels(bw, bd, bh, t, lid="closed")
     else:
-        panels = butt_panels(bw, bd, bh, t)
+        panels = butt_panels(bw, bd, bh, t, cab["design"].recess)
     items = []
+    grille = grille_note(cab["design"], cab["inner"], t)
     for key, panel in zip(PANELS, panels):
+        note = holes[key]["note"]
+        if key == "front" and grille:
+            note = ", ".join(x for x in (note, grille) if x)
         items.append({"panel": panel, "holes": holes[key]["loops"], "name": key,
                       "label": str(boxgen.PANEL_LABELS[key]),
-                      "note": holes[key]["note"], "fits": holes[key]["fits"]})
+                      "note": note, "fits": holes[key]["fits"]})
     window = brace_window(cab["inner"], t)
     for k, z in enumerate(cab.get("braces", [])):
         panel = _rect_panel(tr("Brace {n}").format(n=k + 1), bw, bd, boxgen.X, boxgen.Y,

@@ -4551,6 +4551,12 @@ TRANSLATIONS = {
     'rip {w} mm wide, then bevel both long edges at 45 degrees; it lies in a corner of a turn':
         'zaag {w} mm breed en schuin dan beide lange kanten af onder 45 graden; hij ligt in een hoek van een bocht',
     'Shelf {n}': 'Plank {n}',
+    'Front recess':
+        'Verzonken front',
+    'set back {r} mm behind the front edges: room for a grille of {w} x {h} mm, at most {r} mm deep less what the driver frames stand out':
+        '{r} mm achter de voorranden: ruimte voor een grille van {w} x {h} mm, hooguit {r} mm diep min wat de frames van de luidsprekers uitsteken',
+    'Sets the front back behind the edges of the cabinet, so a grille fits flush in the frame in front of it; the air inside stays the same. Needs butt joints':
+        'Zet het front terug achter de randen van de kast, zodat een grille vlak in het kader ervoor past; de lucht binnenin blijft gelijk. Vraagt stompe verbindingen',
     'square':
         'recht',
     'chamfered':

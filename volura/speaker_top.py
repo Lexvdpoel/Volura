@@ -1042,7 +1042,8 @@ class Design:
                  th_h: float = TH_H, th_v: float = TH_V, f_ctrl: float = 0.0,
                  length: float = 0.0, fx: float = 0.0, order: str = "LR4", pad: float = 0.0,
                  zobel: bool = True, cd_offset: float = 0.0, space: str = "half",
-                 bsc: bool = False, edge: str = "square", edge_r: float = 18.0):
+                 bsc: bool = False, edge: str = "square", edge_r: float = 18.0,
+                 recess: float = 0.0):
         self.driver = driver
         self.cd = cd
         self.count = int(count)
@@ -1066,6 +1067,7 @@ class Design:
         self.terminal = _num(terminal, tr("Terminal plate"))
         self.free_space = bool(free_space)
         self.bsc = bool(bsc)
+        self.recess = _num(recess, tr("Front recess"))
         self.edge = edge if edge in EDGES else "square"
         self.edge_r = _num(edge_r, tr("Edge"))
         self.power = _num(power, tr("Power"))
@@ -1129,7 +1131,7 @@ _DESIGN_FIELDS = (
     "port_area", "port_side", "printed_port", "thickness", "joints", "shape", "lock_width",
     "lock_height", "extra", "terminal", "free_space", "power", "filters", "hipass",
     "th_h", "th_v", "f_ctrl", "length", "fx", "order", "pad", "zobel", "cd_offset", "space",
-    "bsc", "edge", "edge_r",
+    "bsc", "edge", "edge_r", "recess",
 )
 
 
@@ -1238,7 +1240,7 @@ def box_design(design: Design, aligned: bool = True) -> sb.Design:
                     thickness=d.thickness, joints=d.joints, shape=d.shape,
                     lock_width=d.lock_width, lock_height=d.lock_height, extra=d.extra,
                     power=d.power, free_space=d.free_space, filters=False, hipass=0.0,
-                    lowpass=0.0, terminal=d.terminal)
+                    lowpass=0.0, terminal=d.terminal, recess=d.recess)
     if aligned and (out.vb <= 0 or (out.box == "vented" and out.fb <= 0)):
         out = sb.align(out)
     return out
@@ -1505,11 +1507,14 @@ def top_design_panels(design: Design) -> list:
     if cab["design"].joints == "fingers":
         panels = boxgen.box_panels(bw, bd, bh, t, lid="closed")
     else:
-        panels = sb.butt_panels(bw, bd, bh, t)
+        panels = sb.butt_panels(bw, bd, bh, t, cab["design"].recess)
     items = []
     d = clamp(design)                         # the top itself; cab["design"] is its box
+    grille = sb.grille_note(cab["design"], cab["inner"], t)
     for key, panel in zip(sb.PANELS, panels):
         note = holes[key]["note"]
+        if key == "front" and grille:
+            note = ", ".join(x for x in (note, grille) if x)
         if key == "front" and d.edge != "square":
             what = (tr("rout a {r} mm round-over along the four front edges of the glued box")
                     if d.edge == "round" else
@@ -1578,6 +1583,7 @@ def edge_cutters(design: Design) -> list:
     if d.edge == "square" or d.edge_r <= 0.0:
         return []
     W, _D, H = (float(v) for v in cabinet(d)["outer"])
+    y0 = -float(cabinet(d)["design"].recess)       # the front edges stand before the baffle
     cs = mf.CrossSection([np.ascontiguousarray(edge_profile(d.edge, d.edge_r))],
                          mf.FillRule.NonZero)
     pad = 1.0
@@ -1586,12 +1592,12 @@ def edge_cutters(design: Design) -> list:
     bar = cs.extrude(W + 2 * pad)                 # profile in (u, v) = (x, y), extruded along z
     for z0, sz in ((0.0, 1.0), (H, -1.0)):
         m = bar.transform(np.ascontiguousarray(np.array(
-            [[0.0, 0.0, 1.0, -pad], [1.0, 0.0, 0.0, 0.0], [0.0, sz, 0.0, z0]], dtype=float)))
+            [[0.0, 0.0, 1.0, -pad], [1.0, 0.0, 0.0, y0], [0.0, sz, 0.0, z0]], dtype=float)))
         out.append(m)
     bar = cs.extrude(H + 2 * pad)
     for x0, sx in ((0.0, 1.0), (W, -1.0)):
         m = bar.transform(np.ascontiguousarray(np.array(
-            [[sx, 0.0, 0.0, x0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, -pad]], dtype=float)))
+            [[sx, 0.0, 0.0, x0], [0.0, 1.0, 0.0, y0], [0.0, 0.0, 1.0, -pad]], dtype=float)))
         out.append(m)
     return out
 

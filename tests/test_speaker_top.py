@@ -845,3 +845,19 @@ def test_the_front_edges_are_routed_in_the_model_and_named_in_the_cut_list(edge,
     assert "15 mm" in front["note"]
     assert st.edge_cutters(BASE) == []                           # square: nothing to route
     assert st.clamp(BASE.with_(edge=edge, edge_r=99.0)).edge_r == BASE.thickness
+
+
+def test_a_top_with_a_recessed_front_routes_the_edges_of_its_frame():
+    r, e = 20.0, 12.0
+    plain = BASE.with_(edge="round", edge_r=e)
+    deep = BASE.with_(edge="round", edge_r=e, recess=r)
+    assert st.cabinet(deep)["outer"][1] == pytest.approx(st.cabinet(BASE)["outer"][1] + r)
+    mans = st.cabinet_manifolds(deep)
+    whole = mf.Manifold.batch_boolean(mans, mf.OpType.Add)
+    assert np.asarray(whole.bounding_box(), dtype=float)[1] == pytest.approx(-r)
+    # the router takes the same off the edges of the frame as it did off the flush front
+    cut_plain = (sum(m.volume() for m in st.cabinet_manifolds(BASE))
+                 - sum(m.volume() for m in st.cabinet_manifolds(plain)))
+    cut_deep = (sum(m.volume() for m in st.cabinet_manifolds(BASE.with_(recess=r)))
+                - sum(m.volume() for m in mans))
+    assert cut_deep == pytest.approx(cut_plain, rel=0.02)

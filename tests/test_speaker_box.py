@@ -1591,3 +1591,28 @@ def test_the_passband_is_the_reference_efficiency_of_the_driver():
         eta = 4 * math.pi ** 2 * drv.fs ** 3 * drv.vas * 1e-3 / (sb.C_AIR ** 3 * drv.qes)
         assert sb.pressure_spl(d, u0, f)[0] == pytest.approx(112.1 + 10 * math.log10(eta),
                                                               abs=0.5)
+
+
+# ------------------------------------------------------------- a recessed front for a grille
+
+def test_a_recessed_front_leaves_a_frame_for_a_grille_and_the_air_alone():
+    r = 25.0
+    plain, deep = VENTED.with_(fb=44.0, braces=False), VENTED.with_(fb=44.0, braces=False,
+                                                                     recess=r)
+    a, b = sb.cabinet(plain), sb.cabinet(deep)
+    assert b["inner"] == a["inner"] and b["air"]["net"] == pytest.approx(a["air"]["net"])
+    assert b["outer"][1] == pytest.approx(a["outer"][1] + r)
+    assert b["outer"][0] == a["outer"][0] and b["outer"][2] == a["outer"][2]
+    mans = sb.cabinet_manifolds(deep)
+    whole = mf.Manifold.batch_boolean(mans, mf.OpType.Add)
+    assert whole.volume() == pytest.approx(sum(m.volume() for m in mans), rel=1e-9)
+    lo = np.asarray(whole.bounding_box(), dtype=float)[:3]
+    assert lo[1] == pytest.approx(-r)                         # the frame runs on in front
+    names = [it["name"] for it in sb.design_panels(deep)]
+    front = mans[names.index("front")]
+    assert np.asarray(front.bounding_box(), dtype=float)[1] == pytest.approx(0.0)   # where it was
+    note = [it["note"] for it in sb.design_panels(deep) if it["name"] == "front"][0]
+    bw, _bd, bh = b["inner"]
+    assert f"{round(bw)} x {round(bh)} mm" in note and "25 mm" in note
+    assert sb.clamp(deep.with_(joints="fingers")).recess == 0.0     # fingers end at the baffle
+    assert sb.clamp(deep.with_(recess=500.0)).recess == sb.RECESS_MAX

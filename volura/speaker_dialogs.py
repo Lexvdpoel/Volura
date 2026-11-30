@@ -136,7 +136,8 @@ FIELDS = {"count": (1, 1, 4, 1),
           "bed_w": (st.BED_DEFAULT[0], 10.0, 4000.0, 5.0),
           "bed_d": (st.BED_DEFAULT[1], 10.0, 4000.0, 5.0),
           "bed_h": (st.BED_DEFAULT[2], 10.0, 4000.0, 5.0),
-          "edge_r": (18.0, 3.0, 40.0, 1.0)}
+          "edge_r": (18.0, 3.0, 40.0, 1.0),
+          "recess": (0.0, 0.0, sb.RECESS_MAX, 1.0)}
 
 #: the combo boxes: field, default and the table to choose from
 CHOICES = {"wiring": ("parallel", (("parallel", tr("parallel")), ("series", tr("in series")))),
@@ -166,7 +167,7 @@ FLAGS = {"printed_port": True, "free_space": False, "filters": True, "zobel": Tr
 OPTION_FIELDS = ("count", "wiring", "kind", "box", "alignment", "qtc", "vb", "fb",
                  "port_kind", "port_count", "port_area", "port_side", "printed_port",
                  "thickness", "joints", "shape", "lock_width", "lock_height", "extra",
-                 "power", "free_space", "filters", "hipass", "lowpass", "terminal")
+                 "power", "free_space", "filters", "hipass", "lowpass", "terminal", "recess")
 
 #: the fields of speaker_horn.Design the horn page asks for, beside the shared ones; the areas
 #: and the sizes come from the dialog as cm2 and as outer millimetres and are turned over below
@@ -180,7 +181,7 @@ NUMBER_BOXES = ("count", "qtc", "vb", "fb", "thickness", "lock_width", "lock_hei
                 "fc", "size", "compression", "tap", "st_cm2", "sm_cm2", "length", "vrc", "vtc",
                 "horn_width", "horn_depth", "horn_height",
                 "th_h", "th_v", "f_ctrl", "wg_length", "fx", "pad", "cd_offset",
-                "bed_w", "bed_d", "bed_h", "edge_r")
+                "bed_w", "bed_d", "bed_h", "edge_r", "recess")
 CHOICE_BOXES = ("wiring", "kind", "box", "alignment", "joints", "shape", "port_kind",
                 "port_side", "flare", "space", "top_box", "order", "wg_joint", "edge")
 
@@ -288,7 +289,8 @@ def _top_design(o: dict, driver) -> st.Design:
                      cd_offset=o.get("cd_offset", 0.0),
                      bsc=bool(o.get("bsc", False)),
                      edge=o.get("edge", "square"),
-                     edge_r=o.get("edge_r", 18.0))
+                     edge_r=o.get("edge_r", 18.0),
+                     recess=o.get("recess", 0.0))
 
 
 def _horn_design(o: dict, driver) -> sh.Design:
@@ -1301,6 +1303,11 @@ class SpeakerCabinetDialog(QDialog):
         self.joints = self._combo("joints")
         self.joints.setToolTip(tr("Butt joints are the normal ones for a thick board and a CNC "
                                   "router; finger joints need a thin sheet and a laser"))
+        self.recess = self._spin("recess", decimals=0, suffix=" mm")
+        self.recess.setSpecialValueText(tr("flush"))
+        self.recess.setToolTip(tr("Sets the front back behind the edges of the cabinet, so a "
+                                  "grille fits flush in the frame in front of it; the air "
+                                  "inside stays the same. Needs butt joints"))
         self.shape = self._combo("shape")
         self.shape.setToolTip(tr("The golden ratio keeps the room modes quiet; fixed sizes fit "
                                  "a panel that is already there"))
@@ -1338,6 +1345,7 @@ class SpeakerCabinetDialog(QDialog):
         lay.addRow(tr("Tuning"), self.fb)
         lay.addRow(tr("Panel thickness"), self.thickness)
         lay.addRow(tr("Joints"), self.joints)
+        lay.addRow(tr("Front recess"), self.recess)
         lay.addRow(tr("Shape"), self.shape)
         lay.addRow(tr("Width"), self.lock_width)
         lay.addRow(tr("Height"), self.lock_height)
@@ -2028,6 +2036,8 @@ class SpeakerCabinetDialog(QDialog):
         self.alignment.setEnabled(not horn)
         self.shape.setEnabled(not horn)
         self.extra.setEnabled(not horn)
+        # a recessed front needs the butt joints of a sawn box; a horn has its mouth there
+        self.recess.setEnabled(not horn and str(self.joints.currentData()) != "fingers")
         self.qtc.setEnabled(sealed and not horn)
         self.vb.setEnabled(manual and not horn)
         self.fb.setEnabled(manual and not sealed and not horn)
