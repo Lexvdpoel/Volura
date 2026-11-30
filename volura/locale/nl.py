@@ -4607,4 +4607,119 @@ TRANSLATIONS = {
     'The waveguide does not fit in {w} x {d} x {h} mm; it needs at least {rw} x {rd} x {rh} mm.':
         'De hoorn past niet in {w} x {d} x {h} mm; hij heeft minstens {rw} x {rd} x {rh} mm nodig.',
     'waveguide {w} x {h} mm': 'hoorn {w} x {h} mm',
+    # The two-way top in the cabinet dialog and the worksheet
+    # (volura/speaker_dialogs.py, volura/window_sheet.py)
+    'Top (two-way)': 'Top (tweeweg)',
+    'Top cabinet': 'Top',
+    'ohm': 'ohm',
+    'crossover': 'crossover',
+    'Ideal values': 'Ideale waarden',
+    'The dashed line is the crossover; the gray line is the top with the components of the '
+    'drawing instead of the ones of the shop.':
+        'De stippellijn is de crossover; de grijze lijn is de top met de onderdelen van de '
+        'tekening in plaats van die van de winkel.',
+    'Throat exit': 'Keeldiameter',
+    'Voice coil': 'Zwade',
+    'Inductance': 'Zelfinductie',
+    'Lowest crossover': 'Laagste crossover',
+    'Response falls': 'Respons valt weg',
+    'Body': 'Behuizing',
+    'The waveguide is built round the throat of the driver, so fill in the diameter of its exit.':
+        'De hoorn wordt rond de keel van de luidspreker gebouwd, dus vul de diameter van zijn '
+        'uitgang in.',
+    'Without the resistance of the coil the crossover cannot be worked out.':
+        'Zonder de weerstand van de spoel is de crossover niet te berekenen.',
+    'Without the sensitivity of the driver Volura cannot say how much the pad has to take away.':
+        'Zonder de gevoeligheid van de luidspreker kan Volura niet zeggen hoeveel de pad eraf '
+        'moet halen.',
+    'What you call this horn driver; two drivers cannot have the same name':
+        'Hoe je deze hoornluidspreker noemt; twee luidsprekers kunnen niet dezelfde naam hebben',
+    'How many screws hold the flange; 0 leaves their holes out':
+        'Hoeveel schroeven de flens vasthouden; met 0 vallen hun gaten weg',
+    'The compression driver on the waveguide; the data come from the values Volura knows or from '
+    'ones you added yourself':
+        'De compressieluidspreker op de hoorn; de gegevens komen uit de waarden die Volura kent '
+        'of uit welke je zelf toevoegde',
+    'Type the data of a horn driver of your own': 'De gegevens van een eigen hoornluidspreker',
+    'Change the horn driver you added yourself':
+        'De hoornluidspreker die je zelf toevoegde veranderen',
+    'Take the horn driver you added yourself away again':
+        'De hoornluidspreker die je zelf toevoegde weer weghalen',
+    'no data known': 'geen gegevens bekend',
+    'exit {exit} mm, {sens} dB SPL, {min} and up':
+        'uitgang {exit} mm, {sens} dB SPL, {min} en hoger',
+    'Woofer box': 'Wooferbox',
+    'The box the woofer of the top lives in; the waveguide goes on the front of that box':
+        'De box waarin de woofer van de top zit; de hoorn komt op het front van die box',
+    'Horizontal coverage': 'Horizontale spreidingshoek',
+    'How wide the waveguide spreads the high notes; 90 degrees is the usual one for a top in a '
+    'room':
+        'Hoe breed de hoorn de hoge tonen spreidt; 90 graden is de gewone hoek voor een top in '
+        'een kamer',
+    'Vertical coverage': 'Verticale spreidingshoek',
+    'How high the waveguide spreads them; a horn driver on a waveguide is nearly always narrower '
+    'vertically than horizontally':
+        'Hoe hoog hij ze spreidt; een hoornluidspreker op een hoorn is bijna altijd smaller in '
+        'de hoogte dan in de breedte',
+    'How low the waveguide keeps these angles; below it the mouth is too small to hold them':
+        'Hoe laag de hoorn deze hoeken volhoudt; daaronder is de monding te klein om ze te dragen',
+    'rule': 'regel',
+    'How deep the waveguide is milled; the rule of Keele decides it when you leave it':
+        'Hoe diep de hoorn gefreesd wordt; de regel van Keele bepaalt het als je het overlaat',
+    '24 dB is the usual Linkwitz-Riley crossover; 12 dB is one coil less but plays the horn '
+    'driver the other way round':
+        '24 dB is de gewone Linkwitz-Riley crossover; 12 dB is één spoel minder maar speelt de '
+        'hoornluidspreker omgekeerd af',
+    'The frequency where the woofer hands over; the lowest the horn driver allows is filled in '
+    'by Volura':
+        'De frequentie waarop de woofer overdraagt; de laagste die de hoornluidspreker toestaat '
+        'vult Volura in',
+    'How much of the level of the horn driver an L-pad takes away; what brings it to the level '
+    'of the woofer is filled in':
+        'Hoeveel van het niveau van de hoornluidspreker een L-pad eraf haalt; wat hem op het '
+        'niveau van de woofer brengt vult Volura in',
+    'compensate the coil of the woofer with a Zobel network':
+        'de spoel van de woofer met een Zobel-netwerk compenseren',
+    'A coil in the voice coil lifts the level at the top of the band; a resistor and a capacitor '
+    'across the driver keep it flat':
+        'Een zelfinductie in de zwade tilt het niveau aan de bovenkant van het band op; een '
+        'weerstand en een condensator over de luidspreker houden het vlak',
+    'flush': 'op het vlak',
+    'How far the mouth of the horn driver stands behind that of the woofer; the two branches '
+    'have to arrive together':
+        'Hoever de monding van de hoornluidspreker achter die van de woofer staat; de twee '
+        'takken moeten samen aankomen',
+    'mouth {w} x {h} mm, {l} mm deep, loading from {f} Hz':
+        'monding {w} x {h} mm, {l} mm diep, laden vanaf {f} Hz',
+    'Bed width': 'Breedte bed',
+    'The width of the bed the waveguide is printed on': 'De breedte van het bed waarop de hoorn geprint wordt',
+    'Bed depth': 'Diepte bed',
+    'The depth of that bed': 'De diepte van dat bed',
+    'Bed height': 'Hoogte bed',
+    'The height of that bed': 'De hoogte van dat bed',
+    'Print joint': 'Printverbinding',
+    'A waveguide that does not fit the bed is cut in pieces; this is how they are joined':
+        'Een hoorn die niet op het bed past wordt in stukken gesneden; zo worden ze verbonden',
+    'the waveguide fits on the bed whole': 'de hoorn past in één stuk op het bed',
+    '{n} pieces on the bed, joined with {joint}': '{n} stukken op het bed, verbonden met {joint}',
+    'looking for a place on the bed…': 'ik zoek een plek op het bed…',
+    'Branch': 'Tak',
+    'What': 'Wat',
+    'Design value': 'Waarde van het ontwerp',
+    'Order': 'Bestellen',
+    'Rating': 'Belastbaarheid',
+    'not enough': 'te weinig',
+    'The parts of the crossover are on the clipboard.':
+        'De onderdelen van de crossover staan op het klembord.',
+    'the parts list is on the clipboard': 'de onderdelenlijst staat op het klembord',
+    'Copy parts list': 'Onderdelenlijst kopiëren',
+    'Put the parts of the crossover on the clipboard, with a tab between the columns, so it is a '
+    'table in a spreadsheet':
+        'De onderdelen van de crossover op het klembord zetten, met een tab tussen de kolommen, '
+        'dus als tabel in een spreadsheet',
+    'Building the waveguide…': 'De hoorn opbouwen…',
+    '{n} panels of the speaker cabinet placed in the model ({w:g} × {d:g} × {h:g} mm), with {p} '
+    'printed pieces of the waveguide':
+        '{n} panelen van de luidsprekerkast in het model geplaatst ({w:g} × {d:g} × {h:g} mm), '
+        'met {p} geprinte stukken van de hoorn',
 }

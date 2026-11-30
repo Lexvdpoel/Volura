@@ -1,0 +1,645 @@
+"""The two-way top in the "Speaker Cabinet…" dialog and the waveguide it adds to the window.
+
+``speaker_top`` is tested on its own; this file is about the three places where it meets the
+rest of the program: the dialog, the settings and the document. A top replaces the type of box
+by the box of the woofer, asks for a horn driver of its own, plots the summed response on a
+graph of its own, adds the list of the crossover parts and puts the printed waveguide next to
+the cabinet in the 3D model - and turning back to a vented box must leave part 1 as it was.
+Searching a place on the bed for a waveguide takes seconds, so it runs in the background: the
+tests that are about that note ask for it by hand and wait for the answer, and the ones that
+are only about the sentence fake the pieces, so no test waits for geometry it does not need.
+
+Run with:  python -m pytest tests/test_speaker_top_dialog.py
+"""
+import contextlib
+import os
+import sys
+from dataclasses import replace
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import pytest  # noqa: E402
+import manifold3d as mf  # noqa: E402
+from PySide6.QtCore import QCoreApplication  # noqa: E402
+from PySide6.QtWidgets import QApplication, QDialog, QMessageBox  # noqa: E402
+
+import volura.app as app_module  # noqa: E402
+from volura import speaker_box, speaker_dialogs, speaker_top, window_sheet  # noqa: E402
+from volura.settings import qsettings  # noqa: E402
+from volura.speaker_top import CompressionDriver  # noqa: E402
+
+_app = QApplication.instance() or QApplication(sys.argv[:1])
+
+#: the horn driver of these tests: a 25.4 mm exit, so a waveguide that is quick to build
+OWN = CompressionDriver(name="Own CD", brand="Test", exit_mm=25.4, re=8.0, le=0.05, fs=900.0,
+                        sens=104.0, f_min=1500.0, f_top=18000.0, power=50.0,
+                        bolts=2, bolt_circle=76.0, body_d=120.0, depth=90.0)
+
+#: the note while the search for a place on the bed runs
+SEARCHING = "looking for a place on the bed…"
+
+
+@pytest.fixture()
+def no_speaker_settings():
+    """An empty speaker dialog, whatever a previous test left in the settings."""
+    q = qsettings()
+    old = {key: q.value(key) for key in q.allKeys() if key.startswith("speaker_")}
+    for key in old:
+        q.remove(key)
+    q.sync()
+    yield
+    for key in list(q.allKeys()):
+        if key.startswith("speaker_"):
+            q.remove(key)
+    for key, value in old.items():
+        q.setValue(key, value)
+    q.sync()
+
+
+@pytest.fixture()
+def win(monkeypatch, tmp_path, no_speaker_settings):
+    # the window saves the choices of the speaker dialog, and the tests add their own horn
+    # driver: neither may stay behind in the settings of the user who runs the tests
+    monkeypatch.setattr(app_module.errors, "log_dir", lambda: str(tmp_path))
+    from volura.app import MainWindow
+    w = MainWindow()
+    w.doc.dirty = False
+    QCoreApplication.processEvents()
+    w.resize(900, 600)
+    w.set_mode("2d")
+    yield w
+    w.doc.dirty = False
+    w.close()
+
+
+@contextlib.contextmanager
+def speaker_dialog(window=None):
+    """A dialog that closes without letting its choices or its jobs leak into the next test."""
+    dlg = speaker_dialogs.SpeakerCabinetDialog(window)
+    try:
+        yield dlg
+    finally:
+        dlg._leave = lambda: None
+        dlg._pieces_timer.stop()
+        dlg.reject()
+        dlg.deleteLater()
+        QCoreApplication.processEvents()
+
+
+def own_cd():
+    """The horn driver of these tests among the ones of the user, kept out of the settings."""
+    speaker_dialogs.save_user_cds([OWN])
+
+
+def top_fields(dlg, **changes):
+    """The fields of the Top page: a short waveguide on an 8 inch woofer in a sealed box."""
+    own_cd()
+    dlg.fill_drivers("8PS21")
+    dlg._set_data(dlg.box, "top")
+    dlg.fill_cds(OWN.name)
+    dlg._set_data(dlg.top_box, "sealed")
+    dlg._set_data(dlg.alignment, "manual")
+    dlg.vb.setValue(20.0)
+    dlg.qtc.setValue(0.7)
+    dlg.th_h.setValue(90.0)
+    dlg.th_v.setValue(40.0)
+    dlg.f_ctrl.setValue(0.0)
+    dlg.wg_length.setValue(40.0)
+    dlg.fx.setValue(4000.0)
+    dlg.pad.setValue(10.0)
+    dlg.bed_w.setValue(220.0)
+    dlg.bed_d.setValue(220.0)
+    dlg.bed_h.setValue(250.0)
+    dlg.filters.setChecked(False)
+    for field, value in changes.items():
+        getattr(dlg, field).setValue(float(value))
+
+
+def wait_pieces(dlg) -> str:
+    """What the note says about the bed, with the search in the background delivered."""
+    dlg._ask_pieces()
+    job = dlg._pieces_job
+    assert job is not None, "the search for a place on the bed did not start"
+    assert job.wait(), "the search for a place on the bed did not finish"
+    QCoreApplication.processEvents()
+    return dlg.wg_pieces_note.text()
+
+
+def top_options(**changes):
+    """A small top of the 8 inch woofer: a waveguide that fits a normal bed and builds quickly."""
+    o = speaker_dialogs.defaults()
+    o.update({"driver": "8PS21", "cd": OWN.name, "box": "top", "top_box": "sealed",
+              "alignment": "manual", "vb": 20.0, "qtc": 0.7, "thickness": 15.0,
+              "joints": "butt", "filters": False, "labels": True, "mode": "sheet",
+              "th_h": 90.0, "th_v": 40.0, "f_ctrl": 0.0, "wg_length": 40.0, "fx": 4000.0,
+              "pad": 10.0, "bed_w": 220.0, "bed_d": 220.0, "bed_h": 250.0,
+              "wg_joint": "pennen"})
+    o.update(changes)
+    return o
+
+
+def top_design(**changes):
+    """The design of `top_options`, with the box the woofer really lives in resolved."""
+    return speaker_dialogs.top_built(speaker_dialogs.design_from_options(top_options(**changes)))
+
+
+def fake_pieces(monkeypatch, count: int, seconds: float = 0.0):
+    """A waveguide of `count` blocks without geometry, so a note can be tested in a second."""
+    def pieces(_design, _bed, _joint):
+        if seconds:
+            import time
+            time.sleep(seconds)
+        return [(f"Waveguide - {i}", mf.Manifold.cube([30.0, 20.0, 15.0]))
+                for i in range(count)]
+
+    monkeypatch.setattr(speaker_top, "waveguide_pieces", pieces)
+
+
+# ------------------------------------------------------------------ the page
+
+def test_a_top_replaces_the_type_of_box_by_the_box_of_the_woofer(no_speaker_settings):
+    with speaker_dialog() as dlg:
+        dlg._set_data(dlg.box, "top")
+        dlg._enable_fields()
+        assert dlg.tabs.isTabVisible(dlg._top_tab)
+        assert dlg.tabs.isTabVisible(dlg._port_tab), "the port of the woofer box stays editable"
+        assert not dlg.tabs.isTabVisible(dlg._horn_tab)
+        assert dlg.result_tabs.isTabVisible(dlg._parts_tab)
+        assert not dlg.result_tabs.isTabVisible(dlg._section_tab)
+        assert not dlg.top_graph.isHidden()
+        assert dlg.graph_tabs.isHidden()
+        assert dlg.alignment.isEnabled() and dlg.shape.isEnabled()
+        assert dlg.hipass.isEnabled() and not dlg.lowpass.isEnabled()
+        assert dlg.top_box.currentData() == "vented"
+        assert dlg.order.currentData() == "LR4" and dlg.wg_joint.currentData() == "pennen"
+
+
+def test_turning_back_to_a_box_leaves_part_1_as_it_was(no_speaker_settings):
+    with speaker_dialog() as dlg:
+        top_fields(dlg)
+        dlg._recompute()
+        assert dlg.result_tabs.isTabVisible(dlg._parts_tab)
+        assert dlg.wg_note.text()
+        dlg._set_data(dlg.box, "vented")
+        dlg._recompute()
+        assert not dlg.tabs.isTabVisible(dlg._top_tab)
+        assert not dlg.result_tabs.isTabVisible(dlg._parts_tab)
+        assert dlg.graph_tabs.isHidden() is False and dlg.top_graph.isHidden()
+        assert dlg.wg_note.text() == "" and dlg.wg_pieces_note.text() == ""
+        box = speaker_dialogs.design_from_options(dlg.options())
+        assert not isinstance(box, speaker_top.Design) and box.box == "vented"
+
+
+def test_the_box_of_the_woofer_is_not_the_type_of_cabinet(no_speaker_settings):
+    own_cd()
+    design = speaker_dialogs.design_from_options(top_options(top_box="sealed"))
+    assert isinstance(design, speaker_top.Design)
+    assert design.box == "sealed", "the woofer lives in the box of the Top page"
+    assert speaker_dialogs.design_from_options(top_options()).box == "sealed"
+    without = top_options()
+    del without["top_box"]
+    assert speaker_dialogs.design_from_options(without).box == "vented"
+    for junk in ("niet", "", None, "top"):
+        assert speaker_dialogs.design_from_options(top_options(top_box=junk)).box == "vented"
+    assert speaker_dialogs.design_from_options(top_options()).cd.name == OWN.name
+
+
+# ------------------------------------------------------------------ the waveguide note
+
+def test_the_note_says_what_the_waveguide_is_and_how_it_prints(no_speaker_settings):
+    with speaker_dialog() as dlg:
+        top_fields(dlg)
+        dlg._recompute()
+        assert not dlg._error
+        assert "mm" in dlg.wg_note.text()
+        assert dlg.wg_pieces_note.text() == SEARCHING
+        assert wait_pieces(dlg) == "the waveguide fits on the bed whole"
+
+
+def test_a_bed_that_is_too_small_says_what_it_needs(no_speaker_settings):
+    with speaker_dialog() as dlg:
+        top_fields(dlg, wg_length=300.0)
+        dlg._recompute()
+        note = wait_pieces(dlg)
+        assert "does not fit in 220 x 220 x 250 mm" in note
+        assert "it needs at least" in note
+        assert not dlg._error, "a bed that is too small is still a top to design"
+
+
+def test_the_pieces_are_said_with_the_joint_that_was_chosen(no_speaker_settings, monkeypatch):
+    fake_pieces(monkeypatch, 2)
+    with speaker_dialog() as dlg:
+        top_fields(dlg)
+        dlg._recompute()
+        assert wait_pieces(dlg) == "2 pieces on the bed, joined with Pins (on the upper part)"
+        dlg._set_data(dlg.wg_joint, "zwaluwstaart")
+        dlg._recompute()
+        assert wait_pieces(dlg) == "2 pieces on the bed, joined with Dovetail"
+        dlg._set_data(dlg.wg_joint, "geen")
+        dlg._recompute()
+        assert wait_pieces(dlg) == "2 pieces on the bed, joined with No joint (cut only)"
+
+
+def test_the_answer_of_an_old_search_does_not_come_back(no_speaker_settings, monkeypatch):
+    fake_pieces(monkeypatch, 1, seconds=0.4)
+    with speaker_dialog() as dlg:
+        top_fields(dlg)
+        dlg._recompute()
+        dlg._ask_pieces()
+        stale = dlg._pieces_job
+        assert stale is not None
+        dlg.wg_length.setValue(60.0)
+        dlg._recompute()                        # the hand went on while it was searching
+        assert dlg.wg_pieces_note.text() == SEARCHING
+        assert stale.wait()
+        QCoreApplication.processEvents()
+        assert dlg.wg_pieces_note.text() == SEARCHING, "an old answer is not an answer"
+        assert wait_pieces(dlg).startswith("the waveguide fits")
+
+
+def test_the_note_of_the_same_waveguide_keeps_its_answer(no_speaker_settings, monkeypatch):
+    calls = []
+
+    def counted(_design, bed, joint):
+        calls.append((tuple(bed), joint))
+        return [("Waveguide - 0", mf.Manifold.cube([30.0, 20.0, 15.0]))]
+
+    monkeypatch.setattr(speaker_top, "waveguide_pieces", counted)
+    with speaker_dialog() as dlg:
+        top_fields(dlg)
+        dlg._recompute()
+        whole = wait_pieces(dlg)
+        assert whole.startswith("the waveguide fits"), whole
+        assert len(calls) == 1
+        dlg.pad.setValue(11.0)
+        dlg.pad.setValue(10.0)              # the hand touched a field, the waveguide stayed
+        dlg._recompute()
+        assert dlg.wg_pieces_note.text() == whole
+        assert len(calls) == 1, "the same waveguide is no reason to search again"
+        dlg.bed_w.setValue(120.0)           # another bed is another answer
+        dlg._recompute()
+        assert dlg.wg_pieces_note.text() == SEARCHING
+        assert wait_pieces(dlg) == whole
+        assert len(calls) == 2
+
+
+def test_one_search_runs_at_a_time(no_speaker_settings, monkeypatch):
+    calls = []
+    real = speaker_top.waveguide_pieces
+
+    def counted(design, bed, joint):
+        import time
+        calls.append((tuple(bed), joint))
+        time.sleep(0.3)
+        return real(design, bed, joint)
+
+    monkeypatch.setattr(speaker_top, "waveguide_pieces", counted)
+    with speaker_dialog() as dlg:
+        top_fields(dlg)
+        dlg._recompute()
+        dlg._ask_pieces()
+        dlg._ask_pieces()                       # the same design twice is one search
+        first = dlg._pieces_job
+        assert first is not None and first.wait()
+        QCoreApplication.processEvents()
+        assert len(calls) == 1, "a search that already runs is started no second time"
+        assert wait_pieces(dlg) == "the waveguide fits on the bed whole"
+
+
+# ------------------------------------------------------------------ the answers
+
+def test_the_dialog_plots_the_summed_response_of_a_top(no_speaker_settings):
+    with speaker_dialog() as dlg:
+        top_fields(dlg)
+        dlg._recompute()
+        assert not dlg._error
+        built = dlg.design()
+        assert isinstance(built, speaker_top.Design)
+        want = speaker_top.response(built)
+        for key in ("spl", "spl_ideal", "woofer", "cd", "impedance"):
+            assert key in dlg.curves()
+            assert list(dlg.curves()[key]) == pytest.approx(list(want[key]), rel=1e-9)
+        names = [dlg.summary.item(r, 0).text() for r in range(dlg.summary.rowCount())]
+        assert "Coverage" in names and "Crossover" in names and "Waveguide" in names
+        assert dlg.top_graph.curves is dlg.curves()
+
+
+def test_the_parts_table_says_what_to_order(no_speaker_settings):
+    with speaker_dialog() as dlg:
+        top_fields(dlg)
+        dlg.zobel.setChecked(True)
+        dlg._recompute()
+        parts = speaker_top.elements(dlg.design())
+        assert len(parts) > 4, "a Zobel network adds a line"
+        assert dlg.parts.rowCount() == len(parts) and dlg.parts.columnCount() == 6
+        assert dlg.b_copy_parts.isEnabled() and dlg.parts_note.text() == ""
+        for row, part in enumerate(parts):
+            got = [dlg.parts.item(row, col).text() for col in range(6)]
+            assert got == [part["branch"], part["pos"], part["what"], part["ideal"],
+                           part["value"], speaker_dialogs.part_rating(part)]
+
+
+def test_a_box_has_no_parts_to_copy(no_speaker_settings):
+    with speaker_dialog() as dlg:
+        dlg._set_data(dlg.box, "sealed")
+        dlg._recompute()
+        assert dlg.parts.rowCount() == 0
+        assert not dlg.b_copy_parts.isEnabled()
+        assert dlg.parts_note.text() == "there is nothing to copy yet"
+
+
+def test_the_text_of_the_parts_list_is_the_table(no_speaker_settings):
+    with speaker_dialog() as dlg:
+        top_fields(dlg)
+        dlg._recompute()
+        rows = speaker_top.elements(dlg.design())
+        lines = speaker_dialogs.parts_text(rows).splitlines()
+        assert len(lines) == len(rows) + 1
+        assert all(len(line.split("\t")) == 6 for line in lines)
+        for line, part in zip(lines[1:], rows):
+            assert line.split("\t")[:5] == [part["branch"], part["pos"], part["what"],
+                                            part["ideal"], part["value"]]
+        assert speaker_dialogs.parts_text([]).splitlines() == [
+            "Branch\tPosition\tWhat\tDesign value\tOrder\tRating"]
+
+
+def test_the_rating_column_says_how_many_watt_one_has_to_order():
+    assert speaker_dialogs.part_rating({"watts": 0.0, "rating": 0.0}) == ""
+    assert speaker_dialogs.part_rating({"watts": 12.0, "rating": 25.0}) == "25 W"
+    assert speaker_dialogs.part_rating({"watts": 900.0, "rating": 0.0}) == "not enough"
+    assert speaker_dialogs.part_rating({}) == ""
+    assert speaker_dialogs.part_rating({"watts": None, "rating": None}) == ""
+
+
+def test_the_fields_of_the_page_turn_over_into_a_design(no_speaker_settings):
+    with speaker_dialog() as dlg:
+        top_fields(dlg, pad=12.0, fx=3500.0, cd_offset=10.0)
+        dlg._set_data(dlg.order, "LR2")
+        design = speaker_dialogs.design_from_options(dlg.options())
+        assert isinstance(design, speaker_top.Design)
+        assert (design.th_h, design.th_v) == (pytest.approx(90.0), pytest.approx(40.0))
+        assert design.f_ctrl == 0.0 and design.length == pytest.approx(40.0)
+        assert design.fx == pytest.approx(3500.0) and design.pad == pytest.approx(12.0)
+        assert design.cd_offset == pytest.approx(10.0) and design.order == "LR2"
+        assert design.box == "sealed" and design.space == "half"
+        assert design.cd.name == OWN.name
+        built = speaker_dialogs.built_design(design)
+        assert built.vb > 0.0, "the box of the woofer is resolved before the answers"
+
+
+# ------------------------------------------------------------------ the settings
+
+def test_the_dialog_remembers_every_top_field(no_speaker_settings):
+    with speaker_dialog() as first:
+        top_fields(first, th_h=100.0, th_v=50.0, f_ctrl=700.0, wg_length=60.0, fx=2500.0,
+                   pad=7.5, cd_offset=15.0)
+        first._set_data(first.top_box, "vented")
+        first._set_data(first.order, "LR2")
+        first._set_data(first.wg_joint, "geen")
+        first.bed_w.setValue(300.0)
+        first.bed_d.setValue(200.0)
+        first.bed_h.setValue(400.0)
+        first.zobel.setChecked(True)
+        first.remember()
+    with speaker_dialog() as second:
+        assert second.box.currentData() == "top"
+        assert second.cd.currentData() == OWN.name
+        assert second.top_box.currentData() == "vented"
+        assert second.order.currentData() == "LR2"
+        assert second.wg_joint.currentData() == "geen"
+        assert second.th_h.value() == pytest.approx(100.0)
+        assert second.th_v.value() == pytest.approx(50.0)
+        assert second.f_ctrl.value() == pytest.approx(700.0)
+        assert second.wg_length.value() == pytest.approx(60.0)
+        assert second.fx.value() == pytest.approx(2500.0)
+        assert second.pad.value() == pytest.approx(7.5)
+        assert second.cd_offset.value() == pytest.approx(15.0)
+        assert second.bed_w.value() == pytest.approx(300.0)
+        assert second.bed_d.value() == pytest.approx(200.0)
+        assert second.bed_h.value() == pytest.approx(400.0)
+        assert second.zobel.isChecked()
+
+
+def test_the_bed_fields_start_at_the_bed_of_the_printer(win):
+    q = qsettings()
+    was = {key: q.value(key) for key in q.allKeys() if key.startswith("speaker_")}
+    for key in was:
+        q.remove(key)
+    q.sync()
+    bed = (240.0, 240.0, 260.0)
+    was_bed = win.settings.bed_size
+    win.settings.bed_size = bed
+    try:
+        with speaker_dialog(win) as dlg:
+            assert (dlg.bed_w.value(), dlg.bed_d.value(), dlg.bed_h.value()) == bed
+        q.setValue("speaker_bed_w", 300.0)
+        q.sync()
+        with speaker_dialog(win) as dlg:
+            assert dlg.bed_w.value() == pytest.approx(300.0)
+            assert dlg.bed_d.value() == pytest.approx(
+                speaker_dialogs.defaults()["bed_d"]), "a stored bed wins over the printer"
+    finally:
+        win.settings.bed_size = was_bed
+        for key in list(q.allKeys()):
+            if key.startswith("speaker_"):
+                q.remove(key)
+        for key, value in was.items():
+            q.setValue(key, value)
+        q.sync()
+
+
+def test_a_setting_that_is_no_number_falls_back_to_the_default(no_speaker_settings):
+    q = qsettings()
+    q.setValue("speaker_bed_w", "geen")
+    q.setValue("speaker_fx", None)
+    q.setValue("speaker_top_box", "lucht")
+    q.setValue("speaker_wg_joint", "niet")
+    q.setValue("speaker_cd", "gone")
+    q.sync()
+    defaults = speaker_dialogs.defaults()
+    with speaker_dialog() as dlg:
+        assert dlg.bed_w.value() == pytest.approx(defaults["bed_w"])
+        assert dlg.fx.value() == pytest.approx(defaults["fx"])
+        assert dlg.top_box.currentData() == defaults["top_box"]
+        assert dlg.wg_joint.currentData() == defaults["wg_joint"]
+        assert dlg.cd.currentData() == speaker_top.default_cd().name
+
+
+# ------------------------------------------------------------------ horn drivers
+
+def test_a_horn_driver_can_be_added_edited_and_removed(no_speaker_settings, monkeypatch):
+    with speaker_dialog() as dlg:
+        assert not dlg.b_cd_edit.isEnabled() and not dlg.b_cd_remove.isEnabled()
+        assert dlg.cd.currentData() == speaker_top.default_cd().name
+
+        monkeypatch.setattr(speaker_dialogs.CompressionDriverEditDialog, "exec",
+                            lambda self: QDialog.Accepted)
+        monkeypatch.setattr(speaker_dialogs.CompressionDriverEditDialog, "driver",
+                            lambda self: OWN)
+        dlg._add_cd()
+        assert [d.name for d in speaker_dialogs.user_cds()] == [OWN.name]
+        assert dlg.cd.currentData() == OWN.name
+        assert dlg.b_cd_edit.isEnabled() and dlg.b_cd_remove.isEnabled()
+        assert f"{OWN.exit_mm:g}" in dlg.cd_note.text()
+
+        shown = []
+        monkeypatch.setattr(speaker_dialogs.QMessageBox, "warning",
+                            lambda *args: shown.append(args[-1]))
+        dlg._add_cd()
+        assert shown and OWN.name in shown[-1]
+        assert [d.name for d in speaker_dialogs.user_cds()] == [OWN.name]
+
+        edited = replace(OWN, brand="Edited")
+        monkeypatch.setattr(speaker_dialogs.CompressionDriverEditDialog, "driver",
+                            lambda self: edited)
+        dlg._edit_cd()
+        assert speaker_dialogs.cd_named(OWN.name).brand == "Edited"
+
+        monkeypatch.setattr(speaker_dialogs.QMessageBox, "question",
+                            lambda *args: QMessageBox.Yes)
+        dlg._remove_cd()
+        assert speaker_dialogs.user_cds() == []
+        assert dlg.cd.currentData() == speaker_top.default_cd().name
+
+
+def test_the_chosen_horn_driver_does_not_overwrite_the_own_ones(no_speaker_settings):
+    own_cd()
+    with speaker_dialog() as dlg:
+        dlg._set_data(dlg.box, "top")
+        dlg.fill_cds(OWN.name)
+        dlg.remember()
+    assert qsettings().value("speaker_cd") == OWN.name
+    assert [d.name for d in speaker_dialogs.user_cds()] == [OWN.name]
+    with speaker_dialog() as second:
+        assert second.cd.currentData() == OWN.name
+        assert [d.name for d in speaker_dialogs.user_cds()] == [OWN.name]
+
+
+def test_a_horn_driver_without_data_says_so(no_speaker_settings):
+    speaker_dialogs.save_user_cds([CompressionDriver(name="Bare", exit_mm=25.4)])
+    with speaker_dialog() as dlg:
+        dlg.fill_cds("Bare")
+        dlg._cd_changed()
+        assert "unknown" in dlg.cd_note.text() and "25.4" in dlg.cd_note.text()
+        dlg.fill_cds("gone")
+        assert dlg.cd.currentData() == speaker_top.default_cd().name
+    own_cd()
+    assert speaker_dialogs.cd_named("").name == speaker_top.default_cd().name
+    assert speaker_dialogs.cd_named(None).name == speaker_top.default_cd().name
+    assert speaker_dialogs.design_from_options(top_options(cd="gone")).cd.name \
+        == speaker_top.default_cd().name
+    assert speaker_dialogs.design_from_options(top_options(cd=None)).cd.name \
+        == speaker_top.default_cd().name
+
+
+# ------------------------------------------------------------------ the worksheet
+
+def test_the_worksheet_gets_the_panels_of_the_cabinet_and_undoes_once(win):
+    own_cd()
+    sheet = win.doc.sheet
+    sheet.sheet_w, sheet.sheet_h = None, None
+    paths, layers, steps = len(sheet.paths), list(sheet.layers), len(win.doc.undo_stack)
+    panels = len(speaker_top.design_panels(top_design()))
+    added = win.make_speaker_sheet(top_options())
+    assert added and "speaker cabinet" in win.hint.text().lower()
+    assert panels >= 6 and "printed pieces" not in win.hint.text()
+    assert len(win.doc.undo_stack) == steps + 1 and len(sheet.paths) == paths + len(added)
+    win.doc.undo()
+    assert len(sheet.paths) == paths and list(sheet.layers) == layers
+    assert len(win.doc.undo_stack) == steps
+
+
+def test_the_cut_list_of_a_top_has_the_panels_of_its_box(no_speaker_settings):
+    own_cd()
+    rows = speaker_dialogs.cut_list_rows(top_options())
+    assert len(rows) == len(speaker_top.top_design_panels(top_design()))
+    assert {row["name"] for row in rows} == {it["label"]
+                                             for it in speaker_top.top_design_panels(top_design())}
+    text = speaker_dialogs.cut_list_text(top_options()).splitlines()
+    assert len(text) == len(rows) + 1
+    assert all(len(line.split("\t")) == 6 for line in text)
+
+
+def test_a_bad_top_leaves_the_worksheet_untouched(win):
+    own_cd()
+    sheet = win.doc.sheet
+    paths, steps = len(sheet.paths), len(win.doc.undo_stack)
+    assert win.make_speaker_sheet(top_options(vb="geen")) is None
+    assert len(sheet.paths) == paths and len(win.doc.undo_stack) == steps
+    assert win.hint.text()
+
+
+# ------------------------------------------------------------------ the 3D model
+
+def test_the_model_stands_the_waveguide_next_to_the_cabinet(win):
+    own_cd()
+    options = top_options(mode="model")
+    design = speaker_dialogs.design_from_options(options)
+    items = speaker_top.design_panels(design)
+    pieces = speaker_top.waveguide_pieces(design, (220.0, 220.0, 250.0), "pennen")
+    want = sum(m.volume() for m in speaker_top.cabinet_manifolds(design))
+    want += sum(m.volume() for _name, m in pieces)
+    groups, steps = len(win.doc.groups), len(win.doc.undo_stack)
+    made = win.make_speaker_model(options)
+    assert made and len(made) == len(items) + len(pieces)
+    assert len(win.doc.groups) == groups + len(made)
+    assert len(win.doc.undo_stack) == steps + 1, "cabinet and waveguide are one command"
+    assert all(g.name.startswith("Speaker cabinet -") for g in made[:len(items)])
+    assert {g.name for g in made[len(items):]} == {name for name, _m in pieces}
+    assert "printed pieces of the waveguide" in win.hint.text()
+    got = sum(g.ents.to_manifold().volume() for g in made)
+    assert got == pytest.approx(want, rel=1e-6)
+    win.doc.undo()
+    assert len(win.doc.groups) == groups and len(win.doc.undo_stack) == steps
+
+
+def test_a_waveguide_that_does_not_fit_the_bed_fails_the_model(win):
+    own_cd()
+    groups, steps = len(win.doc.groups), len(win.doc.undo_stack)
+    assert win.make_speaker_model(top_options(mode="model", wg_length=300.0,
+                                              bed_w=100.0, bed_d=100.0, bed_h=100.0)) is None
+    assert win.hint.text().startswith("The waveguide does not fit")
+    assert "needs at least" in win.hint.text()
+    assert "100 x 100 x 100 mm" in win.hint.text()
+    assert len(win.doc.groups) == groups and len(win.doc.undo_stack) == steps
+
+
+def test_the_pieces_of_the_waveguide_lie_next_to_the_cabinet(win, monkeypatch):
+    own_cd()
+    fake_pieces(monkeypatch, 3)
+    was_bed = win.settings.bed_size                 # the row starts beside the cabinet on the bed
+    win.settings.bed_size = (600.0, 600.0, 400.0)
+    try:
+        made = win.make_speaker_model(top_options(mode="model", bed_w=1200.0, bed_d=600.0,
+                                                  bed_h=400.0))
+    finally:
+        win.settings.bed_size = was_bed
+    assert made and len(made) >= 4
+    boxes = [tuple(g.ents.to_manifold().bounding_box()) for g in made]
+    cab = [b for b, g in zip(boxes, made) if g.name.startswith("Speaker cabinet -")]
+    wg = [b for b, g in zip(boxes, made) if not g.name.startswith("Speaker cabinet -")]
+    assert len(wg) == 3
+    right = max(b[3] for b in cab)                 # every piece starts beside the cabinet
+    assert all(b[0] >= right for b in wg)
+    assert all(b[1] >= 0.0 and b[4] <= 600.0 and abs(b[2]) < 1e-6 for b in wg)
+    win.doc.undo()
+
+
+def test_the_bed_of_the_options_is_used_and_junk_falls_back():
+    assert window_sheet._bed_of({"bed_w": 300.0, "bed_h": 400.0}, (220.0, 220.0, 250.0)) \
+        == [300.0, 220.0, 400.0]
+    for junk in ("geen", None, "", 0.0, -5.0, []):
+        assert window_sheet._bed_of({"bed_w": junk}, (220.0, 220.0, 250.0)) \
+            == [220.0, 220.0, 250.0]
+    assert window_sheet._bed_of({}, (220.0, 220.0, 250.0)) == [220.0, 220.0, 250.0]
+
+
+def test_the_design_of_a_top_goes_to_the_right_module(no_speaker_settings):
+    own_cd()
+    assert window_sheet._speaker_source(speaker_dialogs.design_from_options(top_options()))[0] \
+        is speaker_top
+    assert window_sheet._speaker_source(speaker_dialogs.design_from_options(
+        top_options(box="vented")))[0] is speaker_box
+    assert window_sheet._speaker_source(speaker_dialogs.design_from_options(
+        top_options(box="front_horn")))[0] is speaker_dialogs.sh

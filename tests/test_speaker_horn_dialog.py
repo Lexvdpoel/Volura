@@ -51,7 +51,7 @@ def no_speaker_settings():
 
 
 @pytest.fixture()
-def win(monkeypatch, tmp_path):
+def win(monkeypatch, tmp_path, no_speaker_settings):
     monkeypatch.setattr(app_module.errors, "log_dir", lambda: str(tmp_path))
     from volura.app import MainWindow
     w = MainWindow()

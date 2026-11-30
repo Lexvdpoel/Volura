@@ -11,7 +11,7 @@ and inductance, the resonance and the top end of its diaphragm, the sensitivity 
 reference horn of the datasheet, the lowest crossover the maker allows and the sizes the
 waveguide has to take. The three drivers Volura ships are *generic*: round values of what a
 driver of that exit is worth, not the datasheet of one brand. The ones the user adds live as
-JSON in the setting ``speaker_cd``, like the drivers of part 1.
+JSON in the setting ``speaker_cds``, like the drivers of part 1.
 
 **The waveguide** is the oblate spheroidal flare of Geddes: a throat round as the exit and a
 mouth of the coverage angles, every plane opening at `tan(th / 2)` until it has reached the
@@ -76,8 +76,9 @@ from .vector2d import Drawing, default_layer_names, polygon_area, VPath
 
 RHO, C_AIR, P_REF = sb.RHO, sb.C_AIR, sb.P_REF
 
-#: setting that holds the compression drivers the user added himself, as JSON
-SETTING_CD = "speaker_cd"
+#: setting that holds the compression drivers the user added himself, as JSON; the plural keeps
+#: it apart from ``speaker_cd``, the horn driver the dialog has chosen
+SETTING_CD = "speaker_cds"
 
 #: Hz, the top of every curve of a top; part 1 stops at 1 kHz, a crossover works to 20
 FREQ_TOP = 20000.0
@@ -579,15 +580,22 @@ def _mouth_screws(path: np.ndarray) -> list[tuple[float, float]]:
     def forward(a: int, b: int) -> float:
         return float(cum[b] - cum[a]) if b >= a else float(total - cum[a] + cum[b])
 
+    def steps(a: int, b: int) -> int:
+        return b - a if b > a else b + len(q) - a
+
     while len(chosen) < len(q):
+        # only a gap with a point of the outline between its ends can be split; two neighbours
+        # that lie further apart than the spacing stay as they are, or this would never end
         gaps = [(forward(chosen[i], chosen[(i + 1) % len(chosen)]),
                  chosen[i], chosen[(i + 1) % len(chosen)])
-                for i in range(len(chosen))]
+                for i in range(len(chosen))
+                if steps(chosen[i], chosen[(i + 1) % len(chosen)]) >= 2]
+        if not gaps:
+            break
         gap, a, b = max(gaps, key=lambda x: x[0])
         if gap <= SCREW_SPACING:
             break
-        span = b - a if b > a else b + len(q) - a
-        chosen = sorted(set(chosen + [int((a + span // 2) % len(q))]))
+        chosen = sorted(set(chosen + [int((a + steps(a, b) // 2) % len(q))]))
     return [(float(q[i, 0]), float(q[i, 1])) for i in chosen]
 
 
@@ -826,6 +834,15 @@ def _piece_label(name: str, top: bool) -> str:
 def _side_from_center(m: mf.Manifold, plane: float, axis: int, tol: float = 1e-6) -> bool:
     bb = np.asarray(m.bounding_box(), dtype=float)
     return 0.5 * (bb[axis] + bb[3 + axis]) > plane + tol
+
+
+def waveguide_key(design: Design) -> tuple:
+    """What the printed waveguide of this design was built from, as a small tuple.
+
+    `waveguide_pieces` searches a place on the bed for seconds and remembers its answer under
+    this key, so a dialog can compare two designs with it and skip a search it already has.
+    """
+    return _solid_key(design, WALL_DEFAULT, 96)
 
 
 def waveguide_pieces(design: Design, bed=BED_DEFAULT, joint: str = "pennen"
@@ -1363,6 +1380,11 @@ def top_design_panels(design: Design) -> list:
     return items
 
 
+#: the panels of a top come from the same call as those of a box and a horn, so the window
+#: and the worksheet need to know nothing of the difference
+design_panels = top_design_panels
+
+
 def cabinet_drawing(design: Design, layer: str = None, label_layer: str = None,
                     labels: bool = True, gap: float = 2.0) -> Drawing:
     """The panels of the top on a drawing, every hole with the panel it belongs to."""
@@ -1651,10 +1673,12 @@ def frequencies(count: int = 241):
 def woofer_pressure(design: Design, freqs) -> np.ndarray:
     """Pa (complex) at one metre of one volt at the terminals of the woofer in its box.
 
-    The model of part 1 is linear in the drive: `loop_currents` at 1 W gives the volume
-    velocity of a group through which `sqrt(1 / (n re))` ampere flows per motor, and one volt
-    across the group sends `1 / Z` through it - divided by `n` when the drivers stand in
-    parallel, because then each of them only takes its part. The pressure of that volume
+    The model of part 1 is linear in the drive and drives the cone from a VOLTAGE: its 1 W is
+    the voltage `sqrt(re_amp)` at the terminals of the group (1 W into the resistance the
+    amplifier sees), and the motor's own electrical damping is already in its loop. So one
+    volt is `loop_currents` at 1 W divided by `sqrt(re_amp)`, at every frequency; the
+    impedance of the woofer does not come in here a second time - it is the load of the
+    crossover, which sets the voltage that reaches these terminals. The pressure of that volume
     velocity is the formula of `speaker_box.pressure_spl`, here without the absolute sign so
     that the two branches can be added as waves and not as levels.
     """
@@ -1662,10 +1686,8 @@ def woofer_pressure(design: Design, freqs) -> np.ndarray:
     bd = box_design(d)
     e = sb.elements(bd)
     f = np.maximum(np.asarray(freqs, dtype=float), 0.1)
-    _ud, _up, u0, zb = sb.loop_currents(bd, f, 1.0, filtered=False)
-    z = sb.impedance(e, bd, f, zb)
-    share = 1.0 if d.wiring == "series" else 1.0 / e["n"]
-    u = u0 * math.sqrt(max(e["n"], 1) * max(e["re"], 0.1)) * share / z
+    _ud, _up, u0, _zb = sb.loop_currents(bd, f, 1.0, filtered=False)
+    u = u0 / math.sqrt(max(e["re_amp"], 1e-3))
     area = 2.0 * math.pi * sb.R_MIC if not d.free_space else 4.0 * math.pi * sb.R_MIC
     return 2j * math.pi * f * sb.RHO * u / area
 

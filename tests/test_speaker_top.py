@@ -370,6 +370,21 @@ def test_one_volt_at_the_woofers_is_one_volt_at_the_model_of_part_1():
     assert np.all(two["spl"] - one["spl"] == pytest.approx(20.0 * math.log10(2.0), abs=1e-9))
 
 
+@pytest.mark.parametrize("design", (FLAT, VENT.with_(filters=False),
+                                    FLAT.with_(count=2, wiring="series"),
+                                    FLAT.with_(count=2, wiring="parallel")))
+def test_the_woofer_branch_is_the_curve_of_part_1_over_the_whole_low_band(design):
+    """Part 1 drives the cone from a voltage, so its curve per volt has no notch at the peak of
+    the impedance: the woofer branch must follow it at every frequency, the resonance too."""
+    bd = st.box_design(design)
+    e = sb.elements(bd)
+    f = np.geomspace(15.0, 400.0, 120)
+    _ud, _up, u0, _zb = sb.loop_currents(bd, f, 1.0, filtered=False)
+    part1 = sb.pressure_spl(bd, u0, f) - 10.0 * math.log10(e["re_amp"])
+    mine = 20.0 * np.log10(np.abs(st.woofer_pressure(design, f)) / sb.P_REF)
+    assert np.max(np.abs(mine - part1)) < 0.05
+
+
 def test_the_offset_of_the_horn_driver_is_a_delay_and_nothing_else():
     f = np.array([2000.0, 4000.0])
     a = st.cd_pressure(BASE, f)
@@ -521,6 +536,28 @@ def test_the_printed_waveguide_follows_its_profile_and_its_holes_go_through():
         assert material_near(solid, length - 0.5 * st.MOUTH_PLATE, x + 0.5 * st.SCREW_D + 1.0,
                              y) > 0.0 or material_near(
             solid, length - 0.5 * st.MOUTH_PLATE, x - 0.5 * st.SCREW_D - 1.0, y) > 0.0
+
+
+def test_the_screws_of_a_big_mouth_are_placed_and_the_search_ends():
+    # four corners only, each side one edge longer than the spacing: nothing to split, it ends
+    square = np.array([[300.0, 300.0], [-300.0, 300.0], [-300.0, -300.0], [300.0, -300.0]])
+    assert len(st._mouth_screws(square)) == 4
+    # a finely sampled outline gets screws no further apart than the spacing
+    a = np.linspace(0.0, 2.0 * math.pi, 400, endpoint=False)
+    ring = np.column_stack([400.0 * np.cos(a), 150.0 * np.sin(a)])
+    got = np.array(st._mouth_screws(ring))
+    gaps = np.linalg.norm(np.roll(got, -1, axis=0) - got, axis=1)
+    assert gaps.max() <= st.SCREW_SPACING + 1e-6
+    # and a top with a narrow, low pattern - a mouth of most of a metre - still gets its cabinet
+    big = BASE.with_(th_h=100.0, th_v=40.0, f_ctrl=700.0)
+    assert st.cabinet(big)
+
+
+def test_the_key_of_the_waveguide_follows_what_is_printed():
+    assert st.waveguide_key(BASE) == st.waveguide_key(BASE.with_())
+    for other in (BASE.with_(length=BASE.length + 20.0), BASE.with_(th_v=BASE.th_v + 10.0),
+                  BASE.with_(cd=replace(CD, exit_mm=19.0)), BASE.with_(thickness=12.0)):
+        assert st.waveguide_key(BASE) != st.waveguide_key(other)
 
 
 def test_a_small_waveguide_is_printed_whole_when_the_bed_is_big_enough():

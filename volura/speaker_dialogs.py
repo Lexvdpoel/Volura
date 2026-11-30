@@ -30,17 +30,22 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
                                QSizePolicy, QSpinBox, QTabBar, QTableWidget, QTableWidgetItem,
                                QTabWidget, QVBoxLayout, QWidget)
 
-from . import speaker_box as sb, speaker_horn as sh, theme
+from . import (background, speaker_box as sb, speaker_horn as sh, speaker_top as st,
+               theme)
 from .i18n import tr
 from .panels import note
 from .settings import flag, qsettings
 from .speaker_drivers import (SETTING_DRIVERS, Driver, drivers_from_json, drivers_to_json,
                               find_driver, known_drivers, validate)
+from .speaker_top import CompressionDriver
 
 #: setting prefix of the choices of this dialog
 SETTING = "speaker_"
 #: ms between the last change of a field and the recomputation of the curves
 REFRESH_DELAY_MS = 250
+#: ms before the search for a place on the bed of the waveguide starts; that search is the
+#: heaviest thing of the Top page and runs in the background, so it may wait a little longer
+PIECES_DELAY_MS = 900
 #: the two ways out of the dialog
 SHEET, MODEL = "sheet", "model"
 
@@ -53,6 +58,13 @@ GRAPHS = (("spl", tr("Response"), tr("dB SPL")),
 #: how the panels are joined, in the words of the shop
 JOINT_CHOICES = (("butt", tr("Butt joints (CNC router)")),
                  ("fingers", tr("Finger joints (laser)")))
+
+#: how the printed waveguide is joined where it has to be cut to fit the bed; the identifiers
+#: are those of ``joints.KINDS``, which stay Dutch, and the words are those of Print mode
+PRINT_JOINTS = (("geen", tr("No joint (cut only)")),
+                ("pennen", tr("Pins (on the upper part)")),
+                ("losse pennen", tr("Holes for loose pins")),
+                ("zwaluwstaart", tr("Dovetail")))
 
 #: the shape of the cabinet: the golden ratio, or two sizes the user holds
 SHAPES = (("golden", tr("Golden ratio")),
@@ -67,16 +79,25 @@ PORT_SIDES = (("bottom", tr("along the bottom")), ("side", tr("along the side"))
 #: the extra cabinet types of the bass horn, with the kind of horn they stand for
 HORN_BOXES = {"front_horn": "front", "tapped_horn": "tapped"}
 
+#: the cabinet type of a two-way top: a woofer in its box with a horn driver on a waveguide
+TOP_BOX = "top"
+
 
 def is_horn(kind) -> bool:
     """Is this cabinet type one of the two bass horns?"""
     return str(kind) in HORN_BOXES
 
 
-#: the choices of the cabinet type combo: the two boxes of part 1 and the two horns
+def is_top(kind) -> bool:
+    """Is this cabinet type the two-way top?"""
+    return str(kind) == TOP_BOX
+
+
+#: the choices of the cabinet type combo: the two boxes of part 1, the two horns and the top
 BOX_CHOICES = (tuple((key, str(sb.BOX_LABELS[key])) for key in sb.BOX_TYPES)
                + tuple((box, tr("{h} horn").format(h=str(sh.HORN_LABELS[kind])))
-                       for box, kind in HORN_BOXES.items()))
+                       for box, kind in HORN_BOXES.items())
+               + ((TOP_BOX, tr("Top (two-way)")),))
 
 #: the number boxes: field, default, lowest, highest and the step of the wheel
 FIELDS = {"count": (1, 1, 4, 1),
@@ -104,7 +125,17 @@ FIELDS = {"count": (1, 1, 4, 1),
           "vtc": (0.0, 0.0, 2000.0, 1.0),
           "horn_width": (0.0, 0.0, 3000.0, 10.0),
           "horn_depth": (0.0, 0.0, 3000.0, 10.0),
-          "horn_height": (0.0, 0.0, 3000.0, 10.0)}
+          "horn_height": (0.0, 0.0, 3000.0, 10.0),
+          "th_h": (st.TH_H, st.TH_H_MIN, st.TH_H_MAX, 1.0),
+          "th_v": (st.TH_V, st.TH_V_MIN, st.TH_V_MAX, 1.0),
+          "f_ctrl": (0.0, 0.0, st.FREQ_TOP, 10.0),
+          "wg_length": (0.0, 0.0, st.LENGTH_MAX, 5.0),
+          "fx": (0.0, 0.0, st.FX_MAX, 10.0),
+          "pad": (0.0, 0.0, st.PAD_MAX, 0.5),
+          "cd_offset": (0.0, 0.0, st.OFFSET_MAX, 5.0),
+          "bed_w": (st.BED_DEFAULT[0], 10.0, 4000.0, 5.0),
+          "bed_d": (st.BED_DEFAULT[1], 10.0, 4000.0, 5.0),
+          "bed_h": (st.BED_DEFAULT[2], 10.0, 4000.0, 5.0)}
 
 #: the combo boxes: field, default and the table to choose from
 CHOICES = {"wiring": ("parallel", (("parallel", tr("parallel")), ("series", tr("in series")))),
@@ -120,10 +151,13 @@ CHOICES = {"wiring": ("parallel", (("parallel", tr("parallel")), ("series", tr("
            "flare": ("exponential", tuple((key, str(sh.FLARE_LABELS[key]))
                                           for key in sh.FLARES)),
            "space": ("half", tuple((key, str(info["label"]))
-                                   for key, info in sh.SPACES.items()))}
+                                   for key, info in sh.SPACES.items())),
+           "top_box": ("vented", tuple((key, str(sb.BOX_LABELS[key])) for key in sb.BOX_TYPES)),
+           "order": ("LR4", tuple((key, str(st.ORDER_LABELS[key])) for key in st.ORDERS)),
+           "wg_joint": ("pennen", PRINT_JOINTS)}
 
 #: the check boxes, with the state they start in
-FLAGS = {"printed_port": True, "free_space": False, "filters": True}
+FLAGS = {"printed_port": True, "free_space": False, "filters": True, "zobel": False}
 
 #: the fields of speaker_box.Design this dialog asks for
 OPTION_FIELDS = ("count", "wiring", "kind", "box", "alignment", "qtc", "vb", "fb",
@@ -141,9 +175,11 @@ HORN_OPTION_FIELDS = ("count", "wiring", "power", "filters", "hipass", "lowpass"
 NUMBER_BOXES = ("count", "qtc", "vb", "fb", "thickness", "lock_width", "lock_height", "extra",
                 "terminal", "power", "hipass", "lowpass", "port_count", "port_area",
                 "fc", "size", "compression", "tap", "st_cm2", "sm_cm2", "length", "vrc", "vtc",
-                "horn_width", "horn_depth", "horn_height")
+                "horn_width", "horn_depth", "horn_height",
+                "th_h", "th_v", "f_ctrl", "wg_length", "fx", "pad", "cd_offset",
+                "bed_w", "bed_d", "bed_h")
 CHOICE_BOXES = ("wiring", "kind", "box", "alignment", "joints", "shape", "port_kind",
-                "port_side", "flare", "space")
+                "port_side", "flare", "space", "top_box", "order", "wg_joint")
 
 
 def defaults() -> dict:
@@ -153,6 +189,7 @@ def defaults() -> dict:
         out[key] = value
     out.update(FLAGS)
     out["driver"] = default_driver().name
+    out["cd"] = st.default_cd().name
     return out
 
 
@@ -181,6 +218,71 @@ def all_drivers() -> list[Driver]:
 def driver_named(name: str) -> Driver:
     """The chosen driver by name; the default one when the name remembers nothing."""
     return find_driver(str(name or ""), extra=user_drivers()) or default_driver()
+
+
+def user_cds() -> list[CompressionDriver]:
+    """The compression drivers the user added himself, as the setting keeps them."""
+    return st.cds_from_json(str(qsettings().value(st.SETTING_CD, "") or ""))
+
+
+def save_user_cds(drivers: list[CompressionDriver]):
+    """Keep the horn drivers of the user; an empty list is no list at all."""
+    qsettings().setValue(st.SETTING_CD, st.cds_to_json(list(drivers or [])))
+    qsettings().sync()
+
+
+def all_cds() -> list[CompressionDriver]:
+    """Every horn driver to choose from: the generic ones first, then the ones of the user."""
+    return st.known_cd() + user_cds()
+
+
+def cd_named(name: str) -> CompressionDriver:
+    """The chosen horn driver by name; the default one when the name remembers nothing."""
+    return st.find_cd(str(name or ""), extra=user_cds()) or st.default_cd()
+
+
+def _top_design(o: dict, driver) -> st.Design:
+    """The Design of a two-way top from the options dict.
+
+    The fields of the woofer box are those of part 1 and mean the same there; the top itself
+    asks for the horn driver, the coverage and the crossover. A length, a crossover frequency,
+    a pattern frequency or an attenuation of 0 is left for the rules of ``speaker_top``, and
+    the box the woofer lives in is the one chosen on the Top page, not the cabinet type. The
+    waveguide opens on the baffle of the cabinet, so it always radiates into a half space.
+    """
+    return st.Design(driver.with_qts(), cd_named(o.get("cd")),
+                     count=o.get("count", 1),
+                     wiring=o.get("wiring", "parallel"),
+                     box=o.get("top_box", "vented"),
+                     alignment=o.get("alignment", "flat"),
+                     qtc=o.get("qtc", sb.QTC_FLAT),
+                     vb=o.get("vb", 0.0),
+                     fb=o.get("fb", 0.0),
+                     port_kind=o.get("port_kind", "slot"),
+                     port_count=o.get("port_count", 1),
+                     port_area=o.get("port_area", 0.0),
+                     port_side=o.get("port_side", "bottom"),
+                     printed_port=bool(o.get("printed_port", True)),
+                     thickness=float(o.get("thickness", defaults()["thickness"])),
+                     joints=o.get("joints", "butt"),
+                     shape=o.get("shape", "golden"),
+                     lock_width=o.get("lock_width", 0.0),
+                     lock_height=o.get("lock_height", 0.0),
+                     extra=o.get("extra", 0.0),
+                     terminal=o.get("terminal", 70.0),
+                     free_space=bool(o.get("free_space", False)),
+                     power=o.get("power", 0.0),
+                     filters=bool(o.get("filters", True)),
+                     hipass=o.get("hipass", 0.0),
+                     th_h=o.get("th_h", st.TH_H),
+                     th_v=o.get("th_v", st.TH_V),
+                     f_ctrl=o.get("f_ctrl", 0.0),
+                     length=o.get("wg_length", 0.0),
+                     fx=o.get("fx", 0.0),
+                     order=o.get("order", "LR4"),
+                     pad=o.get("pad", 0.0),
+                     zobel=bool(o.get("zobel", False)),
+                     cd_offset=o.get("cd_offset", 0.0))
 
 
 def _horn_design(o: dict, driver) -> sh.Design:
@@ -224,18 +326,53 @@ def _horn_design(o: dict, driver) -> sh.Design:
 
 
 def design_from_options(options: dict):
-    """The Design of an options dict; a horn box gives a horn, the rest a cabinet."""
+    """The Design of an options dict: a horn box gives a horn, the top a top, the rest a box."""
     o = dict(options or {})
     driver = driver_named(o.get("driver"))
+    if is_top(o.get("box")):
+        return _top_design(o, driver)
     if is_horn(o.get("box")):
         return _horn_design(o, driver)
     fields = {key: o[key] for key in OPTION_FIELDS if key in o}
     return sb.Design(driver.with_qts(), **fields)
 
 
+def top_cut_list_rows(design) -> list:
+    """The panels to saw for a top: the wooden panels of the woofer box it stands on."""
+    rows = []
+    for it in st.top_design_panels(design):
+        pts = np.asarray(it["panel"].points, dtype=float)
+        lo, hi = pts.min(axis=0), pts.max(axis=0)
+        rows.append({"name": it["label"], "width": math.ceil(float(hi[0] - lo[0])),
+                     "height": math.ceil(float(hi[1] - lo[1])),
+                     "thickness": it["panel"].thickness, "qty": 1, "note": it["note"]})
+    return rows
+
+
+def top_built(design) -> "st.Design":
+    """The top with the volume and the tuning its alignment gives the woofer box.
+
+    ``speaker_box.built_design`` has no twin here, because a top is a box with a top on it:
+    what is really built follows from the box of the woofer, and everything else on the design
+    is already a choice of the user.
+    """
+    box = st.box_design(design)
+    return design.with_(vb=box.vb, fb=box.fb)
+
+
+def built_design(design):
+    """The design as it is really built, be it a box, a horn or a top."""
+    if isinstance(design, st.Design):
+        return top_built(design)
+    mod = sh if isinstance(design, sh.Design) else sb
+    return mod.built_design(design)
+
+
 def cut_list_rows(options: dict) -> list:
-    """The panels to saw, as the rows of the cut list of the box or the horn."""
+    """The panels to saw, as the rows of the cut list of the box, the horn or the top."""
     design = design_from_options(options)
+    if isinstance(design, st.Design):
+        return top_cut_list_rows(design)
     mod = sh if isinstance(design, sh.Design) else sb
     return mod.cut_list(design)
 
@@ -247,6 +384,30 @@ def cut_list_text(options: dict) -> str:
     for row in cut_list_rows(options):
         lines.append("\t".join(str(row[key]) for key in
                                ("name", "width", "height", "thickness", "qty", "note")))
+    return "\n".join(lines)
+
+
+def part_rating(row: dict) -> str:
+    """The last column of the parts list: the rating to order, or what says that it is not enough.
+
+    A coil burns nothing and has no rating; a resistor whose burn is more than the biggest
+    rating that is wound has no rating either, and there the honest word is "not enough".
+    """
+    rating = float(row.get("rating") or 0.0)
+    if rating:
+        return f"{rating:g} W"
+    return tr("not enough") if float(row.get("watts") or 0.0) > 0 else ""
+
+
+def parts_text(rows: list) -> str:
+    """The parts of the crossover as text for the clipboard: a header and a line per component."""
+    head = (tr("Branch"), tr("Position"), tr("What"), tr("Design value"), tr("Order"),
+            tr("Rating"))
+    lines = ["\t".join(head)]
+    for row in rows:
+        lines.append("\t".join(str(text) for text in (
+            row["branch"], row["pos"], row["what"], row["ideal"], row["value"],
+            part_rating(row))))
     return "\n".join(lines)
 
 
@@ -573,6 +734,248 @@ class HornSectionGraph(QWidget):
         p.drawEllipse(c, r, r)
 
 
+class TopResponseGraph(QWidget):
+    """The curves of a two-way top over the whole band, with the impedance on its own axis.
+
+    A top plays where a sub does not, so the axis runs from 20 Hz to 20 kHz instead of the
+    decade of the lumped model, and the third-octave points of ``speaker_top.response`` are
+    wide enough to be seen as a line. The level of both branches together is the solid line,
+    the woofer and the horn driver alone are the thin ones and the gray line is what the
+    components of the drawing would do instead of the ones of the shop.
+
+    The impedance lives in another world of numbers and comes on its own axis at the right,
+    with the nominal load as a dashed line: what a top does to an amplifier is the one curve
+    that has to be read in ohm. The plot stays light in every theme, like the sheet on the
+    worksheet.
+    """
+
+    LEFT, TOP, RIGHT, BOTTOM = 46, 10, 46, 24     # the margins of the plot
+    LO, HI = 20.0, st.FREQ_TOP                    # the band a top plays
+    XTICKS = (20.0, 50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10000.0, 20000.0)
+    SPL, WOOFER, DRIVER, IDEAL, Z = ("#1565c0", "#00897b", "#8e24aa", "#9aa0a6", "#ef6c00")
+    RANGE_DB = 50.0                               # dB, how far under the top the axis reaches
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setMinimumSize(340, 210)
+        self.setSizePolicy(QSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding))
+        self.curves = None
+        self.message = ""
+
+    def set_curves(self, curves, message: str = ""):
+        """Show a response dict of ``speaker_top``; `message` says why there is nothing."""
+        self.curves = curves
+        self.message = str(message or "")
+        self.update()
+
+    def sizeHint(self):
+        return QSize(520, 300)
+
+    # ------------------------------------------------------------------ painting
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor("#ffffff"))
+        area = self.rect().adjusted(self.LEFT, self.TOP, -self.RIGHT, -self.BOTTOM)
+        if area.width() < 30 or area.height() < 30:
+            return
+        if self.curves is None:
+            p.setPen(QColor("#666666"))
+            p.drawText(self.rect(), Qt.AlignCenter, self.message or tr("Nothing to draw yet."))
+            return
+        try:
+            freqs = np.asarray(self.curves["freqs"], dtype=float)
+        except (KeyError, TypeError, ValueError):
+            freqs = np.zeros(0)
+        keep = np.isfinite(freqs) & (freqs > 0)
+        freqs = freqs[keep]
+        fs, spl = self._pair(freqs, "spl")
+        _fz, z = self._pair(freqs, "impedance")
+        if len(spl) < 2:
+            p.setPen(QColor("#666666"))
+            p.drawText(self.rect(), Qt.AlignCenter,
+                       self.message or tr("Nothing to draw yet."))
+            return
+        lo, hi = self._limits(spl, [self._curve(freqs, key) for key in
+                                    ("spl_ideal", "woofer", "cd")])
+        zlo, zhi = self._z_limits(z)
+        self._draw_grid(p, area, lo, hi, zlo, zhi)
+        fx = float(self.curves.get("fx") or 0.0)
+        if fx > 0:
+            self._draw_crossover(p, area, fx)
+        for key, colour, width, dashed in (
+                ("spl_ideal", self.IDEAL, 1.2, True),
+                ("woofer", self.WOOFER, 1.1, False),
+                ("cd", self.DRIVER, 1.1, False)):
+            self._draw_points(p, area, lo, hi, *self._pair(freqs, key), colour, width, dashed)
+        self._draw_points(p, area, lo, hi, fs, spl, self.SPL, 2.0, False)
+        self._draw_points(p, area, lo, hi, _fz, z, self.Z, 1.4, False, zlo, zhi)
+        self._draw_axes(p, area, lo, hi, zlo, zhi)
+        self._draw_legend(p, area)
+
+    def _curve(self, freqs, key) -> np.ndarray:
+        """One curve of the response as finite numbers; an impedance as its absolute value.
+
+        Only a complex curve (the impedance) becomes its absolute value: a level in dB keeps
+        its sign, or the far stopband of a branch would come back up as a high level.
+        """
+        try:
+            values = np.asarray(self.curves[key])
+            values = (np.abs(values) if np.iscomplexobj(values) else values).astype(float)
+        except (KeyError, TypeError, ValueError):
+            return np.full(np.shape(freqs), np.nan)
+        values = np.broadcast_to(values, np.shape(freqs)).astype(float).copy()
+        values[~np.isfinite(values)] = np.nan
+        return values
+
+    def _pair(self, freqs, key) -> tuple:
+        """The frequencies and one curve, both only where the curve has a value."""
+        values = self._curve(freqs, key)
+        keep = np.isfinite(values)
+        return freqs[keep], values[keep]
+
+    def _limits(self, values, others) -> tuple:
+        """The vertical range of the level: every curve that is drawn, down to `RANGE_DB`.
+
+        A branch falls far into its stopband - a horn driver is hundreds of dB down at 20 Hz -
+        and an axis that followed it would squash the band that matters into a line, so the
+        axis shows `RANGE_DB` under the highest level and the curves are clipped to the plot.
+        """
+        keep = np.isfinite(values)
+        if not int(keep.sum()):
+            return 0.0, 1.0
+        lo, hi = float(np.min(values[keep])), float(np.max(values[keep]))
+        for other in others:
+            keep = np.isfinite(other)
+            if int(keep.sum()):
+                lo, hi = min(lo, float(np.min(other[keep]))), max(hi, float(np.max(other[keep])))
+        lo = max(lo, hi - self.RANGE_DB)
+        if hi <= lo:
+            hi = lo + 1.0
+        pad = 0.06 * (hi - lo)
+        return lo - pad, hi + pad
+
+    @staticmethod
+    def _z_limits(z) -> tuple:
+        """The vertical range of the impedance axis: from 0 to a little over the highest peak."""
+        keep = np.isfinite(z)
+        if not int(keep.sum()):
+            return 0.0, 1.0
+        hi = float(np.max(z[keep])) * 1.15
+        return 0.0, (hi if hi > 0 else 1.0)
+
+    def _x(self, freq: float, area) -> float:
+        span = math.log10(self.HI / self.LO)
+        return area.left() + area.width() * (math.log10(max(float(freq), self.LO) / self.LO)
+                                             / span)
+
+    @staticmethod
+    def _y(value: float, area, lo: float, hi: float) -> float:
+        return area.bottom() - area.height() * (value - lo) / (hi - lo)
+
+    def _small(self, p) -> QFont:
+        font = QFont(p.font())
+        font.setPointSizeF(max(6.5, float(p.font().pointSizeF()) - 1.0))
+        return font
+
+    def _draw_grid(self, p, area, lo, hi, zlo, zhi):
+        """The lines of the grid: the level on the left, the impedance on the right."""
+        p.setFont(self._small(p))
+        for tick in self.XTICKS:
+            if not self.LO <= tick <= self.HI:
+                continue
+            x = round(self._x(tick, area))
+            p.setPen(QPen(QColor("#e3e6ea"), 1.0))
+            p.drawLine(int(x), area.top(), int(x), area.bottom())
+            p.setPen(QColor("#666666"))
+            p.drawText(QRect(int(x) - 22, area.bottom() + 4, 44, 14),
+                       Qt.AlignHCenter | Qt.AlignTop,
+                       f"{tick / 1000:g}k" if tick >= 1000 else f"{tick:g}")
+        for values, left in ((self._steps(lo, hi), True), (self._steps(zlo, zhi), False)):
+            for value in values:
+                y = round(self._y(value, area, *(lo, hi) if left else (zlo, zhi)))
+                p.setPen(QPen(QColor("#e3e6ea"), 1.0))
+                p.drawLine(area.left(), int(y), area.right(), int(y))
+                p.setPen(QColor(self.Z if not left else "#666666"))
+                if left:
+                    p.drawText(QRect(2, int(y) - 7, self.LEFT - 6, 14),
+                               Qt.AlignRight | Qt.AlignVCenter, f"{value:g}")
+                else:
+                    p.drawText(QRect(area.right() + 4, int(y) - 7, self.RIGHT - 6, 14),
+                               Qt.AlignLeft | Qt.AlignVCenter, f"{value:g}")
+
+    @staticmethod
+    def _steps(lo: float, hi: float) -> list:
+        step = _nice_step(hi - lo, 4)
+        out, value = [], math.ceil(lo / step) * step
+        while value <= hi + 1e-9:
+            out.append(value)
+            value += step
+        return out
+
+    def _draw_crossover(self, p, area, fx: float):
+        """Where the two branches are divided, so the dip can be read against the frequency."""
+        x = round(self._x(min(max(fx, self.LO), self.HI), area))
+        p.setPen(QPen(QColor("#607d8b"), 1.0, Qt.DotLine))
+        p.drawLine(int(x), area.top(), int(x), area.bottom())
+        p.setFont(self._small(p))
+        p.setPen(QColor("#607d8b"))
+        p.drawText(QRect(int(x) - 40, area.top() + 1, 80, 13),
+                   Qt.AlignHCenter | Qt.AlignTop, tr("crossover"))
+
+    def _draw_points(self, p, area, lo, hi, freqs, values, colour, width, dashed,
+                     vlo=None, vhi=None):
+        """One curve; a point without a value is a gap, not a line to the next one."""
+        if vlo is None:
+            vlo, vhi = lo, hi
+        pts = [(self._x(f, area), self._y(v, area, vlo, vhi))
+               for f, v in zip(np.asarray(freqs, dtype=float), np.asarray(values, dtype=float))
+               if np.isfinite(v) and np.isfinite(f)]
+        if len(pts) < 2:
+            return
+        path = QPainterPath()
+        path.moveTo(*pts[0])
+        for point in pts[1:]:
+            path.lineTo(*point)
+        p.setClipRect(area)
+        p.setPen(QPen(QColor(colour), width, Qt.DashLine if dashed else Qt.SolidLine))
+        p.drawPath(path)
+        p.setClipping(False)
+
+    def _draw_axes(self, p, area, lo, hi, zlo, zhi):
+        """The frame of the plot and what the three axes mean."""
+        p.setPen(QPen(QColor("#303030"), 1.0))
+        p.drawRect(area)
+        p.setFont(self._small(p))
+        p.setPen(QColor("#303030"))
+        p.drawText(QRect(area.left(), 0, area.width() // 2, self.TOP + 2),
+                   Qt.AlignLeft | Qt.AlignBottom, tr("dB SPL"))
+        p.setPen(QColor(self.Z))
+        p.drawText(QRect(area.left() + area.width() // 2, 0, area.width() // 2, self.TOP + 2),
+                   Qt.AlignRight | Qt.AlignBottom, tr("ohm"))
+        p.setPen(QColor("#666666"))
+        p.drawText(QRect(2, area.bottom() + 2, self.LEFT - 4, 16),
+                   Qt.AlignLeft | Qt.AlignTop, "Hz")
+        p.setPen(QColor(self.Z))
+        p.drawText(QRect(area.right() + 2, area.bottom() + 2, self.RIGHT - 2, 16),
+                   Qt.AlignRight | Qt.AlignTop, tr("ohm"))
+
+    def _draw_legend(self, p, area):
+        """What every line is, in the corner where the curves are least in the way."""
+        rows = ((tr("Total"), self.SPL), (tr("Woofer"), self.WOOFER),
+                (tr("Horn driver"), self.DRIVER), (tr("Ideal values"), self.IDEAL),
+                (tr("Impedance"), self.Z))
+        p.setFont(self._small(p))
+        x, y = area.left() + 8, area.top() + 6
+        for label, colour in rows:
+            p.setPen(QPen(QColor(colour), 2.0))
+            p.drawLine(int(x), int(y + 5), int(x + 16), int(y + 5))
+            p.setPen(QColor("#303030"))
+            p.drawText(QRect(int(x + 21), int(y), 130, 13), Qt.AlignLeft | Qt.AlignVCenter,
+                       label)
+            y += 14
+
+
 # ---------------------------------------------------------------------- a driver
 #: the words the number fields of a driver are shown with
 DRIVER_FIELDS = (("size_inch", tr("Size"), 1.0, 40.0, 0.5, ' "'),
@@ -677,6 +1080,104 @@ class DriverEditDialog(QDialog):
         self._ok.setEnabled(bool(driver.name.strip()))
 
 
+#: the words the number fields of a compression driver are shown with
+CD_FIELDS = (("exit_mm", tr("Throat exit"), 0.0, 200.0, 0.1, " mm"),
+             ("re", tr("Voice coil"), 0.0, 100.0, 0.1, " ohm"),
+             ("le", tr("Inductance"), 0.0, 50.0, 0.01, " mH"),
+             ("fs", tr("Resonance"), 0.0, 20000.0, 10.0, " Hz"),
+             ("sens", tr("Sensitivity"), 0.0, 130.0, 0.5, " dB"),
+             ("f_min", tr("Lowest crossover"), 0.0, 20000.0, 10.0, " Hz"),
+             ("f_top", tr("Response falls"), 0.0, 40000.0, 100.0, " Hz"),
+             ("power", tr("Power"), 0.0, 2000.0, 5.0, " W"),
+             ("bolt_circle", tr("Bolt circle"), 0.0, 400.0, 0.1, " mm"),
+             ("bolt_d", tr("Bolt"), 0.0, 30.0, 0.5, " mm"),
+             ("body_d", tr("Body"), 0.0, 400.0, 1.0, " mm"),
+             ("depth", tr("Mounting depth"), 0.0, 400.0, 1.0, " mm"))
+
+
+def cd_problems(cd: CompressionDriver) -> list:
+    """What a horn driver cannot do without: what is missing from the data of the fields."""
+    out = []
+    if cd.exit_mm <= 0:
+        out.append(tr("The waveguide is built round the throat of the driver, so fill in the "
+                      "diameter of its exit."))
+    if cd.re <= 0:
+        out.append(tr("Without the resistance of the coil the crossover cannot be worked "
+                      "out."))
+    if cd.sens <= 0:
+        out.append(tr("Without the sensitivity of the driver Volura cannot say how much the "
+                      "pad has to take away."))
+    return out
+
+
+class CompressionDriverEditDialog(QDialog):
+    """One horn driver of the user: what a waveguide and a crossover ask for.
+
+    Like the dialog of a woofer nothing is refused here: a datasheet that gives only the exit
+    and the coil is usable, and what is missing is only written under the fields. A name is
+    what is needed to keep a driver, so without one there is nothing to accept.
+    """
+
+    def __init__(self, parent, driver: CompressionDriver | None = None):
+        super().__init__(parent)
+        was = driver or CompressionDriver()
+        self.setWindowTitle(tr("Horn driver"))
+        self.resize(420, 520)
+        outer = QVBoxLayout(self)
+        area = QScrollArea()
+        area.setWidgetResizable(True)
+        inner = QWidget()
+        lay = QFormLayout(inner)
+        area.setWidget(inner)
+        self.name = QLineEdit(was.name)
+        self.name.setToolTip(tr("What you call this horn driver; two drivers cannot have the "
+                               "same name"))
+        self.brand = QLineEdit(was.brand)
+        self.brand.setToolTip(tr("The manufacturer of the driver"))
+        self.bolts = QSpinBox()
+        self.bolts.setRange(0, 16)
+        self.bolts.setValue(int(was.bolts))
+        self.bolts.setToolTip(tr("How many screws hold the flange; 0 leaves their holes out"))
+        self.boxes = {}
+        for field, _label, lo, hi, step, suffix in CD_FIELDS:
+            box = QDoubleSpinBox()
+            box.setRange(lo, hi)
+            box.setDecimals(2 if step < 1 else 1)
+            box.setSingleStep(step)
+            box.setSuffix(suffix)
+            box.setValue(float(getattr(was, field)))
+            box.valueChanged.connect(self._check)
+            self.boxes[field] = box
+        lay.addRow(tr("Name"), self.name)
+        lay.addRow(tr("Brand"), self.brand)
+        for field, label, _lo, _hi, _step, _suffix in CD_FIELDS:
+            lay.addRow(label, self.boxes[field])
+        lay.addRow(tr("Bolt holes"), self.bolts)
+        outer.addWidget(area, 1)
+        self.checks = note("")
+        self.checks.setWordWrap(True)
+        outer.addWidget(self.checks)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        outer.addWidget(bb)
+        self._ok = bb.button(QDialogButtonBox.Ok)
+        self.name.textChanged.connect(self._check)
+        self._check()
+
+    def driver(self) -> CompressionDriver:
+        """What stands in the fields."""
+        return CompressionDriver(name=self.name.text().strip(),
+                                 brand=self.brand.text().strip(),
+                                 bolts=int(self.bolts.value()),
+                                 **{field: box.value() for field, box in self.boxes.items()})
+
+    def _check(self, *_args):
+        """What is still missing from the data, and an OK that wants a name."""
+        self.checks.setText(" ".join(cd_problems(self.driver())))
+        self._ok.setEnabled(bool(self.name.text().strip()))
+
+
 # ---------------------------------------------------------------------- the dialog
 class SpeakerCabinetDialog(QDialog):
     """The "Speaker Cabinet…" dialog: the driver, the box, the port, and what that makes.
@@ -699,7 +1200,15 @@ class SpeakerCabinetDialog(QDialog):
         self._design = None
         self._curves = None
         self._cuts = []
+        self._parts = []
         self._error = ""
+        self._pieces_key = None           # the waveguide the note on the screen is about
+        self._pieces_job = None           # the search that is still running, if any
+        self._pieces_text = ""            # what the note says about the pieces
+        self._pieces_timer = QTimer(self)
+        self._pieces_timer.setSingleShot(True)
+        self._pieces_timer.setInterval(PIECES_DELAY_MS)
+        self._pieces_timer.timeout.connect(self._ask_pieces)
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.setInterval(REFRESH_DELAY_MS)
@@ -718,12 +1227,13 @@ class SpeakerCabinetDialog(QDialog):
 
     # ------------------------------------------------------------------ the questions
     def _asks(self) -> QWidget:
-        """The pages of questions: the driver, the box, the port and the horn."""
+        """The pages of questions: the driver, the box, the port, the horn and the top."""
         self.tabs = QTabWidget()
         self.tabs.addTab(self._driver_page(), tr("Driver"))
         self.tabs.addTab(self._cabinet_page(), tr("Cabinet"))
         self._port_tab = self.tabs.addTab(self._port_page(), tr("Port"))
         self._horn_tab = self.tabs.addTab(self._horn_page(), tr("Horn"))
+        self._top_tab = self.tabs.addTab(self._top_page(), tr("Top cabinet"))
         self.tabs.setMaximumWidth(430)
         return self.tabs
 
@@ -931,6 +1441,100 @@ class SpeakerCabinetDialog(QDialog):
         lay.addRow(tr("Height"), self.horn_height)
         return page
 
+    def _top_page(self) -> QWidget:
+        """The two-way top: the horn driver, its waveguide, the crossover and the print bed."""
+        page = QWidget()
+        lay = QFormLayout(page)
+        self.cd = QComboBox()
+        self.cd.setToolTip(tr("The compression driver on the waveguide; the data come from the "
+                              "values Volura knows or from ones you added yourself"))
+        self.cd.currentIndexChanged.connect(self._cd_changed)
+        self.b_cd_add = QPushButton(tr("Add"))
+        self.b_cd_add.setToolTip(tr("Type the data of a horn driver of your own"))
+        self.b_cd_edit = QPushButton(tr("Edit"))
+        self.b_cd_edit.setToolTip(tr("Change the horn driver you added yourself"))
+        self.b_cd_remove = QPushButton(tr("Remove"))
+        self.b_cd_remove.setToolTip(tr("Take the horn driver you added yourself away again"))
+        self.b_cd_add.clicked.connect(self._add_cd)
+        self.b_cd_edit.clicked.connect(self._edit_cd)
+        self.b_cd_remove.clicked.connect(self._remove_cd)
+        row = QHBoxLayout()
+        for button in (self.b_cd_add, self.b_cd_edit, self.b_cd_remove):
+            row.addWidget(button)
+        self.cd_note = note("")
+        self.cd_note.setWordWrap(True)
+        self.top_box = self._combo("top_box")
+        self.top_box.setToolTip(tr("The box the woofer of the top lives in; the waveguide goes "
+                                   "on the front of that box"))
+        self.th_h = self._spin("th_h", decimals=0, suffix=" °")
+        self.th_h.setToolTip(tr("How wide the waveguide spreads the high notes; 90 degrees is "
+                                "the usual one for a top in a room"))
+        self.th_v = self._spin("th_v", decimals=0, suffix=" °")
+        self.th_v.setToolTip(tr("How high the waveguide spreads them; a horn driver on a "
+                                "waveguide is nearly always narrower vertically than "
+                                "horizontally"))
+        self.f_ctrl = self._spin("f_ctrl", decimals=0, suffix=" Hz")
+        self.f_ctrl.setSpecialValueText(tr("crossover"))
+        self.f_ctrl.setToolTip(tr("How low the waveguide keeps these angles; below it the "
+                                  "mouth is too small to hold them"))
+        self.wg_length = self._spin("wg_length", decimals=0, suffix=" mm")
+        self.wg_length.setSpecialValueText(tr("rule"))
+        self.wg_length.setToolTip(tr("How deep the waveguide is milled; the rule of Keele "
+                                      "decides it when you leave it"))
+        self.wg_note = note("")
+        self.wg_note.setWordWrap(True)
+        self.order = self._combo("order")
+        self.order.setToolTip(tr("24 dB is the usual Linkwitz-Riley crossover; 12 dB is one "
+                                 "coil less but plays the horn driver the other way round"))
+        self.fx = self._spin("fx", decimals=0, suffix=" Hz")
+        self.fx.setSpecialValueText(tr("automatic"))
+        self.fx.setToolTip(tr("The frequency where the woofer hands over; the lowest the horn "
+                               "driver allows is filled in by Volura"))
+        self.pad = self._spin("pad", decimals=1, suffix=" dB")
+        self.pad.setSpecialValueText(tr("automatic"))
+        self.pad.setToolTip(tr("How much of the level of the horn driver an L-pad takes away; "
+                                "what brings it to the level of the woofer is filled in"))
+        self.zobel = QCheckBox(tr("compensate the coil of the woofer with a Zobel network"))
+        self.zobel.setToolTip(tr("A coil in the voice coil lifts the level at the top of the "
+                                 "band; a resistor and a capacitor across the driver keep it "
+                                 "flat"))
+        self.zobel.toggled.connect(self._changed)
+        self.cd_offset = self._spin("cd_offset", decimals=0, suffix=" mm")
+        self.cd_offset.setSpecialValueText(tr("flush"))
+        self.cd_offset.setToolTip(tr("How far the mouth of the horn driver stands behind that "
+                                     "of the woofer; the two branches have to arrive together"))
+        lay.addRow(tr("Horn driver"), self.cd)
+        lay.addRow(row)
+        lay.addRow(self.cd_note)
+        lay.addRow(tr("Woofer box"), self.top_box)
+        lay.addRow(tr("Horizontal coverage"), self.th_h)
+        lay.addRow(tr("Vertical coverage"), self.th_v)
+        lay.addRow(tr("Pattern frequency"), self.f_ctrl)
+        lay.addRow(tr("Waveguide length"), self.wg_length)
+        lay.addRow(self.wg_note)
+        lay.addRow(tr("Crossover"), self.order)
+        lay.addRow(tr("Crossover frequency"), self.fx)
+        lay.addRow(tr("Attenuation"), self.pad)
+        lay.addRow(self.zobel)
+        lay.addRow(tr("Driver offset"), self.cd_offset)
+        self.bed_w = self._spin("bed_w", decimals=0)
+        self.bed_w.setToolTip(tr("The width of the bed the waveguide is printed on"))
+        self.bed_d = self._spin("bed_d", decimals=0)
+        self.bed_d.setToolTip(tr("The depth of that bed"))
+        self.bed_h = self._spin("bed_h", decimals=0)
+        self.bed_h.setToolTip(tr("The height of that bed"))
+        self.wg_joint = self._combo("wg_joint")
+        self.wg_joint.setToolTip(tr("A waveguide that does not fit the bed is cut in pieces; "
+                                    "this is how they are joined"))
+        self.wg_pieces_note = note("")
+        self.wg_pieces_note.setWordWrap(True)
+        lay.addRow(tr("Bed width"), self.bed_w)
+        lay.addRow(tr("Bed depth"), self.bed_d)
+        lay.addRow(tr("Bed height"), self.bed_h)
+        lay.addRow(tr("Print joint"), self.wg_joint)
+        lay.addRow(self.wg_pieces_note)
+        return page
+
     def _spin(self, field, decimals=2, suffix=" mm"):
         """A number box with the range and the default of its field."""
         default, lo, hi, step = FIELDS[field]
@@ -988,6 +1592,8 @@ class SpeakerCabinetDialog(QDialog):
         col.addWidget(self.graph_tabs)
         self.graph = ResponseGraph()
         col.addWidget(self.graph, 1)
+        self.top_graph = TopResponseGraph()
+        col.addWidget(self.top_graph, 1)
         self.graph_note = note("")
         col.addWidget(self.graph_note)
         col.addWidget(self._advice_box())
@@ -1048,6 +1654,31 @@ class SpeakerCabinetDialog(QDialog):
         row.addWidget(self.copy_note, 1)
         lay.addLayout(row)
         tabs.addTab(page, tr("Cut list"))
+        self.parts = QTableWidget(0, 6)
+        self.parts.setHorizontalHeaderLabels((tr("Branch"), tr("Position"), tr("What"),
+                                             tr("Design value"), tr("Order"), tr("Rating")))
+        self.parts.verticalHeader().setVisible(False)
+        self.parts.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.parts.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.parts.setEditTriggers(QTableWidget.NoEditTriggers)
+        for col, width in enumerate((90, 70, 110, 90, 90, 70)):
+            self.parts.setColumnWidth(col, width)
+        self.parts.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(self.parts, 1)
+        row = QHBoxLayout()
+        self.b_copy_parts = QPushButton(tr("Copy parts list"))
+        self.b_copy_parts.setToolTip(tr("Put the parts of the crossover on the clipboard, with "
+                                        "a tab between the columns, so it is a table in a "
+                                        "spreadsheet"))
+        self.parts_note = note("")
+        self.b_copy_parts.clicked.connect(self._copy_parts)
+        row.addWidget(self.b_copy_parts)
+        row.addWidget(self.parts_note, 1)
+        lay.addLayout(row)
+        self._parts_tab = tabs.addTab(page, tr("Parts"))
         self.section = HornSectionGraph()
         page = QWidget()
         lay = QVBoxLayout(page)
@@ -1074,9 +1705,29 @@ class SpeakerCabinetDialog(QDialog):
                 getattr(self, field).setChecked(flag(SETTING + field, start))
             self._touched_port = flag(SETTING + "port_touched", False)
             self.fill_drivers(str(qsettings().value(SETTING + "driver", "") or ""))
+            self.fill_cds(str(qsettings().value(SETTING + "cd", "") or ""))
+            if self.win is not None:
+                self._default_bed()
             self._port_kind_changed()
         finally:
             self._sync = False
+
+    def _default_bed(self):
+        """The bed of the printer in the three printing fields, as long as nothing was chosen."""
+        q = qsettings()
+        if any(q.value(SETTING + field) is not None
+               for field in ("bed_w", "bed_d", "bed_h")):
+            return
+        bed = getattr(getattr(self.win, "settings", None), "bed_size", None)
+        try:
+            sizes = [float(v) for v in bed]
+        except (TypeError, ValueError):
+            return
+        if len(sizes) != 3:
+            return
+        for box, value in zip((self.bed_w, self.bed_d, self.bed_h), sizes):
+            if box.minimum() <= value <= box.maximum():
+                box.setValue(value)
 
     def fill_drivers(self, want: str = ""):
         """The list of drivers: the datasheets, a line, then the ones the user added."""
@@ -1107,6 +1758,7 @@ class SpeakerCabinetDialog(QDialog):
         for field in NUMBER_BOXES:
             q.setValue(SETTING + field, float(o[field]))
         q.setValue(SETTING + "driver", str(o["driver"]))
+        q.setValue(SETTING + "cd", str(o["cd"]))
         q.setValue(SETTING + "port_touched", bool(self._touched_port))
         q.sync()
 
@@ -1119,6 +1771,7 @@ class SpeakerCabinetDialog(QDialog):
         for field in FLAGS:
             o[field] = getattr(self, field).isChecked()
         o["driver"] = str(self.driver.currentData() or "")
+        o["cd"] = str(self.cd.currentData() or "")
         o["mode"] = self.mode
         return o
 
@@ -1126,9 +1779,7 @@ class SpeakerCabinetDialog(QDialog):
         """The cabinet of the fields as it is really built; the last one when it cannot be."""
         if self._design is not None:
             return self._design
-        design = design_from_options(self.options())
-        mod = sh if isinstance(design, sh.Design) else sb
-        return mod.built_design(design)
+        return built_design(design_from_options(self.options()))
 
     def warnings(self) -> list:
         """What is wrong with the cabinet of the fields, as sentences."""
@@ -1220,6 +1871,103 @@ class SpeakerCabinetDialog(QDialog):
         self.fill_drivers(defaults()["driver"])
         self._changed()
 
+    # ------------------------------------------------------------------ the horn drivers
+    def fill_cds(self, want: str = ""):
+        """The list of horn drivers: the known values, a line, then the ones of the user."""
+        drivers = all_cds()
+        known = len(st.known_cd())
+        self.cd.blockSignals(True)
+        self.cd.clear()
+        for i, driver in enumerate(drivers):
+            if i == known and known:
+                self.cd.insertSeparator(self.cd.count())
+            self.cd.addItem(driver.label, driver.name)
+            self.cd.setItemData(self.cd.count() - 1, i >= known, Qt.UserRole + 1)
+        row = self.cd.findData(want)
+        if row < 0:
+            row = max(0, self.cd.findData(st.default_cd().name))
+        self.cd.setCurrentIndex(row)
+        self.cd.blockSignals(False)
+        self._cd_changed()
+
+    def _chosen_cd(self) -> CompressionDriver | None:
+        row = self.cd.currentIndex()
+        if row < 0:
+            return None
+        return st.find_cd(str(self.cd.itemData(row) or ""), extra=user_cds())
+
+    def _show_cd_buttons(self):
+        """Edit and Remove are only for a horn driver the user added himself."""
+        row = self.cd.currentIndex()
+        some = row >= 0 and bool(self.cd.itemData(row, Qt.UserRole + 1))
+        self.b_cd_edit.setEnabled(some)
+        self.b_cd_remove.setEnabled(some)
+
+    def _cd_changed(self, *_args):
+        """The line under the list of horn drivers: what the data of this one say."""
+        self._show_cd_buttons()
+        cd = self._chosen_cd()
+        if cd is None:
+            self.cd_note.setText(tr("no data known"))
+            self._changed()
+            return
+        self.cd_note.setText(
+            tr("exit {exit} mm, {sens} dB SPL, {min} and up").format(
+                exit=f"{cd.exit_mm:g}", sens=f"{cd.sens:g}",
+                min=f"{cd.f_min:g} Hz" if cd.f_min > 0 else tr("unknown")))
+        self._changed()
+
+    def _add_cd(self):
+        """Add: the data of a horn driver of your own, kept under speaker_cds."""
+        dlg = CompressionDriverEditDialog(self, CompressionDriver(name=tr("New driver")))
+        if dlg.exec() != QDialog.Accepted:
+            return
+        cd = dlg.driver()
+        if self._keep_cd(cd, user_cds()):
+            self.fill_cds(cd.name)
+
+    def _edit_cd(self):
+        """Edit: one of your own horn drivers back in the fields of the driver dialog."""
+        name = str(self.cd.currentData() or "")
+        drivers = user_cds()
+        here = [i for i, d in enumerate(drivers) if d.name == name]
+        if not here:
+            return
+        i = here[0]
+        dlg = CompressionDriverEditDialog(self, drivers[i])
+        if dlg.exec() != QDialog.Accepted:
+            return
+        cd = dlg.driver()
+        others = [d for j, d in enumerate(drivers) if j != i]
+        if self._keep_cd(cd, others):
+            self.fill_cds(cd.name)
+
+    def _keep_cd(self, cd: CompressionDriver, others: list) -> bool:
+        """Add a horn driver to the list of the user and keep it; False when the name is taken."""
+        if st.find_cd(cd.name, extra=others) is not None:
+            QMessageBox.warning(self, tr("Horn driver"),
+                                tr("There is already a driver called {name}.").format(
+                                    name=cd.name))
+            return False
+        save_user_cds(list(others) + [cd])
+        self._changed()
+        return True
+
+    def _remove_cd(self):
+        """Remove: one of your own horn drivers away again; the choice falls back."""
+        name = str(self.cd.currentData() or "")
+        drivers = user_cds()
+        keep = [d for d in drivers if d.name != name]
+        if len(keep) == len(drivers):
+            return
+        answer = QMessageBox.question(self, tr("Remove driver"),
+                                      tr("Remove {name} from the drivers?").format(name=name))
+        if answer != QMessageBox.Yes:
+            return
+        save_user_cds(keep)
+        self.fill_cds(st.default_cd().name)
+        self._changed()
+
     # ------------------------------------------------------------------ the fields
     def _set_data(self, box, data):
         """Choose an entry of a combo box by its data."""
@@ -1245,13 +1993,15 @@ class SpeakerCabinetDialog(QDialog):
         """Only what the chosen box and alignment can use is open for the hand."""
         box = str(self.box.currentData())
         horn = is_horn(box)
-        sealed = box == "sealed"
+        top = is_top(box)
+        sealed = (str(self.top_box.currentData()) if top else box) == "sealed"
         manual = str(self.alignment.currentData()) == "manual"
         lock = str(self.shape.currentData()) == "lock"
         kind = str(self.port_kind.currentData())
         lo, hi = _port_entry(kind)["count"]
         self.tabs.setTabVisible(self._port_tab, not horn)
         self.tabs.setTabVisible(self._horn_tab, horn)
+        self.tabs.setTabVisible(self._top_tab, top)
         self.alignment.setEnabled(not horn)
         self.shape.setEnabled(not horn)
         self.extra.setEnabled(not horn)
@@ -1261,7 +2011,7 @@ class SpeakerCabinetDialog(QDialog):
         self.lock_width.setEnabled(lock and not horn)
         self.lock_height.setEnabled(lock and not horn)
         self.hipass.setEnabled(self.filters.isChecked())
-        self.lowpass.setEnabled(self.filters.isChecked())
+        self.lowpass.setEnabled(self.filters.isChecked() and not top)
         self.port_kind.setEnabled(not sealed and not horn)
         self.port_count.setEnabled(not sealed and not horn and hi > lo)
         self.port_area.setEnabled(not sealed and not horn)
@@ -1273,6 +2023,10 @@ class SpeakerCabinetDialog(QDialog):
             self.tap.setEnabled(not front)
             self.vrc.setEnabled(front)
         self.result_tabs.setTabVisible(self._section_tab, horn)
+        self.result_tabs.setTabVisible(self._parts_tab, top)
+        self.graph_tabs.setVisible(not top)
+        self.graph.setVisible(not top)          # the lumped model of part 1 has no curve of a top
+        self.top_graph.setVisible(top)
 
     def _changed(self, *_args):
         """A field is changed: the curves come back, but only when the hand stops moving."""
@@ -1293,13 +2047,20 @@ class SpeakerCabinetDialog(QDialog):
         options = self.options()
         try:
             design = design_from_options(options)
-            if isinstance(design, sh.Design):
+            if isinstance(design, st.Design):
+                built = top_built(design)
+                curves = st.response(built)
+                warns = st.warnings(built)
+                rows = st.summary(built)
+                cuts = top_cut_list_rows(built)
+                advice, parts = [], st.elements(built)
+            elif isinstance(design, sh.Design):
                 built = sh.built_design(design)
                 curves = sh.response(built.driver, built)
                 warns = sh.warnings(design)
                 rows = sh.summary(design)
                 cuts = sh.cut_list(design)
-                advice = []
+                advice, parts = [], []
             else:
                 built = sb.built_design(design)
                 curves = sb.response(built.driver, built)
@@ -1308,6 +2069,7 @@ class SpeakerCabinetDialog(QDialog):
                 cuts = sb.cut_list(design)
                 refused = sb.cabinet(design)["port_layout"] == "refused"
                 advice = sb.port_options(design) if refused else []
+                parts = []
         except ValueError as e:                     # what the fields ask cannot be built
             self._fail(str(e))
             return
@@ -1316,16 +2078,106 @@ class SpeakerCabinetDialog(QDialog):
             return
         self._design = built
         self._curves = curves
+        self._parts = parts
         self._warnings = list(warns)
         self._cuts = list(cuts)
         self._error = ""
         self._show_summary(rows)
         self._show_cuts(cuts)
+        self._show_parts()
         self._show_advice(advice)
         self._show_warnings(warns)
         self._show_section(design)
+        self._show_top(design)
         self._enable_buttons(True)
         self._draw()
+
+    def _bed(self) -> tuple:
+        """The bed the waveguide is printed on, as ``speaker_top.waveguide_pieces`` wants it."""
+        return (float(self.bed_w.value()), float(self.bed_d.value()), float(self.bed_h.value()))
+
+    def _piece_key(self):
+        """What the note about the bed depends on: the waveguide, the bed and the joint."""
+        design = self._design
+        if not isinstance(design, st.Design):
+            return None
+        return st.waveguide_key(design) + (self._bed(), str(self.wg_joint.currentData()))
+
+    def _show_top(self, design):
+        """The lines under the fields of the Top page: the waveguide and how it prints."""
+        self._pieces_timer.stop()
+        if not isinstance(design, st.Design):
+            self._pieces_key = None
+            self.wg_note.setText("")
+            self.wg_pieces_note.setText("")
+            return
+        wg = st.waveguide(design)
+        self.wg_note.setText(tr("mouth {w} x {h} mm, {l} mm deep, loading from {f} Hz").format(
+            w=round(wg["mouth_w"]), h=round(wg["mouth_h"]), l=round(wg["L"]),
+            f=round(st.waveguide_cutoff(design))))
+        if self._pieces_key == self._piece_key():
+            return                  # what stands on the screen still says this waveguide
+        self._pieces_key = None
+        self._pieces_text = tr("looking for a place on the bed…")
+        self.wg_pieces_note.setText(self._pieces_text)
+        self._pieces_timer.start()
+
+    def _ask_pieces(self):
+        """Where the waveguide prints is worth seconds of searching: look in the background.
+
+        Only one search runs at a time; when the hand keeps turning a field, the next one
+        starts as soon as this one is over, with what the fields say then. An answer about
+        another waveguide than the one on the screen is dropped, so it never corrects the hand.
+        """
+        job = self._pieces_job
+        if job is not None and not job.done:
+            self._pieces_timer.start()
+            return
+        self._pieces_job = None
+        key = self._piece_key()
+        if key is None:
+            return
+        design, bed = self._design, self._bed()
+        joint = str(self.wg_joint.currentData())
+        named = str(self.wg_joint.currentText())
+
+        def work(_report):
+            return len(st.waveguide_pieces(design, bed, joint))
+
+        def answer(text, key=key):
+            if self._pieces_job is not None and self._pieces_job.done:
+                self._pieces_job = None
+            if not background.alive(self) or self._piece_key() != key:
+                return              # the box is closed, or the hand already went on
+            self._pieces_key = key
+            self._pieces_text = text
+            self.wg_pieces_note.setText(text)
+
+        def done(count, named=named, key=key):
+            if count == 1:
+                answer(tr("the waveguide fits on the bed whole"), key)
+            else:
+                answer(tr("{n} pieces on the bed, joined with {joint}").format(
+                    n=count, joint=named), key)
+
+        def failed(exc, key=key):
+            answer(str(exc), key)
+
+        self._pieces_job = background.run(
+            None, work, text=tr("Building the waveguide…"), can_cancel=False,
+            show_dialog=False, on_done=done, on_error=failed)
+
+    def _show_parts(self):
+        """One line per component of the crossover, with what to order and what it burns."""
+        self.parts.setRowCount(0)
+        for row in self._parts:
+            r = self.parts.rowCount()
+            self.parts.insertRow(r)
+            for col, text in enumerate((row["branch"], row["pos"], row["what"], row["ideal"],
+                                        row["value"], part_rating(row))):
+                self.parts.setItem(r, col, QTableWidgetItem(str(text)))
+        self.b_copy_parts.setEnabled(bool(self._parts))
+        self.parts_note.setText("" if self._parts else tr("there is nothing to copy yet"))
 
     def _show_section(self, design):
         """The horn cut open, or nothing at all when the box is not a horn."""
@@ -1341,14 +2193,17 @@ class SpeakerCabinetDialog(QDialog):
         """What the fields ask is no cabinet: say it under the graph and draw nothing."""
         self._design = None
         self._curves = None
+        self._parts = []
         self._warnings = [message]
         self._cuts = []
         self._error = message
         self._show_summary([])
         self._show_cuts([])
+        self._show_parts()
         self._show_advice([])
         self._show_warnings([message])
-        self.section.set_section(None)
+        self._show_section(None)
+        self._show_top(None)
         self._enable_buttons(False)
         self._draw()
 
@@ -1419,6 +2274,9 @@ class SpeakerCabinetDialog(QDialog):
 
     def _draw(self, *_args):
         """The chosen curve, with the limit line and the words that say what they mean."""
+        if is_top(str(self.box.currentData())):
+            self._draw_top()
+            return
         key = self._graph_key()
         unit = next(u for k, _label, u in GRAPHS if k == key)
         box = str(self.box.currentData())
@@ -1450,6 +2308,17 @@ class SpeakerCabinetDialog(QDialog):
         self.graph.set_curve(None if message and self._curves is not None else self._curves,
                              key, unit, limit, message)
 
+    def _draw_top(self):
+        """The curves of the top: both branches, their sum and the load of the amplifier."""
+        if self._curves is None:
+            self.graph_note.setText("")
+            self.top_graph.set_curves(None, self._error or tr("Nothing to draw yet."))
+            return
+        self.graph_note.setText(
+            tr("The dashed line is the crossover; the gray line is the top with the components "
+               "of the drawing instead of the ones of the shop."))
+        self.top_graph.set_curves(self._curves)
+
     # ------------------------------------------------------------------ the result
     def _copy_cuts(self):
         """Copy: the cut list on the clipboard, a tab between the columns."""
@@ -1461,6 +2330,14 @@ class SpeakerCabinetDialog(QDialog):
         QApplication.clipboard().setText(text)
         self.copy_note.setText(tr("the cut list is on the clipboard"))
         self._hint(tr("The cut list of the cabinet is on the clipboard."))
+
+    def _copy_parts(self):
+        """Copy parts list: the crossover on the clipboard, a tab between the columns."""
+        if not self._parts:
+            return
+        QApplication.clipboard().setText(parts_text(self._parts))
+        self.parts_note.setText(tr("the parts list is on the clipboard"))
+        self._hint(tr("The parts of the crossover are on the clipboard."))
 
     def _hint(self, text: str):
         """Something to read in the status bar, when there is a window with one."""
@@ -1482,9 +2359,10 @@ class SpeakerCabinetDialog(QDialog):
         super().closeEvent(event)
 
     def _leave(self):
-        """Once, by any road: the timer stops and the choices stay."""
+        """Once, by any road: the timers stop and the choices stay."""
         if self._closed:
             return
         self._closed = True
         self._timer.stop()
+        self._pieces_timer.stop()
         self.remember()

@@ -22,7 +22,7 @@ from PySide6.QtWidgets import QDialog
 
 from . import (background, boxgen, cam, dxf, errors, gcode, gcode_mill, gears, linking,
                nesting, ops, sheet3d, sheet_image, sheettools, speaker_box, speaker_dialogs,
-               speaker_horn, svg, vector_export)
+               speaker_horn, speaker_top, svg, vector_export)
 from .brep import Entities
 from .i18n import tr, trn
 from .icons import icon
@@ -50,16 +50,64 @@ FACE_PLANE_TOL = 1e-3
 PICTURE_WIDTH = 100.0
 
 
+#: mm between the cabinet and the printed pieces of a top in the 3D preview
+WAVEGUIDE_GAP_MM = 6.0
+
+
 def _speaker_source(design):
     """The module a design belongs to and the design its panels, drawing and volumes come from.
 
     A cabinet is drawn from the box it is really built as - the port may have been refused -
     while a horn is folded straight out of what was asked for, so its panels follow the design
-    itself and the search behind it is done only once.
+    itself and the search behind it is done only once. A top builds the same way: its box is
+    aligned by ``speaker_top`` itself, on every call, so the design is handed on as it is.
     """
     if isinstance(design, speaker_horn.Design):
         return speaker_horn, design
+    if isinstance(design, speaker_top.Design):
+        return speaker_top, design
     return speaker_box, speaker_box.built_design(design)
+
+
+def _bed_of(options, bed) -> list:
+    """The bed as the dialog of the top chose it, with the bed of the printer under it.
+
+    A value that is missing, empty or not a number falls back, because a design from a setting
+    or a script has no reason to carry the three fields at all.
+    """
+    out = []
+    for key, fallback in zip(("bed_w", "bed_d", "bed_h"), bed):
+        try:
+            value = float(options.get(key, fallback))
+        except (TypeError, ValueError):
+            value = float(fallback)
+        out.append(value if value > 0 else float(fallback))
+    return out
+
+
+def _waveguide_model(design, options, outer, shift, bed):
+    """The printed waveguide of a top, laid flat on the bed next to the cabinet.
+
+    ``speaker_top.waveguide_pieces`` decides how many pieces the waveguide becomes and gives
+    every one of them already standing on the bed; here they only slide to a place next to the
+    cabinet, in a row that makes a new row when the bed runs out of width. A bed that is too
+    small for the pieces raises the sentence of ``speaker_top``, which says what it would need.
+    """
+    sizes = _bed_of(options, bed)
+    bx, by = sizes[0], sizes[1]
+    pieces = speaker_top.waveguide_pieces(design, sizes, str(options.get("wg_joint", "pennen")))
+    placed, x, y, row = [], shift[0] + float(outer[0]) + WAVEGUIDE_GAP_MM, shift[1], 0.0
+    for name, piece in pieces:
+        box = np.asarray(piece.bounding_box(), dtype=float)
+        w, d = float(box[3] - box[0]), float(box[4] - box[1])
+        if x + w > bx and x > shift[0]:
+            x, y, row = shift[0], y + row + WAVEGUIDE_GAP_MM, 0.0
+        x = min(max(x, 0.0), max(0.0, bx - w))
+        y = min(max(y, 0.0), max(0.0, by - d))
+        placed.append((str(name), piece.translate((x - float(box[0]), y - float(box[1]),
+                                                   -float(box[2])))))
+        x, row = x + w + WAVEGUIDE_GAP_MM, max(row, d)
+    return placed
 
 
 class SheetMixin:
@@ -344,7 +392,7 @@ class SheetMixin:
     def make_speaker_model(self, options):
         """"Preview in 3D": every panel as its own group, in its place in the cabinet."""
         self.set_mode("3d")
-        bx, by, _bz = self.settings.bed_size
+        bx, by, bz = self.settings.bed_size
 
         def work(report):
             report(0.1, tr("Building the speaker cabinet…"))
@@ -362,26 +410,40 @@ class SheetMixin:
             for i, man in enumerate(manifolds, 1):
                 report(i / len(manifolds), tr("Building the panels…"))
                 moved.append(man.translate(shift))
-            return outer, list(zip(panels, moved))
+            waveguide = []
+            if mod is speaker_top:
+                report(0.8, tr("Building the waveguide…"))
+                waveguide = _waveguide_model(geom, options, outer, shift, (bx, by, bz))
+            return outer, list(zip(panels, moved)), waveguide
 
         job = background.run(self, work, text=tr("Building the speaker cabinet…"), wait=True)
         result = self._speaker_result(job, "the speaker cabinet",
                                       tr("The speaker cabinet failed: {error}"))
         if result is None:
             return None
-        outer, placed = result
+        outer, placed, waveguide = result
         self.doc.checkpoint()
         groups = []
         for it, man in placed:
             groups.append(ops.group_from_manifold(
                 self.doc, man, self.settings.current_color,
                 tr("Speaker cabinet - {name}").format(name=it["label"])))
+        for name, man in waveguide:
+            groups.append(ops.group_from_manifold(self.doc, man, self.settings.current_color,
+                                                  name))
         self.doc.set_selection([("g", g.id, g.id) for g in groups])
         self.doc.notify()
         self.view.zoom_extents()
-        self.hint.setText(tr("{n} panels of the speaker cabinet placed in the model "
-                             "({w:g} × {d:g} × {h:g} mm)")
-                          .format(n=len(groups), w=outer[0], d=outer[1], h=outer[2]))
+        if waveguide:
+            self.hint.setText(tr("{n} panels of the speaker cabinet placed in the model "
+                                 "({w:g} × {d:g} × {h:g} mm), with {p} printed pieces of the "
+                                 "waveguide")
+                              .format(n=len(placed), w=outer[0], d=outer[1], h=outer[2],
+                                      p=len(waveguide)))
+        else:
+            self.hint.setText(tr("{n} panels of the speaker cabinet placed in the model "
+                                 "({w:g} × {d:g} × {h:g} mm)")
+                              .format(n=len(groups), w=outer[0], d=outer[1], h=outer[2]))
         return groups
 
     # ------------------------------------------------------------ living hinge
