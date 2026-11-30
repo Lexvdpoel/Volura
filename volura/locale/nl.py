@@ -4545,6 +4545,9 @@ TRANSLATIONS = {
     'Tap point': 'Plaats van de aftakking',
     'Rear chamber': 'Ruimte achter de luidspreker',
     'Driver panel': 'Luidsprekerplank',
+    'Reflector {n}': 'Geleider {n}',
+    'rip {w} mm wide, then bevel both long edges at 45 degrees; it lies in a corner of a turn':
+        'zaag {w} mm breed en schuin dan beide lange kanten af onder 45 graden; hij ligt in een hoek van een bocht',
     'Shelf {n}': 'Plank {n}',
     'gap {g} mm at the end': 'sparing van {g} mm aan het eind',
     'mouth {w} x {h} mm': 'monding {w} x {h} mm',

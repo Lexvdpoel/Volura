@@ -722,6 +722,82 @@ def test_the_built_design_is_the_staircase_of_boards_the_curves_are_plotted_on()
     assert BUILT_F.st < BUILT_T.st or BUILT_F.horn == "front"
 
 
+# ------------------------------------------------- the reflectors in the corners of the turns
+
+@pytest.mark.parametrize("gap,h", ((150.0, 40.0), (150.0, 150.0), (626.0, 860.0), (60.0, 300.0),
+                                   (20.0, 20.0), (300.0, 0.0)))
+def test_a_reflector_never_narrows_the_turn_it_stands_in(gap, h):
+    """The face of a board with legs `a` lies at (gap + h - a) / sqrt 2 from the end of the shelf;
+    that may never be less than the narrower of the fold and the passage round the shelf."""
+    a = sh.reflector_leg(gap, h)
+    narrow = min(gap, h)
+    assert 0.0 <= a <= sh.REFLECTOR_PART * narrow + 1e-9
+    assert (gap + h - a) / math.sqrt(2.0) >= narrow - 1e-9
+
+
+def _passage(cab, r):
+    """mm, from the end of the shelf to the face of reflector `r`, in the section."""
+    p, t = cab["plan"], cab["thickness"]
+    b = p["bands"][r["band"]]
+    h = (b["h"] if b["chamber"] else b["height"]) if r["up"] else \
+        p["bands"][r["band"] + 1]["height"]
+    s = -1.0 if r["y"] > 0.0 else 1.0
+    tip = np.array([r["y"] + s * b["gap"], r["z"] + (h if r["up"] else -h)])
+    (f0, f1), _rear = sh.reflector_faces(r, t)
+    f0, f1 = np.asarray(f0, dtype=float), np.asarray(f1, dtype=float)
+    n = np.array([-(f1 - f0)[1], (f1 - f0)[0]]) / np.linalg.norm(f1 - f0)
+    return abs(float(np.dot(tip - f0, n))), min(b["gap"], h)
+
+
+def test_every_turn_of_a_folded_horn_gets_its_reflectors_and_keeps_its_passage():
+    for cab in (CAB_F, CAB_T):
+        p, t = cab["plan"], cab["thickness"]
+        refl = p["reflectors"]
+        assert refl, "a folded horn has corners to fill"
+        for r in refl:
+            got, want = _passage(cab, r)
+            assert got >= want - 1e-6, r
+            assert r["leg"] / math.sqrt(2.0) >= t + sh.REFLECTOR_SPARE   # the board fits
+            assert r["y"] in (0.0, cab["inner"][1])                       # against a wall
+            assert not p["bands"][r["band"] + 1]["chamber"]              # not at the driver
+        # what they close off is air no more: the board is wood, the triangle behind it dead
+        W = cab["inner"][0]
+        closed = sum(W * 0.5 * r["leg"] ** 2 for r in refl) * 1e-6
+        off = sh.cabinet(cab["design"].with_(reflectors=False))
+        assert off["plan"]["reflectors"] == []
+        assert off["air"]["gross"] == pytest.approx(cab["air"]["gross"])
+        assert (cab["air"]["wood"] + cab["air"]["dead"]) - (off["air"]["wood"] + off["air"]["dead"]) \
+            == pytest.approx(closed, rel=1e-6)
+        assert cab["air"]["reflectors"] == pytest.approx(closed - (cab["air"]["wood"]
+                                                                   - off["air"]["wood"]), rel=1e-6)
+
+
+def test_the_reflectors_are_bevelled_boards_in_the_section_the_cut_list_and_the_model():
+    cab = CAB_T
+    t = cab["thickness"]
+    refl = cab["plan"]["reflectors"]
+    sec = sh.horn_section(TAPPED)
+    off = sh.horn_section(TAPPED.with_(reflectors=False))
+    assert len(sec["wood"]) == len(off["wood"]) + len(refl)
+    for r in refl:                         # the section shows the board end on: a trapezoid
+        (f0, f1), (b0, b1) = sh.reflector_faces(r, t)
+        face = math.dist(f0, f1)
+        back = math.dist(b0, b1)
+        assert face == pytest.approx(r["leg"] * math.sqrt(2.0))
+        assert back == pytest.approx(face - 2.0 * t)
+    names = [sh.reflector_name(k) for k in range(len(refl))]
+    rows = {row["name"]: row for row in sh.cut_list(TAPPED)}
+    for k, name in enumerate(names):
+        assert name in rows
+        assert str(round(refl[k]["leg"] * math.sqrt(2.0))) in rows[name]["note"]
+    items = {it["name"]: it for it in ITEMS}
+    for k, name in enumerate(names):
+        lo = np.asarray(items[name]["panel"].points, dtype=float)
+        assert lo[:, 1].max() - lo[:, 1].min() == pytest.approx(
+            refl[k]["leg"] * math.sqrt(2.0) - 2.0 * t)          # the narrow back in 3D
+    assert len(sh.cabinet_manifolds(TAPPED)) == len(ITEMS)
+
+
 def test_the_section_of_the_cabinet_is_a_cut_through_the_middle():
     for cab in (CAB_F, CAB_T):
         sec = sh.horn_section(cab["design"])
@@ -760,10 +836,12 @@ def test_a_horn_that_does_not_fit_says_how_big_the_room_should_have_been():
 def test_the_six_walls_come_first_and_the_boards_of_the_horn_after():
     assert [it["name"] for it in ITEMS[:6]] == list(sb.PANELS)
     assert len({it["name"] for it in ITEMS}) == len(ITEMS)
-    assert sum(1 for it in ITEMS if it["name"] not in sb.PANELS) == CAB_T["folds"]
+    reflectors_t = len(CAB_T["plan"]["reflectors"])
+    assert sum(1 for it in ITEMS if it["name"] not in sb.PANELS) == CAB_T["folds"] + reflectors_t
     front = sh.design_panels(FRONT)
-    # a front horn needs the step down to its throat, a tapped one fires straight into the fold
-    assert len(front) == 6 + (CAB_F["folds"] - 1) + 2
+    # a front horn needs the step down to its throat, a tapped one fires straight into the fold;
+    # every reflector in the corner of a turn is a board of its own
+    assert len(front) == 6 + (CAB_F["folds"] - 1) + 2 + len(CAB_F["plan"]["reflectors"])
     assert any(it["name"] == sh.tr("Throat step") for it in front)
     assert not any(it["name"] == sh.tr("Throat step") for it in ITEMS)
 

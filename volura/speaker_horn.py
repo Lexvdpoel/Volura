@@ -620,6 +620,7 @@ class Design:
                  table: tuple = (), power: float = 0.0, filters: bool = True,
                  hipass: float = 0.0, lowpass: float = 0.0, losses: bool = True,
                  ql: float = 0.0, service_panel: bool = True, show_driver: bool = True,
+                 reflectors: bool = True,
                  terminal: float = 70.0):
         self.driver = driver
         self.count = int(count)
@@ -652,6 +653,7 @@ class Design:
         self.losses = bool(losses)
         self.ql = _num(ql, "Ql")
         self.service_panel = bool(service_panel)
+        self.reflectors = bool(reflectors)
         self.show_driver = bool(show_driver)
         self.terminal = _num(terminal, tr("Terminal plate"))
 
@@ -720,7 +722,7 @@ _DESIGN_FIELDS = (
     "count", "wiring", "horn", "fc", "size", "flare", "tau", "compression", "st", "sm",
     "length", "tap", "vtc", "vrc", "space", "thickness", "joints", "turn_gap", "mouth_edge",
     "width", "depth", "height", "table", "power", "filters", "hipass", "lowpass", "losses",
-    "ql", "service_panel", "show_driver", "terminal",
+    "ql", "service_panel", "show_driver", "terminal", "reflectors",
 )
 
 
@@ -1506,6 +1508,84 @@ def turn_bend(hi: float, hj: float, t: float) -> tuple:
     return math.pi * r, 2.0 * r
 
 
+#: mm, the least distance from the face of a reflector board to the corner behind it beyond the
+#: board itself: a board that does not fit its corner with this much to spare is left out
+REFLECTOR_SPARE = 2.0
+#: the largest leg of a reflector as a part of the narrower side of its turn: a board as big
+#: as the passage stands in the way instead of turning the air, and the corner it fills is
+#: only where the air stood still, not the whole turn
+REFLECTOR_PART = 0.5
+
+
+def reflector_leg(gap: float, h: float) -> float:
+    """mm, the leg of the 45 degree reflector in the outer corner of a turn.
+
+    The air comes out of a fold of height `h` and turns round the end of the shelf into a
+    passage of `gap`. In the corner where the fold meets the wall it turns against it stands
+    still - the turn of `turn_bend` is a curve and never reaches it - and a board at 45 degrees
+    across that corner turns the air there instead of letting it eddy (the corner reflectors of
+    folded bass horns: US 7520368). The board may not narrow the passage: the face of a board
+    with legs `a` lies at `(gap + h - a) / sqrt 2` from the end of the shelf, and that has to
+    stay at least the narrower of `gap` and `h`. It is no longer than `REFLECTOR_PART` of that
+    narrower side either: it only fills the corner where the air stood still.
+    """
+    gap, h = max(0.0, float(gap)), max(0.0, float(h))
+    narrow = min(gap, h)
+    return max(0.0, min(REFLECTOR_PART * narrow, gap + h - math.sqrt(2.0) * narrow))
+
+
+def _reflectors(d: Design, bands: list, t: float, D: float, H: float) -> list:
+    """The reflector boards of the turns: one in the corner below the shelf end and one above.
+
+    Every turn has two outer corners at the wall it turns against: where the floor of the fold
+    meets that wall, and where the ceiling of the next fold meets it. A turn into the fold of
+    the driver's chamber is left alone (the chamber and its boards stand there), and so is a
+    corner of the back wall at the height of the terminal plate. Each item gives the wall
+    (`y` 0.0 for the front, `D` for the back), the corner (`z`, `up` when the corner is at the
+    floor so the board leans up from it), the leg and the band it belongs to.
+    """
+    if not d.reflectors:
+        return []
+    out = []
+    plate = max(0.0, float(d.terminal))
+    t_lo, t_hi = 0.25 * H - 0.5 * plate - sb.BAFFLE_MARGIN, 0.25 * H + 0.5 * plate + sb.BAFFLE_MARGIN
+    for j in range(len(bands) - 1):
+        b, nb = bands[j], bands[j + 1]
+        if nb["chamber"]:
+            continue
+        wall = D if b["front"] else 0.0
+        h_end = b["h"] if b["chamber"] else b["height"]
+        for z, h, up, name in ((b["z"], h_end, True, "low"),
+                               (nb["z"] + nb["height"], nb["height"], False, "high")):
+            a = reflector_leg(b["gap"], h)
+            if a / math.sqrt(2.0) < t + REFLECTOR_SPARE:
+                continue                                  # the board does not fit its corner
+            z0, z1 = (z, z + a) if up else (z - a, z)
+            if wall > 0.0 and plate > 0.0 and z0 < t_hi and z1 > t_lo:
+                continue                                  # the terminal plate is there
+            out.append({"band": j, "corner": name, "y": wall, "z": z, "up": up, "leg": a})
+    return out
+
+
+def reflector_name(k: int) -> str:
+    """The name of the k-th reflector board (from 0), as the cut list and the drawing say it."""
+    return tr("Reflector {n}").format(n=k + 1)
+
+
+def reflector_faces(r: dict, t: float) -> tuple:
+    """((face start, face end), (back start, back end)) of a reflector in the section, as
+    (depth, height) points of the inside: the face is where the air turns, the back lies a
+    board further into the corner and both ends sit on the wall and on the floor or ceiling."""
+    a = float(r["leg"])
+    back = a - t * math.sqrt(2.0)
+    s = -1.0 if r["y"] > 0.0 else 1.0                 # from the wall into the cabinet
+    y, z = float(r["y"]), float(r["z"])
+    v = 1.0 if r["up"] else -1.0                      # from the corner along the wall
+    face = ((y + s * a, z), (y, z + v * a))
+    rear = ((y + s * back, z), (y, z + v * back))
+    return face, rear
+
+
 def _along(band: dict, depth: float, s: float) -> float:
     """mm from the baffle of a point `s` millimetres along the fold it runs in.
 
@@ -1741,7 +1821,18 @@ def _plan(design: Design, width: float, folds: list, depth_max: float = DEPTH_MA
     # at the chamber: it is inside the box, but the horn cannot breathe through it
     dead = W * max(0.0, hb[kb] - h[kb]) * max(
         0.0, D - l_ch - t - (gaps[kb] if kb < n - 1 else 0.0))
+    # a reflector is a bevelled board across its corner: the board is wood and the triangle
+    # behind it is closed off, so neither is air any more
+    reflectors = _reflectors(d, bands, t, D, H)
+    behind = 0.0
+    for r in reflectors:
+        a = r["leg"]
+        board = min(t * (a * math.sqrt(2.0) - t), 0.5 * a * a)   # the bevelled section
+        wood += W * board
+        behind += W * (0.5 * a * a - board)
+    dead += behind
     return {"width": W, "depth": D, "height": H, "thickness": t, "folds": folds,
+            "reflectors": reflectors, "behind_reflectors": behind * 1e-6,
             "bands": bands, "straight": straight, "gaps": gaps, "table": table,
             "path": bx, "drive_x": x_built, "chamber_band": kb, "chamber_h": h_drv,
             "chamber_len": l_ch, "driver_len": l_drv, "front_room": l_front,
@@ -1888,7 +1979,8 @@ def cabinet(design: Design) -> dict:
     drv = sb.driver_displacement(d.driver) * max(1, int(d.count))
     gross, wood, dead = plan["gross"], plan["wood"], plan["dead"]
     air = {"target": rules(d)["air"] + d.vtc + d.vrc, "gross": gross, "wood": wood,
-           "dead": dead, "driver": drv, "net": max(0.0, gross - wood - dead - drv)}
+           "dead": dead, "driver": drv, "net": max(0.0, gross - wood - dead - drv),
+           "reflectors": float(plan.get("behind_reflectors", 0.0))}
     out = {"design": d, "plan": plan, "thickness": t, "folds": len(plan["bands"]),
            "inner": (plan["width"], plan["depth"], plan["height"]),
            "outer": boxgen.box_size(plan["width"], plan["depth"], plan["height"], t,
@@ -1989,6 +2081,9 @@ def horn_section(design: Design) -> dict:
         else:
             s0, s1 = sorted((along(b, 0.0), along(b, D - b["gap"])))
             wood.append(rect(s0, b["z"] + b["height"], s1, b["z"] + b["height"] + t))
+    for r in p.get("reflectors", []):
+        (f0, f1), (b0, b1) = reflector_faces(r, t)
+        wood.append(np.array([f0, f1, b1, b0], dtype=float))
     u0, u1 = _board(band, D, p["driver_len"], t)
     wood.append(rect(u0, band["z"], u1, band["z"] + p["chamber_h"]))
     if cab["design"].horn != "tapped":
@@ -2054,6 +2149,20 @@ def inner_panels(design: Design, cab: dict = None) -> list:
                           boxgen.X, boxgen.Y, boxgen.Z, (t, y0, t + b["z"] + b["height"]), t))
     out.append(_panel(tr("Driver panel"), W, p["chamber_h"], boxgen.X, boxgen.Z, boxgen.Y,
                       (t, t + _slab(band, D, p["driver_len"], t), t + band["z"]), t))
+    for k, r in enumerate(p.get("reflectors", [])):
+        (f0, f1), _rear = reflector_faces(r, t)
+        # a board is a rectangle: the one that stands for the bevelled board is its narrow
+        # back, a board wide, set where its back edges touch the wall and the floor
+        f0, f1 = np.asarray(f0, dtype=float), np.asarray(f1, dtype=float)
+        corner = np.array([float(r["y"]), float(r["z"])])
+        along = (f1 - f0) / max(1e-9, float(np.linalg.norm(f1 - f0)))
+        mid = 0.5 * (f0 + f1)
+        into = (corner - mid) / max(1e-9, float(np.linalg.norm(corner - mid)))
+        start = f0 + t * along
+        wide = float(np.linalg.norm(f1 - f0)) - 2.0 * t
+        out.append(_panel(reflector_name(k), W, wide, boxgen.X,
+                          (0.0, along[0], along[1]), (0.0, into[0], into[1]),
+                          (t, t + start[0], t + start[1]), t))
     step = float(p["chamber_h"]) - float(band["h"])
     if cab["design"].horn != "tapped" and step > 0.0:
         out.append(_panel(tr("Throat step"), W, step, boxgen.X, boxgen.Z, boxgen.Y,
@@ -2125,6 +2234,10 @@ def panel_holes(design: Design, cab: dict = None) -> dict:
         if b["gap"] > 0.0:
             entry(tr("Shelf {n}").format(n=b["i"] + 1))["note"] = tr(
                 "gap {g} mm at the end").format(g=round(b["gap"]))
+    for k, r in enumerate(p.get("reflectors", [])):
+        entry(reflector_name(k))["note"] = tr(
+            "rip {w} mm wide, then bevel both long edges at 45 degrees; it lies in a corner "
+            "of a turn").format(w=round(float(r["leg"]) * math.sqrt(2.0)))
     return out
 
 
@@ -2282,10 +2395,13 @@ def warnings(design: Design) -> list:
                       "the {max} the flare asks for: the cabinet cannot hold more folds, so "
                       "the horn will not follow its curve as closely.").format(
                           n=cab["folds"], step=round(p["step"], 2), max=STEP_MAX))
-    if air["dead"] > max(1.0, 0.05 * air["gross"]):
+    # the triangles behind the reflectors are closed off on purpose: only the air above the
+    # duct of the driver's fold is worth a word
+    above = air["dead"] - air.get("reflectors", 0.0)
+    if above > max(1.0, 0.05 * air["gross"]):
         out.append(tr("{v} litre of the cabinet are closed off above the duct of the fold "
                       "with the driver and breathe with nothing.").format(
-                          v=round(air["dead"], 1)))
+                          v=round(above, 1)))
     if air["net"] < air["target"] - 0.5:
         out.append(tr("The cabinet holds {net} litre, not the {want} litre of the horn and "
                       "its chambers, so it will not come as low as the curve says.").format(
