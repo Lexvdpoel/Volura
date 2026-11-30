@@ -13,7 +13,9 @@ of a tapped horn rings the quarter wave of its length.
 
 *The room and the losses.* A piston of the Rayleigh integral in the limits the theory gives;
 every boundary of the room six decibels; the resistance of the mouth twice as high against a
-wall as on the floor; a duct losing more the higher the note and the wider its walls.
+wall as on the floor, and the mouth the rules ask for a quarter as small in a corner, in a box
+half as big that stops at the same note; a duct losing more the higher the note and the wider
+its walls.
 
 *The curves.* The model is linear in power and in the wiring; the low end of a front horn
 stands by its own cutoff and the one of a tapped horn by its pipe resonance, and the corner is
@@ -127,14 +129,26 @@ def test_the_settings_are_clamped_to_the_band_a_horn_is_built_in():
 
 
 def test_the_rules_fill_the_mouth_from_the_cutoff_and_the_room():
-    # a design that is not resolved yet leaves the mouth to the rules, so here the room counts
+    # a design that is not resolved yet leaves the mouth to the rules, so here the room counts.
+    # the walls are part of the mouth (`radiation_impedance` loads a mouth of S as a piston of
+    # `load * S`), so the mouth that is matched at `fc` is the one on the floor divided by the
+    # load: a horn in a corner needs a quarter of the mouth of one that stands on the floor
+    base = math.pi * (sh.C_AIR / (2.0 * math.pi * sh.FC_DEFAULT)) ** 2
     for space in sh.SPACES:
         d = sh.rules(sh.Design(DRV, space=space, size=40.0))
-        assert d["sm"] == pytest.approx(sh.MOUTH_IDEAL * 0.40 * d["mouth_ideal"], rel=1e-9)
-        assert d["mouth_ideal"] == pytest.approx(
-            sh.SPACES[space]["load"] * math.pi * (sh.C_AIR / (2.0 * math.pi * d["fc"])) ** 2)
-    assert sh.rules(sh.Design(DRV, space="quarter"))["sm"] < \
-        sh.rules(sh.Design(DRV, space="eighth"))["sm"]
+        load = float(sh.SPACES[space]["load"])
+        assert d["sm"] == pytest.approx(sh.MOUTH_IDEAL * 0.40 * base / load, rel=1e-9)
+        assert d["mouth_ideal"] == pytest.approx(base / load, rel=1e-9)
+    assert sh.rules(sh.Design(DRV, space="eighth"))["sm"] < \
+        sh.rules(sh.Design(DRV, space="quarter"))["sm"] < \
+        sh.rules(sh.Design(DRV, space="half"))["sm"]
+    # that is the point of the room: what the radiation model sees is the same matched mouth in
+    # every space, only spread over a different number of images
+    seen = [float(sh.SPACES[sp]["load"]) * sh.rules(sh.Design(DRV, space=sp,
+                                                              size=40.0))["sm"]
+            for sp in ("half", "quarter", "eighth")]
+    assert seen[1] == pytest.approx(seen[0], rel=1e-9)
+    assert seen[2] == pytest.approx(seen[0], rel=1e-9)
     # the throat of a front horn is the cone divided by the compression
     d = sh.rules(sh.Design(DRV, horn="front", compression=2.5))
     assert d["st"] == pytest.approx(DRV.sd * 1e-4 / 2.5, rel=1e-9)
@@ -437,6 +451,97 @@ def test_a_wall_makes_the_air_in_front_of_the_mouth_heavier_and_stiffer():
     assert z["quarter"] == pytest.approx(2.0 * sh.piston_impedance(2.0 * s, f)[0], rel=1e-9)
     assert sh.mouth_load(s, f, matched=True)[0] == pytest.approx(sh.RHO * sh.C_AIR / s)
     assert all(z[sp].real > 0.0 for sp in sh.SPACES)
+
+
+def test_a_horn_in_a_corner_wants_a_smaller_mouth_and_a_smaller_box():
+    """The walls are an extension of the mouth, not a neighbour: `radiation_impedance` loads a
+    mouth of `S` in a corner as a piston of `4 S`, so the mouth that is matched at `fc` is the
+    one of the floor divided by the load. A big sub tapped for 40 Hz then fits in a corner at
+    all - the mouth of the old rule wants a cabinet of several metres - and what it needs there
+    is less than two thirds of the box of the same horn on the floor, at the same low end."""
+    from volura.speaker_drivers import KNOWN
+
+    for name, horn, fc in (("15TBX100", "tapped", 40.0), ("15TBX100", "front", 45.0),
+                           ("18FH500", "tapped", 40.0)):
+        drv = next(d for d in KNOWN if d.name == name)
+        got = {}
+        for space in sh.SPACES:
+            d = sh.align(sh.clamp(sh.Design(drv, horn=horn, fc=fc, space=space)))
+            cab = sh.cabinet(d)                       # it fits; nothing is built too short
+            w, dp, h = cab["outer"]
+            got[space] = (d.sm, w * dp * h / 1e6, sh.bandwidth(sh.built_design(d))["f3"])
+        # what the radiation model sees is one and the same matched mouth in every room
+        for space in sh.SPACES:
+            assert (float(sh.SPACES[space]["load"]) * got[space][0]
+                    == pytest.approx(got["half"][0], rel=1e-9))
+        assert got["eighth"][0] < got["quarter"][0] < got["half"][0]
+        # the corner pays for the walls with boards, not with a corner it never reaches
+        assert got["eighth"][1] < 0.6 * got["half"][1]
+        assert got["half"][1] > got["quarter"][1] > got["eighth"][1]
+        assert got["eighth"][2] == pytest.approx(got["half"][2], rel=0.2)
+        assert got["eighth"][2] < sh.PLATEAU_LO * fc
+
+
+def test_a_mouth_that_is_too_small_is_quoted_against_the_matched_mouth_of_its_room():
+    # when neither the chamber behind the cone nor the cutoff of the flare explains where the
+    # curve stops, `low_end_by` blames the mouth and says how big it is of the matched one; the
+    # matched mouth of a corner is a quarter of the one on the floor, so the same boards are
+    # four times as near the match there as they are in the middle of the room
+    base = math.pi * (sh.C_AIR / (2.0 * math.pi * 40.0)) ** 2
+    part = {}
+    for space in sh.SPACES:
+        d = sh.resolved(sh.clamp(sh.Design(DRV, horn="front", fc=40.0, sm=0.015,
+                                           length=3000.0, vrc=48.0, space=space)))
+        band = sh.bandwidth(d)
+        assert band["f3"] > sh.FC_TOL * sh.rear_resonance(DRV, d.vrc)
+        load = float(sh.SPACES[space]["load"])
+        part[space] = 100.0 * d.sm * load / base
+        assert sh.low_end_by(d, band)[1] == sh.tr(
+            "the mouth of {a} cm2, {p} % of the matched one").format(
+                a=round(d.sm * 1e4, 1), p=round(part[space]))
+    assert part["quarter"] == pytest.approx(2.0 * part["half"], rel=0.02)
+    assert part["eighth"] == pytest.approx(4.0 * part["half"], rel=0.02)
+
+
+def test_the_matched_mouth_of_a_room_shrinks_with_every_wall_and_never_divides_by_nothing():
+    base = math.pi * (sh.C_AIR / (2.0 * math.pi * 40.0)) ** 2
+    assert sh._mouth_ideal(40.0, 1.0) == pytest.approx(base, rel=1e-12)
+    assert sh._mouth_ideal(40.0, 2.0) == pytest.approx(base / 2.0, rel=1e-12)
+    assert sh._mouth_ideal(40.0, 4.0) == pytest.approx(base / 4.0, rel=1e-12)
+    # the match is the half wave of the cutoff: a doubling of fc needs a quarter of the mouth
+    assert sh._mouth_ideal(80.0, 1.0) == pytest.approx(base / 4.0, rel=1e-12)
+    # and neither a room without walls nor a cutoff of nothing is a crash or a negative area
+    assert sh._mouth_ideal(40.0, 0.0) > 0.0 and math.isfinite(sh._mouth_ideal(40.0, 0.0))
+    assert sh._mouth_ideal(40.0, -2.0) > 0.0
+    assert sh._mouth_ideal(0.0, 1.0) > sh._mouth_ideal(40.0, 1.0)
+
+
+def test_a_mouth_too_small_for_its_cone_is_still_a_horn_and_not_a_flat_pipe():
+    # a 15 inch cone wants a throat of a few hundred cm2, while the matched mouth of a corner
+    # at the top of the range is a fifth of that: no throat reaches the compression there. The
+    # rules then stop the throat a fifth below the mouth instead of letting the two become
+    # equal, because `resolved` asks a bigger mouth than throat of every design it builds.
+    from volura.speaker_drivers import KNOWN
+
+    for name in ("15TBX100", "18FH500"):
+        drv = next(d for d in KNOWN if d.name == name)
+        for space in sh.SPACES:
+            for size in (sh.MOUTH_SIZE_MIN, sh.MOUTH_SIZE_MAX):
+                for horn in sh.HORNS:
+                    d = sh.resolved(sh.clamp(sh.Design(drv, horn=horn, fc=sh.FC_MAX,
+                                                       size=size, space=space)))
+                    assert d.st > 0.0 and d.sm > d.st and d.length > 0.0
+                    band = sh.bandwidth(d)
+                    assert band["f3"] > 0.0 and math.isfinite(band["f3"])
+    degenerate = sh.clamp(sh.Design(next(d for d in KNOWN if d.name == "15TBX100"),
+                                    horn="tapped", fc=sh.FC_MAX, size=sh.MOUTH_SIZE_MIN,
+                                    space="eighth"))
+    r = sh.rules(degenerate)
+    want = sb.group(degenerate.driver, degenerate.count, degenerate.wiring)["sd"]
+    assert r["sm"] < want / degenerate.compression   # no throat reaches what the cone wants
+    assert r["sm"] / r["st"] == pytest.approx(1.2, rel=1e-9)
+    built = sh.resolved(degenerate)
+    assert built.sm / built.st == pytest.approx(1.2, rel=1e-6)
 
 
 def test_a_long_duct_of_wide_walls_loses_more_of_the_note():
@@ -859,6 +964,17 @@ def test_the_summary_says_how_big_the_mouth_is_and_what_holds_the_low_end():
     tapped = dict(sh.summary(TAPPED))
     assert tapped[sh.tr("Low end set by")] == sh.tr("the pipe resonance of {f} Hz").format(
         f=round(sh.C_AIR / (2.0 * TAPPED.length / 1000.0), 1))
+    # that row is a part of the matched mouth of the room the horn stands in, and every wall
+    # makes that match smaller: a corner horn says the same per cent as the one on the floor and
+    # has a quarter of the mouth to show for it
+    parts, mouths = {}, {}
+    for space in sh.SPACES:
+        d = sh.resolved(sh.clamp(sh.Design(DRV, horn="front", fc=40.0, size=40.0,
+                                           space=space)))
+        parts[space] = float(dict(sh.summary(d))[sh.tr("Mouth of the matched one")].split()[0])
+        mouths[space] = d.sm
+    assert parts["half"] == parts["quarter"] == parts["eighth"]
+    assert mouths["eighth"] == pytest.approx(mouths["half"] / 4.0, rel=1e-9)
 
 
 def test_the_summary_is_a_table_of_ready_texts():

@@ -761,13 +761,19 @@ def _mouth_ideal(fc: float, load: float) -> float:
     """m2, the mouth that would really load the air down to `fc` in this room.
 
     A piston of radius `a` is matched to the air around `k a = 1`, so `a = c / (2 pi fc)` and
-    with the image load of the room the area is `load pi (c / (2 pi fc))^2`. At 40 Hz on the
-    floor that is six square metres, two metres square, which is why no bass horn in the
-    world has one; `MOUTH_IDEAL` says how much of it the rules ask for and the rest is paid
-    for with the peak and the ripple the graph shows.
+    on the floor that area is `pi (c / (2 pi fc))^2`. The room does the rest the way
+    `radiation_impedance` says it does: the image method replaces the mouth of area `S` by a
+    piston of `load * S`, because a wall next to the mouth is not a neighbour but an extension
+    of it, so the walls carry part of the match and the physical mouth that is matched at `fc`
+    is the one of the floor *divided* by the load. A horn in a corner therefore wants a quarter
+    of the mouth a horn on the floor wants, which is why the same corner horn reaches lower in
+    a box that is half as big. At 40 Hz on the floor the matched mouth is still six square
+    metres, two metres square, which is why no bass horn in the world has one; `MOUTH_IDEAL`
+    says how much of it the rules ask for and the rest is paid for with the peak and the ripple
+    the graph shows.
     """
     fc = max(1.0, float(fc))
-    return max(0.0, float(load)) * math.pi * (C_AIR / (2.0 * math.pi * fc)) ** 2
+    return math.pi * (C_AIR / (2.0 * math.pi * fc)) ** 2 / max(1e-9, float(load))
 
 
 def rear_resonance(driver: Driver, vrc: float, count: int = 1,
@@ -811,10 +817,15 @@ def _throat_at(target: float, sm: float, length: float, tap: float, flare: str,
     tapped horn the compression is about the area *at the tap*. That area grows with the
     throat and the rest is fixed, so bisection finds it; 60 halvings is less than a micron
     of area.
+
+    A big cone in a small mouth has no throat that reaches `target`: even a throat as big as
+    the mouth is too small. There is no flare left to find then, and the throat stops a fifth
+    below the mouth, which is the smallest ratio the rules allow, so that the horn stays
+    buildable and the low-end warning is the one that tells the user about it.
     """
     target, sm = max(1e-6, float(target)), max(1e-5, float(sm))
     if sm <= target:
-        return sm
+        return sm / 1.2
     lo, hi = target * 1e-4, sm
     for _ in range(60):
         mid = (lo + hi) / 2.0
@@ -828,7 +839,7 @@ def _throat_at(target: float, sm: float, length: float, tap: float, flare: str,
 def rules(design: Design) -> dict:
     """The sizes of a horn, as a dict that `resolved` fills the design from.
 
-    * the mouth is `MOUTH_IDEAL` of the matched piston of `fc` (`_mouth_ideal`), times the
+    * the mouth is `MOUTH_IDEAL` of the matched piston of `fc` (`_mouth_ideal`), divided by the
       image load of the room and times `size` in per cent;
     * the throat is the cone area divided by the compression; for a tapped horn that is the
       area at the tap, so `_throat_at` looks for the throat that gives it;
