@@ -289,6 +289,14 @@ gets for free.
   number and letter signs, left aligned because a reader's hand starts at the left edge. The same
   text stands in letters above the dots, so sighted people read the label too, and the dots are
   caps on the plate, so the label prints without support
+- **QR Code Tag** (Draw > Parts): a printable QR code on a plate, encoded the way ISO/IEC 18004
+  describes it: your text, link or number in numeric, alphanumeric or byte coding, in the smallest
+  code that holds it with the error correction you pick, up to version 25. You set how big a module
+  is - 1.6 mm is what a phone reads at arm's length - and the quiet zone of light modules a reader
+  needs around the code is the margin of the plate at the same time. The code stands on the plate as
+  a second colour or is engraved into it, a caption in letters says what it links to, and a hole
+  above the code hangs the tag on a hook or a screw; it lands on the bed to the right of your model
+  as one undo step
 - **3D Text** (Draw): a part made of letters: your text in any font of your computer, several
   lines, as thick as you like, standing on the bed with the holes of o, a and 8 in it. On an
   **arc** the letters follow a circle of the radius you enter, each letter turned to that circle:
@@ -300,8 +308,10 @@ gets for free.
   middle of the face and reads the way that face reads: along x on a lid, along the long edge of a
   wall, and always upright and never mirrored. Turn it, slide it over the face, and watch it as a
   ghost in the model before you accept; one undo takes it off again. A drawing comes from an SVG or
-  DXF file, scaled to the width you type, holes and all. Engraving deeper than the part is thick
-  under that face is refused. A raised shape wears a colour you pick — the colour of the part by
+  DXF file, scaled to the width you type, holes and all. A **QR code** is the third source: a link
+  or a number on a part, scaled to the width you type, where the light quiet zone a reader needs
+  round the code has to lie on the face too, which the dialog checks. Engraving deeper than the
+  part is thick under that face is refused. A raised shape wears a colour you pick — the colour of the part by
   default — so a name in another filament prints as one part with two colours, and a face of the
   part that was painted keeps its paint
 - **Cable Clip** (Draw > Parts): a printable clip that keeps a cable, a hose or a bundle

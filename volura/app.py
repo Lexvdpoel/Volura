@@ -35,6 +35,7 @@ from . import (__version__, background, bag_clip, ball_joint, battery_holder, bi
                hex_key_holder, hinge, hose_adapter, hose_clamp, i18n, joints,
                keyschemes, knob, label_plate, linking, lithophane, soap_dish, screw_jar, snap_fit,
                nesting, ops, part_favourites, pegboard, pen_cup, phone_stand, plant_label, plant_pot, pulley,
+               qr,
                plates, printer_link, print_history, print_queue, print_watch,
                sheet3d, sheettools, slice_presets, svg,
                spacemouse, spool_adapter, spools, spring, standoff, storage_bin, text3d, theme, threads, tie_mount,
@@ -206,7 +207,7 @@ PART_CATEGORIES = (
     (tr_noop("&Home and Desk"), ("a_bag_clip", "a_braille_label", "a_coaster", "a_cookie_cutter",
                                  "a_desk_hook", "a_door_wedge", "a_label_plate", "a_lithophane",
                                  "a_pen_cup", "a_phone_stand", "a_plant_label", "a_plant_pot",
-                                 "a_soap_dish", "a_wall_hook")),
+                                 "a_qr_code_tag", "a_soap_dish", "a_wall_hook")),
 )
 
 
@@ -830,6 +831,52 @@ class Settings:
             self.braille_hole = 0.0
         self.braille_hole = max(0.0, min(braille.HOLE_MAX, self.braille_hole))
         self.braille_letters = self._bool("braille_letters", True)
+        self.qr_text = (str(self.q.value("qr_text", "https://volura.example")).strip()
+                        or "https://volura.example")
+        self.qr_ecc = str(self.q.value("qr_ecc", "M"))
+        if self.qr_ecc not in qr.ECC_LEVELS:
+            self.qr_ecc = "M"
+        try:
+            self.qr_module = float(self.q.value("qr_module", qr.MODULE_START))
+        except (TypeError, ValueError):
+            self.qr_module = qr.MODULE_START
+        self.qr_module = max(qr.MODULE_MIN, min(qr.MODULE_MAX, self.qr_module))
+        try:
+            self.qr_thickness = float(self.q.value("qr_thickness", 2.0))
+        except (TypeError, ValueError):
+            self.qr_thickness = 2.0
+        self.qr_thickness = max(qr.THICKNESS_MIN, min(qr.THICKNESS_MAX, self.qr_thickness))
+        try:
+            self.qr_relief = float(self.q.value("qr_relief", 0.8))
+        except (TypeError, ValueError):
+            self.qr_relief = 0.8
+        self.qr_relief = max(qr.RELIEF_MIN, min(qr.RELIEF_MAX, self.qr_relief))
+        self.qr_mode = str(self.q.value("qr_mode", "raised"))
+        if self.qr_mode not in qr.TAG_MODES:
+            self.qr_mode = "raised"
+        try:
+            self.qr_quiet = int(float(self.q.value("qr_quiet", qr.QUIET_DEFAULT)))
+        except (TypeError, ValueError):
+            self.qr_quiet = qr.QUIET_DEFAULT
+        self.qr_quiet = max(qr.QUIET_MIN, min(qr.QUIET_MAX, self.qr_quiet))
+        try:
+            self.qr_radius = float(self.q.value("qr_radius", 2.0))
+        except (TypeError, ValueError):
+            self.qr_radius = 2.0
+        self.qr_radius = max(0.0, min(20.0, self.qr_radius))
+        try:
+            self.qr_hole = float(self.q.value("qr_hole", 0.0))
+        except (TypeError, ValueError):
+            self.qr_hole = 0.0
+        self.qr_hole = max(0.0, min(qr.HOLE_MAX, self.qr_hole))
+        self.qr_caption = str(self.q.value("qr_caption", "")).strip()
+        # the code and its plate are two filaments, so both start in the colors a camera reads
+        self.qr_plate_color = str(self.q.value("qr_plate_color", "#f2f2f2")).strip()
+        if not QColor(self.qr_plate_color).isValid():
+            self.qr_plate_color = "#f2f2f2"
+        self.qr_code_color = str(self.q.value("qr_code_color", "#000000")).strip()
+        if not QColor(self.qr_code_color).isValid():
+            self.qr_code_color = "#000000"
         self.text3d_text = str(self.q.value("text3d_text", "Volura")).strip() or "Volura"
         self.text3d_family = str(self.q.value("text3d_family", "")).strip()
         try:
@@ -870,6 +917,9 @@ class Settings:
             self.face_text_width = face_text.WIDTH_START
         self.face_text_width = max(face_text.WIDTH_MIN,
                                    min(face_text.WIDTH_MAX, self.face_text_width))
+        self.face_text_ecc = str(self.q.value("face_text_ecc", "M"))
+        if self.face_text_ecc not in qr.ECC_LEVELS:
+            self.face_text_ecc = "M"
         try:
             self.face_text_relief = float(self.q.value("face_text_relief", 0.8))
         except (TypeError, ValueError):
@@ -2033,6 +2083,18 @@ class Settings:
         self.q.setValue("braille_radius", self.braille_radius)
         self.q.setValue("braille_hole", self.braille_hole)
         self.q.setValue("braille_letters", self.braille_letters)
+        self.q.setValue("qr_text", self.qr_text)
+        self.q.setValue("qr_ecc", self.qr_ecc)
+        self.q.setValue("qr_module", self.qr_module)
+        self.q.setValue("qr_thickness", self.qr_thickness)
+        self.q.setValue("qr_relief", self.qr_relief)
+        self.q.setValue("qr_mode", self.qr_mode)
+        self.q.setValue("qr_quiet", self.qr_quiet)
+        self.q.setValue("qr_radius", self.qr_radius)
+        self.q.setValue("qr_hole", self.qr_hole)
+        self.q.setValue("qr_caption", self.qr_caption)
+        self.q.setValue("qr_plate_color", self.qr_plate_color)
+        self.q.setValue("qr_code_color", self.qr_code_color)
         self.q.setValue("text3d_text", self.text3d_text)
         self.q.setValue("text3d_family", self.text3d_family)
         self.q.setValue("text3d_height", self.text3d_height)
@@ -2046,6 +2108,7 @@ class Settings:
         self.q.setValue("face_text_mode", self.face_text_mode)
         self.q.setValue("face_text_file", self.face_text_file)
         self.q.setValue("face_text_width", self.face_text_width)
+        self.q.setValue("face_text_ecc", self.face_text_ecc)
         self.q.setValue("face_text_relief", self.face_text_relief)
         self.q.setValue("face_text_rotation", self.face_text_rotation)
         self.q.setValue("face_text_offset_x", self.face_text_offset_x)
@@ -3451,6 +3514,16 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                                  tr("Add a printable Braille label to the model: the text in "
                                     "raised dots in the sizes a fingertip reads, with the same "
                                     "text in letters above the dots and a hole to hang it up"))
+        # ---- QR code tag
+        self.a_qr_code_tag = A(tr("QR Code Tag…"),
+                               lambda checked=False: self.qr_code_tag_dialog(), None,
+                               "qr_code_tag", False,
+                               tr("Add a printable tag with a QR code on it to the model: the size "
+                                  "of the code is said in its squares, so a phone reads it from as "
+                                  "far as you want; it stands raised in a second color on the plate "
+                                  "or is engraved into it so it still reads after the paint, the "
+                                  "error correction says how much of it may be damaged, and a "
+                                  "caption tells in letters what the code links to"))
         # ---- cable clip
         self.a_cable_clip = A(tr("Cable Clip…"),
                               lambda checked=False: self.cable_clip_dialog(), None, None,

@@ -37,7 +37,7 @@ from . import (background, bag_clip, ball_joint, battery_holder, bin_rack, bit_h
                joints, knob, label_plate, lithophane, max_speed_test, ops, paint_split,
                part_favourites, pegboard,
                pen_cup, phone_stand, plant_label, plant_pot, plates, pressure_advance_test,
-               print_queue, pulley, retraction_test, screw_jar, snap_fit, soap_dish, slicer,
+               print_queue, pulley, qr, retraction_test, screw_jar, snap_fit, soap_dish, slicer,
                spool_adapter, spring,
                standoff, storage_bin, stringing_test, temperature_tower, text3d, theme, threads,
                tie_mount, wall_hook)
@@ -60,7 +60,7 @@ from .part_dialogs import (BagClipDialog, BallJointDialog, BatteryHolderDialog, 
                            LabelPlateDialog,
                            LithophaneDialog, PegboardDialog, PenCupDialog, PhoneStandDialog,
                            PlantLabelDialog, PlantPotDialog, ProjectBoxDialog, PulleyDialog,
-                           ScrewJarDialog,
+                           QRCodeTagDialog, ScrewJarDialog,
                            SnapFitDialog, SoapDishDialog, SpoolAdapterDialog, SpringDialog,
                            StandoffDialog, StorageBinDialog,
                            Text3DDialog, TieMountDialog, WallHookDialog)
@@ -514,6 +514,83 @@ class PrintMixin:
             self.view.set_status(tr("Braille label failed: {error}").format(error=exc))
 
         background.run(self, work, text=tr("Building the Braille label…"), on_done=done,
+                       on_error=failed)
+
+    # ------------------------------------------------------------ QR code tag
+    def qr_code_tag_dialog(self):
+        """Draw > Parts > Home and Desk > QR Code Tag…: a tag that carries a link."""
+        dlg = QRCodeTagDialog(self)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        self.settings.qr_text = str(options["text"])
+        self.settings.qr_ecc = str(options["ecc"])
+        self.settings.qr_module = float(options["module"])
+        self.settings.qr_thickness = float(options["thickness"])
+        self.settings.qr_relief = float(options["relief"])
+        self.settings.qr_mode = str(options["mode"])
+        self.settings.qr_quiet = int(options["quiet"])
+        self.settings.qr_radius = float(options["radius"])
+        self.settings.qr_hole = float(options["hole"])
+        self.settings.qr_caption = str(options["caption"])
+        self.settings.qr_plate_color = str(options["plate_color"])
+        self.settings.qr_code_color = str(options["code_color"])
+        self.settings.save()
+        made = self.make_qr_tag_model(options)
+        self.setFocus()
+        return made
+
+    def make_qr_tag_model(self, options):
+        """The QR code tag as printed parts: one undo step, on the bed next to the model.
+
+        A code is a few hundred rectangles and a boolean with the plate over all of them, so the
+        tag is built in the background, like the label plate, and the window keeps responding. A
+        raised code comes back as two parts and stands in the model as two groups - the plate and
+        the code, each in the color it was picked in - because that is what a printer with two
+        filaments wants; an engraved code is one part and one group. The whole tag is moved as one,
+        so the code stays on the plate, and it is placed on the free place to the right of what is
+        already in the model, so a second tag does not land in the first one. The groups keep the
+        names the module gives them, because that is what the Materials panel shows.
+        """
+        self.set_mode("3d")
+        doc = self.doc
+        size = {k: options[k] for k in ("text", "ecc", "module", "thickness", "relief", "mode",
+                                        "quiet", "radius", "hole", "caption")}
+        colors = [str(options.get("plate_color") or self.settings.qr_plate_color),
+                  str(options.get("code_color") or self.settings.qr_code_color)]
+        bb = doc.model_bbox()
+        bx, by, _bz = self.settings.bed_size
+
+        def work(report):
+            report(0.1, tr("Building the QR code tag…"))
+            parts = qr.qr_tag(**size)
+            built = []
+            for _name, m in parts:
+                if m.status() != mf.Error.NoError or m.is_empty():
+                    raise ValueError(tr("the result is not a valid volume"))
+                built.append(m)
+            lo = np.min([np.asarray(m.bounding_box()[:3], dtype=float) for m in built], axis=0)
+            hi = np.max([np.asarray(m.bounding_box()[3:], dtype=float) for m in built], axis=0)
+            mid = 0.5 * (lo + hi)
+            x = 0.5 * bx if bb is None else float(bb[1][0]) + 10.0 + 0.5 * (hi[0] - lo[0])
+            return [(name, m.translate((x - mid[0], 0.5 * by - mid[1], -lo[2])))
+                    for (name, _m), m in zip(parts, built)]
+
+        def done(made):
+            doc.checkpoint()                # one undo takes the tag and its code away again
+            sel = []
+            for (name, m), color in zip(made, colors):
+                g = ops.group_from_manifold(doc, m, color, name)
+                sel.append(("g", g.id, g.id))
+            doc.set_selection(sel)
+            doc.notify()
+            self.view.set_status(tr("QR code tag added."))
+
+        def failed(exc):
+            self.view.set_status(tr("QR code tag failed: {error}").format(error=exc))
+
+        background.run(self, work, text=tr("Building the QR code tag…"), on_done=done,
                        on_error=failed)
 
     # ------------------------------------------------------------ 3D text

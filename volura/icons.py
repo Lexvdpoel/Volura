@@ -561,6 +561,23 @@ SVG = {
                      f'<circle cx="14.6" cy="14.8" r="1.3" fill="#2f6fd6"/>'
                      f'<circle cx="17.4" cy="12" r="1.3" fill="#2f6fd6"/>'
                      f'<circle cx="17.4" cy="14.8" r="1.3" fill="#2f6fd6"/>',
+    # QR code tag: a plate with a code on it, three finder squares and the modules between them
+    "qr_code_tag": f'<rect x="2.2" y="2.2" width="19.6" height="19.6" rx="2.4" fill="#eef2f7" '
+                   f'{S()}/>'
+                   f'<rect x="5" y="5" width="4.6" height="4.6" rx="0.6" {N} stroke="#2f6fd6" '
+                   f'stroke-width="1.3"/>'
+                   f'<rect x="6.5" y="6.5" width="1.6" height="1.6" fill="#2f6fd6"/>'
+                   f'<rect x="14.4" y="5" width="4.6" height="4.6" rx="0.6" {N} stroke="#2f6fd6" '
+                   f'stroke-width="1.3"/>'
+                   f'<rect x="15.9" y="6.5" width="1.6" height="1.6" fill="#2f6fd6"/>'
+                   f'<rect x="5" y="14.4" width="4.6" height="4.6" rx="0.6" {N} stroke="#2f6fd6" '
+                   f'stroke-width="1.3"/>'
+                   f'<rect x="6.5" y="15.9" width="1.6" height="1.6" fill="#2f6fd6"/>'
+                   f'<rect x="12.4" y="12.4" width="2" height="2" fill="#2b2b2b"/>'
+                   f'<rect x="15.6" y="12.4" width="2" height="2" fill="#2b2b2b"/>'
+                   f'<rect x="12.4" y="15.6" width="2" height="2" fill="#2b2b2b"/>'
+                   f'<rect x="17.8" y="15.6" width="2" height="2" fill="#2b2b2b"/>'
+                   f'<rect x="15.6" y="17.8" width="2" height="2" fill="#2b2b2b"/>',
     # soap dish: a bar of soap on ribs, over a floor the water runs through
     "soap_dish": f'<path d="M2.6 12.6 L21.4 12.6 L21.4 19 L2.6 19 Z" fill="#eef2f7" {S()}/>'
                  f'<path d="M6.6 15.4 L6.6 18.4 M10.2 15.4 L10.2 18.4 M13.8 15.4 L13.8 18.4 '

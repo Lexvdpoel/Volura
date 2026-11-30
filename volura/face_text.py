@@ -17,9 +17,10 @@ front of a box follows that box. The direction up the face always points up in t
 letters are never upside down and never mirrored: what stands on the front of a box prints as the
 same word, not as its reflection.
 
-The **shape** is the text, or an SVG or DXF drawing scaled to the width that is asked for. Holes
-stay holes: the counter of an o and the hole of a logo are left out of the shape, so a raised logo
-stands round its own holes too.
+The **shape** is the text, an SVG or DXF drawing scaled to the width that is asked for, or a QR code
+of that width: `qr` makes that code, and one module of it is the width over the number of modules of
+the version the text landed in. Holes stay holes: the counter of an o and the hole of a logo are left
+out of the shape, so a raised logo stands round its own holes too.
 
 The **color** of a raised shape is picked in the dialog and is the color of the part by default, so
 a name in another filament prints as one part with two colors. Manifold remembers per triangle from
@@ -29,7 +30,9 @@ painted face included. The wall and the floor of an engraving wear the color of 
 that is the material they are cut from.
 
 The **fit** is whether the shape stands on the face: a logo half over the edge of a lid prints
-hanging in the air, so the dialog says it, without forbidding it. The **depth** of an engraving is
+hanging in the air, so the dialog says it, without forbidding it. A QR code is tested with the quiet
+zone of light modules a reader needs around it, because a code whose band falls off the face reads
+badly even when every dark module of it stands on the face. The **depth** of an engraving is
 not free: an engraving deeper than the part is thick under that face comes out at the back, so it
 is refused; the part itself is asked, not the distance to the other side, because a pocket under a
 rib has nothing above it to hold it.
@@ -42,7 +45,7 @@ from dataclasses import dataclass
 import manifold3d as mf
 import numpy as np
 
-from . import geom, ops, text3d, vector_import
+from . import geom, ops, qr, text3d, vector_import
 from .brep import Entities, manifold_from_tris
 from .i18n import tr
 
@@ -65,7 +68,7 @@ WIDTH_START = 40.0
 RELIEF_MIN, RELIEF_MAX = 0.1, 20.0
 #: what can go on a face, and how
 MODES = ("raised", "engraved")
-SOURCES = ("text", "drawing")
+SOURCES = ("text", "drawing", "qr")
 #: the rotation of the dialog: a quarter turn is how text turns on a wall
 ROTATION_MIN, ROTATION_MAX = -360.0, 360.0
 
@@ -79,7 +82,11 @@ class Spec:
     it is scaled to, the height along. `relief` is how high the shape stands above the face, or -
     for an engraving - how deep it goes in; `rotation` turns it about the normal of the face, in
     degrees, and `offset_x` with `offset_y` move it over the face along its reading direction and
-    up that face. `color` is the color of the raised shape, empty for the color of the part itself;
+    up that face. For a QR code the `text` is what the code holds - a link, a number, a word - and
+    `ecc` says how much of it may be damaged and still be read, one of `qr.ECC_LEVELS`, while
+    `width` is how wide the whole code becomes: one module of it is that width over the number of
+    modules of the version the text landed in.
+    `color` is the color of the raised shape, empty for the color of the part itself;
     an engraving always wears the color of the part, because a cut surface is the material it was
     cut from.
     """
@@ -91,6 +98,7 @@ class Spec:
     bold: bool = False
     file: str = ""
     width: float = WIDTH_START
+    ecc: str = "M"
     relief: float = 0.8
     rotation: float = 0.0
     offset_x: float = 0.0
@@ -267,14 +275,32 @@ def face_cs(ents, fid, pl: geom.Plane) -> mf.CrossSection:
     return geom.cs_from_loops([pl.to_local(p) for p in ents.face_points(fid)], mf.FillRule.EvenOdd)
 
 
+def _qr(spec: Spec):
+    """The matrix of the code of `spec` and the size of one module of it on the face: the width of
+    the whole code, which is what the dialog asks for, over the number of modules of the version
+    the text landed in.
+    """
+    matrix = qr.encode(spec.text, spec.ecc)
+    module = _width(spec) / matrix.shape[0]
+    if module < qr.MODULE_MIN - 1e-9:      # the width is typed, so 16.8 mm for 21 modules is 0.8
+        raise ValueError(tr("The modules of this code would be {m} mm, which prints nothing; "
+                            "make it at least {w} mm wide.")
+                         .format(m=f"{module:.2f}",
+                                 w=f"{qr.MODULE_MIN * matrix.shape[0]:.1f}"))
+    return matrix, module
+
+
 def cross_section(spec: Spec) -> mf.CrossSection:
-    """The shape as it lies flat, centred on the origin of the face: the letters, or the drawing.
+    """The shape as it lies flat, centred on the origin of the face: the letters, the drawing or
+    the code.
 
     Text takes the outlines of 3D text, centred as a block is centred, so the middle of the face
     also carries the middle of the word. A drawing is read the way an import reads one and scaled
     so that its widest point becomes `width` millimetres; the height and the holes of the source
-    go along with it. Nothing closed in the file, a file of another
-    kind and text that draws nothing are all refused, because there would be nothing to see.
+    go along with it. A QR code of `width` millimetres wide is the code of the `text`, one module
+    of it that wide over the number of modules the version it landed in has. Nothing closed in the
+    file, a file of another kind and text that draws nothing are all refused, because there would
+    be nothing to see.
     """
     if spec.source == "text":
         cs = mf.CrossSection(text3d.plan(spec.text, spec.family or None, spec.height,
@@ -290,6 +316,9 @@ def cross_section(spec: Spec) -> mf.CrossSection:
                              .format(error=exc.strerror or exc)) from None
         regios, _open = vector_import.prepare(drawing, target_width=_width(spec))
         cs = vector_import.cross_section(regios)
+    elif spec.source == "qr":
+        matrix, module = _qr(spec)
+        cs = qr.qr_cross_section(matrix, module)
     else:
         raise ValueError(tr("unknown face text source {source}").format(source=spec.source))
     if cs.is_empty() or cs.area() <= FACE_MIN:
@@ -333,6 +362,19 @@ def fits(face_cs_, shape_cs) -> bool:
     if face_cs_.is_empty():
         return False
     return (shape_cs - face_cs_).area() <= FIT_TOL
+
+
+def fit_cross_section(spec: Spec) -> mf.CrossSection:
+    """The shape the fit of `spec` is tested with on a face.
+
+    For a QR code that is the code together with the quiet zone of light modules a reader needs
+    around it, because a code whose band falls off the face reads badly even when every dark module
+    of it stands on the face. Text and a drawing are tested as they are.
+    """
+    if spec.source == "qr":
+        matrix, module = _qr(spec)
+        return qr.quiet_cross_section(matrix, module)
+    return cross_section(spec)
 
 
 def _face_tags(g):
@@ -424,11 +466,14 @@ def preview(g, fid, spec: Spec) -> Check:
     shows that in the status bar, because a part can be big enough for that to be work.
 
     A shape that hangs over the edge of the face comes back with `on_face` off: a logo that is cut
-    by the edge of a lid is sometimes what was meant, so that is something to say, not to forbid.
+    by the edge of a lid is sometimes what was meant, so that is something to say, not to forbid. A
+    QR code is measured with its quiet zone, so a code whose band of light modules falls off the
+    face is said too, even when every dark module of it still stands on the face.
     """
     cs = cross_section(spec)
     pl = frame(g.ents, fid, spec)
-    return Check(solid(cs, pl, spec.mode, spec.relief), fits(face_cs(g.ents, fid, pl), cs))
+    return Check(solid(cs, pl, spec.mode, spec.relief),
+                 fits(face_cs(g.ents, fid, pl), fit_cross_section(spec)))
 
 
 def change(g, fid, spec: Spec) -> Entities:

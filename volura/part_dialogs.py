@@ -1,7 +1,7 @@
 """The dialogs of the printable parts: the gear, the box and the small hardware.
 
 The spur gear, the project box, the knob, the standoff, the label plate, the Braille label, the
-3D text, the cable
+QR code tag, the 3D text, the cable
 clip, the print-in-place hinge and ball joint, the snap-fit clip, the battery holder, the storage
 bin and its wall rack, the timing pulley and its idler. Each one starts at the values of Settings
 and remembers the new ones; the actions that open them and the models they build live in
@@ -27,7 +27,7 @@ from . import (bag_clip, ball_joint, battery_holder, bin_rack, bit_holder, brack
                cookie_cutter, desk_hook, door_wedge, drawer_organizer, enclosure, face_text,
                fan_guard, filament_clip, fonts, gears, gridfinity, grommet, hex_key_holder,
                hinge, hose_adapter, hose_clamp, knob, label_plate, lithophane, pegboard, pen_cup,
-               phone_stand, plant_label, plant_pot, pulley, screw_jar, snap_fit, soap_dish,
+               phone_stand, plant_label, plant_pot, pulley, qr, screw_jar, snap_fit, soap_dish,
                spool_adapter, spring, standoff, storage_bin, text3d, theme, threads, tie_mount,
                vector_import, wall_hook)
 from .geom import MeshData
@@ -883,6 +883,198 @@ class BrailleLabelDialog(QDialog):
                 "letters": bool(self.letters.isChecked())}
 
 
+class QRCodeTagDialog(QDialog):
+    """The "QR Code Tag…" dialog: a printable tag that carries a QR code.
+
+    A code is read by a camera and not by an eye, so the dialog starts with what the code holds -
+    a link, a number or a text - and with how much of it may be damaged and still be read; the
+    levels are said in percent, because what a worn tag survives is what a maker cares about. The
+    size of a code is said in its module, the square a code is measured in: a phone reads a module
+    of 1.6 mm at arm's length, while a code on a wall wants several millimetres of it. Under the
+    fields the code is told in version, modules and millimetres, because those three say whether
+    this is a tag or a poster; text that is empty, or too long for any code, is said there too and
+    waits for OK.
+
+    A raised code stands on the plate in a color of its own and comes into the model as two parts,
+    so it prints in two filaments: a code only scans when the modules and the plate make a
+    difference, so it starts out black on a white plate. An engraved code is a pocket in the plate
+    and stays one part, because a pocket is the material it is cut in, and it is what a tag that is
+    painted or rubbed wants; it may not go deeper than the plate is thick. The quiet zone is the
+    band of plain plate round the code, so a reader finds where the code stops, and the margin of
+    the plate at the same time. The caption is a line of letters under the code, so the tag says
+    what it links to also for someone without a phone. The values come from Settings and are
+    remembered, the text too.
+    """
+
+    def __init__(self, win):
+        super().__init__(win)
+        s = win.settings
+        self.setWindowTitle(tr("QR Code Tag"))
+        lay = QFormLayout(self)
+
+        def spin(lo, hi, value, step=0.5):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(2)
+            sp.setSingleStep(step)
+            sp.setSuffix(" mm")
+            sp.setValue(float(value))
+            return sp
+
+        self.text = QPlainTextEdit()
+        self.text.setPlainText(s.qr_text)
+        self.text.setTabChangesFocus(True)
+        self.text.setFixedHeight(56)
+        self.text.setToolTip(tr("What the code holds: a link, a number or a text; Enter starts "
+                                "the next line"))
+        self.ecc = QComboBox()
+        for level in qr.ECC_LEVELS:
+            self.ecc.addItem(tr("{level} - {p} % may be damaged").format(
+                level=level, p=qr.ECC_DAMAGE[level]), level)
+        self.ecc.setCurrentIndex(max(0, self.ecc.findData(s.qr_ecc)))
+        self.ecc.setToolTip(tr("How much of the code may be damaged or covered and still be read"))
+        self.module = spin(qr.MODULE_MIN, qr.MODULE_MAX, s.qr_module, 0.1)
+        self.module.setToolTip(tr("One square of the code: the bigger the squares, the further "
+                                  "away a phone reads the tag"))
+        self.thickness = spin(qr.THICKNESS_MIN, qr.THICKNESS_MAX, s.qr_thickness)
+        self.thickness.setToolTip(tr("How thick the plate is"))
+        self.relief = spin(qr.RELIEF_MIN, qr.RELIEF_MAX, s.qr_relief, 0.1)
+        self.relief.setToolTip(tr("How high the code stands above the plate, or how deep it is "
+                                  "cut in"))
+        self.mode = QComboBox()
+        for label, key in ((tr("Raised"), "raised"), (tr("Engraved"), "engraved")):
+            self.mode.addItem(label, key)
+        self.mode.setCurrentIndex(max(0, self.mode.findData(s.qr_mode)))
+        self.mode.setToolTip(tr("A raised code prints in a second color, an engraved code still "
+                                "reads after the paint"))
+        self.quiet = QSpinBox()
+        self.quiet.setRange(qr.QUIET_MIN, qr.QUIET_MAX)
+        self.quiet.setValue(int(s.qr_quiet))
+        self.quiet.setToolTip(tr("The squares of plain plate round the code, which a reader needs "
+                                 "to find where the code stops and which is the margin too"))
+        self.radius = spin(0.0, 20.0, s.qr_radius)
+        self.radius.setToolTip(tr("The rounding of the corners of the plate"))
+        self.hole = spin(0.0, qr.HOLE_MAX, s.qr_hole)
+        self.hole.setToolTip(tr("A round hole through the plate, above the code, to hang the tag "
+                                "up; 0 leaves it out"))
+        self.caption = QLineEdit(str(s.qr_caption))
+        self.caption.setPlaceholderText(tr("What the tag links to, in letters"))
+        self.caption.setToolTip(tr("A line of letters under the code, so the tag can also be read "
+                                   "without a phone; empty leaves it out"))
+        self._plate = str(s.qr_plate_color)
+        self._code = str(s.qr_code_color)
+        self.plate_color = QPushButton(self._plate)
+        self.plate_color.setIcon(swatch(self._plate, 20))
+        self.plate_color.setToolTip(tr("The color of the plate the code stands on"))
+        self.plate_color.clicked.connect(self._choose_plate_color)
+        self.code_color = QPushButton(self._code)
+        self.code_color.setIcon(swatch(self._code, 20))
+        self.code_color.setToolTip(tr("The color of the code itself; a code only scans when it "
+                                      "makes a difference with its plate"))
+        self.code_color.clicked.connect(self._choose_code_color)
+        self.info = QLabel()
+        self.info.setWordWrap(True)
+        lay.addRow(tr("Text"), self.text)
+        lay.addRow(tr("Error correction"), self.ecc)
+        lay.addRow(tr("Module"), self.module)
+        lay.addRow(tr("Thickness"), self.thickness)
+        lay.addRow(tr("Relief"), self.relief)
+        lay.addRow(tr("Style"), self.mode)
+        lay.addRow(tr("Quiet zone"), self.quiet)
+        lay.addRow(tr("Corner radius"), self.radius)
+        lay.addRow(tr("Hole"), self.hole)
+        lay.addRow(tr("Caption"), self.caption)
+        lay.addRow(tr("Plate color"), self.plate_color)
+        lay.addRow(tr("Code color"), self.code_color)
+        lay.addRow("", self.info)
+        self.bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        self.bb.accepted.connect(self.accept)
+        self.bb.rejected.connect(self.reject)
+        lay.addRow(self.bb)
+        for w in (self.text.textChanged, self.ecc.currentIndexChanged, self.module.valueChanged,
+                  self.thickness.valueChanged, self.relief.valueChanged,
+                  self.mode.currentIndexChanged):
+            w.connect(self._check)
+        self._check()
+
+    def _choose_plate_color(self):
+        """The color of the plate, with the picker the Materials panel uses too."""
+        c = QColorDialog.getColor(QColor(self._plate), self, tr("Color of the plate"))
+        if c.isValid():
+            self.pick_plate_color(c.name())
+
+    def _choose_code_color(self):
+        """The color of the code, with the same picker."""
+        c = QColorDialog.getColor(QColor(self._code), self, tr("Color of the code"))
+        if c.isValid():
+            self.pick_code_color(c.name())
+
+    def pick_plate_color(self, color):
+        """Wear `color` on the plate; a word that is not a color is left alone."""
+        c = QColor(str(color or ""))
+        if c.isValid():
+            self._plate = c.name()
+            self.plate_color.setIcon(swatch(self._plate, 20))
+            self.plate_color.setText(self._plate)
+
+    def pick_code_color(self, color):
+        """Wear `color` on the code; a word that is not a color is left alone."""
+        c = QColor(str(color or ""))
+        if c.isValid():
+            self._code = c.name()
+            self.code_color.setIcon(swatch(self._code, 20))
+            self.code_color.setText(self._code)
+
+    def _check(self, *_):
+        """What the code becomes at this size, and whether there is a code at all.
+
+        The line under the fields tells the version, the number of modules and the size the code
+        becomes, because that is what says how far away a phone reads the tag; no single field of
+        the dialog says it. Text that is empty or too long for a code of any version has nothing to
+        tell and takes OK away, because a tag without a code is only a plate. An engraving deeper
+        than the plate is thick is said too, because it would be cut through the plate.
+        """
+        raised = str(self.mode.currentData()) != "engraved"
+        for w in (self.plate_color, self.code_color):
+            self.layout().setRowVisible(w, raised)
+        self.layout().labelForField(self.relief).setText(
+            tr("Depth") if not raised else tr("Relief"))
+        try:
+            matrix, _info = qr.encode_info(self.text.toPlainText(),
+                                           str(self.ecc.currentData()))
+        except ValueError as exc:
+            self._note(str(exc), True)
+            self.bb.button(QDialogButtonBox.Ok).setEnabled(False)
+            return
+        if not raised and self.relief.value() >= (self.thickness.value()
+                                                 - label_plate.ENGRAVE_ROOM):
+            self._note(tr("an engraving must leave {room} mm of plate under it")
+                       .format(room=f"{label_plate.ENGRAVE_ROOM:g}"), True)
+            self.bb.button(QDialogButtonBox.Ok).setEnabled(False)
+            return
+        self._note(qr.describe(matrix, self.module.value()), False)
+        self.bb.button(QDialogButtonBox.Ok).setEnabled(True)
+
+    def _note(self, text, bad):
+        """A line under the fields: amber when something is off, plain when it is gone again."""
+        self.info.setStyleSheet(f"color: {theme.color('warn')};" if bad else "")
+        self.info.setText(text)
+
+    def options(self) -> dict:
+        return {"text": self.text.toPlainText(),
+                "ecc": str(self.ecc.currentData()),
+                "module": round(self.module.value(), 6),
+                "thickness": round(self.thickness.value(), 6),
+                "relief": round(self.relief.value(), 6),
+                "mode": str(self.mode.currentData()),
+                "quiet": int(self.quiet.value()),
+                "radius": round(self.radius.value(), 6),
+                "hole": round(self.hole.value(), 6),
+                "caption": self.caption.text().strip(),
+                "plate_color": self._plate,
+                "code_color": self._code}
+
+
 class Text3DDialog(QDialog):
     """The "3D Text…" dialog: a part that is made of letters.
 
@@ -1025,7 +1217,11 @@ class FaceTextDialog(QDialog):
     because it would come out at the back. A raised shape wears a color of its own, picked here and
     started at the color of the part, so a name in another filament prints as one part with two
     colors; an engraving needs no color, because the pocket is the material it is cut in, so that
-    field is only shown for a relief. The values come from Settings, and the text, the font
+    field is only shown for a relief. A QR code is the third shape: its text is what the code
+    holds, its width is how wide the whole code becomes and its error correction says how much of
+    it may be damaged and still be read; a code is tested with the quiet zone of light modules a
+    reader needs around it, so a code whose band falls off the face is said too. The values come
+    from Settings, and the text, the font
     and the height are those of 3D text, because they are the same letters.
     """
 
@@ -1048,7 +1244,8 @@ class FaceTextDialog(QDialog):
 
         self.part = QLabel(str(g.name))
         self.source = QComboBox()
-        for label, key in ((tr("Text"), "text"), (tr("Drawing (SVG or DXF)"), "drawing")):
+        for label, key in ((tr("Text"), "text"), (tr("Drawing (SVG or DXF)"), "drawing"),
+                           (tr("QR code"), "qr")):
             self.source.addItem(label, key)
         self.source.setCurrentIndex(max(0, self.source.findData(s.face_text_source)))
         self.source.setToolTip(tr("Whether the shape is made of letters or comes from a drawing"))
@@ -1078,6 +1275,12 @@ class FaceTextDialog(QDialog):
         self.width = spin(face_text.WIDTH_MIN, face_text.WIDTH_MAX, s.face_text_width, 1.0)
         self.width.setToolTip(tr("How wide the drawing becomes on the face; its height scales "
                                  "along with it"))
+        self.ecc = QComboBox()
+        for level in qr.ECC_LEVELS:
+            self.ecc.addItem(tr("{level} - {p} % may be damaged").format(
+                level=level, p=qr.ECC_DAMAGE[level]), level)
+        self.ecc.setCurrentIndex(max(0, self.ecc.findData(s.face_text_ecc)))
+        self.ecc.setToolTip(tr("How much of the code may be damaged or covered and still be read"))
         self.mode = QComboBox()
         for label, key in ((tr("Raised"), "raised"), (tr("Engraved"), "engraved")):
             self.mode.addItem(label, key)
@@ -1113,6 +1316,7 @@ class FaceTextDialog(QDialog):
         lay.addRow("", self.bold)
         lay.addRow(tr("Drawing file"), where)
         lay.addRow(tr("Width"), self.width)
+        lay.addRow(tr("Error correction"), self.ecc)
         lay.addRow(tr("Style"), self.mode)
         lay.addRow(tr("Relief"), self.relief)
         lay.addRow(tr("Color"), self.color)
@@ -1126,6 +1330,7 @@ class FaceTextDialog(QDialog):
         lay.addRow(self.bb)
         self.source.currentIndexChanged.connect(self._changed)
         self.mode.currentIndexChanged.connect(self._changed)
+        self.ecc.currentIndexChanged.connect(self._changed)
         self.text.textChanged.connect(self._changed)
         self.file.textChanged.connect(self._changed)
         self.bold.toggled.connect(self._changed)
@@ -1164,6 +1369,7 @@ class FaceTextDialog(QDialog):
                               bold=bool(self.bold.isChecked()),
                               file=self.file.text().strip(),
                               width=round(self.width.value(), 6),
+                              ecc=str(self.ecc.currentData()),
                               relief=round(self.relief.value(), 6),
                               rotation=round(self.rotation.value(), 6),
                               offset_x=round(self.offset_x.value(), 6),
@@ -1181,11 +1387,21 @@ class FaceTextDialog(QDialog):
         window says it in the status bar.
         """
         spec = self.spec()
-        text = spec.source == "text"
-        for w in (self.text, self.family, self.height, self.bold):
-            self.layout().setRowVisible(w, text)
-        for w in (self.drawing_row, self.width):
-            self.layout().setRowVisible(w, not text)
+        src = spec.source
+        for w in (self.family, self.height, self.bold):
+            self.layout().setRowVisible(w, src == "text")
+        self.layout().setRowVisible(self.text, src != "drawing")
+        self.layout().setRowVisible(self.drawing_row, src == "drawing")
+        self.layout().setRowVisible(self.width, src != "text")
+        self.layout().setRowVisible(self.ecc, src == "qr")
+        self.text.setToolTip(tr("The text on the face; Enter starts the next line")
+                             if src != "qr" else
+                             tr("What the code holds: a link, a number or a text; Enter starts the "
+                                "next line"))
+        self.width.setToolTip(tr("How wide the drawing becomes on the face; its height scales "
+                                 "along with it") if src == "drawing" else
+                              tr("How wide the whole code becomes on the face; one module of it is "
+                                 "that width over the number of modules of the code"))
         self.layout().setRowVisible(self.color, spec.mode != "engraved")
         self.layout().labelForField(self.relief).setText(
             tr("Depth") if spec.mode == "engraved" else tr("Relief"))
@@ -1200,7 +1416,8 @@ class FaceTextDialog(QDialog):
             None if check.shape.is_empty() else MeshData(check.shape),
             ENGRAVED_COLOR if spec.mode == "engraved" else RAISED_COLOR)
         self._note("" if check.on_face else
-                   tr("The shape stands out over the edge of the face."), not check.on_face)
+                   (tr("The quiet zone of the code falls off the face.") if spec.source == "qr"
+                    else tr("The shape stands out over the edge of the face.")), not check.on_face)
         self.bb.button(QDialogButtonBox.Ok).setEnabled(True)
 
     def _note(self, text, bad):
