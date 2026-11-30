@@ -3,6 +3,22 @@
 What changed in each version of Volura. Downloads are on the
 [releases page](https://github.com/Lexvdpoel/Volura/releases).
 
+## 0.2.86 — 2026-11-30
+
+### New
+- **Speaker tops** (*Draw > Speaker Cabinet…*, kind *Top (two-way)*): a woofer in its box plus a
+  compression driver on a printed oblate-spheroidal waveguide, sized for the coverage you choose,
+  with a passive 12 or 24 dB Linkwitz-Riley crossover calculated on the real impedances of both
+  drivers, a Zobel network and an L-pad, the parts list in shop values, and the summed response.
+  The waveguide prints in one, two or four pieces that fit your bed, with pins or a dovetail
+  between them, and the cabinet gets the second cutout in its front panel.
+- **QR Code Tag** (*Draw > Parts > Home and Desk*): a link or a text as a printable QR code on a
+  plate, raised in a second colour or engraved, with the quiet zone a reader needs, a caption and
+  a hole. The face text tool (*Tools > Modify*) can put a QR code on any flat face of a part too.
+- **Planetary Gearbox** (*Draw > Parts > Mechanical*): a printable gearbox for the ratio you ask,
+  one or two stages, three to five planets, with a round shaft, a D-shaft or a NEMA 17 motor plate
+  on the input, laid out on the bed part by part.
+
 ## 0.2.85 — 2026-11-29
 
 ### New
