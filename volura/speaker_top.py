@@ -2003,4 +2003,13 @@ def summary(design: Design) -> list:
                 v=round(r["sensitivity"], 1), volts=f"{r['volts']:g}")),
             (tr("Impedance"), tr("{nom} ohm nominal, {min} ohm minimum").format(
                 nom=round(r["z_nominal"]), min=round(r["z_min"], 1)))]
+    # the woofer of a top plays up to the crossover, so the air between its walls rings in
+    # its band: the back, the lid and one side are lined, the waveguide and the port are not
+    cab = cabinet(d)
+    f0, axis = sb.box_modes(cab["inner"])[0]
+    rows.append((tr("Lowest standing wave"), tr("{f} Hz over the {axis}").format(
+        f=round(f0), axis=axis)))
+    rows.append((tr("Damping"), tr("line the back, the lid and one side with {mm} mm of felt "
+                                   "or foam, {a} m2; keep the port and the waveguide free")
+                 .format(mm=round(sb.LINING_MM), a=f"{sb.lining_area(cab['inner']):.2f}")))
     return rows

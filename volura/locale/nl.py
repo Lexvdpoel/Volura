@@ -4549,6 +4549,30 @@ TRANSLATIONS = {
     'rip {w} mm wide, then bevel both long edges at 45 degrees; it lies in a corner of a turn':
         'zaag {w} mm breed en schuin dan beide lange kanten af onder 45 graden; hij ligt in een hoek van een bocht',
     'Shelf {n}': 'Plank {n}',
+    'width':
+        'breedte',
+    'depth':
+        'diepte',
+    'height':
+        'hoogte',
+    'Lowest standing wave':
+        'Laagste staande golf',
+    '{f} Hz over the {axis}':
+        '{f} Hz over de {axis}',
+    'Damping':
+        'Demping',
+    'fill loosely with polyester or wool, about {v} litre':
+        'losjes vullen met polyester of wol, ongeveer {v} liter',
+    'line the back, the lid and one side with {mm} mm of felt or foam, {a} m2; keep the port and the room at its end free':
+        'bekleed de achterwand, het deksel en één zijwand met {mm} mm vilt of schuim, {a} m2; houd de poort en de ruimte aan zijn einde vrij',
+    'The air inside rings at {f} Hz over the {axis}, where the low-pass of {lp} Hz has only begun to cut, and the port lets it out: line the walls ({a} m2) or lower the low-pass.':
+        'De lucht binnenin resoneert op {f} Hz over de {axis}, waar het laagdoorlaatfilter van {lp} Hz pas net begint te snijden, en de poort laat het naar buiten: bekleed de wanden ({a} m2) of zet het laagdoorlaatfilter lager.',
+    'line the first third of the path from the closed end, floor and ceiling, with {mm} mm of felt: {a} m2':
+        'bekleed het eerste derde van het pad vanaf het gesloten einde, vloer en plafond, met {mm} mm vilt: {a} m2',
+    'fill the chamber behind the cone loosely, about {v} litre; leave the horn bare':
+        'vul de kamer achter de conus losjes, ongeveer {v} liter; laat de hoorn zelf kaal',
+    'line the back, the lid and one side with {mm} mm of felt or foam, {a} m2; keep the port and the waveguide free':
+        'bekleed de achterwand, het deksel en één zijwand met {mm} mm vilt of schuim, {a} m2; houd de poort en de golfgeleider vrij',
     'Brace {n}': 'Versteviging {n}',
     'window brace at {z} mm from the bottom, rim {r} mm':
         'raamschot op {z} mm van de bodem, rand {r} mm',

@@ -722,6 +722,17 @@ def test_the_built_design_is_the_staircase_of_boards_the_curves_are_plotted_on()
     assert BUILT_F.st < BUILT_T.st or BUILT_F.horn == "front"
 
 
+def test_a_tapped_horn_lines_the_first_third_of_its_path_and_a_front_horn_its_chamber():
+    got = sh.damping(TAPPED, CAB_T)
+    W = CAB_T["inner"][0] / 1000.0
+    assert got["kind"] == "line"
+    assert got["area"] == pytest.approx(2.0 * W * CAB_T["plan"]["path"] / 3000.0)
+    front = sh.damping(FRONT, CAB_F)
+    assert front["kind"] == "fill"
+    assert front["litres"] == pytest.approx(0.5 * CAB_F["plan"]["v_back"])
+    assert dict(sh.summary(TAPPED))[sh.tr("Damping")] == got["text"]
+
+
 # ------------------------------------------------- the reflectors in the corners of the turns
 
 @pytest.mark.parametrize("gap,h", ((150.0, 40.0), (150.0, 150.0), (626.0, 860.0), (60.0, 300.0),

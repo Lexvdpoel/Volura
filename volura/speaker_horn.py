@@ -2427,6 +2427,34 @@ def warnings(design: Design) -> list:
     return out
 
 
+#: the part of a tapped horn's path, from its closed end, that is lined: damping there costs the
+#: fundamental about a decibel and takes several off the odd harmonics of the pipe (builders'
+#: measurements in the tapped horn threads; Hornresp and AkAbak show the same)
+LINE_PART = 1.0 / 3.0
+#: mm, the felt or foam that lines it
+LINE_MM = 12.0
+
+
+def damping(design: Design, cab: dict = None) -> dict:
+    """What damps this horn and how much of it: a tapped horn lines the first third of its path
+    from the closed end, a front horn fills the chamber behind the cone loosely; the horn
+    itself is left bare."""
+    cab = cab if cab is not None else cabinet(design)
+    d, p = cab["design"], cab["plan"]
+    W = float(cab["inner"][0]) * 1e-3
+    if d.horn == "tapped":
+        run = LINE_PART * float(p["path"]) * 1e-3
+        area = 2.0 * W * run                       # the floor and the ceiling of that run
+        return {"kind": "line", "area": area, "litres": 0.0,
+                "text": tr("line the first third of the path from the closed end, floor and "
+                           "ceiling, with {mm} mm of felt: {a} m2").format(
+                               mm=round(LINE_MM), a=f"{area:.2f}")}
+    fill = 0.5 * float(p["v_back"])
+    return {"kind": "fill", "area": 0.0, "litres": fill,
+            "text": tr("fill the chamber behind the cone loosely, about {v} litre; leave the "
+                       "horn bare").format(v=round(fill))}
+
+
 def summary(design: Design) -> list:
     """The design as rows for the dialog: (name, value), both ready to show."""
     cab = cabinet(design)
@@ -2454,6 +2482,7 @@ def summary(design: Design) -> list:
                 v=round(model_sensitivity(d), 1))),
             (tr("Impedance"), tr("{v} ohm minimum").format(
                 v=round(min_impedance(d), 1)))]
+    rows.append((tr("Damping"), damping(design, cab)["text"]))
     if d.horn == "tapped":
         rows.insert(4, (tr("Tap"), f"{round(100.0 * float(built.tap))} %"))
     return rows

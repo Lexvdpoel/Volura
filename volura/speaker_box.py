@@ -2399,7 +2399,60 @@ def warnings(design: Design) -> list:
             out.append(tr("The datasheet says {want} dB but the Thiele-Small data of this "
                           "driver give {got} dB for this box; the alignment is computed on "
                           "the model.").format(want=round(d.driver.spl, 1), got=round(got, 1)))
+    lp = d.lowpass_used
+    if d.box == "vented" and lp > 0.0:
+        f0, axis = box_modes(cab["inner"])[0]
+        if f0 < MODE_LOWPASS * lp:
+            out.append(tr("The air inside rings at {f} Hz over the {axis}, where the low-pass "
+                          "of {lp} Hz has only begun to cut, and the port lets it out: line "
+                          "the walls ({a} m2) or lower the low-pass.").format(
+                              f=round(f0), axis=axis, lp=round(lp),
+                              a=f"{lining_area(cab['inner']):.2f}"))
     return out
+
+
+#: the part of the net air a sealed box is filled with, loosely: polyester or wool makes it act
+#: a little larger and damps the air that rings inside it
+FILL_PART = 0.75
+#: mm, the lining of a vented box and of a top: thick enough to damp the midrange that rings
+#: between the walls, thin enough to leave the air of the box alone
+LINING_MM = 25.0
+#: a standing wave of the box below this multiple of the low-pass is still heard through the
+#: port: an LR4 low-pass takes only some 10 dB off there, and the lining in the summary does
+#: the rest; further up the filter has it
+MODE_LOWPASS = 1.25
+
+
+def box_modes(inner) -> list:
+    """(Hz, axis) of the first standing wave between every pair of walls, lowest first: half a
+    wavelength over the inside width, depth and height."""
+    names = (tr("width"), tr("depth"), tr("height"))
+    out = [(C_AIR / (2.0 * max(1e-3, float(v)) * 1e-3), n) for v, n in zip(inner, names)]
+    return sorted(out)
+
+
+def lining_area(inner) -> float:
+    """m2 of lining for the back, the lid and one side of a box of `inner` mm: the walls where
+    the waves that ring between them are damped without lining every wall."""
+    bw, bd, bh = (float(v) * 1e-3 for v in inner)
+    return bw * bh + bw * bd + bd * bh
+
+
+def damping(design: Design, cab: dict = None) -> dict:
+    """What damps this box and how much of it: a sealed box is filled loosely, a vented one is
+    lined on three walls with the duct and its end left free."""
+    cab = cab if cab is not None else cabinet(design)
+    d, air = cab["design"], cab["air"]
+    if d.box == "sealed":
+        fill = FILL_PART * float(air["net"])
+        return {"kind": "fill", "litres": fill, "area": 0.0,
+                "text": tr("fill loosely with polyester or wool, about {v} litre").format(
+                    v=round(fill))}
+    area = lining_area(cab["inner"])
+    return {"kind": "line", "litres": 0.0, "area": area,
+            "text": tr("line the back, the lid and one side with {mm} mm of felt or foam, "
+                       "{a} m2; keep the port and the room at its end free").format(
+                           mm=round(LINING_MM), a=f"{area:.2f}")}
 
 
 def summary(design: Design) -> list:
@@ -2429,5 +2482,9 @@ def summary(design: Design) -> list:
         v=round(model_sensitivity(d), 1))))
     rows.append((tr("Impedance"), tr("{v} ohm minimum").format(
         v=round(min_impedance(d), 1))))
+    f0, axis = box_modes(cab["inner"])[0]
+    rows.append((tr("Lowest standing wave"), tr("{f} Hz over the {axis}").format(
+        f=round(f0), axis=axis)))
+    rows.append((tr("Damping"), damping(design, cab)["text"]))
     return rows
 

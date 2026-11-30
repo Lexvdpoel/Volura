@@ -802,6 +802,43 @@ def test_a_top_and_a_short_box_get_no_braces():
     assert sb.cabinet(VENTED.with_(braces=False))["braces"] == []
 
 
+# ------------------------------------------------- damping and the standing waves inside
+
+def test_the_standing_waves_of_a_box_are_half_a_wavelength_over_each_side():
+    modes = sb.box_modes((500.0, 343.0, 1000.0))
+    assert [round(f, 6) for f, _a in modes] == [171.5, 343.0, 500.0]
+    assert modes[0][1] == sb.tr("height") and modes[-1][1] == sb.tr("depth")
+
+
+def test_a_sealed_box_is_filled_and_a_vented_one_lined_on_three_walls():
+    cab = sb.cabinet(SEALED)
+    got = sb.damping(SEALED, cab)
+    assert got["kind"] == "fill"
+    assert got["litres"] == pytest.approx(sb.FILL_PART * cab["air"]["net"])
+    cab = sb.cabinet(VENTED)
+    got = sb.damping(VENTED, cab)
+    bw, bd, bh = (v / 1000.0 for v in cab["inner"])
+    assert got["kind"] == "line"
+    assert got["area"] == pytest.approx(bw * bh + bw * bd + bd * bh)
+    rows = dict(sb.summary(VENTED))
+    assert rows[sb.tr("Damping")] == got["text"]
+    f0, axis = sb.box_modes(cab["inner"])[0]
+    assert rows[sb.tr("Lowest standing wave")] == sb.tr("{f} Hz over the {axis}").format(
+        f=round(f0), axis=axis)
+
+
+def test_a_standing_wave_the_low_pass_lets_through_the_port_is_named():
+    tall = next(x for x in KNOWN if x.name == "18LW2400")
+    d = sb.align(sb.Design(tall, box="vented", alignment="flat", port_kind="slot"))
+    f0, _axis = sb.box_modes(sb.cabinet(d)["inner"])[0]
+    said = lambda lp: [s for s in sb.warnings(d.with_(lowpass=lp))  # noqa: E731
+                       if "rings at" in s and "over the" in s]
+    near, far = f0 / (0.9 * sb.MODE_LOWPASS), f0 / (1.1 * sb.MODE_LOWPASS)
+    assert said(near), "close above the low-pass: heard through the port"
+    assert not said(far), "further above it: cut by the filter"
+    assert not [s for s in sb.warnings(SEALED) if "rings at" in s], "a sealed box has no port"
+
+
 def test_the_butt_panels_close_the_box_and_do_not_overlap():
     plain = SEALED.with_(braces=False)              # the shell of the six walls alone
     cab = sb.cabinet(plain)
