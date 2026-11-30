@@ -2043,7 +2043,9 @@ class SpeakerCabinetDialog(QDialog):
         lock = str(self.shape.currentData()) == "lock"
         kind = str(self.port_kind.currentData())
         lo, hi = _port_entry(kind)["count"]
-        self.tabs.setTabVisible(self._port_tab, not horn)
+        # the port page only for a box that has a port: not for a sealed box, a horn or a top
+        # whose woofer box is sealed
+        self.tabs.setTabVisible(self._port_tab, not horn and not sealed)
         self.tabs.setTabVisible(self._horn_tab, horn)
         self.tabs.setTabVisible(self._top_tab, top)
         self.alignment.setEnabled(not horn)
@@ -2123,6 +2125,7 @@ class SpeakerCabinetDialog(QDialog):
             self._fail(tr("The cabinet could not be computed: {error}").format(error=e))
             return
         self._design = built
+        self.box_sketch.set_design(design)
         self._curves = curves
         self._parts = parts
         self._warnings = list(warns)

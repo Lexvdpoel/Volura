@@ -1222,7 +1222,39 @@ def defaults() -> dict:
     }
 
 
-def box_design(design: Design, aligned: bool = True) -> sb.Design:
+def _compact_top_tuning(d: Design, out: sb.Design) -> float:
+    """Hz: the tuning of a compact top whose port the top's own cabinet builds.
+
+    A copy of the top with the manual alignment at a trial tuning is a cabinet like any other
+    (its box design is not tuned again), so halving between the tuning of the alignment and at
+    most half again that or 1.6 fs finds the lowest one whose duct is built. When none is, the
+    alignment's own tuning stays and the warnings say what fits."""
+    def refused(fb: float) -> bool:
+        trial = d.with_(alignment="manual", vb=out.vb, fb=fb, port_area=out.port_area)
+        try:
+            return cabinet(trial)["port_layout"] == "refused"
+        except (ValueError, ZeroDivisionError, OverflowError):
+            return True
+
+    lo = float(out.fb)
+    if not refused(lo):
+        return lo
+    fs = sb.group(out.driver, out.count)["fs"]
+    hi = min(sb.TUNE_MAX, max(1.5 * lo, 1.6 * fs))
+    if refused(hi):
+        return lo
+    for _ in range(10):
+        mid = 0.5 * (lo + hi)
+        if refused(mid):
+            lo = mid
+        else:
+            hi = mid
+        if hi - lo < 0.25:
+            break
+    return round(hi, 1) if not refused(round(hi, 1)) else hi
+
+
+def box_design(design: Design, aligned: bool = True, fit: bool = True) -> sb.Design:
     """The design of part 1 that the woofer of this top lives in.
 
     The low-pass of part 1 is switched off because the crossover *is* the low-pass here, and
@@ -1243,6 +1275,18 @@ def box_design(design: Design, aligned: bool = True) -> sb.Design:
                     lowpass=0.0, terminal=d.terminal, recess=d.recess)
     if aligned and (out.vb <= 0 or (out.box == "vented" and out.fb <= 0)):
         out = sb.align(out)
+    if aligned and fit and out.box == "vented" and out.alignment == "compact":
+        # the compact alignment tunes the box of part 1 until its port is built; the woofer
+        # box of a top has the front the waveguide asks for, so it is tuned against that one
+        key = _top_key(d)
+        fb = _TOP_TUNED.get(key)
+        if fb is None:
+            fb = _compact_top_tuning(d, out)
+            if len(_TOP_TUNED) > 64:
+                _TOP_TUNED.clear()
+            _TOP_TUNED[key] = fb
+        if fb != out.fb:
+            out = out.with_(fb=fb)                  # the port keeps the area it was tried with
     return out
 
 
@@ -1252,6 +1296,8 @@ def box_design(design: Design, aligned: bool = True) -> sb.Design:
 
 #: the tops worked out so far: part 1 sizes the box and the printed waveguide is a real volume
 _TOP_CABINETS: dict = {}
+#: the tuning of the compact woofer box of a top, worked out against the top's own cabinet
+_TOP_TUNED: dict = {}
 
 
 def _top_key(design: Design) -> tuple:
@@ -1285,7 +1331,7 @@ def _top_front_allowance(design: Design) -> tuple:
 def _top_baffle_size(design: Design) -> tuple:
     """(width, height, cutout width, cutout height) of the front the top needs."""
     d = clamp(design)
-    boxd = box_design(d, aligned=True)
+    boxd = box_design(d, aligned=True, fit=False)
     port = sb.port_of(boxd) if boxd.box == "vented" else None
     lay = sb.driver_layout(boxd, port=port)
     _q, cw, ch = _top_front_loop(d)
@@ -2056,7 +2102,11 @@ def warnings(design: Design) -> list:
     d = clamp(design)
     r = response(d)
     out = []
-    air = cabinet(d)["air"]
+    cab = cabinet(d)
+    if cab["port"] is not None and cab["port_layout"] == "refused":
+        # the woofer box of a top can be refused its port like any box: say so, and what fits
+        out.append(sb._port_advice(cab["design"], cab["port"], cab))
+    air = cab["air"]
     extra = float(air["depth_extra"])
     margin = (1.0 + VOLUME_DEPTH) * float(air["target"])
     if (extra > 1e-9 and float(air["target"]) > 0.0 and float(air["net"]) > margin

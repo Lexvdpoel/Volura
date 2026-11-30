@@ -1,21 +1,29 @@
-"""Sketches of the speaker cabinet types: a cut through the side, front at the left.
+"""Sketches of speaker cabinets: a cut through the side, the front at the left, drawn from the
+geometry Volura builds.
 
-The cabinet type of the speaker dialog is a word - sealed, vented, front loaded horn, tapped
-horn, top - and these pictures show what the word means: where the driver sits, where the air
-goes and where it comes out. They are drawn with QPainter in the colours of the theme, so they
-follow a dark theme and need no image files; `draw` paints one in any rectangle, `icon` makes
-the small one for the combo box and `CabinetSketch` is the widget under it.
+A box shows its walls, the driver at its own height and size, the port as it is built - a
+tube, a slot along the bottom (folded up the back when it has to), corner ducts - the window
+braces and a recessed front; a horn is the section `speaker_horn.horn_section` works out, with
+its folds, its reflectors, the driver and the mouth; a top is its woofer box with the waveguide
+in the front and the horn driver behind it. `draw_design` paints a design, `draw` the default
+design of a cabinet type (for the small pictures of the combo box), `icon` makes one of those
+and `CabinetSketch` is the widget under the combo box that follows the design being edited.
+Everything is QPainter in the colours of the theme, so a dark theme needs no other pictures.
 """
 from __future__ import annotations
+
+import math
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
-from . import theme
+from . import speaker_box as sb, speaker_horn as sh, speaker_top as st, theme
+from .speaker_drivers import known_drivers
 
 #: the kinds the dialog offers, as its combo box names them
 KINDS = ("sealed", "vented", "front_horn", "tapped_horn", "top")
+_DEFAULTS: dict = {}
 
 
 def _colours():
@@ -23,142 +31,236 @@ def _colours():
     return {"wood": QColor("#c08a55" if dark else "#b9844f"),
             "edge": QColor("#e2c39c" if dark else "#6b4a2b"),
             "air": QColor("#3a4250" if dark else "#e7f0fa"),
+            "dead": QColor("#7a5a3a" if dark else "#d9bf9f"),
             "flow": theme.qcolor("info"),
             "cone": QColor("#d5d8dd" if dark else "#3b4048"),
-            "magnet": QColor("#8a9099" if dark else "#6b7280")}
+            "magnet": QColor("#8a9099" if dark else "#6b7280"),
+            "guide": QColor("#9aa3b0" if dark else "#c7ccd3")}
 
 
-def _box(p: QPainter, r: QRectF, c: dict, wall: float) -> QRectF:
-    """The walls of a cabinet in `r`, and the inside they leave."""
+def default_design(kind: str):
+    """The design the dialog starts with for a cabinet type: the first sub Volura knows."""
+    got = _DEFAULTS.get(kind)
+    if got is not None:
+        return got
+    subs = [d for d in known_drivers() if d.kind == "sub"] or known_drivers()
+    woofers = [d for d in known_drivers() if d.kind == "woofer"] or subs
+    drv = subs[0]
+    if kind in ("sealed", "vented"):
+        out = sb.align(sb.Design(drv, box=kind, alignment="flat", port_kind="slot"))
+    elif kind in ("front_horn", "tapped_horn"):
+        out = sh.align(sh.Design(drv, horn="front" if kind == "front_horn" else "tapped"))
+    else:
+        out = st.Design(woofers[-1], st.default_cd())
+    _DEFAULTS[kind] = out
+    return out
+
+
+class _View:
+    """From millimetres of the section (u from the inside of the front back, v from the inside
+    of the bottom up) to pixels of `rect`, the whole cabinet fitted in with a margin."""
+
+    def __init__(self, rect: QRectF, u0: float, u1: float, v0: float, v1: float):
+        w, h = max(1.0, u1 - u0), max(1.0, v1 - v0)
+        margin = 0.06 * min(rect.width(), rect.height())
+        self.s = min((rect.width() - 2 * margin) / w, (rect.height() - 2 * margin) / h)
+        self.x0 = rect.center().x() - 0.5 * w * self.s - u0 * self.s
+        self.y0 = rect.center().y() + 0.5 * h * self.s + v0 * self.s
+
+    def pt(self, u: float, v: float) -> QPointF:
+        return QPointF(self.x0 + u * self.s, self.y0 - v * self.s)
+
+    def rect(self, u0: float, v0: float, u1: float, v1: float) -> QRectF:
+        a, b = self.pt(min(u0, u1), max(v0, v1)), self.pt(max(u0, u1), min(v0, v1))
+        return QRectF(a, b)
+
+    def poly(self, pts) -> QPolygonF:
+        return QPolygonF([self.pt(float(u), float(v)) for u, v in pts])
+
+
+def _wood(p: QPainter, c: dict, shape):
     p.setPen(QPen(c["edge"], 1.0))
     p.setBrush(c["wood"])
-    p.drawRect(r)
-    inner = r.adjusted(wall, wall, -wall, -wall)
-    p.setBrush(c["air"])
-    p.drawRect(inner)
-    return inner
+    if isinstance(shape, QRectF):
+        p.drawRect(shape)
+    else:
+        p.drawPolygon(shape)
 
 
-def _driver(p: QPainter, x: float, y: float, size: float, c: dict, facing: float = 1.0):
-    """A cone driver seen from the side, its front at `x`, firing towards `facing` (-1 left)."""
-    depth = 0.45 * size
-    cone = QPolygonF([QPointF(x, y - size / 2), QPointF(x, y + size / 2),
-                      QPointF(x + facing * depth, y + size / 6),
-                      QPointF(x + facing * depth, y - size / 6)])
-    p.setPen(QPen(c["edge"], 1.0))
-    p.setBrush(c["cone"])
-    p.drawPolygon(cone)
-    p.setBrush(c["magnet"])
-    m = size / 3
-    left = x + facing * depth if facing > 0 else x + facing * (depth + m * 0.8)
-    p.drawRect(QRectF(left, y - m / 2, m * 0.8, m))
-
-
-def _opening(p: QPainter, r: QRectF, wall: float, y_top: float, y_bottom: float, c: dict):
-    """A hole in the front wall from `y_top` to `y_bottom`: where the air comes out."""
-    p.setPen(Qt.NoPen)
-    p.setBrush(c["air"])
-    p.drawRect(QRectF(r.left() - 0.5, y_top, wall + 1.0, y_bottom - y_top))
-
-
-def _arrow(p: QPainter, pts: list, c: dict, width: float):
-    """The way the air goes: a line through `pts` with a head at the end."""
-    pen = QPen(c["flow"], width, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
-    p.setPen(pen)
+def _arrow(p: QPainter, view: _View, pts: list, c: dict, width: float):
+    """The way the air goes out: a line through `pts` with a head at the end."""
+    p.setPen(QPen(c["flow"], width, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
     p.setBrush(Qt.NoBrush)
-    path = QPainterPath(QPointF(*pts[0]))
-    for x, y in pts[1:]:
-        path.lineTo(QPointF(x, y))
+    path = QPainterPath(view.pt(*pts[0]))
+    for u, v in pts[1:]:
+        path.lineTo(view.pt(u, v))
     p.drawPath(path)
-    (x0, y0), (x1, y1) = pts[-2], pts[-1]
-    dx, dy = x1 - x0, y1 - y0
-    n = max(1e-6, (dx * dx + dy * dy) ** 0.5)
+    a, b = view.pt(*pts[-2]), view.pt(*pts[-1])
+    dx, dy = b.x() - a.x(), b.y() - a.y()
+    n = max(1e-6, math.hypot(dx, dy))
     ux, uy = dx / n, dy / n
-    h = 3.0 * width
+    hd = 3.0 * width
     p.setBrush(c["flow"])
     p.setPen(Qt.NoPen)
-    p.drawPolygon(QPolygonF([QPointF(x1 + ux * h, y1 + uy * h),
-                             QPointF(x1 - uy * h, y1 + ux * h),
-                             QPointF(x1 + uy * h, y1 - ux * h)]))
+    p.drawPolygon(QPolygonF([QPointF(b.x() + ux * hd, b.y() + uy * hd),
+                             QPointF(b.x() - uy * hd, b.y() + ux * hd),
+                             QPointF(b.x() + uy * hd, b.y() - ux * hd)]))
 
 
-def _shelf(p: QPainter, x0: float, x1: float, y: float, wall: float, c: dict):
+def _driver(p: QPainter, view: _View, u: float, v: float, dia: float, depth: float, c: dict,
+            facing: float = 1.0):
+    """A cone driver from the side: its front at `u`, its centre at height `v`."""
+    depth = max(0.25 * dia, min(depth, 0.7 * dia)) if depth > 0 else 0.45 * dia
+    cone = [(u, v - dia / 2), (u, v + dia / 2), (u + facing * 0.6 * depth, v + dia / 6),
+            (u + facing * 0.6 * depth, v - dia / 6)]
     p.setPen(QPen(c["edge"], 1.0))
-    p.setBrush(c["wood"])
-    p.drawRect(QRectF(min(x0, x1), y - wall / 2, abs(x1 - x0), wall))
+    p.setBrush(c["cone"])
+    p.drawPolygon(view.poly(cone))
+    m = dia / 3.0
+    a = u + facing * 0.6 * depth
+    b = u + facing * depth
+    p.setBrush(c["magnet"])
+    p.drawRect(view.rect(a, v - m / 2, b, v + m / 2))
+
+
+def _walls(p: QPainter, view: _View, c: dict, D: float, H: float, t: float, recess: float,
+           openings=()):
+    """The bottom, the lid, the back and the front of a box of inside D x H, the front `recess`
+    behind the edges, with holes in the front for every (v0, v1) of `openings`."""
+    r = max(0.0, recess)
+    _wood(p, c, view.rect(-t - r, -t, D + t, 0.0))                 # bottom
+    _wood(p, c, view.rect(-t - r, H, D + t, H + t))                # lid
+    _wood(p, c, view.rect(D, 0.0, D + t, H))                       # back
+    edges = sorted((max(0.0, a), min(H, b)) for a, b in openings if b > a)
+    v = 0.0
+    for a, b in edges + [(H, H)]:
+        if a > v:
+            _wood(p, c, view.rect(-t, v, 0.0, a))                  # the front between holes
+        v = max(v, b)
+
+
+def _box(p: QPainter, rect: QRectF, design, top: bool = False):
+    c = _colours()
+    cab = st.cabinet(design) if top else sb.cabinet(design)
+    d = cab["design"]                                              # the box itself
+    bw, D, H = (float(x) for x in cab["inner"])
+    t = float(cab["thickness"])
+    r = float(getattr(d, "recess", 0.0))
+    view = _View(rect, -t - r, D + t, -t, H + t)
+    lw = max(1.0, 0.012 * min(rect.width(), rect.height()))
+    p.setPen(Qt.NoPen)
+    p.setBrush(c["air"])
+    p.drawRect(view.rect(0.0, 0.0, D, H))
+    lay = cab["layout"] if top else sb.driver_layout(d, bw, H, cab["port"], cab["inner"])
+    p_, layout = cab["port"], cab["port_layout"]
+    openings, out = [], []
+    m = sb.port_mouth(d, p_, cab["inner"]) if p_ is not None and layout != "refused" else None
+    if m is not None:
+        L = sb._duct_length(cab)
+        if m["kind"] == "round":
+            dia = float(m["diameter"])
+            for _cx, cy in lay.get("port", [])[:1]:
+                openings.append((cy - dia / 2, cy + dia / 2))
+                wall = max(1.5, sb.PORT_WALL)
+                _wood(p, c, view.rect(-t, cy + dia / 2, L, cy + dia / 2 + wall))
+                _wood(p, c, view.rect(-t, cy - dia / 2 - wall, L, cy - dia / 2))
+                out = [(L * 0.9, cy), (-t - r - 0.05 * D, cy)]
+        elif m["kind"] == "slot" and m.get("side") == "bottom":
+            n = float(m["narrow"])
+            openings.append((0.0, n))
+            if layout == "folded":
+                l1, l2 = cab["port_legs"]
+                _wood(p, c, view.rect(0.0, n, D - n - t, n + t))           # the shelf
+                _wood(p, c, view.rect(D - n - t, n, D - n, n + l2))        # the leg up the back
+                out = [(D - n / 2, n + l2 * 0.9), (D - n / 2, n / 2), (-t - r - 0.05 * D, n / 2)]
+            else:
+                _wood(p, c, view.rect(0.0, n, L, n + t))
+                out = [(L * 0.9, n / 2), (-t - r - 0.05 * D, n / 2)]
+        elif m["kind"] == "slot":
+            # a slot up the side of the box: its mouth is a strip over the whole height of the
+            # front, at the side - in the middle of the box the cut does not meet it
+            out = [(0.6 * D, 0.5 * H), (-t - r - 0.05 * D, 0.5 * H)]
+        else:
+            leg = float(m["width"])
+            openings += [(0.0, leg), (H - leg, H)]
+            for v0, v1 in ((leg, leg + t), (H - leg - t, H - leg)):
+                _wood(p, c, view.rect(0.0, v0, L, v1))
+            out = [(L * 0.9, leg / 2), (-t - r - 0.05 * D, leg / 2)]
+    if top:
+        w = st.waveguide(st.clamp(design))
+        cz = float(cab["cd_center"][1])
+        mh, L = float(w["mouth_h"]), float(w["L"])
+        openings.append((cz - mh / 2, cz + mh / 2))
+    _walls(p, view, c, D, H, t, r, openings)
+    rim = sb.brace_rim(cab["inner"], t)
+    for z in cab.get("braces", []):                                 # window braces, end on
+        _wood(p, c, view.rect(0.0, z, rim, z + t))
+        _wood(p, c, view.rect(D - rim, z, D, z + t))
+    drv = d.driver
+    od = float(sb._driver_od(drv))
+    for _cx, cy in lay.get("drivers", [])[:1]:
+        _driver(p, view, -t, cy, od, float(drv.depth), c)
+    if top:
+        throat = L - t
+        u_m, u_t = -t, throat
+        half, r0 = mh / 2, max(10.0, 0.06 * mh)
+        path = QPainterPath(view.pt(u_m, cz + half))
+        path.cubicTo(view.pt(u_m + 0.45 * L, cz + half), view.pt(u_t - 0.25 * L, cz + r0),
+                     view.pt(u_t, cz + r0))
+        path.lineTo(view.pt(u_t, cz - r0))
+        path.cubicTo(view.pt(u_t - 0.25 * L, cz - r0), view.pt(u_m + 0.45 * L, cz - half),
+                     view.pt(u_m, cz - half))
+        path.closeSubpath()
+        p.setPen(QPen(c["edge"], 1.0))
+        p.setBrush(c["guide"])
+        p.drawPath(path)
+        body = max(3 * r0, 0.25 * mh)
+        p.setBrush(c["magnet"])
+        p.drawRect(view.rect(u_t, cz - body / 2, u_t + min(0.6 * body, D - u_t), cz + body / 2))
+    if out:
+        _arrow(p, view, out, c, lw)
+
+
+def _horn(p: QPainter, rect: QRectF, design):
+    c = _colours()
+    sec = sh.horn_section(design)
+    D, H, t = float(sec["depth"]), float(sec["height"]), float(sec["thickness"])
+    view = _View(rect, -t, D + t, -t, H + t)
+    lw = max(1.0, 0.012 * min(rect.width(), rect.height()))
+    p.setPen(Qt.NoPen)
+    p.setBrush(c["dead"])                     # what is no horn is closed off inside the box
+    p.drawRect(view.rect(0.0, 0.0, D, H))
+    p.setBrush(c["air"])
+    for loop in sec["air"]:
+        p.drawPolygon(view.poly(loop))
+    mouth = sec["mouth"]
+    _walls(p, view, c, D, H, t, 0.0, [(mouth["v0"], mouth["v1"])])
+    for loop in sec["wood"]:
+        _wood(p, c, view.poly(loop))
+    drv = sec["driver"]
+    _driver(p, view, drv["u"], drv["v"], float(drv["dia"]), 0.4 * float(drv["dia"]), c)
+    vm = 0.5 * (mouth["v0"] + mouth["v1"])
+    _arrow(p, view, [(0.25 * D, vm), (-t - 0.06 * D, vm)], c, lw)
+
+
+def draw_design(p: QPainter, rect: QRectF, design):
+    """Paint the cut through this design's cabinet into `rect`."""
+    p.save()
+    p.setRenderHint(QPainter.Antialiasing, True)
+    try:
+        if isinstance(design, st.Design):
+            _box(p, rect, design, top=True)
+        elif isinstance(design, sh.Design):
+            _horn(p, rect, design)
+        else:
+            _box(p, rect, design)
+    finally:
+        p.restore()
 
 
 def draw(p: QPainter, rect: QRectF, kind: str):
-    """Paint the cut through a cabinet of `kind` into `rect` (front at the left)."""
-    c = _colours()
-    p.save()
-    p.setRenderHint(QPainter.Antialiasing, True)
-    side = min(rect.width(), rect.height() * 1.25)
-    w, h = side * 0.78, side * 0.78 / 1.25 * (1.25 if kind in ("front_horn", "tapped_horn",
-                                                               "top") else 1.0)
-    h = min(h, rect.height() * 0.92)
-    r = QRectF(rect.center().x() - w / 2, rect.center().y() - h / 2, w, h)
-    wall = max(1.5, 0.06 * min(w, h))
-    lw = max(1.0, 0.025 * min(w, h))
-    inner = _box(p, r, c, wall)
-    x0, x1, y0, y1 = inner.left(), inner.right(), inner.top(), inner.bottom()
-    iw, ih = inner.width(), inner.height()
-    if kind == "sealed":
-        _driver(p, r.left() + wall, r.center().y(), 0.55 * ih, c)
-    elif kind == "vented":
-        _driver(p, r.left() + wall, y0 + 0.38 * ih, 0.5 * ih, c)
-        ty, tube = y0 + 0.82 * ih, 0.16 * ih         # a tube through the front, low down
-        _opening(p, r, wall, ty - tube / 2, ty + tube / 2, c)
-        p.setPen(QPen(c["edge"], 1.0))
-        p.setBrush(c["wood"])
-        p.drawRect(QRectF(r.left(), ty - tube / 2 - wall / 3, 0.55 * iw + wall, wall / 3))
-        p.drawRect(QRectF(r.left(), ty + tube / 2, 0.55 * iw + wall, wall / 3))
-        _arrow(p, [(x0 + 0.6 * iw, ty), (r.left() - 0.04 * w, ty)], c, lw)
-    elif kind == "front_horn":
-        # the driver in a closed chamber at the top front, firing back into the throat; the
-        # horn runs back over the top, turns at the back wall and grows to its mouth, the
-        # whole lower front
-        mid = y0 + 0.42 * ih
-        _shelf(p, x0, x1 - 0.22 * iw, mid, wall, c)
-        p.setPen(QPen(c["edge"], 1.0))
-        p.setBrush(c["wood"])
-        p.drawRect(QRectF(x0 + 0.26 * iw, y0, wall, mid - y0))       # the chamber's wall
-        _driver(p, x0 + 0.26 * iw + wall, y0 + 0.21 * ih, 0.28 * ih, c, facing=1.0)
-        _opening(p, r, wall, mid + wall, y1, c)
-        _arrow(p, [(x0 + 0.5 * iw, y0 + 0.21 * ih), (x1 - 0.1 * iw, y0 + 0.21 * ih),
-                   (x1 - 0.1 * iw, y0 + 0.7 * ih), (r.left() - 0.04 * w, y0 + 0.7 * ih)], c, lw)
-    elif kind == "tapped_horn":
-        # a folded pipe closed at the top back; the driver in the first shelf drives it from
-        # both sides of the cone, and the mouth is the lower front
-        for k, yy in enumerate((0.3, 0.62)):
-            if k % 2 == 0:
-                _shelf(p, x0 + 0.2 * iw, x1, y0 + yy * ih, wall, c)
-            else:
-                _shelf(p, x0, x1 - 0.2 * iw, y0 + yy * ih, wall, c)
-        _driver(p, x0 + 0.55 * iw, y0 + 0.3 * ih, 0.24 * iw, c, facing=1.0)
-        _opening(p, r, wall, y0 + 0.62 * ih + wall, y1, c)
-        _arrow(p, [(x1 - 0.08 * iw, y0 + 0.12 * ih), (x0 + 0.1 * iw, y0 + 0.12 * ih),
-                   (x0 + 0.1 * iw, y0 + 0.46 * ih), (x1 - 0.1 * iw, y0 + 0.46 * ih),
-                   (x1 - 0.1 * iw, y0 + 0.82 * ih), (r.left() - 0.04 * w, y0 + 0.82 * ih)],
-               c, lw)
-    elif kind == "top":
-        # the woofer low, the waveguide above it with the horn driver behind its throat
-        _driver(p, r.left() + wall, y0 + 0.68 * ih, 0.42 * ih, c)
-        gy, gh = y0 + 0.2 * ih, 0.3 * ih
-        throat = x0 + 0.42 * iw
-        guide = QPainterPath(QPointF(r.left() + wall, gy - gh / 2))
-        guide.cubicTo(QPointF(x0 + 0.2 * iw, gy - gh / 2), QPointF(throat - 0.1 * iw, gy - 0.04 * ih),
-                      QPointF(throat, gy - 0.03 * ih))
-        guide.lineTo(QPointF(throat, gy + 0.03 * ih))
-        guide.cubicTo(QPointF(throat - 0.1 * iw, gy + 0.04 * ih), QPointF(x0 + 0.2 * iw, gy + gh / 2),
-                      QPointF(r.left() + wall, gy + gh / 2))
-        guide.closeSubpath()
-        p.setPen(QPen(c["edge"], 1.0))
-        p.setBrush(c["cone"].lighter(150) if theme.is_dark() else c["cone"].lighter(250))
-        p.drawPath(guide)
-        p.setBrush(c["magnet"])
-        p.drawRect(QRectF(throat, gy - 0.07 * ih, 0.16 * iw, 0.14 * ih))
-    p.restore()
+    """Paint the cut through the default cabinet of a type into `rect`."""
+    draw_design(p, rect, default_design(kind if kind in KINDS else "vented"))
 
 
 def icon(kind: str, size: QSize = QSize(40, 32)) -> QIcon:
@@ -166,29 +268,52 @@ def icon(kind: str, size: QSize = QSize(40, 32)) -> QIcon:
     pix = QPixmap(size)
     pix.fill(Qt.transparent)
     p = QPainter(pix)
-    draw(p, QRectF(0, 0, size.width(), size.height()), kind)
+    try:
+        draw(p, QRectF(0, 0, size.width(), size.height()), kind)
+    except Exception:          # a picture may never keep the dialog from opening
+        pass
     p.end()
     return QIcon(pix)
 
 
 class CabinetSketch(QWidget):
-    """The cut through the cabinet type that is chosen, under the combo box that chooses it."""
+    """The cut through the cabinet being designed, under the combo box of its type."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.kind = "vented"
-        self.setMinimumHeight(110)
+        self.design = None
+        self.setMinimumHeight(150)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.setAccessibleName("cabinet sketch")
 
     def set_kind(self, kind: str):
+        """Show the default cabinet of a type until the design itself is known."""
         self.kind = kind if kind in KINDS else "vented"
+        self.design = None
+        self.update()
+
+    def set_design(self, design):
+        """Show this design; the type follows from it."""
+        self.design = design
+        if isinstance(design, st.Design):
+            self.kind = "top"
+        elif isinstance(design, sh.Design):
+            self.kind = "tapped_horn" if design.horn == "tapped" else "front_horn"
+        else:
+            self.kind = design.box if design.box in KINDS else "vented"
         self.update()
 
     def sizeHint(self) -> QSize:
-        return QSize(200, 120)
+        return QSize(220, 160)
 
     def paintEvent(self, _event):
         p = QPainter(self)
-        draw(p, QRectF(self.rect()), self.kind)
+        try:
+            if self.design is not None:
+                draw_design(p, QRectF(self.rect()), self.design)
+            else:
+                draw(p, QRectF(self.rect()), self.kind)
+        except Exception:      # a design that cannot be built simply shows no picture
+            pass
         p.end()

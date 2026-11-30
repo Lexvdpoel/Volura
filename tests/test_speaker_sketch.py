@@ -72,3 +72,29 @@ def test_the_dialog_shows_every_type_with_its_picture_and_the_chosen_one_under_i
     finally:
         dlg._pieces_timer.stop()
         dlg.deleteLater()
+
+
+def test_the_large_sketch_follows_the_design_and_the_port_page_only_shows_with_a_port():
+    dlg = speaker_dialogs.SpeakerCabinetDialog(None)
+    dlg._leave = lambda: None                    # nothing of this goes into the settings
+    try:
+        def choose(box, top_box=None):
+            dlg.box.setCurrentIndex(dlg.box.findData(box))
+            if top_box is not None:
+                dlg.top_box.setCurrentIndex(dlg.top_box.findData(top_box))
+            dlg._recompute()
+            dlg._enable_fields()
+            return dlg.tabs.isTabVisible(dlg._port_tab)
+
+        assert choose("vented") and dlg.box_sketch.design is not None
+        assert dlg.box_sketch.kind == "vented"
+        assert not choose("sealed"), "a sealed box has no port to set"
+        assert not choose("tapped_horn") and dlg.box_sketch.kind == "tapped_horn"
+        assert choose("top", "vented"), "the woofer box of a top can have its port"
+        assert not choose("top", "sealed")
+        assert dlg.box_sketch.kind == "top"
+        dlg.box_sketch.resize(260, 180)
+        assert not dlg.box_sketch.grab().isNull()
+    finally:
+        dlg._pieces_timer.stop()
+        dlg.deleteLater()

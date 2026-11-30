@@ -861,3 +861,16 @@ def test_a_top_with_a_recessed_front_routes_the_edges_of_its_frame():
     cut_deep = (sum(m.volume() for m in st.cabinet_manifolds(BASE.with_(recess=r)))
                 - sum(m.volume() for m in mans))
     assert cut_deep == pytest.approx(cut_plain, rel=0.02)
+
+
+@pytest.mark.parametrize("kind", ("round", "corners", "slot"))
+def test_a_compact_top_builds_the_port_of_its_woofer_box(kind):
+    """A user report (30 Nov 2026): a top of the compact alignment showed no port. Its woofer
+    box has the front the waveguide asks for, and the tuning of the alignment gave a port of
+    a metre that this box refused; the compact top is now tuned against its own cabinet."""
+    d = st.Design(find_driver("PA460-8"), st.known_cd()[0], box="vented", alignment="compact",
+                  port_kind=kind)
+    cab = st.cabinet(d)
+    assert cab["port"] is not None and cab["port_layout"] != "refused", kind
+    assert st.box_design(d).fb <= 1.6 * find_driver("PA460-8").fs + 0.5
+    assert not [w for w in st.warnings(d) if "nothing of it is built" in w]
