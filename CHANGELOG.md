@@ -3,6 +3,42 @@
 What changed in each version of Volura. Downloads are on the
 [releases page](https://github.com/Lexvdpoel/Volura/releases).
 
+## 0.2.87 — 2026-11-30
+
+### New
+- **Lamp Shade** (*Draw > Parts > Home and Desk*): a shade from a profile - drum, cone, bell,
+  globe, hourglass or your own points - with ribs, a twist, facets or waves in its wall, printed
+  in vase mode, and the ring that holds it on an E27 or E14 holder. *File > Slice… > Extras* has
+  a **vase bottom** field: 0 layers prints a shade open at both ends.
+- **Funnel / Adapter** (*Draw > Parts > Mechanical*): one smooth printable wall between two
+  outlines - a circle, a rounded rectangle or a closed shape from the worksheet - with an offset,
+  a twist and straight spigots; it stands on the end that prints and says where it would need
+  support.
+- **Speaker cabinets in 3D** (*Preview in 3D*): the cabinet always comes in, with the woofers,
+  the horn driver and the waveguide mounted where they go; parts that run into a panel, a port
+  or each other turn red and are named.
+- **Recessed front**: the baffle can stand up to 60 mm behind the front edges, so a grille fits
+  flush in the frame in front of it; the cut list gives the grille's size.
+- **Better cabinets**, after what measurements and builders report:
+  - a printed port widens at both ends, chuffs later and may be a little narrower; the free end
+    of every duct keeps room to the back wall;
+  - every turn of a folded horn gets a bevelled reflector board in its outer corners;
+  - tall boxes get real window braces at unequal heights, clear of drivers, ports and plate;
+  - every cabinet says where its damping goes and how much, and names its lowest standing wave;
+  - a top that stands free shows its baffle step, with an optional compensation network, and
+    its front edges can be chamfered or rounded for the router.
+
+### Fixed
+- A vented cabinet of the *Compact* alignment could come out closed, without its port: the
+  alignment tuned it so low that the port no longer fitted. It now tunes up just as far as the
+  port needs.
+- A horn against a wall or in a corner was given a mouth four times too big and never fitted;
+  in a corner it is now about half the size of the same horn on the floor.
+- A wide waveguide of a top ran through the side panels, and a long one through the back panel.
+- The woofer of a top standing in free space was 6 dB too soft at the crossover, so its L-pad
+  came out 6 dB too high. The Zobel network now starts switched on.
+- The funnel dialog never showed its overhang warning; the lamp shade dialog cut off its summary.
+
 ## 0.2.86 — 2026-11-30
 
 ### New
