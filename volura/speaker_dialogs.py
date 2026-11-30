@@ -1361,9 +1361,11 @@ class SpeakerCabinetDialog(QDialog):
         self.port_side = self._combo("port_side")
         self.port_side.setToolTip(tr("A slot runs along one edge of the front and up the "
                                      "inside of the back wall"))
-        self.printed_port = QCheckBox(tr("print the port tube with a flare"))
-        self.printed_port.setToolTip(tr("A printed tube is built separately and gets a flare "
-                                        "at its free mouth; only a round tube can be printed"))
+        self.printed_port = QCheckBox(tr("print the port tube with flared ends"))
+        self.printed_port.setToolTip(tr("A printed tube is built separately and its bore "
+                                        "widens at both ends, so it chuffs later and may "
+                                        "be a little narrower; only a round tube can be "
+                                        "printed"))
         self.port_note = note("")
         lay.addRow(tr("Port"), self.port_kind)
         lay.addRow(self.port_note)
@@ -2293,9 +2295,13 @@ class SpeakerCabinetDialog(QDialog):
                 words = tr("The dashed line is {v} m/s; above it the air of the horn starts to "
                            "make noise.").format(v=f"{sh.MOUTH_VMAX:g}")
             else:
-                limit = sb.PORT_VMAX
+                # a printed tube that flares at both ends carries a little more before it
+                # chuffs (`speaker_box.port_vmax`)
+                flared = (str(self.port_kind.currentData()) == "round"
+                          and self.printed_port.isChecked())
+                limit = sb.PORT_VMAX_FLARED if flared else sb.PORT_VMAX
                 words = tr("The dashed line is {v} m/s; above it the air of the port starts to "
-                           "chuff.").format(v=f"{sb.PORT_VMAX:g}")
+                           "chuff.").format(v=f"{limit:g}")
         elif key == "spl":
             words = tr("The gray line is the cabinet without the filters of the crossover.")
         message = ""

@@ -4451,9 +4451,9 @@ TRANSLATIONS = {
     'Mouth at': 'Monding bij',
     'along the bottom': 'langs de bodem',
     'along the side': 'langs de zijkant',
-    'print the port tube with a flare': 'print de poortbuis met een trechter',
-    'A printed tube is built separately and gets a flare at its free mouth; only a round tube can be printed':
-        'Een geprinte buis wordt apart gemaakt en krijgt een trechter aan zijn vrije monding; alleen een ronde buis kan printen',
+    'print the port tube with flared ends': 'print de poortbuis met verwijde uiteinden',
+    'A printed tube is built separately and its bore widens at both ends, so it chuffs later and may be a little narrower; only a round tube can be printed':
+        'Een geprinte buis wordt apart gemaakt en zijn boring wordt aan beide uiteinden wijder, zodat hij later gaat blazen en iets nauwer mag zijn; alleen een ronde buis kan geprint worden',
     'Two tubes of the same diameter move the same air half as fast as one':
         'Twee buizen van dezelfde diameter verplaatsen dezelfde lucht half zo snel als één',
     'The port of this box does not fit. What does fit:':

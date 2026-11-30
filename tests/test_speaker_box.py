@@ -232,7 +232,7 @@ def test_the_port_area_is_the_one_that_keeps_the_air_under_the_chuffing_limit():
     area = sb.default_port_area(VENTED)
     sized = VENTED.with_(port_area=area)
     speed = math.sqrt(2.0) * sb.port_flow_peak(sized) / (area * 1e-6)  # m3/s through mm2
-    assert speed == pytest.approx(0.8 * sb.PORT_VMAX, rel=0.02)
+    assert speed == pytest.approx(0.8 * sb.port_vmax(VENTED), rel=0.02)
     assert sb.default_port_area(sb.clamp(VENTED.with_(port_count=2))) == pytest.approx(
         0.5 * area)
     assert sb.port_flow_peak(VENTED.with_(port_area=0.5 * area)) == pytest.approx(
@@ -822,7 +822,8 @@ def test_the_model_leaves_exactly_the_air_the_physics_works_on(d):
     cab = sb.cabinet(d)
     solids = sb.port_solids(d, cab)
     if cab["port"] is not None and cab["port_layout"] != "folded":
-        assert cab["port"]["lphys"] <= cab["inner"][1] - sb.PORT_BACK
+        m = sb.port_mouth(d, cab["port"], cab["inner"])
+        assert cab["port"]["lphys"] <= cab["inner"][1] - sb.port_clear(cab["port"], m) + 1e-6
     assert sum(s.volume() for s in solids) * 1e-6 == pytest.approx(cab["air"]["port"],
                                                                    rel=0.01)
     left = (box_solid(cab) - mf.Manifold.batch_boolean(solids, mf.OpType.Add)).volume()
@@ -896,6 +897,99 @@ def test_the_printed_tube_has_no_face_that_steeper_than_a_printer_can_print():
     slope = np.degrees(np.arcsin(np.clip(-n[:, 2], 0.0, 1.0)))
     assert (down & ~on_plate).any()
     assert slope[down & ~on_plate].max() <= sb.PRINT_SLOPE + 1e-6
+
+
+def test_a_flared_end_widens_smoothly_and_never_steeper_than_a_printer_prints():
+    for r_in, grow in ((50.0, 25.0), (100.0, 50.0), (20.0, 3.0)):
+        length, radius = sb.flare_profile(r_in, grow)
+        assert radius(0.0) == pytest.approx(r_in + grow)          # the mouth
+        assert radius(length) == pytest.approx(r_in)              # where the bore begins
+        s = np.linspace(0.0, length, 400)
+        r = np.array([radius(x) for x in s])
+        assert np.all(np.diff(r) <= 1e-9), "it only narrows going in"
+        slope = np.degrees(np.arctan(np.abs(np.diff(r)) / np.diff(s)))
+        assert slope.max() <= sb.PRINT_SLOPE + 0.5
+        assert slope[-5:].max() < 5.0, "the bore leaves the straight wall tangentially"
+
+
+def bore_mass(r_in, fl, length, n=4000):
+    """1/m: the integral of dz / A over the bore of a printed tube, plus its two mouths."""
+    z = np.linspace(0.0, length, n + 1)
+    bore = sb._tube_bore(r_in, fl, length)
+    r = np.array([bore(x) for x in z]) * 1e-3
+    inv = 1.0 / (math.pi * r * r)
+    mass = float(np.sum(0.5 * (inv[1:] + inv[:-1]) * np.diff(z * 1e-3)))
+    ends = sb.END_BAFFLE * r[0] / (math.pi * r[0] ** 2) + sb.END_FREE * r[-1] / (math.pi * r[-1] ** 2)
+    return mass + ends
+
+
+@pytest.mark.parametrize("fb", (30.0, 40.0, 55.0))
+def test_a_flared_tube_is_tuned_where_the_straight_one_was(fb):
+    """The widening ends hold less air mass per millimetre, so the tube is longer for the same
+    tuning: the mass of the printed bore with its mouths is the mass the box asks for."""
+    d = VENTED.with_(fb=fb, printed_port=True)
+    p = sb.port_of(d)
+    fl = p["flare"]
+    area = p["area"] * 1e-6
+    assert fl["grow"] > 0.0 and fl["mouth"] > p["diameter"]
+    assert bore_mass(p["diameter"] / 2.0, fl, p["lphys"]) == pytest.approx(
+        p["leff"] * 1e-3 / area, rel=0.005)
+    straight = sb.port_of(d.with_(printed_port=False, port_area=p["area"]))
+    assert p["lphys"] > straight["lphys"], "the same bore with flared ends is longer"
+
+
+def test_the_printed_tube_widens_at_both_ends_and_keeps_its_hole_in_the_baffle():
+    d = VENTED.with_(printed_port=True)
+    p = sb.port_of(d)
+    fl = p["flare"]
+    tube = sb.port_tube(d)
+    r_in = p["diameter"] / 2.0
+    for z in (0.2, p["lphys"] - 0.2):                     # just inside each end
+        loops = tube.slice(z).to_polygons()
+        inner = min(float(np.hypot(*np.asarray(q, dtype=float).T).mean()) for q in loops)
+        assert inner == pytest.approx(r_in + fl["grow"], rel=0.02), z
+    mid = tube.slice(0.5 * p["lphys"]).to_polygons()
+    assert min(float(np.hypot(*np.asarray(q, dtype=float).T).mean()) for q in mid) == \
+        pytest.approx(r_in, rel=0.01)
+    m = sb.port_mouth(d, p)
+    assert m["hole"] == pytest.approx(p["diameter"] + 2.0 * sb.PORT_WALL), \
+        "the baffle end widens in the lip in front of the baffle, not in the hole"
+    lip = tube.slice(fl["length"] - 0.5).to_polygons()
+    assert max(float(np.hypot(*np.asarray(q, dtype=float).T).max()) for q in lip) > \
+        r_in + sb.PORT_WALL + 1.0, "the flange is as thick as the widening is long"
+
+
+def test_a_flared_tube_may_carry_more_air_speed_than_a_straight_port():
+    assert sb.port_vmax(VENTED.with_(printed_port=True)) == sb.PORT_VMAX_FLARED
+    assert sb.port_vmax(VENTED.with_(printed_port=False)) == sb.PORT_VMAX
+    assert sb.port_vmax(SLOT) == sb.PORT_VMAX
+    assert sb.PORT_VMAX < sb.PORT_VMAX_FLARED <= 1.25 * sb.PORT_VMAX   # a modest step
+    flared = sb.default_port_area(VENTED.with_(printed_port=True))
+    bought = sb.default_port_area(VENTED.with_(printed_port=False))
+    assert flared == pytest.approx(bought * sb.PORT_VMAX / sb.PORT_VMAX_FLARED, rel=1e-6)
+    warned = sb.warnings(VENTED.with_(printed_port=False, port_area=0.9 * flared))
+    assert any("m/s" in s for s in warned), "a straight port at that speed chuffs"
+
+
+def test_the_free_end_of_a_duct_keeps_room_for_the_air_to_leave():
+    """The air leaves the end through the gap between it and the back wall; that gap passes the
+    flow of the bore from a quarter of the opening on, and half of it is kept, never less than
+    PORT_BACK. A flared end needs less, because its wider mouth makes a wider gap."""
+    big = {"end": 300.0}
+    assert sb.port_clear(big) == pytest.approx(150.0)
+    assert sb.port_clear({"end": 60.0}) == sb.PORT_BACK
+    assert sb.port_clear(None) == sb.PORT_BACK
+    p = sb.port_of(VENTED.with_(fb=30.0, printed_port=True))
+    gap = math.pi * p["flare"]["mouth"] * sb.port_clear(p) / 2.0
+    assert gap >= math.pi / 4.0 * p["diameter"] ** 2 - 1e-6, "the gap passes the bore's flow"
+    m = sb.port_mouth(SLOT, sb.port_of(SLOT))
+    assert sb.port_clear(sb.port_of(SLOT), m) == pytest.approx(max(sb.PORT_BACK,
+                                                                   0.5 * m["narrow"]))
+    for d in (VENTED.with_(fb=44.0), VENTED.with_(fb=44.0, printed_port=False), SLOT):
+        cab = sb.cabinet(d)
+        if cab["port_layout"] in ("straight", "deeper"):
+            m = sb.port_mouth(d, cab["port"], cab["inner"])
+            assert cab["port"]["lphys"] + sb.port_clear(cab["port"], m) <= cab["inner"][1] + 1e-6
 
 
 def test_a_round_port_that_is_not_printed_gets_no_tube():

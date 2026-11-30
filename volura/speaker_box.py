@@ -84,6 +84,12 @@ R_MIC = 1.0          # m, the distance the sensitivity is quoted at
 
 #: m/s, the peak port velocity above which the chuffing becomes audible
 PORT_VMAX = 17.0
+#: m/s, the same for a printed tube whose bore flares at both ends (`FLARE_GROW`): the noise
+#: starts where the flow leaves a sharp end, and measurements of flared ports put a sensible
+#: limit for their straight middle around 20 m/s (Salvatti, Devantier & Button, "Maximizing
+#: performance from loudspeaker ports", AES 105th convention, paper 4855, and the measurements
+#: discussed after it). Kept at the low end of what is reported, as PORT_VMAX is.
+PORT_VMAX_FLARED = 20.0
 #: the port wall of a printed tube, mm
 PORT_WALL = 2.5
 #: loss of the box by leakage (foam, the joints) and of the air in the port
@@ -108,8 +114,15 @@ PIPE_FACTOR, PIPE_FLOOR = 3.0, 400.0
 THICKNESS, THICKNESS_MIN, THICKNESS_MAX = 18.0, 6.0, 40.0
 #: mm of room behind the driver, and the margin around the frame on the baffle
 DRIVER_CLEAR, BAFFLE_MARGIN = 50.0, 15.0
-#: mm, how far a port end must stay from the back wall
+#: mm, the least room a port end keeps to the back wall
 PORT_BACK = 50.0
+#: the room the free end of a duct keeps to the wall in front of it, as a part of its opening
+#: (`port_clear`). The air leaves the end through the gap between the end and the wall, a
+#: cylinder of the opening's circumference times the distance: at a quarter of the opening
+#: that gap is as big as the port itself and a wall any closer chokes the flow and pulls the
+#: tuning down. Twice that, half the opening, leaves the end free; the usual rule of thumb of
+#: a whole diameter costs a big port a cabinet that is far deeper for no measurable gain.
+PORT_CLEAR = 0.5
 
 #: the cabinet kinds; part 2 adds the horn-loaded sub and part 3 the top
 KINDS = {
@@ -148,6 +161,15 @@ JOINT_LABELS = {"butt": tr("Butt joints"), "fingers": tr("Finger joints")}
 FLANGE_RIM, FLANGE_THICK = 15.0, 3.0
 #: the radius of the flare at the free end of a printed tube, as a multiple of r_eq
 FLARE_FACTOR = 0.5
+#: how much wider a printed tube opens at each of its two ends, as a part of the radius of its
+#: bore: a port chuffs where the flow leaves a sharp end, and a bore that widens smoothly
+#: there keeps it on the wall (Roozen et al., "Reduction of bass-reflex port nonlinearities by
+#: optimizing the port geometry", AES 1998). The widening starts as a curve of the radius of
+#: the bore and ends at `PRINT_SLOPE`, so the tube still prints standing on its flange.
+FLARE_GROW = 0.5
+#: the end corrections of PORT_KINDS["round"], split over its two mouths: flanged at the
+#: baffle, free inside the box
+END_BAFFLE, END_FREE = 0.85, 0.61
 #: degrees, the steepest downward facing slope a printed port may have
 PRINT_SLOPE = 45.0
 
@@ -705,8 +727,15 @@ def port_flow_peak(design: Design, freqs=None) -> float:
     return float(np.max(np.abs(up))) if up.size else 0.0
 
 
+def port_vmax(design: Design) -> float:
+    """m/s, the air speed this design's port may carry: more for a tube that flares."""
+    if design.port_kind == "round" and design.printed_port and FLARE_GROW > 0.0:
+        return PORT_VMAX_FLARED
+    return PORT_VMAX
+
+
 def default_port_area(design: Design) -> float:
-    """mm2 of one port, so that the peak air speed stays below PORT_VMAX at the power.
+    """mm2 of one port, so that the peak air speed stays below `port_vmax` at the power.
 
     `port_flow_peak` is the RMS flow; the velocity in the port is that of the peak of the
     wave, so sqrt(2). The speed is held a bit under the limit (0.8) because the model is
@@ -714,8 +743,89 @@ def default_port_area(design: Design) -> float:
     """
     peak = port_flow_peak(design)
     n = max(1, design.port_count)
-    total = math.sqrt(2.0) * peak / (PORT_VMAX * 0.8) if peak > 0 else 0.0
+    total = math.sqrt(2.0) * peak / (port_vmax(design) * 0.8) if peak > 0 else 0.0
     return max(PORT_AREA_MIN, total * 1e6 / n)
+
+
+def flare_profile(r_in: float, grow: float) -> tuple:
+    """(length, radius at depth) of one flared end of a printed tube, in mm.
+
+    The bore of radius `r_in` widens by `grow` towards the mouth: first along a circle of the
+    radius of the bore that leaves the wall tangentially, then straight at `PRINT_SLOPE` (45
+    degrees) once the circle is that steep, so neither end of a tube that stands on its flange
+    hangs further out than a printer can print. `radius(s)` is the radius at `s` mm from the
+    mouth into the tube; it is `r_in + grow` at the mouth and `r_in` from `length` on.
+    """
+    r_in = max(1e-6, float(r_in))
+    grow = max(0.0, float(grow))
+    slope = math.radians(PRINT_SLOPE)
+    arc_rise = r_in * (1.0 - math.cos(slope))
+    if grow <= arc_rise:                                # the circle alone reaches it
+        theta = math.acos(max(-1.0, 1.0 - grow / r_in)) if grow > 0 else 0.0
+        arc_len, cone = r_in * math.sin(theta), 0.0
+    else:
+        arc_len, cone = r_in * math.sin(slope), grow - arc_rise
+    length = arc_len + cone
+
+    def radius(s: float) -> float:
+        t = length - min(max(float(s), 0.0), length)     # from where the widening starts
+        if t <= arc_len:
+            return r_in + r_in - math.sqrt(max(0.0, r_in * r_in - t * t))
+        return r_in + min(grow, r_in * (1.0 - math.cos(math.asin(min(1.0, arc_len / r_in))))
+                          + (t - arc_len))
+    return length, radius
+
+
+def _flare_mass(r_in: float, grow: float, n: int = 96) -> tuple:
+    """(length mm, integral of dz / A over one flared end in 1/m, mouth radius mm)."""
+    length, radius = flare_profile(r_in, grow)
+    if length <= 0.0:
+        return 0.0, 0.0, r_in
+    s = np.linspace(0.0, length, n + 1)
+    inv = 1.0 / (math.pi * (np.array([radius(x) for x in s]) * 1e-3) ** 2)
+    ds = np.diff(s * 1e-3)                                      # trapezoids by hand: numpy
+    return length, float(np.sum(0.5 * (inv[1:] + inv[:-1]) * ds)), radius(0.0)   # >= 1.26
+
+
+def _flared(leff: float, area: float, grow: float) -> dict:
+    """The straight middle and the two flared ends of a printed tube with this acoustic mass.
+
+    The Helmholtz tuning only asks for the mass of the air in the port, `rho Leff / Ap`. A
+    tube whose ends widen holds less mass per millimetre there, so it has to be a little
+    longer than a straight one: the middle is what is left of `Leff / Ap` after the two ends
+    and the end corrections of their (wider) mouths. A port too short to carry the whole
+    widening gets a smaller one, down to none.
+    """
+    r_in = math.sqrt(area / math.pi) * 1000.0                   # mm
+    target = leff / area                                        # 1/m, Leff / Ap
+    while grow > 1e-3:
+        g = grow * r_in
+        lf, mass, r_m = _flare_mass(r_in, g)
+        a_m = math.pi * (r_m * 1e-3) ** 2
+        ends = (END_BAFFLE + END_FREE) * (r_m * 1e-3) / a_m
+        middle = (target - 2.0 * mass - ends) * area * 1000.0  # mm of straight bore
+        if middle >= 0.0:
+            return {"grow": g, "length": lf, "middle": middle, "mouth": 2.0 * r_m,
+                    "lphys": middle + 2.0 * lf}
+        grow *= 0.5
+    # too short for any widening: the straight tube, as a bought one would be
+    straight = (target * area - (END_BAFFLE + END_FREE) * r_in * 1e-3) * 1000.0
+    return {"grow": 0.0, "length": 0.0, "middle": max(0.0, straight), "mouth": 2.0 * r_in,
+            "lphys": max(0.0, straight)}
+
+
+def port_clear(port: dict, mouth: dict = None) -> float:
+    """mm, the room the free end of this duct keeps to the back wall.
+
+    At least `PORT_BACK`, and at least `PORT_CLEAR` of the opening of that end: the flared
+    mouth of a printed tube, the bore of a bought one, the narrow side of a slot or the leg of
+    a corner port."""
+    if port is None:
+        return PORT_BACK
+    end = float(port.get("end", 0.0))
+    if mouth is not None and mouth.get("kind") in ("slot", "corners"):
+        end = float(mouth["narrow"])
+    return max(PORT_BACK, PORT_CLEAR * end)
 
 
 def port_of(design: Design, freqs=None) -> dict:
@@ -755,14 +865,26 @@ def port_of(design: Design, freqs=None) -> dict:
            "note": str(kind["note"])}
     if d.port_kind == "round":
         out["diameter"] = 2.0 * math.sqrt(area / math.pi) * 1000.0
+        out["end"] = out["diameter"]
+        if d.printed_port:
+            fl = _flared(leff, area, FLARE_GROW)
+            lphys = fl["lphys"] * 1e-3
+            out["lphys"] = fl["lphys"]
+            out["flare"] = fl
+            # the gap round a wider mouth passes the flow of the bore sooner: what counts is
+            # the gap against the bore, pi D_mouth h = pi D_bore^2 / 4, so the end that needs
+            # room is D_bore^2 / D_mouth wide
+            out["end"] = out["diameter"] ** 2 / max(fl["mouth"], 1e-6)
     elif d.port_kind == "slot":
         wide = min(80.0, math.sqrt(area * 1e6))     # the narrow side of the slot, mm
         out["width"] = wide
         out["height"] = d.port_area / max(wide, 1.0)
+        out["end"] = wide
     else:                            # a right triangle in the corner: legs L, area L^2/2
         leg = math.sqrt(2.0 * d.port_area)
         out["width"] = leg
         out["height"] = leg
+        out["end"] = leg
     out["pipe"] = C_AIR / (2.0 * max(lphys, 1e-3)) if lphys > 0 else float("inf")
     return out
 
@@ -850,10 +972,10 @@ def port_warnings(design: Design, cab: dict = None) -> list:
     if cab["port_layout"] == "refused":
         return [_port_advice(d, p, cab)]
     out = []
-    if p["velocity"] > PORT_VMAX:
+    if p["velocity"] > port_vmax(d):
         out.append(tr("The air in the port goes {v} m/s; that is over {max} m/s and will "
                       "chuff. Make the port bigger or add one.").format(
-                          v=round(p["velocity"], 1), max=PORT_VMAX))
+                          v=round(p["velocity"], 1), max=port_vmax(d)))
     if p["lphys"] <= 0:
         out.append(tr("With this area the port would have to be shorter than the air at "
                       "its mouths: the tuning of {fb} Hz cannot be reached with a {kind} "
@@ -861,11 +983,11 @@ def port_warnings(design: Design, cab: dict = None) -> list:
                                            kind=str(PORT_KINDS[d.port_kind]["label"])))
     elif p["pipe"] < pipe_limit(d):
         out.append(_pipe_advice(d, p))
-    if p["velocity"] > PORT_VMAX * 0.9 and p["velocity"] <= PORT_VMAX:
+    if port_vmax(d) * 0.9 < p["velocity"] <= port_vmax(d):
         # the alignment itself aims at 0.8 of the maximum (see `port_area_for`), so the
         # warning may not fire on that same number - only a little above it
         out.append(tr("The air in the port almost reaches {max} m/s.").format(
-            max=PORT_VMAX))
+            max=port_vmax(d)))
     return out
 
 
@@ -922,7 +1044,7 @@ def _pipe_advice(design: Design, port: dict) -> str:
                                     need=round(limit))
     small = _pipe_fix(design, limit, "port_area", 0.1 * max(port["area"], PORT_AREA_MIN))
     q = port_of(small) if small is not None else None
-    if q is not None and q["velocity"] <= PORT_VMAX:
+    if q is not None and q["velocity"] <= port_vmax(small):
         return out + " " + tr("A mouth of {area} cm2 shortens the tube to {len} mm and lifts "
                              "the note to {pipe} Hz, with the air at {v} m/s.").format(
                                  area=round(small.port_area / 100.0, 1),
@@ -1025,7 +1147,7 @@ def port_options(design: Design) -> list:
                     "text": _port_option_text(kind, n, p, layout == "folded")})
     now = port_of(d)
     fb = 0.0
-    if now["velocity"] <= PORT_VMAX:
+    if now["velocity"] <= port_vmax(d):
         # only worth offering when the area is right and it is the length that is the
         # problem: a higher tuning makes the tube shorter, see `port_of`
         def short_enough(freq: float) -> bool:
@@ -1260,6 +1382,18 @@ def port_volume(design: Design, port: dict = None, inner=None) -> float:
     return m["outer"] * m["count"] * p["lphys"] * 1e-6          # mm2 x mm -> mm3 -> litre
 
 
+def _tube_bore(r_in: float, flare: dict, length: float):
+    """The radius of the bore of a printed tube at height `z` above its flange face."""
+    if not flare or flare.get("grow", 0.0) <= 0.0:
+        return lambda z: r_in
+    lf, radius = flare_profile(r_in, flare["grow"])
+
+    def bore(z: float) -> float:
+        z = min(max(float(z), 0.0), length)
+        return max(radius(z), radius(length - z))   # the baffle end at 0, the free end at top
+    return bore
+
+
 def port_tube(design: Design):
     """The round port as a tube to print, standing on its flange at z = 0.
 
@@ -1278,8 +1412,34 @@ def port_tube(design: Design):
         return None
     p = port_of(d)
     r_in = math.sqrt(max(1.0, float(p["area"])) / math.pi)
-    r_out = r_in + PORT_WALL
     length = max(FLANGE_THICK + 1.0, float(p["lphys"]))
+    fl = p.get("flare")
+    if fl and fl.get("grow", 0.0) > 0.0 and 2.0 * fl["length"] <= length:
+        # the bore widens at both ends. At the baffle that happens inside the flange, which
+        # is as thick as the widening is long and lies as a lip on the front of the baffle, so
+        # the hole in the baffle stays the outside of the tube; at the free end the outside
+        # follows the bore a wall further out
+        bore = _tube_bore(r_in, fl, length)
+        lip = max(FLANGE_THICK, fl["length"])
+        r_out = r_in + PORT_WALL
+        r_fl = max(r_out + FLANGE_RIM, bore(0.0) + PORT_WALL)
+        zs = sorted(set(np.concatenate([np.linspace(0.0, fl["length"], 24),
+                                        np.linspace(length - fl["length"], length, 24),
+                                        [lip, length]]).tolist()))
+        zs = [z for z in zs if 0.0 <= z <= length]
+        outer = [(r_out, lip)] + [(bore(z) + PORT_WALL, z) for z in zs
+                                  if z > max(lip, length - fl["length"]) - 1e-9 and z > lip]
+        prof = ([(bore(0.0), 0.0), (r_fl, 0.0), (r_fl, lip)] + outer
+                + [(bore(z), z) for z in reversed(zs)])
+        prof = [prof[0]] + [q for a, q in zip(prof, prof[1:])
+                            if abs(q[0] - a[0]) > 1e-9 or abs(q[1] - a[1]) > 1e-9]
+        if abs(prof[-1][0] - prof[0][0]) < 1e-9 and abs(prof[-1][1] - prof[0][1]) < 1e-9:
+            prof = prof[:-1]
+        seg = int(max(48, min(256, 8.0 * r_fl)))
+        cs = mf.CrossSection([np.ascontiguousarray(np.array(prof, dtype=float))],
+                             mf.FillRule.NonZero)
+        return cs.revolve(seg)
+    r_out = r_in + PORT_WALL
     r_fl = r_out + FLANGE_RIM
     flare = max(0.0, min(r_out * FLARE_FACTOR, length - FLANGE_THICK - 1.0))
     prof = [(r_in, 0.0), (r_fl, 0.0), (r_fl, FLANGE_THICK), (r_out, FLANGE_THICK),
@@ -1526,11 +1686,12 @@ def _port_plan(port: dict, mouth: dict, inner, thickness: float,
     """
     _, bd, bh = (float(v) for v in inner)
     length = float(port["lphys"])
-    if length <= bd - PORT_BACK:
+    clear = port_clear(port, mouth)
+    if length <= bd - clear:
         return "straight", (length, 0.0)
     if foldable and length > bd:
         leg = length - bd                               # how far it turns up the back wall
-        if leg + mouth["narrow"] + thickness + PORT_BACK <= bh:
+        if leg + mouth["narrow"] + thickness + clear <= bh:
             return "folded", (bd, leg)
     return "deeper", (length, 0.0)
 
@@ -1571,7 +1732,7 @@ def _port_fit(design: Design, port: dict, lay: dict, driver: float, brace: float
         layout, legs = _port_plan(port, m, (bw, bd, bh), d.thickness,
                                   m["kind"] == "slot" and m["side"] == "bottom")
         if layout == "deeper":
-            depth_port = port["lphys"] + PORT_BACK   # the same air, but deep enough for it
+            depth_port = port["lphys"] + port_clear(port, m)   # the same air, deep enough
             dw, dd, dh = _box_size(d, gross, lay["need"], depth_min, depth_port)
             left = (dd * dw * dh * (1.0 - brace) * 1e-6 - driver
                     - port_volume(d, port, inner=(dw, dd, dh)))       # the air it leaves
@@ -1628,10 +1789,11 @@ def cabinet(design: Design) -> dict:
     air = {"target": d.vb, "gross": inner, "driver": driver, "port": port,
            "bracing": bracing, "net": max(0.0, inner - driver - port - bracing)}
     m = port_mouth(d, p, (bw, bd, bh)) if p is not None else None
-    room = bd - PORT_BACK
+    clear = port_clear(p, m)
+    room = bd - clear
     if m is not None and m["kind"] == "slot" and m["side"] == "bottom":
         # a slot that lies along the bottom can turn up the inside of the back wall
-        room = max(room, bd + bh - m["narrow"] - t - PORT_BACK)
+        room = max(room, bd + bh - m["narrow"] - t - clear)
     out = {"design": d, "port": p, "thickness": t, "inner": (bw, bd, bh),
            "outer": boxgen.box_size(bw, bd, bh, t, inner=True, lid="closed"),
            "air": air, "layout": lay,
@@ -1766,7 +1928,9 @@ def _duct_length(cab: dict) -> float:
     if cab["port_layout"] == "folded":
         m = port_mouth(cab["design"], cab["port"], cab["inner"])
         return max(1.0, cab["inner"][1] - m["narrow"] - cab["thickness"])
-    return max(1.0, min(float(cab["port"]["lphys"]), cab["inner"][1] - PORT_BACK))
+    m = port_mouth(cab["design"], cab["port"], cab["inner"])
+    return max(1.0, min(float(cab["port"]["lphys"]),
+                        cab["inner"][1] - port_clear(cab["port"], m)))
 
 
 def port_panels(design: Design, cab: dict = None) -> list:
