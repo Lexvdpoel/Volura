@@ -26,7 +26,7 @@ from . import (bag_clip, ball_joint, battery_holder, bin_rack, bit_holder, brack
                cable_chain, cable_clip, cable_comb, cable_gland, cable_winder, card_holder, coaster,
                cookie_cutter, desk_hook, door_wedge, drawer_organizer, enclosure, face_text,
                fan_guard, filament_clip, fonts, gears, gridfinity, grommet, hex_key_holder,
-               hinge, hose_adapter, hose_clamp, knob, label_plate, lithophane, pegboard, pen_cup,
+               hinge, hose_adapter, hose_clamp, knob, label_plate, lamp_shade, lithophane, pegboard, pen_cup,
                phone_stand, planetary, plant_label, plant_pot, pulley, qr, screw_jar, snap_fit,
                soap_dish, spool_adapter, spring, standoff, storage_bin, text3d, theme, threads,
                tie_mount, vector_import, wall_hook)
@@ -3123,6 +3123,195 @@ class PlantPotDialog(QDialog):
                 "height": round(self.height.value(), 6), "taper": round(self.taper.value(), 6),
                 "wall": round(self.wall.value(), 6), "holes": int(self.holes.value()),
                 "shape": self.shape.currentData(), "saucer": self.saucer.isChecked()}
+
+
+class LampShadeDialog(QDialog):
+    """The "Lamp Shade…" dialog: a shade that prints in vase mode and the ring for the bulb holder.
+
+    The height is how high the shade stands and the diameter how wide it is at its widest; the shape
+    is a preset or the profile that your own points draw, and the wall how thick the plastic of the
+    holder ring is. The pattern is what stands out of the wall - ribs, a twist that turns them,
+    facets or waves - and the depth how deep it cuts; the socket is the bulb holder the hole of the
+    ring is cut for. Under the fields the two openings, how much wall there is and what the bulb
+    means for the shade, because that is what a lamp shade is bought against. The values come from
+    Settings and are remembered.
+    """
+
+    def __init__(self, win):
+        super().__init__(win)
+        s = win.settings
+        self.bed = tuple(win.plate_bed())
+        self.setWindowTitle(tr("Lamp Shade"))
+        lay = QFormLayout(self)
+
+        def spin(lo, hi, value, step=1.0, suffix=" mm"):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(1)
+            sp.setSingleStep(step)
+            sp.setSuffix(suffix)
+            sp.setValue(float(value))
+            return sp
+
+        self.preset = QComboBox()
+        for label, key in ((tr("Drum"), "drum"), (tr("Cone"), "cone"), (tr("Bell"), "bell"),
+                           (tr("Globe"), "globe"), (tr("Hourglass"), "hourglass"),
+                           (tr("Own points"), "custom")):
+            self.preset.addItem(label, key)
+        self.preset.setCurrentIndex(max(0, self.preset.findData(s.lamp_shade_preset)))
+        self.preset.setToolTip(tr("How the wall runs from the bottom of the shade to its top; the "
+                                  "shade stands on its widest end, be that the bottom or the top"))
+        self.height = spin(lamp_shade.HEIGHT_MIN, lamp_shade.HEIGHT_MAX, s.lamp_shade_height, 5.0)
+        self.height.setToolTip(tr("How high the shade stands; a shade never stands higher than the "
+                                  "bed is tall"))
+        self.diameter = spin(lamp_shade.D_MIN, lamp_shade.D_MAX, s.lamp_shade_diameter, 5.0)
+        self.diameter.setToolTip(tr("How wide the shade is at its widest; a pattern only ever cuts "
+                                    "the wall inwards, so the shade never grows past this"))
+        self.wall = spin(lamp_shade.WALL_MIN, lamp_shade.WALL_MAX, s.lamp_shade_wall, 0.2)
+        self.wall.setToolTip(tr("How thick the plastic of the holder ring is; the shade itself "
+                                "prints as the one wall of a vase"))
+        self.points = QLineEdit(s.lamp_shade_points)
+        self.points.setPlaceholderText("0:160,70:120")
+        self.points.setToolTip(tr("The profile of the wall as pairs of height and diameter in "
+                                  "millimetres, for the shape Own points; a pair that is not two "
+                                  "numbers is skipped"))
+        self.pattern = QComboBox()
+        for label, key in ((tr("Plain"), "none"), (tr("Ribs"), "ribs"), (tr("Twist"), "twist"),
+                           (tr("Facets"), "facets"), (tr("Waves"), "waves")):
+            self.pattern.addItem(label, key)
+        self.pattern.setCurrentIndex(max(0, self.pattern.findData(s.lamp_shade_pattern)))
+        self.pattern.setToolTip(tr("What stands out of the wall; every pattern keeps the wall one "
+                                   "closed line per layer, so the shade still prints in vase mode"))
+        self.ribs = QSpinBox()
+        self.ribs.setRange(lamp_shade.RIBS_MIN, lamp_shade.RIBS_MAX)
+        self.ribs.setValue(int(s.lamp_shade_ribs))
+        self.ribs.setToolTip(tr("How many ribs stand round the wall"))
+        self.rib_profile = QComboBox()
+        for label, key in ((tr("Rounded"), "sine"), (tr("Straight"), "triangle")):
+            self.rib_profile.addItem(label, key)
+        self.rib_profile.setCurrentIndex(max(0, self.rib_profile.findData(
+            s.lamp_shade_rib_profile)))
+        self.rib_profile.setToolTip(tr("How the side of a rib stands: rounded like a wave, or "
+                                       "straight like a triangle"))
+        self.facets = QSpinBox()
+        self.facets.setRange(lamp_shade.FACETS_MIN, lamp_shade.FACETS_MAX)
+        self.facets.setValue(int(s.lamp_shade_facets))
+        self.facets.setToolTip(tr("How many flat faces the wall of a facetted shade has"))
+        self.depth = spin(lamp_shade.DEPTH_MIN, lamp_shade.DEPTH_MAX, s.lamp_shade_depth, 0.5)
+        self.depth.setToolTip(tr("How deep the ribs, the facets or the waves cut into the wall; the "
+                                 "deeper they cut, the less wall is left to the holder ring"))
+        self.twist = spin(lamp_shade.TWIST_MIN, lamp_shade.TWIST_MAX, s.lamp_shade_twist, 15.0,
+                          " °")
+        self.twist.setToolTip(tr("How far the ribs turn between the bottom of the shade and its "
+                                 "top; a negative number turns them the other way"))
+        self.socket = QComboBox()
+        for label, key, _barrel in lamp_shade.SOCKETS:
+            self.socket.addItem(tr(label), key)
+        self.socket.setCurrentIndex(max(0, self.socket.findData(s.lamp_shade_socket)))
+        self.socket.setToolTip(tr("The bulb holder the hole of the ring is cut for; the ring hangs "
+                                  "in the narrow end of the shade"))
+        self.hole = spin(lamp_shade.HOLE_MIN, lamp_shade.HOLE_MAX, s.lamp_shade_hole, 0.5)
+        self.hole.setToolTip(tr("How wide the threaded barrel of your own holder is; the hole of the "
+                                "ring is cut that wide"))
+        self.spokes = QSpinBox()
+        self.spokes.setRange(lamp_shade.SPOKES_MIN, lamp_shade.SPOKES_MAX)
+        self.spokes.setValue(int(s.lamp_shade_spokes))
+        self.spokes.setToolTip(tr("How many arms run from the hub to the rim of the ring; three "
+                                  "hold as well as four and print faster"))
+        self.clearance = spin(lamp_shade.CLEAR_MIN, lamp_shade.CLEAR_MAX, s.lamp_shade_clearance,
+                              0.1)
+        self.clearance.setToolTip(tr("How much room is left between the rim of the ring and the "
+                                     "inside of the shade"))
+        self.lip = spin(lamp_shade.LIP_MIN, lamp_shade.LIP_MAX, s.lamp_shade_lip, 0.5)
+        self.lip.setToolTip(tr("How far the lip reaches out under the edge of the shade, so that "
+                               "the ring wedges there instead of sliding through"))
+        self.info = QLabel()
+        self.info.setWordWrap(True)
+        # the line under the fields runs to three or four lines with a warning in it: a dialog of
+        # the width of its spin boxes cut it off after the first one
+        self.setMinimumWidth(420)
+        self.info.setMinimumHeight(5 * self.info.fontMetrics().lineSpacing())
+        lay.addRow(tr("Shape"), self.preset)
+        lay.addRow(tr("Height"), self.height)
+        lay.addRow(tr("Diameter"), self.diameter)
+        lay.addRow(tr("Wall"), self.wall)
+        lay.addRow(tr("Points"), self.points)
+        lay.addRow(tr("Pattern"), self.pattern)
+        lay.addRow(tr("Ribs"), self.ribs)
+        lay.addRow(tr("Rib profile"), self.rib_profile)
+        lay.addRow(tr("Facets"), self.facets)
+        lay.addRow(tr("Depth"), self.depth)
+        lay.addRow(tr("Twist"), self.twist)
+        lay.addRow(tr("Socket"), self.socket)
+        lay.addRow(tr("Hole"), self.hole)
+        lay.addRow(tr("Spokes"), self.spokes)
+        lay.addRow(tr("Clearance"), self.clearance)
+        lay.addRow(tr("Lip"), self.lip)
+        lay.addRow("", self.info)
+        for w in (self.height, self.diameter, self.wall, self.depth, self.twist, self.hole,
+                  self.clearance, self.lip):
+            w.valueChanged.connect(self._changed)
+        for w in (self.ribs, self.facets, self.spokes):
+            w.valueChanged.connect(self._changed)
+        for w in (self.pattern, self.socket):
+            w.currentIndexChanged.connect(self._modes)
+            w.currentIndexChanged.connect(self._changed)
+        self.preset.currentIndexChanged.connect(self._modes)
+        self.preset.currentIndexChanged.connect(self._changed)
+        self.points.textChanged.connect(self._changed)
+        self.bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        self.bb.accepted.connect(self.accept)
+        self.bb.rejected.connect(self.reject)
+        lay.addRow(self.bb)
+        self._modes()
+        self._changed()
+
+    def _modes(self, *_):
+        """Only the fields that the chosen shape and pattern have anything to say about are open."""
+        patt = self.pattern.currentData()
+        ribbed = patt in ("ribs", "twist", "waves")
+        self.points.setEnabled(self.preset.currentData() == "custom")
+        self.ribs.setEnabled(ribbed)
+        self.rib_profile.setEnabled(ribbed)
+        self.facets.setEnabled(patt == "facets")
+        self.depth.setEnabled(patt != "none")
+        self.twist.setEnabled(patt in ("twist", "waves"))
+        self.hole.setEnabled(self.socket.currentData() == "custom")
+
+    def _changed(self, *_):
+        try:
+            n = lamp_shade.summary(bed=self.bed, **self.options())
+        except ValueError as exc:
+            self.info.setStyleSheet(f"color: {theme.color('warn')};")
+            self.info.setText("<i>" + str(exc) + "</i>")
+            self.bb.button(QDialogButtonBox.Ok).setEnabled(False)
+            return
+        self.bb.button(QDialogButtonBox.Ok).setEnabled(True)
+        text = tr("{bottom:.1f} mm at the bottom and {top:.1f} mm at the top, {grams:.0f} g of "
+                  "filament").format(bottom=n["bottom"], top=n["top"], grams=n["grams"])
+        warn = n["warnings"][:-1]          # the warning about the bulb is said whatever you do
+        self.info.setStyleSheet(f"color: {theme.color('warn')};" if warn else "")
+        slicing = tr("Slice it in vase mode with a vase bottom of 0 layers (File > Slice… > "
+                     "Extras): a shade is open at both ends.")
+        self.info.setText("<i>" + " ".join([text + "."] + warn + [slicing]) + "</i>")
+
+    def options(self) -> dict:
+        return {"height": round(self.height.value(), 6),
+                "diameter": round(self.diameter.value(), 6),
+                "wall": round(self.wall.value(), 6),
+                "preset": self.preset.currentData(),
+                "points": lamp_shade.parse_points(self.points.text()),
+                "pattern": self.pattern.currentData(),
+                "ribs": int(self.ribs.value()),
+                "rib_profile": self.rib_profile.currentData(),
+                "facets": int(self.facets.value()),
+                "depth": round(self.depth.value(), 6),
+                "twist": round(self.twist.value(), 6),
+                "socket": self.socket.currentData(),
+                "hole": round(self.hole.value(), 6),
+                "spokes": int(self.spokes.value()),
+                "clearance": round(self.clearance.value(), 6),
+                "lip": round(self.lip.value(), 6)}
 
 
 class CableWinderDialog(QDialog):

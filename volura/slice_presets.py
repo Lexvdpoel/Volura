@@ -24,7 +24,7 @@ import json
 #: print is made; the colours of the model and the filament changes are not among them
 PRESET_KEYS = ("printer", "variant", "material", "quality", "infill", "support",
                "support_style", "adhesion", "infill_pattern", "adaptive", "ironing", "fuzzy",
-               "fuzz", "walls", "seam", "vase", "thumbnail")
+               "fuzz", "walls", "seam", "vase", "vase_bottom", "thumbnail")
 
 
 def to_json(preset) -> str:

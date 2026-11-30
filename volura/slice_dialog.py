@@ -80,6 +80,9 @@ TOWER_PART, TOWER_MIN, TOWER_MAX = 0.15, 15.0, 40.0
 #: offers - 0 walls says "Profile": leave it to the profile
 FUZZ_MIN, FUZZ_MAX, FUZZ_DEFAULT = 0.1, 1.0, 0.3
 WALLS_MIN, WALLS_MAX = 0, 10
+#: the solid layers under a vase in vase mode: -1 says "Profile" - how many the profile puts under
+#: it; a bottom of a vase never needs to be thicker than what fits in this field
+BOTTOM_MIN, BOTTOM_MAX = -1, 99
 
 
 def parse_heights(text) -> list:
@@ -347,6 +350,11 @@ class SliceDialog(QDialog):
         self.vase = QCheckBox(tr("Vase mode (one spiral wall)"))
         self.vase.setToolTip(tr("One wall that spirals up in one continuous line, with a bottom "
                                "under it: a vase, without infill or a top"))
+        self.vase_bottom = QSpinBox()
+        self.vase_bottom.setRange(BOTTOM_MIN, BOTTOM_MAX)
+        self.vase_bottom.setSpecialValueText(tr("Profile"))
+        self.vase_bottom.setToolTip(tr("How many solid layers of filament under a vase in vase "
+                                        "mode; Profile leaves it to the profile"))
         self.thumbnail = QComboBox()
         for label, kind, _sizes in gcode_thumbnail.THUMBNAILS:
             self.thumbnail.addItem(tr(label), kind)
@@ -359,6 +367,7 @@ class SliceDialog(QDialog):
         extras.addRow(tr("Walls"), self.walls)
         extras.addRow(tr("Seam"), self.seam)
         extras.addRow("", self.vase)
+        extras.addRow(tr("Vase bottom"), self.vase_bottom)
         extras.addRow(tr("Thumbnail"), self.thumbnail)
         # what the print does with the colors of the model
         self.paint_depth = QDoubleSpinBox()
@@ -480,6 +489,8 @@ class SliceDialog(QDialog):
         self.fuzzy.toggled.connect(self._fuzzy_changed)
         self._fuzzy_changed(self.fuzzy.isChecked())
         self.vase.toggled.connect(self._vase_changed)
+        # the thickness of the bottom under a vase is worth saying in the note below the fields
+        self.vase_bottom.valueChanged.connect(self._show_info)
         self._vase_changed(self.vase.isChecked())
         self.support.currentIndexChanged.connect(self._support_changed)
         self._support_changed()
@@ -491,7 +502,7 @@ class SliceDialog(QDialog):
                     self.quality, self.pattern, self.support, self.support_style, self.adhesion,
                     self.seam, self.thumbnail):
             box.currentIndexChanged.connect(self._field_changed)
-        for box in (self.infill, self.fuzz, self.walls):
+        for box in (self.infill, self.fuzz, self.walls, self.vase_bottom):
             box.valueChanged.connect(self._field_changed)
         for box in (self.adaptive, self.ironing, self.fuzzy, self.vase):
             box.toggled.connect(self._field_changed)
@@ -531,6 +542,7 @@ class SliceDialog(QDialog):
                 "walls": getattr(s, "slice_walls", WALLS_MIN),
                 "seam": str(getattr(s, "slice_seam", "") or ""),
                 "vase": getattr(s, "slice_vase", False),
+                "vase_bottom": getattr(s, "slice_vase_bottom", BOTTOM_MIN),
                 "thumbnail": (str(getattr(s, "slice_thumbnail", "") or "")
                               or gcode_thumbnail.DEFAULT)}
 
@@ -574,6 +586,8 @@ class SliceDialog(QDialog):
         self.seam.setCurrentIndex(_index_of(SEAMS, choice.get("seam"), self.seam.currentIndex()))
         if "vase" in choice:
             self.vase.setChecked(bool(choice["vase"]))
+        self.vase_bottom.setValue(_number(choice.get("vase_bottom"), self.vase_bottom.value(),
+                                          BOTTOM_MIN, BOTTOM_MAX))
         self.thumbnail.setCurrentIndex(_index_of(gcode_thumbnail.THUMBNAILS,
                                                  choice.get("thumbnail"),
                                                  self.thumbnail.currentIndex()))
@@ -945,18 +959,24 @@ class SliceDialog(QDialog):
     def _vase_changed(self, on):
         """A vase is one wall that spirals up with a bottom under it: what goes inside the print,
         how many lines its walls take, ironing and support have nothing to say about it. Their
-        values stay as they are, so a vase that goes off prints what it printed before."""
+        values stay as they are, so a vase that goes off prints what it printed before. The one
+        thing vase mode does have to say more is how thick the bottom under it is."""
         for field in (self.infill, self.support, self.support_style, self.ironing, self.walls):
             field.setEnabled(not on)
+        self.vase_bottom.setEnabled(bool(on))
         self._support_changed()
         self._show_info()
 
     def _vase_note(self) -> str:
-        """What vase mode has to say about the print: what it prints, and that Cura spirals every
-        part of a print of more than one part on its own - which is allowed, only worth knowing."""
+        """What vase mode has to say about the print: what it prints, how thick the bottom under it
+        is, and that Cura spirals every part of a print of more than one part on its own - which is
+        allowed, only worth knowing."""
         if not self.vase.isChecked():
             return ""
         note = tr("Vase mode prints one wall and a bottom, without infill or a top.")
+        if self.vase_bottom.value() >= 0:
+            note += " " + tr("The bottom under it is {n} layers thick.").format(
+                n=self.vase_bottom.value())
         if self.parts > 1:
             note += " " + tr("There are {n} parts, so each of them spiralizes on its own.").format(
                 n=self.parts)
@@ -1054,6 +1074,11 @@ class SliceDialog(QDialog):
         values = ({"magic_spiralize": True} if vase else
                   {"infill_sparse_density": float(self.infill.value()),
                    "support_enable": support, "support_type": kind})
+        # how thick the bottom under a vase is: the profile knows best, but the bottom of a lamp
+        # shade or a thin vase is often what someone wants to set by hand
+        if vase and self.vase_bottom.value() >= 0:
+            values["bottom_layers"] = int(self.vase_bottom.value())
+            values["initial_bottom_layers"] = int(self.vase_bottom.value())
         adhesion = ADHESION[self.adhesion.currentIndex()][1]
         if adhesion:
             values["adhesion_type"] = adhesion
@@ -1106,6 +1131,7 @@ class SliceDialog(QDialog):
                 "calibration": self.use_calibration.isChecked(),
                 "walls": self.walls.value(),
                 "seam": SEAMS[self.seam.currentIndex()][1], "vase": self.vase.isChecked(),
+                "vase_bottom": self.vase_bottom.value(),
                 "thumbnail": gcode_thumbnail.THUMBNAILS[self.thumbnail.currentIndex()][1]}
 
     def stacks(self) -> cura_profiles.Stacks:

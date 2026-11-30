@@ -26,7 +26,8 @@ def choice(**over):
            "infill_pattern": "gyroid",
            "paint": 1.0, "changes": "5", "change_command": "M600",
            "adaptive": True, "ironing": False, "fuzzy": True, "fuzz": 0.35, "walls": 3,
-           "seam": "sharpest_corner", "vase": False, "thumbnail": "48x48/300x300"}
+           "seam": "sharpest_corner", "vase": False, "vase_bottom": -1,
+           "thumbnail": "48x48/300x300"}
     got.update(over)
     return got
 
@@ -106,6 +107,8 @@ def test_matches_says_whether_the_dialog_still_holds_the_preset():
     assert not slice_presets.matches(kept, choice(support_style="normal")), \
         "normal pillars instead of tree branches"
     assert not slice_presets.matches(kept, choice(vase=True)), "vase mode belongs to the preset"
+    assert not slice_presets.matches(kept, choice(vase_bottom=4)), \
+        "how thick the bottom under a vase is belongs to the preset too"
     assert not slice_presets.matches(kept, {}), "an empty dialog holds nothing"
 
 

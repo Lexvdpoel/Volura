@@ -34,7 +34,7 @@ from . import (background, bag_clip, ball_joint, battery_holder, bin_rack, bit_h
                enclosure, face_text, fan_guard, fileio, filament_clip, first_layer_test,
                flow_rate_test, gears, gridfinity, grommet, hex_key_holder, hinge, hose_adapter,
                hose_clamp,
-               joints, knob, label_plate, lithophane, max_speed_test, ops, paint_split,
+               joints, knob, label_plate, lamp_shade, lithophane, max_speed_test, ops, paint_split,
                part_favourites, pegboard,
                pen_cup, phone_stand, planetary, plant_label, plant_pot, plates,
                pressure_advance_test,
@@ -58,7 +58,7 @@ from .part_dialogs import (BagClipDialog, BallJointDialog, BatteryHolderDialog, 
                            FanGuardDialog, FilamentClipDialog,
                            GridfinityDialog, GrommetDialog, HexKeyHolderDialog,
                            HingeDialog, HoseAdapterDialog, HoseClampDialog, KnobDialog,
-                           LabelPlateDialog,
+                           LabelPlateDialog, LampShadeDialog,
                            LithophaneDialog, PegboardDialog, PenCupDialog, PhoneStandDialog,
                            PlanetaryGearboxDialog, PlantLabelDialog, PlantPotDialog,
                            ProjectBoxDialog, PulleyDialog,
@@ -2853,6 +2853,63 @@ class PrintMixin:
             self.view.set_status(tr("Cable winder failed: {error}").format(error=exc))
 
         background.run(self, work, text=tr("Building the cable winder…"), on_done=done,
+                       on_error=failed)
+
+    # ------------------------------------------------------------ lamp shade
+    def lamp_shade_dialog(self):
+        """Draw > Parts > Home and Desk > Lamp Shade…: a shade that prints in vase mode and the ring
+           its bulb holder hangs in."""
+        dlg = LampShadeDialog(self)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        for key in ("height", "diameter", "wall", "preset", "pattern", "ribs", "rib_profile",
+                    "facets", "depth", "twist", "socket", "hole", "spokes", "clearance", "lip"):
+            setattr(self.settings, "lamp_shade_" + key, options[key])
+        self.settings.lamp_shade_points = lamp_shade.points_text(options["points"])
+        self.settings.save()
+        made = self.make_lamp_shade_model(options)
+        self.setFocus()
+        return made
+
+    def make_lamp_shade_model(self, options):
+        """The shade and its ring side by side on the bed as they print: one undo step, next to the
+        model."""
+        self.set_mode("3d")
+        doc = self.doc
+        size = {k: options[k] for k in ("height", "diameter", "wall", "preset", "points", "pattern",
+                                        "ribs", "rib_profile", "facets", "depth", "twist",
+                                        "socket", "hole", "spokes", "clearance", "lip")}
+        size["bed"] = self.plate_bed()
+        bb = doc.model_bbox()
+        bx, by, _bz = self.settings.bed_size
+
+        def work(report):
+            report(0.1, tr("Building the lamp shade…"))
+            made = lamp_shade.lamp_shade(**size)
+            for _name, m in made:
+                if m.status() != mf.Error.NoError or m.is_empty():
+                    raise ValueError(tr("the result is not a valid volume"))
+            boxes = [np.asarray(m.bounding_box(), dtype=float) for _name, m in made]
+            left, right = min(b[0] for b in boxes), max(b[3] for b in boxes)
+            x = (0.5 * bx - 0.5 * (right - left)) if bb is None else float(bb[1][0]) + 10.0
+            y = 0.5 * by - 0.5 * (min(b[1] for b in boxes) + max(b[4] for b in boxes))
+            z = -min(b[2] for b in boxes)
+            return [(name, m.translate((x - left, y, z))) for name, m in made]
+
+        def done(made):
+            doc.checkpoint()                # one undo takes the shade away again
+            groups = [ops.group_from_manifold(doc, m, self.settings.current_color, name)
+                      for name, m in made]
+            doc.set_selection([("g", g.id, g.id) for g in groups])
+            doc.notify()
+            self.view.set_status(tr("Lamp shade and holder ring added."))
+
+        def failed(exc):
+            self.view.set_status(tr("Lamp shade failed: {error}").format(error=exc))
+
+        background.run(self, work, text=tr("Building the lamp shade…"), on_done=done,
                        on_error=failed)
 
     # ------------------------------------------------------------ lithophane

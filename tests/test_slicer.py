@@ -738,3 +738,37 @@ def test_slice_from_the_file_menu(monkeypatch, tmp_path):
     finally:
         w.doc.dirty = False
         w.close()
+
+
+@needs_engine
+def test_a_lamp_shade_slices_as_one_rising_wall_without_a_bottom(tmp_path):
+    """Draw > Parts > Lamp Shade… is open at both ends: in vase mode with a vase bottom of 0 layers
+    (File > Slice… > Extras) the first layer is the outline only, no skin, and the wall climbs."""
+    from volura import lamp_shade
+    from volura import slice_dialog
+    shade = dict(lamp_shade.lamp_shade(height=60.0, diameter=80.0, bed=(220.0, 220.0, 250.0)))
+    m = shade["Lamp shade"]
+    lo = np.asarray(m.bounding_box(), dtype=float)
+    mesh = m.translate((110.0 - 0.5 * (lo[0] + lo[3]), 110.0 - 0.5 * (lo[1] + lo[4]),
+                        -lo[2])).to_mesh()
+    meshes = [(np.asarray(mesh.vert_properties)[:, :3], np.asarray(mesh.tri_verts), 0)]
+    p, v, mat = _ender3()
+    out = {}
+    for bottom in (slice_dialog.BOTTOM_MIN, 0):
+        extra = {"magic_spiralize": True}
+        if bottom >= 0:
+            extra.update(bottom_layers=bottom, initial_bottom_layers=bottom)
+        path = tmp_path / f"shade_{bottom}.gcode"
+        slicer.slice_meshes(p.stacks(v, mat, "standard", extra), meshes, str(path))
+        out[bottom] = path.read_text(encoding="utf-8")
+    first = lambda text: re.split(r"^;LAYER:", text, flags=re.M)[1]  # noqa: E731
+    assert ";TYPE:SKIN" in first(out[slice_dialog.BOTTOM_MIN]), \
+        "the profile puts a bottom under a vase, which a shade must not have"
+    open_shade = out[0]
+    assert ";TYPE:SKIN" not in open_shade and ";TYPE:FILL" not in open_shade, \
+        "no bottom and no infill: the shade is open at both ends"
+    assert _moves_of_type(first(open_shade), "WALL-OUTER") > 0, "the first layer is its outline"
+    layers = _zs_within_layers(open_shade)
+    rising = [zs for zs in layers if len(zs) > 1]
+    assert len(rising) > len(layers) // 2, f"only {len(rising)} of {len(layers)} layers rise"
+    assert rising[-1][-1] > 55.0, "and the wall climbs the whole way up"

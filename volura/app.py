@@ -33,7 +33,7 @@ from . import (__version__, background, bag_clip, ball_joint, battery_holder, bi
                dxf, enclosure, errors, face_text, fan_guard, filament_clip,
                fileio, gcode, gcode_mill, gcode_thumbnail, gears, gridfinity, grommet,
                hex_key_holder, hinge, hose_adapter, hose_clamp, i18n, joints,
-               keyschemes, knob, label_plate, linking, lithophane, soap_dish, screw_jar, snap_fit,
+               keyschemes, knob, label_plate, lamp_shade, linking, lithophane, soap_dish, screw_jar, snap_fit,
                nesting, ops, part_favourites, pegboard, pen_cup, phone_stand, planetary,
                plant_label, plant_pot, pulley,
                qr,
@@ -207,7 +207,8 @@ PART_CATEGORIES = (
                            "a_card_holder", "a_pegboard", "a_project_box", "a_screw_jar",
                            "a_storage_bin")),
     (tr_noop("&Home and Desk"), ("a_bag_clip", "a_braille_label", "a_coaster", "a_cookie_cutter",
-                                 "a_desk_hook", "a_door_wedge", "a_label_plate", "a_lithophane",
+                                 "a_desk_hook", "a_door_wedge", "a_label_plate", "a_lamp_shade",
+                                 "a_lithophane",
                                  "a_pen_cup", "a_phone_stand", "a_plant_label", "a_plant_pot",
                                  "a_qr_code_tag", "a_soap_dish", "a_wall_hook")),
 )
@@ -1407,6 +1408,13 @@ class Settings:
         self.slice_seam = str(self.q.value("slice_seam", "") or "")
         # one wall spiralling up with a bottom under it: a vase
         self.slice_vase = self._bool("slice_vase", False)
+        # how many solid layers under that vase: -1 leaves it to the profile
+        # (slice_dialog.BOTTOM_MIN/BOTTOM_MAX)
+        try:
+            self.slice_vase_bottom = max(-1, min(99, int(float(self.q.value(
+                "slice_vase_bottom", -1)))))
+        except (TypeError, ValueError):
+            self.slice_vase_bottom = -1
         # the picture the printer's screen shows of the print (gcode_thumbnail); the pair of
         # sizes most screens read, for a Volura that never chose one
         self.slice_thumbnail = (str(self.q.value("slice_thumbnail", "") or "")
@@ -1667,6 +1675,41 @@ class Settings:
         if self.plant_pot_shape not in plant_pot.POT_SHAPES:
             self.plant_pot_shape = plant_pot.POT_SHAPES[0]
         self.plant_pot_saucer = self._bool("plant_pot_saucer", True)
+        for key, default, lo, hi in (
+                ("lamp_shade_height", 140.0, lamp_shade.HEIGHT_MIN, lamp_shade.HEIGHT_MAX),
+                ("lamp_shade_diameter", 160.0, lamp_shade.D_MIN, lamp_shade.D_MAX),
+                ("lamp_shade_wall", 2.0, lamp_shade.WALL_MIN, lamp_shade.WALL_MAX),
+                ("lamp_shade_depth", 3.0, lamp_shade.DEPTH_MIN, lamp_shade.DEPTH_MAX),
+                ("lamp_shade_twist", 0.0, lamp_shade.TWIST_MIN, lamp_shade.TWIST_MAX),
+                ("lamp_shade_hole", 40.0, lamp_shade.HOLE_MIN, lamp_shade.HOLE_MAX),
+                ("lamp_shade_clearance", lamp_shade.CLEARANCE_DEFAULT, lamp_shade.CLEAR_MIN,
+                 lamp_shade.CLEAR_MAX),
+                ("lamp_shade_lip", lamp_shade.LIP_DEFAULT, lamp_shade.LIP_MIN,
+                 lamp_shade.LIP_MAX)):
+            try:
+                value = float(self.q.value(key, default))
+            except (TypeError, ValueError):
+                value = default
+            setattr(self, key, max(lo, min(hi, value)))
+        for key, default, lo, hi in (
+                ("lamp_shade_ribs", 24, lamp_shade.RIBS_MIN, lamp_shade.RIBS_MAX),
+                ("lamp_shade_facets", 12, lamp_shade.FACETS_MIN, lamp_shade.FACETS_MAX),
+                ("lamp_shade_spokes", 4, lamp_shade.SPOKES_MIN, lamp_shade.SPOKES_MAX)):
+            try:
+                value = int(self.q.value(key, default))
+            except (TypeError, ValueError):
+                value = default
+            setattr(self, key, max(lo, min(hi, value)))
+        for key, default, allowed in (
+                ("lamp_shade_preset", lamp_shade.PRESETS[0], lamp_shade.PRESETS),
+                ("lamp_shade_pattern", lamp_shade.PATTERNS[0], lamp_shade.PATTERNS),
+                ("lamp_shade_rib_profile", lamp_shade.RIB_PROFILES[0], lamp_shade.RIB_PROFILES),
+                ("lamp_shade_socket", lamp_shade.SOCKETS[0][1],
+                 tuple(kind for _label, kind, _b in lamp_shade.SOCKETS))):
+            value = str(self.q.value(key, default) or default)
+            setattr(self, key, value if value in allowed else default)
+        # the drawn profile: one "height:diameter" pair per point (lamp_shade.points_text)
+        self.lamp_shade_points = str(self.q.value("lamp_shade_points", "") or "")
         for key, default, lo, hi in (
                 ("cable_winder_length", 80.0, cable_winder.LENGTH_MIN, cable_winder.LENGTH_MAX),
                 ("cable_winder_width", 40.0, cable_winder.WIDTH_MIN, cable_winder.WIDTH_MAX),
@@ -2227,7 +2270,8 @@ class Settings:
                     "slice_infill_pattern", "slice_paint", "slice_changes",
                     "slice_change_command",
                     "slice_adaptive", "slice_ironing", "slice_fuzzy", "slice_fuzz",
-                    "slice_walls", "slice_seam", "slice_vase", "slice_thumbnail",
+                    "slice_walls", "slice_seam", "slice_vase", "slice_vase_bottom",
+                    "slice_thumbnail",
                     "slice_calibration",
                     "slice_preset"):
             self.q.setValue(key, getattr(self, key))
@@ -2276,6 +2320,13 @@ class Settings:
             self.q.setValue(key, getattr(self, key))
         for key in ("plant_pot_diameter", "plant_pot_height", "plant_pot_taper", "plant_pot_wall",
                     "plant_pot_holes", "plant_pot_shape", "plant_pot_saucer"):
+            self.q.setValue(key, getattr(self, key))
+        for key in ("lamp_shade_height", "lamp_shade_diameter", "lamp_shade_wall",
+                    "lamp_shade_preset", "lamp_shade_points", "lamp_shade_pattern",
+                    "lamp_shade_ribs", "lamp_shade_rib_profile", "lamp_shade_facets",
+                    "lamp_shade_depth", "lamp_shade_twist", "lamp_shade_socket",
+                    "lamp_shade_hole", "lamp_shade_spokes", "lamp_shade_clearance",
+                    "lamp_shade_lip"):
             self.q.setValue(key, getattr(self, key))
         for key in ("cable_winder_length", "cable_winder_width", "cable_winder_thickness",
                     "cable_winder_slot", "cable_winder_depth", "cable_winder_keyhole",
@@ -3753,6 +3804,15 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                                    "from each end so the cable winds on the middle part, the ends "
                                    "keep it in, a keyhole clamps its end and it prints lying flat "
                                    "without support"))
+        # ---- lamp shade
+        self.a_lamp_shade = A(tr("Lamp Shade…"),
+                              lambda checked=False: self.lamp_shade_dialog(), None, "lamp_shade",
+                              False,
+                              tr("Add a lamp shade and the ring its bulb holder hangs in: the "
+                                 "shape is a preset or drawn with your own points, ribs, a twist, "
+                                 "facets or waves stand out of its wall, the shade prints in vase "
+                                 "mode on its widest end and the hole of the ring is cut for an "
+                                 "E27 or an E14 holder"))
         # ---- lithophane
         self.a_lithophane = A(tr("Lithophane…"),
                               lambda checked=False: self.lithophane_dialog(), None, "lithophane",

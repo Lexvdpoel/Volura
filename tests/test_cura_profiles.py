@@ -672,13 +672,30 @@ def test_vase_mode_prints_one_wall_and_stands_aside_from_the_rest(library):
         assert "Vase mode prints one wall" in dlg.info.text()
         assert "Build volume" in dlg.info.text(), "the note sits above what the printer can do"
         assert "spiralizes on its own" not in dlg.info.text(), "one part says nothing about it"
+        # the one thing vase mode has to say more: how thick the bottom under it is
+        assert dlg.vase_bottom.value() == slice_dialog.BOTTOM_MIN, "Profile is the least"
+        assert "bottom_layers" not in dlg.user_values(), "Profile leaves the bottom to the profile"
+        assert "layers thick" not in dlg.info.text(), "nothing to say about a bottom of Profile"
+        dlg.vase_bottom.setValue(6)
+        assert dlg.vase_bottom.isEnabled(), "the bottom of a vase is of interest in vase mode"
+        assert dlg.user_values()["bottom_layers"] == 6
+        assert dlg.user_values()["initial_bottom_layers"] == 6
+        assert dlg.choice()["vase_bottom"] == 6
+        assert "6 layers thick" in dlg.info.text()
+        assert dlg.stacks().glob.get("bottom_layers") == 6
+        dlg.vase_bottom.setValue(slice_dialog.BOTTOM_MIN)
+        assert "bottom_layers" not in dlg.user_values(), "back to what the profile says"
+        assert "layers thick" not in dlg.info.text()
+        dlg.vase_bottom.setValue(6)
         assert dlg.stacks().glob.get("magic_spiralize") is True
         dlg.vase.setChecked(False)
         app.processEvents()
+        assert not dlg.vase_bottom.isEnabled(), "off, the bottom of a vase says nothing"
         for field in (dlg.infill, dlg.support, dlg.ironing, dlg.walls):
             assert field.isEnabled()
         off = dlg.user_values()
         assert "magic_spiralize" not in off and "Vase mode" not in dlg.info.text()
+        assert "bottom_layers" not in off, "a print that is not a vase has no vase bottom"
         assert off["infill_sparse_density"] == pytest.approx(45.0)
         assert off["infill_pattern"] == "honeycomb", "everything is back as it was"
         assert off["wall_line_count"] == 3 and off["ironing_enabled"] is True
@@ -689,6 +706,9 @@ def test_vase_mode_prints_one_wall_and_stands_aside_from_the_rest(library):
         try:
             assert again.vase.isChecked() and again.user_values()["magic_spiralize"] is True
             assert not again.infill.isEnabled() and not again.walls.isEnabled()
+            assert again.vase_bottom.value() == 6, "the thickness of the bottom is remembered"
+            assert again.user_values()["bottom_layers"] == 6
+            assert "6 layers thick" in again.info.text()
             assert "Vase mode prints one wall" in again.info.text()
         finally:
             again.close()
@@ -1257,3 +1277,9 @@ def test_the_seam_and_vase_mode_speak_curas_own_settings():
             assert value in settings[key]["options"], f"{key} has nothing called {value}"
     spiral = settings["magic_spiralize"]
     assert spiral["type"] == "bool" and spiral["default_value"] is False, "vase mode spirals"
+    # the thickness of the bottom under a vase, which is what vase mode leaves to the profile
+    for key in ("bottom_layers", "initial_bottom_layers"):
+        spec = settings[key]
+        assert spec["type"] == "int", key
+        assert float(spec.get("minimum", 0)) <= 0.0, key
+        assert float(spec.get("maximum", slice_dialog.BOTTOM_MAX)) >= slice_dialog.BOTTOM_MAX, key

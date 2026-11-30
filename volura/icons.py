@@ -498,6 +498,14 @@ SVG = {
                  f'<path d="M3 18.5 L21 18.5 L19 21.5 L5 21.5 Z" fill="#eef2f7" {S()}/>'
                  f'<path d="M9.2 15.9 L9.7 18.1 M12 15.9 L12 18.1 M14.8 15.9 L14.3 18.1" {N} '
                  f'stroke="#3b7dd8" stroke-width="1.4" stroke-linecap="round"/>',
+    # lamp shade: a shade that comes out to its bottom, with the bulb and its light under the opening
+    "lamp_shade": f'<path d="M8.4 2.8 L15.6 2.8 L20.6 13.6 L3.4 13.6 Z" fill="#cfe0f5" {S()}/>'
+                  f'<ellipse cx="12" cy="13.6" rx="8.6" ry="2.2" fill="#eef2f7" {S()}/>'
+                  f'<path d="M9.6 3.4 L11 13 M14.4 3.4 L13 13" {N} stroke="#3b7dd8" '
+                  f'stroke-width="1.3"/>'
+                  f'<circle cx="12" cy="17.4" r="2.2" fill="#eef2f7" {S(w=1.3)}/>'
+                  f'<path d="M6.6 18 L5.2 20.8 M12 20 L12 22.6 M17.4 18 L18.8 20.8" {N} '
+                  f'stroke="#3b7dd8" stroke-width="1.4" stroke-linecap="round"/>',
     # cable winder: an H-shaped plate with a slot in each end and cable wound round the middle
     "cable_winder": f'<path d="M3 6 L21 6 L21 9.5 L15 9.5 L15 14.5 L21 14.5 L21 18 L3 18 L3 14.5 '
                     f'L9 14.5 L9 9.5 L3 9.5 Z" fill="#cfe0f5" {S(w=1.3)}/>'

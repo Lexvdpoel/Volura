@@ -32,7 +32,8 @@ from volura import (bag_clip, battery_holder, bin_rack, bit_holder, bracket, bri
                     enclosure,
                     fan_guard, filament_clip, first_layer_test,
                     fonts, gears, gridfinity,
-                    grommet, hex_key_holder, hinge, hose_adapter, knob, label_plate, lithophane,
+                    grommet, hex_key_holder, hinge, hose_adapter, knob, lamp_shade, label_plate,
+                    lithophane,
                     pegboard, pen_cup,
                     phone_stand, plant_label,
                     plant_pot, pulley, screw_jar, snap_fit, soap_dish, spool_adapter,
@@ -101,6 +102,11 @@ def winder(**kw):
     if str(kw.get("label", "")).strip():
         need_fonts()
     return [cable_winder.cable_winder(**kw)]
+
+
+def lampshade(**kw):
+    """A lamp shade and its holder ring, as ``lamp_shade.lamp_shade`` gives both of them."""
+    return [part for _name, part in lamp_shade.lamp_shade(**kw)]
 
 
 def photo(**kw):
@@ -346,6 +352,17 @@ CASES = [
         length=40.0, width=20.0, thickness=2.0, slot=8.0, depth=5.0, keyhole=False)),
     ("cable winder large labelled", lambda: winder(
         length=200.0, width=100.0, thickness=6.0, slot=30.0, depth=60.0, label="VOLURA")),
+
+    ("lamp shade default", lambda: lampshade()),
+    ("lamp shade cone twist custom hole", lambda: lampshade(
+        preset="cone", height=240.0, diameter=260.0, wall=4.0, pattern="twist", twist=180.0,
+        socket="custom", hole=60.0)),
+    ("lamp shade own points waves clamped to a small bed", lambda: lampshade(
+        preset="custom", points=[(0.0, 80.0), (70.0, 45.0), (180.0, 60.0)], pattern="waves",
+        depth=12.0, spokes=3, clearance=2.0, lip=4.0, bed=(180.0, 180.0, 220.0))),
+    ("lamp shade globe facets maximum hole", lambda: lampshade(
+        preset="globe", diameter=290.0, wall=6.0, pattern="facets", facets=5, socket="custom",
+        hole=60.0)),
 
     ("lithophane default", lambda: photo()),
     ("lithophane small without border", lambda: photo(

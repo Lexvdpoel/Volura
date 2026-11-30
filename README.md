@@ -498,6 +498,13 @@ gets for free.
   nothing snags the cable, and an optional keyhole pinches the end of the cable while you wind. An
   optional label engraves itself 0.6 mm deep in the top face of the middle part. It prints lying
   flat, so every wall is pulled straight up and nothing overhangs or needs support
+- **Lamp Shade** (Draw > Parts): a shade that prints as the one wall of a vase, with the ring its
+  bulb holder hangs in beside it. You choose a preset - drum, cone, bell, globe or hourglass - or
+  draw the profile with your own `height:diameter` points, and give the wall ribs, a twist, facets
+  or waves that only cut inwards, so every layer stays one closed vase line. The holder ring is
+  bored for an E27, E14 or your own barrel, has three or four spokes and a lip that wedges under the
+  narrow end; the shade prints in vase mode and the ring as an ordinary print, both on one bed and
+  in one undo
 - **Lithophane** (Draw > Parts): a plate whose thickness is the brightness of a photo, so with a
   light behind it the photo appears. Pick any png, jpg, bmp, gif or webp and enter how wide the
   picture is printed (40 to 250 mm) - how high it gets follows the picture itself - the thickness
