@@ -57,16 +57,22 @@ leaves the load it presents at `re`.
 """
 from __future__ import annotations
 
+import itertools
 import json
 import math
 from dataclasses import dataclass, fields, replace
 
 import numpy as np
 
+import manifold3d as mf
+
+from . import boxgen
+from . import joints
 from . import speaker_box as sb
 from . import speaker_horn as sh
 from .i18n import tr
 from .speaker_drivers import Driver, _num as json_num, known_drivers
+from .vector2d import Drawing, default_layer_names, polygon_area, VPath
 
 RHO, C_AIR, P_REF = sb.RHO, sb.C_AIR, sb.P_REF
 
@@ -93,6 +99,18 @@ LENGTH_MIN, LENGTH_MAX = 30.0, 600.0
 TABLE_ROWS = 33
 #: Hz, the control frequency a waveguide is asked to hold its pattern down to by hand
 F_CTRL_MIN = 300.0
+#: mm, the wall of a printed waveguide and the range the dialog allows
+WALL_DEFAULT, WALL_MIN, WALL_MAX = 3.0, 1.0, 12.0
+#: mm, the plate the compression driver screws on and the screw holes through it
+THROAT_PLATE, THROAT_EDGE = 6.0, 8.0
+#: mm, the rim round the mouth and the screws that hold a printed horn to its front
+MOUTH_PLATE, MOUTH_RIM, SCREW_D, SCREW_SPACING = 5.0, 15.0, 3.5, 120.0
+#: mm, the play between the mouth of the waveguide and the hole in the front
+MOUTH_PLAY = 1.0
+#: mm, the print bed the dialog splits a waveguide for when it has no bed of its own
+BED_DEFAULT = (220.0, 220.0, 250.0)
+#: mm, the bed `warnings` uses: a waveguide is a printed part, not a board cut for a small bed
+WARN_BED = (420.0, 420.0, 420.0)
 
 #: the two crossovers; LR2 plays the horn driver in reverse, LR4 in phase
 ORDERS = ("LR2", "LR4")
@@ -335,12 +353,12 @@ def rule_length(r0: float, th_deg: float, width: float) -> float:
 def waveguide(design: Design) -> dict:
     """The waveguide of a design: its length, its mouth and the table of its sections.
 
-    Every plane opens at `tan(th / 2)` from a throat that is the exit of the driver and stops
-    growing when it has reached the half width Keele's rule asked for; a plane that is done
-    early runs on straight walls for the rest of the length, which is what the waveguides of a
-    real compression driver do and what keeps the mouth the size of the coverage instead of the
-    size of the length. The length itself is the bigger of the two the planes need, so at least
-    one plane is a pure flare and the other one loses nothing. A `length` on the design
+    Every plane opens at `tan(th / 2)` from a throat that is the exit of the driver, all the
+    way to the mouth. The length is the bigger of the two the planes need for the half width
+    Keele's rule asks, so that plane ends exactly at its rule and the other one ends wider
+    than its rule (`rule_w` / `rule_h` against `mouth_w` / `mouth_h`): straight walls in a
+    plane that stopped opening would narrow its coverage, so the wider mouth is the price of
+    keeping both angles. A `length` on the design
     overrides the rule - that is how a waveguide that has to fit in an existing front is
     shortened, and the mouth then ends smaller than the rule wanted.
 
@@ -359,12 +377,12 @@ def waveguide(design: Design) -> dict:
         length = d.length
     length = min(LENGTH_MAX, max(LENGTH_MIN, length))
     th, tv = tan_half(d.th_h), tan_half(d.th_v)
-    ah, av = max(500.0 * wh, r0), max(500.0 * wv, r0)       # mm, where a plane stops opening
+    ah, av = max(500.0 * wh, r0), max(500.0 * wv, r0)       # mm, the half widths of the rule
     table = []
     for i in range(int(TABLE_ROWS)):
         z = length * i / (TABLE_ROWS - 1)
-        a = min(math.sqrt(r0 * r0 + (z * th) ** 2), ah)
-        b = min(math.sqrt(r0 * r0 + (z * tv) ** 2), av)
+        a = math.sqrt(r0 * r0 + (z * th) ** 2)
+        b = math.sqrt(r0 * r0 + (z * tv) ** 2)
         n = 2.0 + (N_MOUTH - 2.0) * (z / length) ** 2
         table.append((z, a, b, n, superellipse_area(a, b, n) * 1e-6))
     return {"L": length, "r0": r0, "f_ctrl": fc, "th_h": d.th_h, "th_v": d.th_v,
@@ -400,6 +418,519 @@ def waveguide_cutoff(design: Design) -> float:
     """
     wg = waveguide(design)
     return sh.flare_cutoff(wg["throat_area"], wg["mouth_area"], wg["L"])
+
+
+# --------------------------------------------------------------------------
+#  the printed waveguide
+# --------------------------------------------------------------------------
+
+def _ring(a: float, b: float, n: float, count: int) -> np.ndarray:
+    """mm, one open superellipse ring, `count` points and the first point not repeated."""
+    n = min(max(float(n), 2.0), N_MAX)
+    m = max(4, int(count))
+    t = np.linspace(0.0, 2.0 * math.pi, m, endpoint=False)
+    c, s = np.cos(t), np.sin(t)
+    k = 2.0 / n
+    return np.column_stack([max(0.0, float(a)) * np.sign(c) * np.abs(c) ** k,
+                           max(0.0, float(b)) * np.sign(s) * np.abs(s) ** k])
+
+
+def _offset_ring(points: np.ndarray, d: float) -> np.ndarray:
+    """The same ring, moved `d` millimetres along its own normals."""
+    q = np.asarray(points, dtype=float)
+    if len(q) < 3 or d == 0.0:
+        return q.copy()
+    t = np.roll(q, -1, axis=0) - np.roll(q, 1, axis=0)
+    nn = np.column_stack([t[:, 1], -t[:, 0]])
+    norm = np.linalg.norm(nn, axis=1)
+    norm[norm <= 1e-9] = 1.0
+    return q + float(d) * nn / norm[:, None]
+
+
+def _signed_area(loop) -> float:
+    return 0.5 * float(polygon_area(np.asarray(loop, dtype=float)))
+
+
+def _loop(loop, counter_clockwise: bool) -> np.ndarray:
+    """The loop as manifold wants it: outer loops counter clockwise, holes clockwise."""
+    q = np.ascontiguousarray(np.asarray(loop, dtype=float))
+    if (_signed_area(q) < 0.0) == bool(counter_clockwise):
+        q = q[::-1]
+    return np.ascontiguousarray(q)
+
+
+def _prism(outer, inner=None, z0: float = 0.0, height: float = 1.0) -> mf.Manifold:
+    """A straight prism over an annulus, with the outer loop and optional hole."""
+    loops = [_loop(outer, True)]
+    if inner is not None:
+        loops.append(_loop(inner, False))
+    cs = mf.CrossSection(loops, mf.FillRule.NonZero)
+    return cs.extrude(max(1e-3, float(height))).translate((0.0, 0.0, float(z0)))
+
+
+def _circle(cx: float, cy: float, dia: float) -> np.ndarray:
+    """mm, the loop of a round hole of `dia` millimetres, centred on (cx, cy)."""
+    n = max(24, int(_num(dia, "d")) // 3)
+    a = np.linspace(0.0, 2.0 * math.pi, n, endpoint=False)
+    return np.column_stack([cx + 0.5 * dia * np.cos(a), cy + 0.5 * dia * np.sin(a)])
+
+
+def _mesh_solid(verts: np.ndarray, tris: np.ndarray) -> mf.Manifold:
+    """A manifold from a triangle soup, turned around if the normals came out inward."""
+    v = np.ascontiguousarray(np.asarray(verts, dtype=float), dtype=np.float64)
+    t = np.ascontiguousarray(np.asarray(tris, dtype=np.uint64), dtype=np.uint64)
+    m = mf.Manifold(mf.Mesh64(vert_properties=v, tri_verts=t))
+    if m.status() != mf.Error.NoError or m.volume() <= 0.0:
+        m = mf.Manifold(mf.Mesh64(vert_properties=v, tri_verts=t[:, ::-1]))
+    return m
+
+
+def _annular_loft(inner: list[np.ndarray], outer: list[np.ndarray], z: np.ndarray):
+    """The closed wall between a row of inner and outer rings, as a triangle soup."""
+    n = len(inner[0])
+    verts, tris, starts = [], [], []
+    for q, p, zz in zip(inner, outer, z):
+        o0 = len(verts)
+        verts.extend(np.column_stack([p, np.full(n, float(zz))]))
+        i0 = len(verts)
+        verts.extend(np.column_stack([q, np.full(n, float(zz))]))
+        starts.append((o0, i0))
+
+    def quad(a, b, c, d):
+        tris.extend([(a, b, c), (a, c, d)])
+
+    for (o0, i0), (o1, i1) in zip(starts, starts[1:]):
+        for k in range(n):
+            nk = (k + 1) % n
+            quad(o0 + k, o0 + nk, o1 + nk, o1 + k)
+            quad(i0 + nk, i0 + k, i1 + k, i1 + nk)
+    o0, i0 = starts[0]
+    o1, i1 = starts[-1]
+    for k in range(n):
+        nk = (k + 1) % n
+        quad(o0 + k, i0 + k, i0 + nk, o0 + k)
+        tris.pop()
+        tris.append((o0 + k, i0 + nk, o0 + nk))
+        quad(o1 + k, i1 + nk, i1 + k, o1 + k)
+        tris.pop()
+        tris.append((o1 + k, o1 + nk, i1 + nk))
+    return np.asarray(verts), np.asarray(tris, dtype=np.uint64)
+
+
+def _waveguide_rings(design: Design, wall: float, segments: int):
+    """The inner and outer rings of the waveguide, from throat `z = 0` to mouth `z = L`."""
+    d = clamp(design)
+    r0 = 0.5 * max(1.0, d.cd.exit_mm)
+    fc = d.f_ctrl_used
+    wh, wv = mouth_width(d.th_h, fc), mouth_width(d.th_v, fc)
+    length = max(rule_length(r0, d.th_h, wh), rule_length(r0, d.th_v, wv))
+    if d.length > 0:
+        length = d.length
+    length = min(LENGTH_MAX, max(LENGTH_MIN, length))
+    th, tv = tan_half(d.th_h), tan_half(d.th_v)
+    rows = max(33, min(256, int(math.ceil(length / 1.5)) + 1))
+    inner, outer, zs = [], [], np.linspace(0.0, length, rows)
+    for z in zs:
+        a = math.sqrt(r0 * r0 + (z * th) ** 2)
+        b = math.sqrt(r0 * r0 + (z * tv) ** 2)
+        n = 2.0 + (N_MOUTH - 2.0) * (z / max(length, 1e-6)) ** 2
+        q = _ring(a, b, n, segments)
+        inner.append(q)
+        outer.append(_offset_ring(q, wall))
+    return inner, outer, zs, length, r0
+
+
+def _throat_flange_d(design: Design, wall: float) -> float:
+    """mm, diameter of the plate the compression driver screws on."""
+    cd = clamp(design).cd
+    need = cd.exit_mm + 2.0 * wall + THROAT_EDGE
+    if cd.bolt_circle > 0.0 and cd.bolts > 0:
+        need = max(need, cd.bolt_circle + 2.0 * cd.bolt_d + THROAT_EDGE)
+    return max(10.0, float(cd.body_d), need)
+
+
+def _bolt_angles(cd: CompressionDriver) -> list[float]:
+    """The angles of the throat bolts: two on the horizontal axis, four on the diagonals."""
+    n = max(0, int(cd.bolts))
+    if n == 0 or cd.bolt_circle <= 0.0:
+        return []
+    if n == 2:
+        return [0.0, math.pi]
+    if n == 4:
+        return [math.pi / 4.0, 3.0 * math.pi / 4.0, 5.0 * math.pi / 4.0,
+                7.0 * math.pi / 4.0]
+    return [2.0 * math.pi * (i + 0.5) / n for i in range(n)]
+
+
+def _mouth_screws(path: np.ndarray) -> list[tuple[float, float]]:
+    """Centres of the screws in the mouth rim: one near each corner, never more than spacing."""
+    q = np.asarray(path, dtype=float)
+    if len(q) < 4:
+        return []
+    dirs = ((1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0))
+    chosen = sorted({int(np.argmax(q @ np.array(v, dtype=float))) for v in dirs})
+    if len(chosen) < 4:
+        chosen = sorted({int(round(i * len(q) / 4.0)) % len(q) for i in range(4)})
+
+    edge = np.linalg.norm(np.roll(q, -1, axis=0) - q, axis=1)
+    cum = np.concatenate([[0.0], np.cumsum(edge)])
+    total = float(cum[-1] + edge[-1])
+
+    def forward(a: int, b: int) -> float:
+        return float(cum[b] - cum[a]) if b >= a else float(total - cum[a] + cum[b])
+
+    while len(chosen) < len(q):
+        gaps = [(forward(chosen[i], chosen[(i + 1) % len(chosen)]),
+                 chosen[i], chosen[(i + 1) % len(chosen)])
+                for i in range(len(chosen))]
+        gap, a, b = max(gaps, key=lambda x: x[0])
+        if gap <= SCREW_SPACING:
+            break
+        span = b - a if b > a else b + len(q) - a
+        chosen = sorted(set(chosen + [int((a + span // 2) % len(q))]))
+    return [(float(q[i, 0]), float(q[i, 1])) for i in chosen]
+
+
+def waveguide_outer_mouth(design: Design, wall: float = WALL_DEFAULT,
+                          segments: int = 96) -> np.ndarray:
+    """mm, the closed outline of the outside of the waveguide mouth."""
+    wall = min(WALL_MAX, max(WALL_MIN, _num(wall, tr("Wall thickness"))))
+    segments = max(16, int(segments))
+    d = clamp(design)
+    wg = waveguide(d)
+    z = wg["L"]
+    th, tv = tan_half(d.th_h), tan_half(d.th_v)
+    fc = d.f_ctrl_used
+    ah, av = max(500.0 * mouth_width(d.th_h, fc), 0.5 * max(1.0, d.cd.exit_mm)), \
+             max(500.0 * mouth_width(d.th_v, fc), 0.5 * max(1.0, d.cd.exit_mm))
+    a = min(math.sqrt(wg["r0"] ** 2 + (z * th) ** 2), ah)
+    b = min(math.sqrt(wg["r0"] ** 2 + (z * tv) ** 2), av)
+    n = 2.0 + (N_MOUTH - 2.0)
+    return np.vstack([_ring(a, b, n, segments), _ring(a, b, n, segments)[:1]])
+
+
+#: the printed waveguides worked out so far: the loft and the boolean cuts are not cheap and
+#: the dialog asks for the same design from several sides at once
+_WAVEGUIDES: dict = {}
+#: the split pieces, remembered for the same reason
+_TOP_PIECES: dict = {}
+
+
+def _solid_key(design: Design, wall: float, segments: int) -> tuple:
+    """What the printed waveguide depends on: the driver, the flare and the wall."""
+    cd = design.cd
+    return (((cd.name, cd.brand, cd.exit_mm, cd.re, cd.le, cd.fs, cd.sens, cd.f_min,
+              cd.f_top, cd.power, cd.bolts, cd.bolt_circle, cd.bolt_d, cd.body_d, cd.depth),
+             tuple(getattr(design, key) for key in _DESIGN_FIELDS)),
+            float(wall), int(segments))
+
+
+def waveguide_solid(design: Design, wall: float = WALL_DEFAULT,
+                    segments: int = 96) -> mf.Manifold:
+    """The printed waveguide: a hollow flare with a throat plate and a mouth rim.
+
+    The throat is at `z = 0` and the mouth at `z = L`, both open. The wall is the same
+    thickness everywhere between the two rings of the waveguide; at the driver a 6 mm plate
+    carries the bolts and at the mouth a 5 mm rim carries the screws that hold the guide to
+    its front. The result is one volume, ready to split for the printer bed.
+
+    The answer is remembered for the design and the wall it came from, like the cabinets of
+    part 1.
+    """
+    wall = min(WALL_MAX, max(WALL_MIN, _num(wall, tr("Wall thickness"))))
+    seg = max(16, int(segments))
+    key = _solid_key(design, wall, seg)
+    got = _WAVEGUIDES.get(key)
+    if got is not None:
+        return got
+    inner, outer, zs, length, r0 = _waveguide_rings(clamp(design), wall, seg)
+    verts, tris = _annular_loft(inner, outer, zs)
+    shell = _mesh_solid(verts, tris)
+    if shell.status() != mf.Error.NoError or shell.volume() <= 0.0:
+        raise ValueError(tr("the waveguide is not a valid volume"))
+
+    d = clamp(design)
+    fd = _throat_flange_d(d, wall)
+    flange = _prism(_circle(0.0, 0.0, fd), _circle(0.0, 0.0, 2.0 * r0),
+                    -THROAT_PLATE, THROAT_PLATE + 0.2)
+    mouth_outer = _offset_ring(outer[-1], MOUTH_RIM)
+    # the rim lies behind the mouth, its front flush with it, so it lies flat on the front
+    rim = _prism(mouth_outer, outer[-1], length - MOUTH_PLATE, MOUTH_PLATE)
+    m = joints.union_all([shell, flange, rim])
+
+    cutters = []
+    cd = d.cd
+    for a in _bolt_angles(cd):
+        r = 0.5 * max(0.0, cd.bolt_circle)
+        x, y = r * math.cos(a), r * math.sin(a)
+        cut = mf.Manifold.cylinder(THROAT_PLATE + 2.0, 0.5 * cd.bolt_d, 0.5 * cd.bolt_d, 32)
+        cutters.append(cut.translate((x, y, -THROAT_PLATE - 1.0)))
+    for x, y in _mouth_screws(_offset_ring(outer[-1], 0.5 * MOUTH_RIM)):
+        cut = mf.Manifold.cylinder(MOUTH_PLATE + 2.0, 0.5 * SCREW_D, 0.5 * SCREW_D, 24)
+        cutters.append(cut.translate((x, y, length - MOUTH_PLATE - 1.0)))
+    if cutters:
+        m = m - joints.union_all(cutters)
+    if m.status() != mf.Error.NoError or m.volume() <= 0.0:
+        raise ValueError(tr("the waveguide is not a valid volume"))
+    if len(_WAVEGUIDES) > 64:
+        _WAVEGUIDES.clear()
+    _WAVEGUIDES[key] = m
+    return m
+
+
+def _bed_size(bed) -> tuple:
+    """The print bed as three positive millimetres, or a ValueError."""
+    try:
+        w, d, h = (float(v) for v in bed)
+    except (TypeError, ValueError):
+        raise ValueError(tr("The print bed needs three numbers."))
+    if min(w, d, h) <= 0.0:
+        raise ValueError(tr("The print bed needs three positive numbers."))
+    return w, d, h
+
+
+def _box_dims(m: mf.Manifold) -> np.ndarray:
+    bb = np.asarray(m.bounding_box(), dtype=float)
+    return bb[3:] - bb[:3]
+
+
+def _fits_bed(m: mf.Manifold, bed: tuple, tol: float = 1e-6) -> bool:
+    return bool(np.all(_box_dims(m) <= np.asarray(bed, dtype=float) + tol))
+
+
+def _to_origin(m: mf.Manifold) -> mf.Manifold:
+    bb = np.asarray(m.bounding_box(), dtype=float)
+    return m.translate((-float(bb[0]), -float(bb[1]), -float(bb[2])))
+
+
+def _is_valid(m: mf.Manifold) -> bool:
+    return bool(not m.is_empty() and m.status() == mf.Error.NoError and m.volume() > 0.0)
+
+
+def _orient_place(m: mf.Manifold, R: np.ndarray) -> mf.Manifold:
+    M = np.column_stack([np.asarray(R, dtype=float), np.zeros(3, dtype=float)])
+    return _to_origin(m.transform(np.ascontiguousarray(M[:3], dtype=np.float64)))
+
+
+def _printing_orientations() -> list[np.ndarray]:
+    """Throat down and mouth down, with and without a quarter turn on the bed."""
+    def rz(a: float) -> np.ndarray:
+        c, s = math.cos(a), math.sin(a)
+        return np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]], dtype=float)
+    out = []
+    for base in (np.eye(3, dtype=float), np.diag([1.0, -1.0, -1.0])):
+        for a in (0.0, 0.5 * math.pi):
+            out.append(rz(a) @ base)
+    return out
+
+
+def _mouth_down() -> np.ndarray:
+    return np.diag([1.0, -1.0, -1.0])
+
+
+def _axis_orientations() -> list[np.ndarray]:
+    """Every axis-aligned turn a split half or quarter can be laid on the bed in."""
+    out = []
+    for perm in itertools.permutations(range(3)):
+        for signs in itertools.product((1.0, -1.0), repeat=3):
+            R = np.eye(3, dtype=float)[list(perm)] * np.asarray(signs, dtype=float)[:, None]
+            if abs(float(np.linalg.det(R)) - 1.0) < 1e-9:
+                out.append(R)
+    return out
+
+
+def _fit_orientation(m: mf.Manifold, bed: tuple, orientations=None):
+    """The orientation that lays this piece on the bed, or None if none of them fits."""
+    if not _is_valid(m):
+        return None
+    for R in (orientations or _axis_orientations()):
+        if _fits_bed(_orient_place(m, R), bed):
+            return R
+    return None
+
+
+def _best_dimensions(m: mf.Manifold, orientations=None) -> np.ndarray:
+    """The smallest bounding box a piece gets in any of its orientations."""
+    best = None
+    for R in (orientations or _axis_orientations()):
+        dims = _box_dims(_orient_place(m, R))
+        if best is None or float(np.max(dims)) < float(np.max(best)):
+            best = dims
+    return np.asarray(best if best is not None else _box_dims(m), dtype=float)
+
+
+def _cut_raw(m: mf.Manifold, origin, normal) -> tuple:
+    n = np.asarray(normal, dtype=float)
+    off = float(np.dot(np.asarray(origin, dtype=float), n))
+    return m.split_by_plane(n, off)
+
+
+def _split_final(m: mf.Manifold, origin, normal, joint: str) -> tuple:
+    a, b, _ = joints.split_with_joint(m, origin, normal, joint)
+    return a, b
+
+
+def _pack_pieces(pieces: list[tuple[str, mf.Manifold]], bed: tuple,
+                 gap: float = 1.0) -> list[tuple[str, mf.Manifold]]:
+    """Move the split pieces to the bed without letting them overlap."""
+    moved = [(name, _to_origin(m)) for name, m in pieces if _is_valid(m)]
+    if len(moved) <= 1:
+        return moved
+    dims = [_box_dims(m) for _name, m in moved]
+    heights = [d[2] for d in dims]
+    if any(h > bed[2] + 1e-6 for h in heights):
+        return moved
+
+    def place(order: list[int], cols: int) -> list:
+        rows = -(-len(order) // cols)
+        cw = [max((dims[i][0] for k, i in enumerate(order) if k % cols == c), default=0.0)
+              for c in range(cols)]
+        rh = [max((dims[i][1] for k, i in enumerate(order) if k // cols == r), default=0.0)
+              for r in range(rows)]
+        xs = [sum(cw[:c]) + gap * c for c in range(cols)]
+        ys = [sum(rh[:r]) + gap * r for r in range(rows)]
+        pos = []
+        for k, i in enumerate(order):
+            pos.append((xs[k % cols], ys[k // cols]))
+        total_w = sum(cw) + gap * (cols - 1)
+        total_h = sum(rh) + gap * (rows - 1)
+        return pos, total_w, total_h
+
+    candidates = []
+    if len(moved) == 2:
+        order = [0, 1]
+        for cols in (1, 2):
+            pos, w, h = place(order, cols)
+            candidates.append((abs(w - bed[0]) + abs(h - bed[1]), pos, order, w, h))
+        candidates.sort(key=lambda c: c[0])
+        score, pos, _order, _w, _h = candidates[0]
+        return [(name, m.translate((x, y, 0.0))) for (name, m), (x, y) in zip(moved, pos)]
+
+    order = sorted(range(len(moved)), key=lambda i: max(dims[i][0], dims[i][1]), reverse=True)
+    for perm in (order, list(range(len(moved)))):
+        for cols in (1, 2):
+            pos, w, h = place(perm, cols)
+            if w <= bed[0] + 1e-6 and h <= bed[1] + 1e-6:
+                return [(moved[i][0], moved[i][1].translate((x, y, 0.0)))
+                        for i, (x, y) in zip(perm, pos)]
+    order = list(range(len(moved)))
+    pos, _w, _h = place(order, 2)
+    return [(moved[i][0], moved[i][1].translate((x, y, 0.0)))
+            for i, (x, y) in zip(order, pos)]
+
+
+def _piece_label(name: str, top: bool) -> str:
+    return tr("{name} top").format(name=name) if top else tr("{name} bottom").format(name=name)
+
+
+def _side_from_center(m: mf.Manifold, plane: float, axis: int, tol: float = 1e-6) -> bool:
+    bb = np.asarray(m.bounding_box(), dtype=float)
+    return 0.5 * (bb[axis] + bb[3 + axis]) > plane + tol
+
+
+def waveguide_pieces(design: Design, bed=BED_DEFAULT, joint: str = "pennen"
+                     ) -> list[tuple[str, mf.Manifold]]:
+    """The printed waveguide, whole or in two or four pieces that fit on `bed`.
+
+    The solid stands with its mouth flange on the bed when it fits whole; otherwise the
+    middle of the mouth plane is cut vertical, and, if that is not enough, every half is
+    cut horizontal too. The joint is the one from `volura.joints`; with `"geen"` the two
+    or four pieces together are the original waveguide again. A bed that is too small for
+    the biggest of those pieces raises a ValueError with the size it would need.
+
+    The pieces are remembered with the drivers, the bed and the joint.
+    """
+    if joint not in joints.KINDS:
+        raise ValueError(tr("unknown joint: {kind}").format(kind=joint))
+    bed = _bed_size(bed)
+    key = (_solid_key(design, WALL_DEFAULT, 96), bed, joint)
+    got = _TOP_PIECES.get(key)
+    if got is not None:
+        return list(got)
+
+    def store(answer: list[tuple[str, mf.Manifold]]) -> list[tuple[str, mf.Manifold]]:
+        if len(_TOP_PIECES) > 32:
+            _TOP_PIECES.clear()
+        _TOP_PIECES[key] = list(answer)
+        return list(answer)
+
+    def build() -> list[tuple[str, mf.Manifold]]:
+        solid = waveguide_solid(design)
+        whole = tr("Waveguide")
+        left_name = tr("Waveguide - left")
+        right_name = tr("Waveguide - right")
+
+        for R in _printing_orientations():
+            base = _orient_place(solid, R)
+            if _fits_bed(base, bed):
+                return store([(whole, base)])
+
+        needed = _best_dimensions(solid)
+        for R in _printing_orientations():
+            base = _orient_place(solid, R)
+            bb = np.asarray(base.bounding_box(), dtype=float)
+            ox = 0.5 * (bb[0] + bb[3])
+            left_raw, right_raw = _cut_raw(base, (ox, 0.0, 0.0), (1.0, 0.0, 0.0))
+            halves = [_to_origin(left_raw), _to_origin(right_raw)]
+            needed = np.minimum(needed, np.max(
+                np.asarray([_best_dimensions(h) for h in halves]), axis=0))
+            turns = [_fit_orientation(h, bed) for h in halves]
+            if all(x is not None for x in turns):
+                left, right = _split_final(base, (ox, 0.0, 0.0), (1.0, 0.0, 0.0), joint)
+                if _is_valid(left) and _is_valid(right):
+                    names = [left_name if not _side_from_center(m, ox, 0) else right_name
+                             for m in (left, right)]
+                    laid = [_orient_place(m, R) for m, R in zip([left, right], turns)]
+                    if all(_is_valid(m) and _fits_bed(m, bed) for m in laid):
+                        return store(_pack_pieces(list(zip(names, laid)), bed))
+
+            quarters = []
+            turns = []
+            ok = True
+            for raw, side_name in zip([left_raw, right_raw], [left_name, right_name]):
+                if not _is_valid(raw):
+                    ok = False
+                    break
+                pb = np.asarray(raw.bounding_box(), dtype=float)
+                oy = 0.5 * (pb[1] + pb[4])
+                a, b = _cut_raw(raw, (0.0, oy, 0.0), (0.0, 1.0, 0.0))
+                parts = [_to_origin(a), _to_origin(b)]
+                if not all(_is_valid(p) for p in parts):
+                    ok = False
+                    break
+                names = [_piece_label(side_name, _side_from_center(p, oy, 1)) for p in parts]
+                quarter_turns = [_fit_orientation(p, bed) for p in parts]
+                if any(x is None for x in quarter_turns):
+                    ok = False
+                    break
+                quarters.extend(list(zip(names, parts)))
+                turns.extend([x for x in quarter_turns if x is not None])
+                needed = np.minimum(needed, np.max(
+                    np.asarray([_best_dimensions(p) for p in parts]), axis=0))
+            if not ok or not quarters:
+                continue
+            left, right = _split_final(base, (ox, 0.0, 0.0), (1.0, 0.0, 0.0), joint)
+            out = []
+            for raw, side_name in zip([left, right], [left_name, right_name]):
+                rb = np.asarray(raw.bounding_box(), dtype=float)
+                oy = 0.5 * (rb[1] + rb[4])
+                a, b = _split_final(raw, (0.0, oy, 0.0), (0.0, 1.0, 0.0), joint)
+                out.append((_piece_label(side_name, _side_from_center(a, oy, 1)), a))
+                out.append((_piece_label(side_name, _side_from_center(b, oy, 1)), b))
+            if all(_is_valid(m) for _name, m in out):
+                quarter_turns = [_fit_orientation(m, bed) for _name, m in out]
+                if all(x is not None for x in quarter_turns):
+                    laid = [_orient_place(m, R) for (_name, m), R in zip(out, quarter_turns)]
+                    if all(_is_valid(m) and _fits_bed(m, bed) for m in laid):
+                        return store(_pack_pieces(list(zip([n for n, _m in out], laid)), bed))
+
+        need = tuple(int(math.ceil(v)) for v in needed)
+        raise ValueError(tr("The waveguide does not fit in {w} x {d} x {h} mm; it needs at least "
+                            "{rw} x {rd} x {rh} mm.").format(
+                                w=int(round(bed[0])), d=int(round(bed[1])), h=int(round(bed[2])),
+                                rw=need[0], rd=need[1], rh=need[2]))
+
+    return build()
 
 
 # --------------------------------------------------------------------------
@@ -624,6 +1155,251 @@ def box_design(design: Design, aligned: bool = True) -> sb.Design:
                     lowpass=0.0, terminal=d.terminal)
     if aligned and (out.vb <= 0 or (out.box == "vented" and out.fb <= 0)):
         out = sb.align(out)
+    return out
+
+
+# --------------------------------------------------------------------------
+#  the cabinet with the waveguide on it
+# --------------------------------------------------------------------------
+
+#: the tops worked out so far: part 1 sizes the box and the printed waveguide is a real volume
+_TOP_CABINETS: dict = {}
+
+
+def _top_key(design: Design) -> tuple:
+    """What the top cabinet depends on: both drivers and every setting of the design."""
+    drv, cd = design.driver, design.cd
+    return (((drv.name, drv.brand, drv.fs, drv.qts, drv.qes, drv.qms, drv.vas, drv.sd,
+              drv.xmax, drv.re, drv.le, drv.pe, drv.spl, drv.cutout, drv.frame, drv.depth,
+              drv.bolts, drv.bolt_circle, drv.bolt_d, drv.displacement),
+             (cd.name, cd.brand, cd.exit_mm, cd.re, cd.le, cd.fs, cd.sens, cd.f_min,
+              cd.f_top, cd.power, cd.bolts, cd.bolt_circle, cd.bolt_d, cd.body_d, cd.depth)),
+            tuple(getattr(design, key) for key in _DESIGN_FIELDS))
+
+
+def _top_front_loop(design: Design, wall: float = WALL_DEFAULT) -> tuple:
+    """The closed outline of the hole in the front and its width and height."""
+    q = waveguide_outer_mouth(design, wall, 64)[:-1]
+    q = np.ascontiguousarray(_offset_ring(q, MOUTH_PLAY))
+    if len(q) < 3:
+        raise ValueError(tr("the waveguide has no mouth to cut"))
+    lo, hi = q.min(axis=0), q.max(axis=0)
+    return q, float(hi[0] - lo[0]), float(hi[1] - lo[1])
+
+
+def _top_front_allowance(design: Design) -> tuple:
+    """mm, the part of the front the printed waveguide really covers."""
+    _q, w, h = _top_front_loop(design)
+    fd = _throat_flange_d(clamp(design), WALL_DEFAULT)
+    return max(w + 2.0 * MOUTH_RIM, fd), max(h + 2.0 * MOUTH_RIM, fd)
+
+
+def _top_baffle_size(design: Design) -> tuple:
+    """(width, height, cutout width, cutout height) of the front the top needs."""
+    d = clamp(design)
+    boxd = box_design(d, aligned=True)
+    port = sb.port_of(boxd) if boxd.box == "vented" else None
+    lay = sb.driver_layout(boxd, port=port)
+    _q, cw, ch = _top_front_loop(d)
+    aw, ah = _top_front_allowance(d)
+    m = sb.BAFFLE_MARGIN
+    od = max(1.0, float(lay["od"]))
+    front_w = max(cw, aw, od)
+    front_h = max(ch, ah)
+    need_w, need_h = lay["need"]
+    bw = max(float(need_w), front_w + 2.0 * m)
+    bh = max(float(need_h) + front_h + m, max(od, front_h) + front_h + 3.0 * m,
+             front_h + 2.0 * m)
+    if d.shape == "lock":
+        if d.lock_width > 0.0:
+            bw = max(bw, d.lock_width)
+        if d.lock_height > 0.0:
+            bh = max(bh, d.lock_height)
+    return bw, bh, cw, ch
+
+
+def cabinet(design: Design) -> dict:
+    """The cabinet of the top: the box of part 1, the waveguide on its front and its air.
+
+    The baffle holds the woofer low and the mouth of the waveguide above it, centred in the
+    width. The hole in the front is the printed mouth with `MOUTH_PLAY` around it, not the
+    rim that screws on, and the front is grown until that hole and the seat of the woofer
+    have `BAFFLE_MARGIN` all round them. What the waveguide takes out of the box is air too:
+    its printed volume stands behind the front and is subtracted from the net, after which
+    the depth is the one that leaves the volume the alignment asked for. With `shape` "lock"
+    what the user filled in is the minimum, never a size the waveguide no longer fits in.
+
+    Like `speaker_box.cabinet`, the answer is remembered for the drivers and the settings.
+    """
+    key = _top_key(design)
+    got = _TOP_CABINETS.get(key)
+    if got is not None:
+        return got
+    d = clamp(design)
+    boxd = box_design(d, aligned=True)
+    bw, bh, cw, ch = _top_baffle_size(d)
+    wg_volume = max(0.0, float(waveguide_solid(d).volume()) * 1e-6)
+    locked = boxd.with_(shape="lock", lock_width=bw, lock_height=bh,
+                        vb=max(0.0, boxd.vb + wg_volume))
+    cab = sb.cabinet(locked)
+    bw, bd, bh = (float(v) for v in cab["inner"])
+    air = dict(cab["air"])
+    air["target"] = float(boxd.vb)
+    air["waveguide"] = wg_volume
+    air["net"] = max(0.0, float(air["gross"]) - float(air["driver"]) - float(air["port"])
+                     - float(air["bracing"]) - wg_volume)
+    m = sb.BAFFLE_MARGIN
+    _aw, ah = _top_front_allowance(d)
+    lower_h = max(2.0 * m, bh - ah - m)
+    lay = sb.driver_layout(cab["design"], bw, lower_h, cab["port"], cab["inner"])
+    cd_y = lower_h + 0.5 * ah
+    cd_y = min(max(cd_y, m + 0.5 * ch), bh - m - 0.5 * ch)
+    centre = (0.5 * bw, float(cd_y))
+    top_layout = dict(lay)
+    top_layout.update({"cd_center": centre, "cd_cutout": (cw, ch),
+                       "lower_height": lower_h, "front_allowance": (cw, ah)})
+    out = dict(cab)
+    out.update({"air": air, "layout": top_layout, "cd_center": centre,
+                "cd_cutout": (cw, ch), "waveguide_volume": wg_volume,
+                "lower_height": lower_h})
+    if len(_TOP_CABINETS) > 64:
+        _TOP_CABINETS.clear()
+    _TOP_CABINETS[key] = out
+    return out
+
+
+def air_volume(design: Design) -> dict:
+    """The litres of the top: the part-1 rows plus the volume the printed waveguide takes."""
+    return dict(cabinet(design)["air"])
+
+
+def top_panel_holes(design: Design, cab: dict = None) -> dict:
+    """What is cut in the front of a top: the woofer, the port, the terminal and the horn."""
+    cab = cab if cab is not None else cabinet(design)
+    d = clamp(design)
+    sbd, p = cab["design"], cab["port"]
+    bw, bd, bh = (float(v) for v in cab["inner"])
+    t = float(cab["thickness"])
+    lay = cab["layout"]
+    out = {key: {"loops": [], "note": "", "fits": True} for key in sb.PANELS}
+    notes = {key: [] for key in sb.PANELS}
+    edge = []
+    if lay["drivers"]:
+        seat = _num(sbd.driver.cutout, tr("Cutout")) + sb.CUT_CLEAR
+        for (cx, cy) in lay["drivers"]:
+            out["front"]["loops"].append(sb._circle(cx, cy, max(1.0, seat)))
+        bc = _num(sbd.driver.bolt_circle, tr("Bolt circle"))
+        nb = max(0, int(sbd.driver.bolts))
+        if bc > 0.0 and nb > 0:
+            hole = _num(sbd.driver.bolt_d, tr("Bolt")) + sb.BOLT_CLEAR
+            for (cx, cy) in lay["drivers"]:
+                for i in range(nb):
+                    a = 2.0 * math.pi * (i + 0.5) / nb
+                    out["front"]["loops"].append(
+                        sb._circle(cx + 0.5 * bc * math.cos(a),
+                                   cy + 0.5 * bc * math.sin(a), max(1.0, hole)))
+        notes["front"].append(tr("driver seat Ø {d} mm").format(d=round(seat)))
+    if p is not None and cab["port_layout"] != "refused":
+        mouth = sb.port_mouth(sbd, p, cab["inner"])
+        if mouth["corners"]:
+            leg = mouth["width"]
+            for (cx, cz), (sx, sz) in sb._corners(bw, bh, 0.0):
+                edge.append(sb._triangle(cx, cz, leg, sx, sz))
+        elif mouth["kind"] == "slot":
+            edge.append(sb._rect_loop(0.5 * mouth["width"], 0.5 * mouth["height"],
+                                      mouth["width"], mouth["height"]))
+        else:
+            for (cx, cy) in lay["port"]:
+                out["front"]["loops"].append(sb._circle(cx, cy,
+                                                        max(mouth["hole"], mouth["height"])))
+        notes["front"].append(tr("port mouth {a} mm2").format(a=round(mouth["area"])))
+    q, _cw, _ch = _top_front_loop(d)
+    cx, cy = cab["cd_center"]
+    out["front"]["loops"].append(q + np.array([cx, cy], dtype=float))
+    notes["front"].append(tr("waveguide {w} x {h} mm").format(
+        w=round(cab["cd_cutout"][0]), h=round(cab["cd_cutout"][1])))
+    out["front"]["loops"].extend(edge)
+    for key, parts in notes.items():
+        if parts:
+            out[key]["note"] = ", ".join(parts)
+    plate = _num(sbd.terminal, tr("Terminal plate"))
+    if plate > 0.0:
+        out["back"]["loops"].append(sb._rect_loop(0.5 * bw, 0.25 * bh, plate, plate))
+        out["back"]["note"] = tr("terminal plate {s} mm").format(s=round(plate))
+    if not sb._fits(out["back"]["loops"], sb.BAFFLE_MARGIN, sb.BAFFLE_MARGIN,
+                    bw - sb.BAFFLE_MARGIN, bh - sb.BAFFLE_MARGIN):
+        out["back"]["fits"] = False
+    fx0, fy0, fx1, fy1 = sb._inner_rect("front", bw, bd, bh, t, sbd.joints)
+    rest = [q for q in out["front"]["loops"] if not any(q is w for w in edge)]
+    if rest and not sb._fits(rest, fx0 + sb.BAFFLE_MARGIN, fy0 + sb.BAFFLE_MARGIN,
+                             fx1 - sb.BAFFLE_MARGIN, fy1 - sb.BAFFLE_MARGIN):
+        out["front"]["fits"] = False
+    if edge and not sb._fits(edge, fx0, fy0, fx1, fy1):
+        out["front"]["fits"] = False
+    return out
+
+
+def top_design_panels(design: Design) -> list:
+    """The panels of the top cabinet, with the holes of the woofer, the port and the horn."""
+    cab = cabinet(design)
+    bw, bd, bh = (float(v) for v in cab["inner"])
+    t = float(cab["thickness"])
+    holes = top_panel_holes(design, cab)
+    if cab["design"].joints == "fingers":
+        panels = boxgen.box_panels(bw, bd, bh, t, lid="closed")
+    else:
+        panels = sb.butt_panels(bw, bd, bh, t)
+    items = []
+    for key, panel in zip(sb.PANELS, panels):
+        items.append({"panel": panel, "holes": holes[key]["loops"], "name": key,
+                      "label": str(boxgen.PANEL_LABELS[key]),
+                      "note": holes[key]["note"], "fits": holes[key]["fits"]})
+    for panel in sb.port_panels(cab["design"], cab):
+        note = tr("port duct {l} mm").format(l=round(cab["port"]["lphys"]))
+        if str(panel.name) == str(tr("Corner panel")):
+            note = note + ", " + tr("edges at 45 degrees")
+        items.append({"panel": panel, "holes": [], "name": str(panel.name),
+                      "label": str(panel.name), "note": note, "fits": True})
+    return items
+
+
+def cabinet_drawing(design: Design, layer: str = None, label_layer: str = None,
+                    labels: bool = True, gap: float = 2.0) -> Drawing:
+    """The panels of the top on a drawing, every hole with the panel it belongs to."""
+    layer = layer or default_layer_names("cut")[0]
+    if label_layer is None:
+        label_layer = default_layer_names("engrave")[0]
+    dr = Drawing()
+    dr.ensure_layer(layer, "#ff0000", "cut")
+    if labels and label_layer:
+        dr.ensure_layer(label_layer, "#0000ff", "engrave")
+    x = 0.0
+    for i, it in enumerate(top_design_panels(design)):
+        src = i + 1
+        pts = np.asarray(it["panel"].points, dtype=float)
+        lo, hi = pts.min(axis=0), pts.max(axis=0)
+        off = np.array([x - float(lo[0]), -float(lo[1])], dtype=float)
+        dr.add_path(pts + off, closed=True, layer=layer, filled=True, src=src)
+        for q in it["holes"]:
+            dr.add_path(np.asarray(q, dtype=float) + off, closed=True, layer=layer,
+                        filled=False, src=src)
+        if labels and label_layer:
+            for loop in boxgen.label_loops(it["panel"], 4.0):
+                dr.add_path(loop + off, closed=True, layer=label_layer, filled=True,
+                            src=src)
+        x += float(hi[0] - lo[0]) + max(0.0, float(gap))
+    return dr
+
+
+def cabinet_manifolds(design: Design) -> list:
+    """The panels of the top as volumes, every hole cut clean through."""
+    out = []
+    for it in top_design_panels(design):
+        panel = it["panel"]
+        loops = [_loop(panel.points, True)] + [_loop(q, False) for q in it["holes"]]
+        cs = mf.CrossSection(loops, mf.FillRule.NonZero)
+        out.append(cs.extrude(float(panel.thickness))
+                   .transform(np.ascontiguousarray(panel.matrix()[:3], dtype=np.float64)))
     return out
 
 

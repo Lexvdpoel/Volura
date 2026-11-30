@@ -28,12 +28,15 @@ from dataclasses import replace
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import manifold3d as mf  # noqa: E402
 import numpy as np  # noqa: E402
 import pytest  # noqa: E402
 
+from volura import joints  # noqa: E402
 from volura import speaker_box as sb  # noqa: E402
 from volura import speaker_top as st  # noqa: E402
 from volura.speaker_drivers import Driver  # noqa: E402
+from volura.vector2d import polygon_area  # noqa: E402
 
 #: an 8" woofer with round numbers and no datasheet sensitivity, so the model may not complain
 #: about one (see `test_a_clean_top_has_nothing_to_complain_about`)
@@ -446,3 +449,252 @@ def test_an_empty_frequency_array_is_a_finite_empty_answer():
     assert all(r[key].size == 0 for key in CURVES)
     assert r["sensitivity"] == 0.0 and r["dip"] == 0.0
     assert r["z_min"] == 0.0 and r["z_nominal"] == st.NOMINALS[-1]
+
+
+# ------------------------------------------------------------------- the printed waveguide
+
+def _dims(m: mf.Manifold) -> np.ndarray:
+    bb = np.asarray(m.bounding_box(), dtype=float)
+    return bb[3:] - bb[:3]
+
+
+def _fits_piece(m: mf.Manifold, bed) -> bool:
+    return all(v <= b + 1e-6 for v, b in zip(_dims(m), bed))
+
+
+def test_the_printed_waveguide_is_one_valid_closed_solid():
+    solid = st.waveguide_solid(TINY)
+    assert solid.status() == mf.Error.NoError
+    assert not solid.is_empty()
+    assert solid.volume() > 0.0
+    assert len(solid.decompose()) == 1
+    assert solid == st.waveguide_solid(TINY)
+
+
+def material_near(solid, z, x, y, half=0.25):
+    """mm2 of material of `solid` in a small square round (x, y) in the plane z."""
+    probe = mf.CrossSection.square((2.0 * half, 2.0 * half), True).translate((x, y))
+    return (solid.slice(z) ^ probe).area()
+
+
+def test_the_printed_waveguide_follows_its_profile_and_its_holes_go_through():
+    d = st.clamp(BASE)
+    solid = st.waveguide_solid(d)
+    wg = st.waveguide(d)
+    length = wg["L"]
+    r0 = 0.5 * d.cd.exit_mm
+    # both planes open all the way: one ends at its rule, the other wider, never narrower
+    assert wg["mouth_w"] >= wg["rule_w"] - 1e-6 and wg["mouth_h"] >= wg["rule_h"] - 1e-6
+    assert min(wg["mouth_w"] - wg["rule_w"], wg["mouth_h"] - wg["rule_h"]) == pytest.approx(
+        0.0, abs=1e-6)
+    lo, hi = solid.bounding_box()[:3], solid.bounding_box()[3:]
+    assert hi[2] == pytest.approx(length, abs=1e-6), "the front of the rim is not the mouth"
+    assert lo[2] == pytest.approx(-st.THROAT_PLATE, abs=1e-6)
+    # the inner surface: open just inside the profile of the oblate spheroid, wall just outside
+    for frac in (0.15, 0.35, 0.55, 0.75):
+        z = frac * length
+        a = math.sqrt(r0 * r0 + (z * st.tan_half(d.th_h)) ** 2)
+        b = math.sqrt(r0 * r0 + (z * st.tan_half(d.th_v)) ** 2)
+        assert material_near(solid, z, a - 0.4, 0.0, 0.1) == 0.0, f"material inside at z={z:.0f}"
+        assert material_near(solid, z, a + 0.4, 0.0, 0.1) > 0.0, f"no wall at z={z:.0f}"
+        assert material_near(solid, z, 0.0, b - 0.4, 0.1) == 0.0
+        assert material_near(solid, z, 0.0, b + 0.4, 0.1) > 0.0
+    # the throat is the exit of the driver, open through the plate
+    hole = solid.slice(-0.5 * st.THROAT_PLATE)
+    assert material_near(solid, -0.5 * st.THROAT_PLATE, r0 - 0.5, 0.0) == 0.0
+    assert hole.area() > 0.0
+    # every bolt of the driver goes through the whole throat plate
+    angles = st._bolt_angles(d.cd)
+    assert len(angles) == d.cd.bolts
+    for ang in angles:
+        x = 0.5 * d.cd.bolt_circle * math.cos(ang)
+        y = 0.5 * d.cd.bolt_circle * math.sin(ang)
+        for z in (-st.THROAT_PLATE + 0.3, -0.5 * st.THROAT_PLATE, -0.3):
+            assert material_near(solid, z, x, y) == 0.0, f"bolt hole closed at z={z}"
+    # and every screw of the mouth rim through the whole rim
+    _inner, outer, _zs, _l, _r0 = st._waveguide_rings(d, st.WALL_DEFAULT, 96)
+    screws = st._mouth_screws(st._offset_ring(outer[-1], 0.5 * st.MOUTH_RIM))
+    assert len(screws) >= 4
+    for x, y in screws:
+        for z in (length - st.MOUTH_PLATE + 0.3, length - 0.3):
+            assert material_near(solid, z, x, y) == 0.0, f"screw hole closed at z={z}"
+        assert material_near(solid, length - 0.5 * st.MOUTH_PLATE, x + 0.5 * st.SCREW_D + 1.0,
+                             y) > 0.0 or material_near(
+            solid, length - 0.5 * st.MOUTH_PLATE, x - 0.5 * st.SCREW_D - 1.0, y) > 0.0
+
+
+def test_a_small_waveguide_is_printed_whole_when_the_bed_is_big_enough():
+    solid = st.waveguide_solid(TINY)
+    bed = (200.0, 200.0, 200.0)
+    pieces = st.waveguide_pieces(TINY, bed, "geen")
+    assert len(pieces) == 1
+    assert pieces[0][0] == st.tr("Waveguide")
+    assert _fits_piece(pieces[0][1], bed)
+    assert pieces[0][1].volume() == pytest.approx(solid.volume(), rel=1e-12)
+
+
+def test_a_waveguide_that_does_not_fit_is_cut_in_two_or_four_parts():
+    solid = st.waveguide_solid(TINY)
+    two_bed = (80.0, 120.0, 50.0)
+    four_bed = (90.0, 90.0, 50.0)
+
+    two = st.waveguide_pieces(TINY, two_bed, "geen")
+    assert [name for name, _m in two] == [st.tr("Waveguide - right"),
+                                          st.tr("Waveguide - left")]
+    assert all(_is_valid_piece(m) for _name, m in two)
+    assert all(_fits_piece(m, two_bed) for _name, m in two)
+    assert joints.union_all([m for _name, m in two]).volume() == pytest.approx(
+        solid.volume(), rel=1e-9)
+
+    four = st.waveguide_pieces(TINY, four_bed, "geen")
+    assert len(four) == 4
+    assert {name for name, _m in four} == {
+        st.tr("{name} top").format(name=st.tr("Waveguide - left")),
+        st.tr("{name} bottom").format(name=st.tr("Waveguide - left")),
+        st.tr("{name} top").format(name=st.tr("Waveguide - right")),
+        st.tr("{name} bottom").format(name=st.tr("Waveguide - right")),
+    }
+    assert all(_is_valid_piece(m) for _name, m in four)
+    assert all(_fits_piece(m, four_bed) for _name, m in four)
+    assert joints.union_all([m for _name, m in four]).volume() == pytest.approx(
+        solid.volume(), rel=1e-9)
+
+
+def _is_valid_piece(m: mf.Manifold) -> bool:
+    return m.status() == mf.Error.NoError and not m.is_empty() and m.volume() > 0.0
+
+
+def test_the_pieces_of_a_joint_are_still_printable_volumes():
+    bed = (90.0, 90.0, 50.0)
+    pieces = st.waveguide_pieces(TINY, bed, "pennen")
+    assert len(pieces) == 4
+    assert all(_is_valid_piece(m) for _name, m in pieces)
+    assert all(_fits_piece(m, bed) for _name, m in pieces)
+    original = st.waveguide_solid(TINY).volume()
+    total = sum(m.volume() for _name, m in pieces)
+    assert original * 0.95 <= total <= original * 1.05
+
+
+def test_a_waveguide_and_a_bed_that_do_not_go_together_say_so():
+    with pytest.raises(ValueError):
+        st.waveguide_pieces(TINY, (10.0, 10.0, 10.0), "geen")
+    with pytest.raises(ValueError):
+        st.waveguide_pieces(TINY, (80.0, 120.0), "geen")
+    with pytest.raises(ValueError):
+        st.waveguide_pieces(TINY, (80.0, "groot", 50.0), "geen")
+    with pytest.raises(ValueError):
+        st.waveguide_pieces(TINY, (90.0, 90.0, 50.0), "geen schuine kant")
+
+
+# ------------------------------------------------------------------------ the top cabinet
+
+def test_the_front_hole_is_the_mouth_of_the_printed_waveguide():
+    cab = st.cabinet(TINY)
+    loop, width, height = st._top_front_loop(TINY)
+    bw, bd, bh = (float(v) for v in cab["inner"])
+    cx, cy = cab["cd_center"]
+
+    assert cab["cd_cutout"] == pytest.approx((width, height), abs=1e-9)
+    assert cx == pytest.approx(0.5 * bw)
+    assert 0.5 * width <= cx <= bw - 0.5 * width + 1e-6
+    assert 0.5 * height <= cy <= bh - 0.5 * height + 1e-6
+
+    front = st.top_panel_holes(TINY, cab)["front"]
+    wanted = abs(polygon_area(loop))
+    assert any(abs(abs(polygon_area(q)) - wanted) <= max(1e-9, wanted * 1e-9)
+               for q in front["loops"])
+    assert front["fits"]
+
+
+def test_the_volume_of_the_printed_waveguide_still_counts_as_air():
+    cab = st.cabinet(TINY)
+    boxd = st.box_design(TINY, aligned=True)
+    waveguide = st.waveguide_solid(TINY).volume() * 1e-6
+    bw, bh, _cw, _ch = st._top_baffle_size(st.clamp(TINY))
+    base = sb.cabinet(boxd.with_(shape="lock", lock_width=bw, lock_height=bh,
+                                 vb=boxd.vb + waveguide))
+
+    assert cab["air"]["waveguide"] == pytest.approx(waveguide)
+    assert cab["air"]["target"] == pytest.approx(boxd.vb)
+    assert cab["air"]["gross"] == pytest.approx(base["air"]["gross"])
+    assert cab["air"]["port"] == pytest.approx(base["air"]["port"])
+    assert cab["air"]["net"] == pytest.approx(base["air"]["net"] - waveguide, abs=1e-9)
+    assert cab["air"] == st.air_volume(TINY)
+
+
+def test_a_vented_top_cuts_the_port_as_well_and_still_knows_its_air():
+    d = TINY.with_(box="vented", fb=60.0)
+    cab = st.cabinet(d)
+    assert cab["port"] is not None
+    assert cab["port_layout"] != "refused"
+    air = cab["air"]
+    assert air["port"] > 0.0
+    assert air["net"] == pytest.approx(
+        air["gross"] - air["driver"] - air["port"] - air["bracing"] - air["waveguide"])
+    assert air["net"] == pytest.approx(air["target"], abs=0.25)
+
+    front = st.top_panel_holes(d, cab)["front"]
+    assert len(front["loops"]) == 7
+    assert front["fits"]
+
+
+def test_the_top_drawing_puts_every_hole_with_its_own_panel():
+    items = st.top_design_panels(TINY)
+    dr = st.cabinet_drawing(TINY, labels=False)
+    per = {}
+    for p in dr.paths:
+        per.setdefault(int(p.src), []).append(p)
+
+    assert sorted(per) == list(range(1, len(items) + 1))
+    for src, paths in per.items():
+        outlines = [p for p in paths if p.filled]
+        holes = [p for p in paths if not p.filled]
+        assert len(outlines) == 1
+        assert len(holes) == len(items[src - 1]["holes"])
+        lo = np.asarray(outlines[0].pts, dtype=float).min(axis=0)
+        hi = np.asarray(outlines[0].pts, dtype=float).max(axis=0)
+        for h in holes:
+            q = np.asarray(h.pts, dtype=float)
+            assert q[:, 0].min() >= lo[0] - 1e-6 and q[:, 0].max() <= hi[0] + 1e-6
+            assert q[:, 1].min() >= lo[1] - 1e-6 and q[:, 1].max() <= hi[1] + 1e-6
+
+
+def test_the_top_panels_do_not_overlap_on_the_sheet():
+    boxes = []
+    for p in st.cabinet_drawing(TINY, labels=False).paths:
+        if not p.filled:
+            continue
+        q = np.asarray(p.pts, dtype=float)
+        boxes.append((float(q[:, 0].min()), float(q[:, 0].max())))
+    boxes.sort()
+    for (_a0, a1), (b0, _b1) in zip(boxes, boxes[1:]):
+        assert a1 <= b0 + 1e-6
+
+
+def test_the_top_manifolds_are_valid_and_do_not_overlap():
+    items = st.top_design_panels(TINY)
+    mans = st.cabinet_manifolds(TINY)
+    assert len(mans) == len(items) == 6
+    assert all(_is_valid_piece(m) for m in mans)
+    total = sum(m.volume() for m in mans)
+    whole = mf.Manifold.batch_boolean(mans, mf.OpType.Add)
+    assert whole.volume() == pytest.approx(total, rel=1e-9)
+
+
+def test_a_locked_top_grows_to_the_size_the_horn_needs():
+    d = TINY.with_(shape="lock", lock_width=50.0, lock_height=50.0)
+    locked = st.cabinet(d)
+    whole = st.cabinet(TINY)
+    assert locked["inner"] == whole["inner"]
+    assert locked["design"].lock_width >= 50.0
+    assert locked["design"].lock_height >= 50.0
+
+
+def test_a_top_without_horn_driver_data_still_gets_a_cabinet():
+    blank = st.CompressionDriver(name="blank")
+    d = st.Design(DRV, blank, box="sealed", alignment="manual", vb=35.0, qtc=0.7,
+                  filters=False, power=0.0, pad=0.0)
+    cab = st.cabinet(d)
+    assert all(v > 0.0 for v in cab["inner"])
+    assert cab["waveguide_volume"] > 0.0
+    assert all(_is_valid_piece(m) for m in st.cabinet_manifolds(d))

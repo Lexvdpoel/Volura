@@ -4532,4 +4532,15 @@ TRANSLATIONS = {
     'is wound; take the level off in the amplifier instead.':
         'De weerstand in serie van de pad verbrandt {v} W op vol vermogen, meer dan de grootste '
         'uitvoering die gewikkeld wordt; haal het niveau liever van de versterker af.',
+    'the waveguide is not a valid volume': 'de hoorn is geen geldig volume',
+    'the waveguide has no mouth to cut': 'de hoorn heeft geen monding om uit te snijden',
+    'The print bed needs three numbers.': 'Het printbed heeft drie getallen nodig.',
+    'The print bed needs three positive numbers.': 'Het printbed heeft drie positieve getallen nodig.',
+    'Waveguide - left': 'Hoorn - links',
+    'Waveguide - right': 'Hoorn - rechts',
+    '{name} top': '{name} boven',
+    '{name} bottom': '{name} onder',
+    'The waveguide does not fit in {w} x {d} x {h} mm; it needs at least {rw} x {rd} x {rh} mm.':
+        'De hoorn past niet in {w} x {d} x {h} mm; hij heeft minstens {rw} x {rd} x {rh} mm nodig.',
+    'waveguide {w} x {h} mm': 'hoorn {w} x {h} mm',
 }
