@@ -181,10 +181,13 @@ def _box(p: QPainter, rect: QRectF, design, top: bool = False):
             # front, at the side - in the middle of the box the cut does not meet it
             out = [(0.6 * D, 0.5 * H), (-t - r - 0.05 * D, 0.5 * H)]
         else:
+            # corner ducts lie in the four corners of the front, at the sides: the cut through
+            # the middle does not meet them, so they are drawn dashed, behind it
             leg = float(m["width"])
-            openings += [(0.0, leg), (H - leg, H)]
-            for v0, v1 in ((leg, leg + t), (H - leg - t, H - leg)):
-                _wood(p, c, view.rect(0.0, v0, L, v1))
+            p.setPen(QPen(c["edge"], 1.0, Qt.DashLine))
+            p.setBrush(Qt.NoBrush)
+            for v0, v1 in ((0.0, leg), (H - leg, H)):
+                p.drawRect(view.rect(0.0, v0, L, v1))
             out = [(L * 0.9, leg / 2), (-t - r - 0.05 * D, leg / 2)]
     if top:
         w = st.waveguide(st.clamp(design))
@@ -237,8 +240,15 @@ def _horn(p: QPainter, rect: QRectF, design):
     _walls(p, view, c, D, H, t, 0.0, [(mouth["v0"], mouth["v1"])])
     for loop in sec["wood"]:
         _wood(p, c, view.poly(loop))
+    # the driver stands in the board that closes its chamber: its cone fires on along the fold
+    # the chamber is the start of, so its front is the side of the board that faces that way
+    # and its body reaches back into the chamber
     drv = sec["driver"]
-    _driver(p, view, drv["u"], drv["v"], float(drv["dia"]), 0.4 * float(drv["dia"]), c)
+    plan = sh.cabinet(design)["plan"]
+    fire = 1.0 if plan["bands"][plan["chamber_band"]]["front"] else -1.0
+    depth = float(sh.cabinet(design)["design"].driver.depth) or 0.4 * float(drv["dia"])
+    _driver(p, view, drv["u"] + fire * 0.5 * t, drv["v"], float(drv["dia"]), depth, c,
+            facing=-fire)
     vm = 0.5 * (mouth["v0"] + mouth["v1"])
     _arrow(p, view, [(0.25 * D, vm), (-t - 0.06 * D, vm)], c, lw)
 
