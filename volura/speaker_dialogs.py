@@ -30,8 +30,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
                                QSizePolicy, QSpinBox, QTabBar, QTableWidget, QTableWidgetItem,
                                QTabWidget, QVBoxLayout, QWidget)
 
-from . import (background, speaker_box as sb, speaker_horn as sh, speaker_top as st,
-               theme)
+from . import (background, speaker_box as sb, speaker_horn as sh, speaker_sketch,
+               speaker_top as st, theme)
 from .i18n import tr
 from .panels import note
 from .settings import flag, qsettings
@@ -1287,6 +1287,18 @@ class SpeakerCabinetDialog(QDialog):
         self.box = self._combo("box")
         self.box.setToolTip(tr("A sealed box is a closed air spring; in a vented one the port "
                                "lets the box help below its own resonance"))
+        # a picture of every type beside its name, and a bigger one of the chosen type under
+        # the list: where the driver sits and where the air comes out
+        self.box.setIconSize(QSize(40, 32))
+        for i in range(self.box.count()):
+            self.box.setItemIcon(i, speaker_sketch.icon(str(self.box.itemData(i))))
+        self.box_sketch = speaker_sketch.CabinetSketch()
+        self.box_sketch.setToolTip(tr("A cut through the side of this kind of cabinet, the "
+                                      "front at the left: the driver, the way the air goes "
+                                      "and where it comes out"))
+        self.box_sketch.set_kind(str(self.box.currentData()))
+        self.box.currentIndexChanged.connect(
+            lambda _i: self.box_sketch.set_kind(str(self.box.currentData())))
         self.alignment = self._combo("alignment")
         self.alignment.setToolTip(tr("Volura searches the volume and the tuning that give a "
                                      "flat low end or the smallest box; you can also fill the "
@@ -1339,6 +1351,7 @@ class SpeakerCabinetDialog(QDialog):
         self.lowpass.setToolTip(tr("The low-pass above which the sub is not used; it also "
                                     "decides how short the port has to be"))
         lay.addRow(tr("Cabinet type"), self.box)
+        lay.addRow(self.box_sketch)
         lay.addRow(tr("Alignment"), self.alignment)
         lay.addRow(tr("Target Qtc"), self.qtc)
         lay.addRow(tr("Net volume"), self.vb)

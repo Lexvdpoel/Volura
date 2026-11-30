@@ -4551,6 +4551,8 @@ TRANSLATIONS = {
     'rip {w} mm wide, then bevel both long edges at 45 degrees; it lies in a corner of a turn':
         'zaag {w} mm breed en schuin dan beide lange kanten af onder 45 graden; hij ligt in een hoek van een bocht',
     'Shelf {n}': 'Plank {n}',
+    'A cut through the side of this kind of cabinet, the front at the left: the driver, the way the air goes and where it comes out':
+        'Een doorsnede door de zijkant van dit soort kast, met de voorkant links: de luidspreker, de weg van de lucht en waar die naar buiten komt',
     'Front recess':
         'Verzonken front',
     'set back {r} mm behind the front edges: room for a grille of {w} x {h} mm, at most {r} mm deep less what the driver frames stand out':
