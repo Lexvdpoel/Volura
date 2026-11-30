@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import os
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QImage, QPixmap
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QColorDialog, QDialog, QDialogButtonBox,
                                QDoubleSpinBox, QFileDialog, QFontComboBox, QFormLayout,
@@ -26,7 +26,7 @@ from . import (bag_clip, ball_joint, battery_holder, bin_rack, bit_holder, brack
                cable_chain, cable_clip, cable_comb, cable_gland, cable_winder, card_holder, coaster,
                cookie_cutter, desk_hook, door_wedge, drawer_organizer, enclosure, face_text,
                fan_guard, filament_clip, fonts, gears, gridfinity, grommet, hex_key_holder,
-               hinge, hose_adapter, hose_clamp, knob, label_plate, lamp_shade, lithophane, pegboard, pen_cup,
+               hinge, hose_adapter, hose_clamp, knob, label_plate, lamp_shade, lithophane, loft, pegboard, pen_cup,
                phone_stand, planetary, plant_label, plant_pot, pulley, qr, screw_jar, snap_fit,
                soap_dish, spool_adapter, spring, standoff, storage_bin, text3d, theme, threads,
                tie_mount, vector_import, wall_hook)
@@ -4544,6 +4544,225 @@ class CableCombDialog(QDialog):
         return {"cables": int(self.cables.value()), "cable": round(self.cable.value(), 6),
                 "thickness": round(self.thickness.value(), 6),
                 "snap": round(self.snap.value() / 100.0, 6)}
+
+
+class FunnelAdapterDialog(QDialog):
+    """The "Funnel / Adapter…" dialog: a hollow loft between two closed outlines.
+
+    Each end can be a circle, a rectangle or a closed shape that is selected on the worksheet. Two
+    drawn ends use the first two selected shapes, in the order they were picked: the first becomes
+    the bottom outline and the second the top one. The loft height is the part between the two
+    straight spigots; the wall stands outwards from the inside outline, and the offset and twist
+    move or turn the top outline while the bottom one stays where it is. Under the fields the whole
+    height, including the spigots. The values come from Settings and are remembered.
+    """
+
+    def __init__(self, win):
+        super().__init__(win)
+        s = win.settings
+        self.setWindowTitle(tr("Funnel adapter"))
+        lay = QFormLayout(self)
+
+        #: the closed shapes of the worksheet selection, as they stood when the dialog opened
+        self.sheet_paths = tuple(p for p in win.sheet_view.selected_paths()
+                                 if p.closed and len(p.pts) >= 3)
+
+        def spin(lo, hi, value, step=0.5, decimals=1, suffix=" mm"):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(decimals)
+            sp.setSingleStep(step)
+            sp.setSuffix(suffix)
+            sp.setValue(float(value))
+            return sp
+
+        def kinds(tip):
+            box = QComboBox()
+            for label, key in ((tr("Round"), "circle"),
+                               (tr("Rectangular"), "rect"),
+                               (tr("Drawn from the worksheet"), "drawn")):
+                box.addItem(label, key)
+            box.setToolTip(tip)
+            return box
+
+        def pick(box, value, fallback):
+            at = box.findData(str(value).strip().lower())
+            box.setCurrentIndex(at if at >= 0 else box.findData(fallback))
+
+        self.bottom_kind = kinds(tr("The closed outline at the bottom of the funnel"))
+        self.bottom_diameter = spin(1.0, loft.SIZE_MAX, s.loft_bottom_diameter, 1.0)
+        self.bottom_width = spin(1.0, loft.SIZE_MAX, s.loft_bottom_width, 1.0)
+        self.bottom_height = spin(1.0, loft.SIZE_MAX, s.loft_bottom_height, 1.0)
+        self.top_kind = kinds(tr("The closed outline at the top of the funnel"))
+        self.top_diameter = spin(1.0, loft.SIZE_MAX, s.loft_top_diameter, 1.0)
+        self.top_width = spin(1.0, loft.SIZE_MAX, s.loft_top_width, 1.0)
+        self.top_height = spin(1.0, loft.SIZE_MAX, s.loft_top_height, 1.0)
+        self.height = spin(loft.HEIGHT_MIN, loft.HEIGHT_MAX, s.loft_height, 5.0)
+        self.wall = spin(loft.WALL_MIN, loft.WALL_MAX, s.loft_wall, 0.1, 2)
+        self.offset_x = spin(-loft.OFFSET_MAX, loft.OFFSET_MAX, s.loft_offset_x, 1.0)
+        self.offset_y = spin(-loft.OFFSET_MAX, loft.OFFSET_MAX, s.loft_offset_y, 1.0)
+        self.angle = spin(-loft.ANGLE_MAX, loft.ANGLE_MAX, s.loft_angle, 5.0, 0, "°")
+        self.spigot_bottom = spin(loft.SPIGOT_MIN, loft.SPIGOT_MAX, s.loft_spigot_bottom, 1.0)
+        self.spigot_top = spin(loft.SPIGOT_MIN, loft.SPIGOT_MAX, s.loft_spigot_top, 1.0)
+        self.flare = QComboBox()
+        self.flare.addItem(tr("Smooth"), "smooth")
+        self.flare.addItem(tr("Straight"), "linear")
+        self.flare.setToolTip(tr("Whether the wall eases through the height or runs straight "
+                                 "from the bottom outline to the top outline"))
+
+        self.bottom_diameter.setToolTip(tr("The inside diameter of the round bottom end"))
+        self.bottom_width.setToolTip(tr("The inside width of the rectangular bottom end"))
+        self.bottom_height.setToolTip(tr("The inside height of the rectangular bottom end"))
+        self.top_diameter.setToolTip(tr("The inside diameter of the round top end"))
+        self.top_width.setToolTip(tr("The inside width of the rectangular top end"))
+        self.top_height.setToolTip(tr("The inside height of the rectangular top end"))
+        self.height.setToolTip(tr("How high the loft itself is, without the two straight spigots"))
+        self.wall.setToolTip(tr("How thick the funnel wall is, measured outwards from the inside"))
+        self.offset_x.setToolTip(tr("How far the top outline moves in X at the top of the loft"))
+        self.offset_y.setToolTip(tr("How far the top outline moves in Y at the top of the loft"))
+        self.angle.setToolTip(tr("How far the top outline is turned round the axis of the funnel"))
+        self.spigot_bottom.setToolTip(tr("The straight part below the loft, of the bottom outline; "
+                                         "0 leaves it away"))
+        self.spigot_top.setToolTip(tr("The straight part above the loft, of the top outline; "
+                                      "0 leaves it away"))
+
+        pick(self.bottom_kind, s.loft_bottom_kind, "circle")
+        pick(self.top_kind, s.loft_top_kind, "circle")
+        pick(self.flare, s.loft_flare, "smooth")
+        self.info = QLabel()
+        self.info.setWordWrap(True)
+        self.info.setMinimumHeight(5 * self.info.fontMetrics().lineSpacing())
+        self._summary_timer = QTimer(self)
+        self._summary_timer.setSingleShot(True)
+        self._summary_timer.setInterval(250)
+        self._summary_timer.timeout.connect(self._show_summary)
+        lay.addRow(tr("Bottom end"), self.bottom_kind)
+        lay.addRow(tr("Bottom diameter"), self.bottom_diameter)
+        lay.addRow(tr("Bottom width"), self.bottom_width)
+        lay.addRow(tr("Bottom outline height"), self.bottom_height)
+        lay.addRow(tr("Top end"), self.top_kind)
+        lay.addRow(tr("Top diameter"), self.top_diameter)
+        lay.addRow(tr("Top width"), self.top_width)
+        lay.addRow(tr("Top outline height"), self.top_height)
+        lay.addRow(tr("Loft height"), self.height)
+        lay.addRow(tr("Wall"), self.wall)
+        lay.addRow(tr("Offset X"), self.offset_x)
+        lay.addRow(tr("Offset Y"), self.offset_y)
+        lay.addRow(tr("Angle"), self.angle)
+        lay.addRow(tr("Bottom spigot"), self.spigot_bottom)
+        lay.addRow(tr("Top spigot"), self.spigot_top)
+        lay.addRow(tr("Flare"), self.flare)
+        lay.addRow("", self.info)
+        self.bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        self.bb.accepted.connect(self.accept)
+        self.bb.rejected.connect(self.reject)
+        lay.addRow(self.bb)
+        for box in (self.bottom_kind, self.top_kind, self.flare):
+            box.currentIndexChanged.connect(self._changed)
+        for field in (self.bottom_diameter, self.bottom_width, self.bottom_height,
+                      self.top_diameter, self.top_width, self.top_height, self.height,
+                      self.wall, self.offset_x, self.offset_y, self.angle,
+                      self.spigot_bottom, self.spigot_top):
+            field.valueChanged.connect(self._changed)
+        self._changed()
+
+    def _drawn_count(self) -> int:
+        """How many ends of the funnel are drawn from the worksheet right now."""
+        return int(self.bottom_kind.currentData() == "drawn") \
+            + int(self.top_kind.currentData() == "drawn")
+
+    def _paths(self) -> tuple:
+        """The worksheet shapes for the drawn ends, in the order in which they were picked."""
+        count = self._drawn_count()
+        if count == 0:
+            return None, None
+        if count == 1 and not self.sheet_paths:
+            raise ValueError(tr("Select one closed shape on the worksheet for the drawn end."))
+        if count == 2 and len(self.sheet_paths) < 2:
+            raise ValueError(tr("Select two closed shapes on the worksheet: the first is the "
+                                "bottom end and the second is the top end."))
+        if count == 1:
+            return ((self.sheet_paths[0], None)
+                    if self.bottom_kind.currentData() == "drawn"
+                    else (None, self.sheet_paths[0]))
+        return self.sheet_paths[0], self.sheet_paths[1]
+
+    def _outline(self, prefix: str):
+        """One end of the funnel, from the fields as they stand now."""
+        kind = str(getattr(self, prefix + "_kind").currentData())
+        bottom, top = self._paths()
+        return loft.outline(kind,
+                            diameter=getattr(self, prefix + "_diameter").value(),
+                            width=getattr(self, prefix + "_width").value(),
+                            height=getattr(self, prefix + "_height").value(),
+                            path=bottom if prefix == "bottom" else top)
+
+    def _changed(self, *_):
+        """The fields the ends need, and the total height; the solid is only built when accepted."""
+        bk = str(self.bottom_kind.currentData())
+        tk = str(self.top_kind.currentData())
+        for kind, circle, width, height in ((bk, self.bottom_diameter, self.bottom_width,
+                                             self.bottom_height),
+                                            (tk, self.top_diameter, self.top_width,
+                                             self.top_height)):
+            self.layout().setRowVisible(circle, kind == "circle")
+            self.layout().setRowVisible(width, kind == "rect")
+            self.layout().setRowVisible(height, kind == "rect")
+        try:
+            self._paths()
+        except ValueError as e:
+            self.info.setStyleSheet(f"color: {theme.color('warn')};")
+            self.info.setText("<i>" + str(e) + "</i>")
+            self.bb.button(QDialogButtonBox.Ok).setEnabled(False)
+            return
+        self.bb.button(QDialogButtonBox.Ok).setEnabled(True)
+        # building the loft for its summary takes a few tenths of a second: wait until the
+        # typing stops, so the fields stay quick
+        self._summary_timer.start()
+
+    def _show_summary(self):
+        """The whole summary under the fields: the openings, which end goes down, the overhang
+        (in the warning colour when the funnel needs support) and the plastic it takes."""
+        try:
+            s = loft.summary(self._outline("bottom"), self._outline("top"),
+                             height=self.height.value(), wall=self.wall.value(),
+                             offset=(self.offset_x.value(), self.offset_y.value()),
+                             angle=self.angle.value(),
+                             spigot_bottom=self.spigot_bottom.value(),
+                             spigot_top=self.spigot_top.value(),
+                             flare=str(self.flare.currentData()))
+        except ValueError as e:
+            self.info.setStyleSheet(f"color: {theme.color('warn')};")
+            self.info.setText("<i>" + str(e) + "</i>")
+            self.bb.button(QDialogButtonBox.Ok).setEnabled(False)
+            return
+        self.info.setStyleSheet(f"color: {theme.color('warn')};" if s.get("needs_support")
+                                else "")
+        self.info.setText(loft.summary_text(s))
+
+    def options(self) -> dict:
+        """What was picked, together with the worksheet shapes for the drawn ends."""
+        bottom_path, top_path = self._paths()
+        return {
+            "bottom_kind": str(self.bottom_kind.currentData()),
+            "bottom_diameter": round(self.bottom_diameter.value(), 6),
+            "bottom_width": round(self.bottom_width.value(), 6),
+            "bottom_height": round(self.bottom_height.value(), 6),
+            "bottom_path": (bottom_path if self.bottom_kind.currentData() == "drawn" else None),
+            "top_kind": str(self.top_kind.currentData()),
+            "top_diameter": round(self.top_diameter.value(), 6),
+            "top_width": round(self.top_width.value(), 6),
+            "top_height": round(self.top_height.value(), 6),
+            "top_path": (top_path if self.top_kind.currentData() == "drawn" else None),
+            "height": round(self.height.value(), 6),
+            "wall": round(self.wall.value(), 6),
+            "offset_x": round(self.offset_x.value(), 6),
+            "offset_y": round(self.offset_y.value(), 6),
+            "angle": round(self.angle.value(), 6),
+            "spigot_bottom": round(self.spigot_bottom.value(), 6),
+            "spigot_top": round(self.spigot_top.value(), 6),
+            "flare": str(self.flare.currentData()),
+        }
 
 
 class HoseAdapterDialog(QDialog):

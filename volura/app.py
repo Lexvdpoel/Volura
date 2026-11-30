@@ -33,7 +33,7 @@ from . import (__version__, background, bag_clip, ball_joint, battery_holder, bi
                dxf, enclosure, errors, face_text, fan_guard, filament_clip,
                fileio, gcode, gcode_mill, gcode_thumbnail, gears, gridfinity, grommet,
                hex_key_holder, hinge, hose_adapter, hose_clamp, i18n, joints,
-               keyschemes, knob, label_plate, lamp_shade, linking, lithophane, soap_dish, screw_jar, snap_fit,
+               keyschemes, knob, label_plate, lamp_shade, linking, lithophane, loft, soap_dish, screw_jar, snap_fit,
                nesting, ops, part_favourites, pegboard, pen_cup, phone_stand, planetary,
                plant_label, plant_pot, pulley,
                qr,
@@ -194,7 +194,7 @@ PANELS = (PANEL_INFO, PANEL_COLORS, PANEL_MATERIALS, PANEL_OUTLINER, PANEL_PRINT
 # shortcut paths and the tests of tests/test_parts_menu.py follow from the table.
 PART_CATEGORIES = (
     (tr_noop("&Mechanical"), ("a_bracket", "a_grommet", "a_fan_guard", "a_filament_clip",
-                              "a_hose_adapter", "a_hose_clamp", "a_knob",
+                              "a_funnel_adapter", "a_hose_adapter", "a_hose_clamp", "a_knob",
                               "a_planetary_gearbox",
                               "a_print_ball_joint", "a_print_hinge",
                               "a_snap_fit",
@@ -1315,6 +1315,31 @@ class Settings:
         self.hose_clamp_material = (str(self.q.value("hose_clamp_material", "PETG") or "PETG"))
         if self.hose_clamp_material not in hose_clamp.MATERIALS:
             self.hose_clamp_material = "PETG"
+        for key, default, lo, hi in (
+                ("loft_bottom_diameter", 20.0, 1.0, loft.SIZE_MAX),
+                ("loft_bottom_width", 20.0, 1.0, loft.SIZE_MAX),
+                ("loft_bottom_height", 20.0, 1.0, loft.SIZE_MAX),
+                ("loft_top_diameter", 40.0, 1.0, loft.SIZE_MAX),
+                ("loft_top_width", 40.0, 1.0, loft.SIZE_MAX),
+                ("loft_top_height", 40.0, 1.0, loft.SIZE_MAX),
+                ("loft_height", 50.0, loft.HEIGHT_MIN, loft.HEIGHT_MAX),
+                ("loft_wall", loft.WALL_DEFAULT, loft.WALL_MIN, loft.WALL_MAX),
+                ("loft_offset_x", 0.0, -loft.OFFSET_MAX, loft.OFFSET_MAX),
+                ("loft_offset_y", 0.0, -loft.OFFSET_MAX, loft.OFFSET_MAX),
+                ("loft_angle", 0.0, -loft.ANGLE_MAX, loft.ANGLE_MAX),
+                ("loft_spigot_bottom", 0.0, loft.SPIGOT_MIN, loft.SPIGOT_MAX),
+                ("loft_spigot_top", 0.0, loft.SPIGOT_MIN, loft.SPIGOT_MAX)):
+            try:
+                value = float(self.q.value(key, default))
+            except (TypeError, ValueError):
+                value = default
+            setattr(self, key, max(lo, min(hi, value)))
+        for key, default in (("loft_bottom_kind", "circle"), ("loft_top_kind", "circle")):
+            value = str(self.q.value(key, default) or default).strip().lower()
+            setattr(self, key, value if value in loft.OUTLINE_KINDS else default)
+        self.loft_flare = str(self.q.value("loft_flare", "smooth") or "smooth").strip().lower()
+        if self.loft_flare not in ("smooth", "linear"):
+            self.loft_flare = "smooth"
         try:
             fan = int(self.q.value("fan_size", 80))
         except (TypeError, ValueError):
@@ -2251,6 +2276,12 @@ class Settings:
                     "peg_rows", "peg_standoff"):
             self.q.setValue(key, getattr(self, key))
         for key in ("hose_d1", "hose_d2", "hose_wall", "hose_barbs", "hose_straight"):
+            self.q.setValue(key, getattr(self, key))
+        for key in ("loft_bottom_kind", "loft_bottom_diameter", "loft_bottom_width",
+                    "loft_bottom_height", "loft_top_kind", "loft_top_diameter",
+                    "loft_top_width", "loft_top_height", "loft_height", "loft_wall",
+                    "loft_offset_x", "loft_offset_y", "loft_angle", "loft_spigot_bottom",
+                    "loft_spigot_top", "loft_flare"):
             self.q.setValue(key, getattr(self, key))
         for key in ("hose_clamp_diameter", "hose_clamp_thickness", "hose_clamp_width",
                     "hose_clamp_smaller", "hose_clamp_larger", "hose_clamp_squeeze",
@@ -3691,6 +3722,13 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                                 tr("Add a reducer between two hoses, with barbs or plain ends "
                                    "and a collar between them: it prints upright without "
                                    "support"))
+        # ---- funnel adapter
+        self.a_funnel_adapter = A(tr("Funnel / Adapter…"),
+                                  lambda checked=False: self.funnel_adapter_dialog(), None,
+                                  "funnel", False,
+                                  tr("Add a hollow funnel or adapter between a round, rectangular "
+                                     "or drawn outline at the bottom and one at the top, with the "
+                                     "wall, offset, twist and spigots you choose"))
         # ---- hose clamp
         self.a_hose_clamp = A(tr("Hose Clamp…"),
                               lambda checked=False: self.hose_clamp_dialog(), None,

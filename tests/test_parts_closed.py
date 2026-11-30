@@ -33,7 +33,7 @@ from volura import (bag_clip, battery_holder, bin_rack, bit_holder, bracket, bri
                     fan_guard, filament_clip, first_layer_test,
                     fonts, gears, gridfinity,
                     grommet, hex_key_holder, hinge, hose_adapter, knob, lamp_shade, label_plate,
-                    lithophane,
+                    lithophane, loft,
                     pegboard, pen_cup,
                     phone_stand, plant_label,
                     plant_pot, pulley, screw_jar, snap_fit, soap_dish, spool_adapter,
@@ -71,6 +71,18 @@ def box(**kw):
 def rack(**kw):
     """A bin wall rack as the window takes it: one manifold per panel."""
     return bin_rack.bin_rack_panels(**kw)
+
+
+def funnel(bottom, top, **kw):
+    """A funnel as the window makes it: two outlines and the open loft the core gives them."""
+    return [loft.loft(loft.outline(bottom[0], **bottom[1]), loft.outline(top[0], **top[1]), **kw)]
+
+
+def funnel_square(side=20.0) -> VPath:
+    """A closed worksheet square, as a drawn end of a funnel takes it."""
+    pts = np.array([[-0.5 * side, -0.5 * side], [0.5 * side, -0.5 * side],
+                    [0.5 * side, 0.5 * side], [-0.5 * side, 0.5 * side]], dtype=float)
+    return VPath(pts, True, rule="nonzero", src=1)
 
 
 def plate(**kw):
@@ -268,6 +280,19 @@ CASES = [
     ("pegboard board large", lambda: [pegboard.pegboard_part(
         kind="board", cols=12, rows=12, board=7.0, standoff=40.0)]),
 
+    ("funnel adapter default", lambda: funnel(("circle", {"diameter": 20.0}),
+                                               ("circle", {"diameter": 40.0}))),
+    ("funnel adapter rectangular", lambda: funnel(("rect", {"width": 20.0, "height": 20.0}),
+                                                   ("rect", {"width": 40.0, "height": 40.0}),
+                                                   height=30.0, wall=2.0)),
+    ("funnel adapter offset", lambda: funnel(("circle", {"diameter": 20.0}),
+                                              ("circle", {"diameter": 40.0}),
+                                              offset=(5.0, -4.0))),
+    ("funnel adapter spigots", lambda: funnel(("circle", {"diameter": 20.0}),
+                                               ("circle", {"diameter": 40.0}),
+                                               spigot_bottom=5.0, spigot_top=5.0)),
+    ("funnel adapter drawn", lambda: funnel(("drawn", {"path": funnel_square(20.0)}),
+                                             ("drawn", {"path": funnel_square(40.0)}))),
     ("hose adapter default", lambda: [hose_adapter.hose_adapter()]),
     ("hose adapter small", lambda: [hose_adapter.hose_adapter(d1=4.0, d2=3.0, wall=0.8,
                                                               barbs=1)]),

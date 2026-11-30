@@ -638,6 +638,13 @@ SVG = {
                       f'fill="#cfe0f5" {S(w=1.1)}/>'
                       f'<path d="M17.4 6 L17.4 2.6 L20.2 2.6" {N} stroke="#3b7dd8" '
                       f'stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
+    # funnel adapter: a wide opening above, a narrow one below, open through the middle
+    "funnel": f'<path d="M4.5 3 L19.5 3 L14 12.5 L14 21 L10 21 L10 12.5 Z" '
+              f'fill="#eef2f7" {S()}/>'
+              f'<path d="M7.8 6 L16.2 6 L12.8 12 L12.8 18 L11.2 18 L11.2 12 Z" '
+              f'fill="#cfe0f5" {S(w=1.1)}/>'
+              f'<path d="M6 3 L18 3" {N} stroke="#3b7dd8" stroke-width="1.8" '
+              f'stroke-linecap="round"/>',
     # hose adapter: a wide spigot below, a collar, a narrow spigot on top
     "hose": f'<path d="M7 21.5 L7 14 L4.5 14 L4.5 11 L19.5 11 L19.5 14 L17 14 L17 21.5" '
             f'fill="#eef2f7" {S()}/>'

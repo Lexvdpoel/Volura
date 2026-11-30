@@ -34,7 +34,7 @@ from . import (background, bag_clip, ball_joint, battery_holder, bin_rack, bit_h
                enclosure, face_text, fan_guard, fileio, filament_clip, first_layer_test,
                flow_rate_test, gears, gridfinity, grommet, hex_key_holder, hinge, hose_adapter,
                hose_clamp,
-               joints, knob, label_plate, lamp_shade, lithophane, max_speed_test, ops, paint_split,
+               joints, knob, label_plate, lamp_shade, lithophane, loft, max_speed_test, ops, paint_split,
                part_favourites, pegboard,
                pen_cup, phone_stand, planetary, plant_label, plant_pot, plates,
                pressure_advance_test,
@@ -55,7 +55,7 @@ from .part_dialogs import (BagClipDialog, BallJointDialog, BatteryHolderDialog, 
                            CableWinderDialog,
                            CardHolderDialog, CoasterDialog, CookieCutterDialog, DeskHookDialog,
                            DoorWedgeDialog, DrawerOrganizerDialog, FaceTextDialog,
-                           FanGuardDialog, FilamentClipDialog,
+                           FanGuardDialog, FilamentClipDialog, FunnelAdapterDialog,
                            GridfinityDialog, GrommetDialog, HexKeyHolderDialog,
                            HingeDialog, HoseAdapterDialog, HoseClampDialog, KnobDialog,
                            LabelPlateDialog, LampShadeDialog,
@@ -3641,6 +3641,73 @@ class PrintMixin:
             self.view.set_status(tr("Hose adapter failed: {error}").format(error=exc))
 
         background.run(self, work, text=tr("Building the hose adapter…"), on_done=done,
+                       on_error=failed)
+
+    # ------------------------------------------------------------ funnel adapter
+    def _funnel_outline(self, options, prefix):
+        """One end of the funnel, as the loft core reads it: a circle, a rectangle or a path."""
+        kind = str(options.get(prefix + "_kind", "circle")).strip().lower()
+        return loft.outline(kind, diameter=options.get(prefix + "_diameter"),
+                            width=options.get(prefix + "_width"),
+                            height=options.get(prefix + "_height"),
+                            path=options.get(prefix + "_path"))
+
+    def funnel_adapter_dialog(self):
+        """Draw > Parts > Mechanical > Funnel / Adapter…: a hollow loft between two outlines."""
+        dlg = FunnelAdapterDialog(self)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        for key in ("bottom_kind", "bottom_diameter", "bottom_width", "bottom_height",
+                    "top_kind", "top_diameter", "top_width", "top_height",
+                    "height", "wall", "offset_x", "offset_y", "angle",
+                    "spigot_bottom", "spigot_top", "flare"):
+            setattr(self.settings, "loft_" + key, options[key])
+        self.settings.save()
+        made = self.make_funnel_adapter_model(options)
+        self.setFocus()
+        return made
+
+    def make_funnel_adapter_model(self, options):
+        """The funnel as it prints: one undo step, stood on its printable end next to the model."""
+        self.set_mode("3d")
+        doc = self.doc
+        bb = doc.model_bbox()
+        bx, by, _bz = self.settings.bed_size
+
+        def work(report):
+            report(0.1, tr("Building the funnel adapter…"))
+            plan = loft.plan(self._funnel_outline(options, "bottom"),
+                             self._funnel_outline(options, "top"),
+                             height=options.get("height", 50.0),
+                             wall=options.get("wall", loft.WALL_DEFAULT),
+                             offset=(options.get("offset_x", 0.0),
+                                     options.get("offset_y", 0.0)),
+                             angle=options.get("angle", 0.0),
+                             spigot_bottom=options.get("spigot_bottom", 0.0),
+                             spigot_top=options.get("spigot_top", 0.0),
+                             flare=options.get("flare", "smooth"))
+            m = plan["manifold"]
+            if m.status() != mf.Error.NoError or m.is_empty():
+                raise ValueError(tr("the result is not a valid volume"))
+            lo, hi = np.asarray(m.bounding_box()[:3]), np.asarray(m.bounding_box()[3:])
+            mid = 0.5 * (lo + hi)
+            x = 0.5 * bx if bb is None else float(bb[1][0]) + 10.0 + 0.5 * (hi[0] - lo[0])
+            return m.translate((x - mid[0], 0.5 * by - mid[1], -lo[2]))
+
+        def done(m):
+            doc.checkpoint()                # one undo takes the funnel away again
+            g = ops.group_from_manifold(doc, m, self.settings.current_color,
+                                        tr("Funnel adapter"))
+            doc.set_selection([("g", g.id, g.id)])
+            doc.notify()
+            self.view.set_status(tr("Funnel adapter added."))
+
+        def failed(exc):
+            self.view.set_status(tr("Funnel adapter failed: {error}").format(error=exc))
+
+        background.run(self, work, text=tr("Building the funnel adapter…"), on_done=done,
                        on_error=failed)
 
     # ------------------------------------------------------------ hose clamp

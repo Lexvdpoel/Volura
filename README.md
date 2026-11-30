@@ -397,6 +397,11 @@ gets for free.
   less than half a millimetre of play, so it hangs straight and cannot be pulled off, and a straight
   lower peg keeps it from swinging. Tilt it, push the tip through and swing it down. The parts
   print on their side with support under the pegs
+- **Funnel / Adapter** (Draw > Parts): a hollow loft between any two closed outlines: a circle, a
+  rectangle or a closed shape selected on the worksheet at the bottom and one at the top. The wall
+  can ease through the height or run straight, the top outline can be moved sideways or twisted, and
+  either end can get a straight spigot; the part is open at both ends and stood on the end that
+  prints best. When both ends still need support, it is built anyway and says where that support is
 - **Hose Adapter** (Draw > Parts): a reducer between two hoses of the inside diameters you enter,
   with barbs that grip each hose or plain ends for push-on tube, and a collar the hoses stop
   against. It prints upright without support and keeps its wall all the way round the water way
