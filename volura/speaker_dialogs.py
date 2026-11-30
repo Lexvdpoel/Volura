@@ -135,7 +135,8 @@ FIELDS = {"count": (1, 1, 4, 1),
           "cd_offset": (0.0, 0.0, st.OFFSET_MAX, 5.0),
           "bed_w": (st.BED_DEFAULT[0], 10.0, 4000.0, 5.0),
           "bed_d": (st.BED_DEFAULT[1], 10.0, 4000.0, 5.0),
-          "bed_h": (st.BED_DEFAULT[2], 10.0, 4000.0, 5.0)}
+          "bed_h": (st.BED_DEFAULT[2], 10.0, 4000.0, 5.0),
+          "edge_r": (18.0, 3.0, 40.0, 1.0)}
 
 #: the combo boxes: field, default and the table to choose from
 CHOICES = {"wiring": ("parallel", (("parallel", tr("parallel")), ("series", tr("in series")))),
@@ -153,11 +154,13 @@ CHOICES = {"wiring": ("parallel", (("parallel", tr("parallel")), ("series", tr("
            "space": ("half", tuple((key, str(info["label"]))
                                    for key, info in sh.SPACES.items())),
            "top_box": ("vented", tuple((key, str(sb.BOX_LABELS[key])) for key in sb.BOX_TYPES)),
+           "edge": ("square", tuple((key, str(st.EDGE_LABELS[key])) for key in st.EDGES)),
            "order": ("LR4", tuple((key, str(st.ORDER_LABELS[key])) for key in st.ORDERS)),
            "wg_joint": ("pennen", PRINT_JOINTS)}
 
 #: the check boxes, with the state they start in
-FLAGS = {"printed_port": True, "free_space": False, "filters": True, "zobel": False}
+FLAGS = {"printed_port": True, "free_space": False, "filters": True, "zobel": True,
+         "bsc": False}
 
 #: the fields of speaker_box.Design this dialog asks for
 OPTION_FIELDS = ("count", "wiring", "kind", "box", "alignment", "qtc", "vb", "fb",
@@ -177,9 +180,9 @@ NUMBER_BOXES = ("count", "qtc", "vb", "fb", "thickness", "lock_width", "lock_hei
                 "fc", "size", "compression", "tap", "st_cm2", "sm_cm2", "length", "vrc", "vtc",
                 "horn_width", "horn_depth", "horn_height",
                 "th_h", "th_v", "f_ctrl", "wg_length", "fx", "pad", "cd_offset",
-                "bed_w", "bed_d", "bed_h")
+                "bed_w", "bed_d", "bed_h", "edge_r")
 CHOICE_BOXES = ("wiring", "kind", "box", "alignment", "joints", "shape", "port_kind",
-                "port_side", "flare", "space", "top_box", "order", "wg_joint")
+                "port_side", "flare", "space", "top_box", "order", "wg_joint", "edge")
 
 
 def defaults() -> dict:
@@ -281,8 +284,11 @@ def _top_design(o: dict, driver) -> st.Design:
                      fx=o.get("fx", 0.0),
                      order=o.get("order", "LR4"),
                      pad=o.get("pad", 0.0),
-                     zobel=bool(o.get("zobel", False)),
-                     cd_offset=o.get("cd_offset", 0.0))
+                     zobel=bool(o.get("zobel", True)),
+                     cd_offset=o.get("cd_offset", 0.0),
+                     bsc=bool(o.get("bsc", False)),
+                     edge=o.get("edge", "square"),
+                     edge_r=o.get("edge_r", 18.0))
 
 
 def _horn_design(o: dict, driver) -> sh.Design:
@@ -1501,6 +1507,18 @@ class SpeakerCabinetDialog(QDialog):
                                  "band; a resistor and a capacitor across the driver keep it "
                                  "flat"))
         self.zobel.toggled.connect(self._changed)
+        self.bsc = QCheckBox(tr("compensate the baffle step of a top that stands free"))
+        self.bsc.setToolTip(tr("Standing free, the woofer loses 6 dB below the baffle step; a "
+                               "coil with a resistor across it takes as much off above it, "
+                               "so the level stays even. On the floor or against a wall it "
+                               "is not needed"))
+        self.bsc.toggled.connect(self._changed)
+        self.edge = self._combo("edge")
+        self.edge.setToolTip(tr("Rounded or chamfered front edges soften the ripple round the "
+                                "baffle step; the router does them after gluing"))
+        self.edge_r = self._spin("edge_r", decimals=0, suffix=" mm")
+        self.edge_r.setToolTip(tr("The radius of the round-over or the leg of the chamfer, at "
+                                  "most the thickness of the board"))
         self.cd_offset = self._spin("cd_offset", decimals=0, suffix=" mm")
         self.cd_offset.setSpecialValueText(tr("flush"))
         self.cd_offset.setToolTip(tr("How far the mouth of the horn driver stands behind that "
@@ -1518,6 +1536,9 @@ class SpeakerCabinetDialog(QDialog):
         lay.addRow(tr("Crossover frequency"), self.fx)
         lay.addRow(tr("Attenuation"), self.pad)
         lay.addRow(self.zobel)
+        lay.addRow(self.bsc)
+        lay.addRow(tr("Front edges"), self.edge)
+        lay.addRow(tr("Edge size"), self.edge_r)
         lay.addRow(tr("Driver offset"), self.cd_offset)
         self.bed_w = self._spin("bed_w", decimals=0)
         self.bed_w.setToolTip(tr("The width of the bed the waveguide is printed on"))

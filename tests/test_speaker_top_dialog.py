@@ -752,3 +752,11 @@ def test_the_design_of_a_top_goes_to_the_right_module(no_speaker_settings):
         top_options(box="vented")))[0] is speaker_box
     assert window_sheet._speaker_source(speaker_dialogs.design_from_options(
         top_options(box="front_horn")))[0] is speaker_dialogs.sh
+
+
+def test_the_top_starts_with_its_zobel_and_asks_for_the_step_and_the_edges():
+    o = speaker_dialogs.defaults()
+    assert o["zobel"] is True and o["bsc"] is False and o["edge"] == "square"
+    design = speaker_dialogs.design_from_options(dict(top_options(), bsc=True,
+                                                      edge="round", edge_r=12.0))
+    assert design.bsc and design.edge == "round" and design.edge_r == 12.0

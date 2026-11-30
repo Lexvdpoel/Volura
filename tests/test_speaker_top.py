@@ -790,3 +790,58 @@ def test_a_top_without_horn_driver_data_still_gets_a_cabinet():
     assert all(v > 0.0 for v in cab["inner"])
     assert cab["waveguide_volume"] > 0.0
     assert all(_is_valid_piece(m) for m in st.cabinet_manifolds(d))
+
+
+# --------------------------------------------- the baffle step, its network, the front edges
+
+def test_the_baffle_step_lies_at_115_over_the_width_of_the_front():
+    w = st.cabinet(BASE)["outer"][0] / 1000.0
+    assert st.baffle_step(BASE) == pytest.approx(115.0 / w)
+    f = np.array([0.5, st.baffle_step(BASE), 1e5])
+    got = np.abs(st.baffle_shelf(BASE, f))
+    assert got[0] == pytest.approx(0.5, abs=0.01)                 # the whole room: 6 dB down
+    assert got[1] == pytest.approx(1.0 / math.sqrt(2.0), rel=1e-6)  # 3 dB under the top
+    assert got[2] == pytest.approx(1.0, abs=0.01)                 # the half room in front
+
+
+def test_a_top_that_stands_free_loses_6_db_below_the_step_and_nothing_at_the_crossover():
+    f = np.array([20.0, 40.0, st.clamp(BASE).fx_used])
+    floor = np.abs(st.woofer_pressure(BASE, f))
+    free = np.abs(st.woofer_pressure(BASE.with_(free_space=True), f))
+    ratio = free / floor
+    assert ratio[0] == pytest.approx(0.5, abs=0.03)
+    assert ratio[-1] == pytest.approx(1.0, abs=0.03)
+    # so the horn driver is matched to the woofer where the two meet, the same on the floor
+    assert st.pad_need(BASE.with_(free_space=True)) == pytest.approx(st.pad_need(BASE))
+
+
+def test_the_baffle_step_network_passes_the_bass_and_takes_6_db_above_the_step():
+    d = BASE.with_(free_space=True, bsc=True)
+    p = st.parts(d)
+    pos, kind, (l, r) = p["lp"][0]
+    assert (pos, kind) == ("s", "LR")
+    assert r == pytest.approx(p["woofer_ohm"])
+    assert l == pytest.approx(r / (2.0 * math.pi * st.baffle_step(d)))
+    f = np.array([10.0, 3.0 * st.baffle_step(d)])
+    with_net = np.abs(st.network(f, d, real=False)["h_lp"])
+    without = np.abs(st.network(f, d.with_(bsc=False), real=False)["h_lp"])
+    assert with_net[0] / without[0] == pytest.approx(1.0, abs=0.03)
+    assert with_net[1] / without[1] < 0.75
+    assert st.pad_need(d) == pytest.approx(st.pad_need(d.with_(bsc=False)) + st.BSC_DB)
+    rows = [e for e in st.elements(d) if e["what"] == st.tr("Baffle step network")]
+    assert len(rows) == 1 and "mH" in rows[0]["value"] and "ohm" in rows[0]["value"]
+
+
+@pytest.mark.parametrize("edge,area", (("chamfer", lambda r: r * r / 2.0),
+                                       ("round", lambda r: r * r * (1.0 - math.pi / 4.0))))
+def test_the_front_edges_are_routed_in_the_model_and_named_in_the_cut_list(edge, area):
+    r = 15.0
+    d = BASE.with_(edge=edge, edge_r=r)
+    W, _D, H = st.cabinet(d)["outer"]
+    plain = sum(m.volume() for m in st.cabinet_manifolds(BASE))
+    routed = sum(m.volume() for m in st.cabinet_manifolds(d))
+    assert plain - routed == pytest.approx(area(r) * (2.0 * W + 2.0 * H), rel=0.03)
+    front = [it for it in st.top_design_panels(d) if it["name"] == "front"][0]
+    assert "15 mm" in front["note"]
+    assert st.edge_cutters(BASE) == []                           # square: nothing to route
+    assert st.clamp(BASE.with_(edge=edge, edge_r=99.0)).edge_r == BASE.thickness

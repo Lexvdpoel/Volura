@@ -1002,6 +1002,19 @@ def waveguide_pieces(design: Design, bed=BED_DEFAULT, joint: str = "pennen"
 #  what the user asks for
 # --------------------------------------------------------------------------
 
+#: the front edges of the cabinet: square, a 45 degree chamfer or a round-over, as a router
+#: cuts them. Olson (JAES 1969) measured the biggest round-over best, a chamfer next; the
+#: edges soften the ripple round the baffle step, which the curves do not model
+EDGES = ("square", "chamfer", "round")
+EDGE_LABELS = {"square": tr("square"), "chamfer": tr("chamfered"), "round": tr("rounded")}
+#: Hz m: the baffle step of a front `W` metres wide lies at about 115 / W (Linkwitz, after
+#: Olson): below it the woofer radiates into the whole room, above it into the half in front
+BAFFLE_STEP_K = 115.0
+#: dB, what the baffle step network takes off above the step: a resistor of the woofer's own
+#: resistance in series halves the voltage
+BSC_DB = 20.0 * math.log10(2.0)
+
+
 class Design:
     """What the user asks for: the woofer and its box, the horn driver on its waveguide and
     the crossover that divides the signal between them.
@@ -1028,7 +1041,8 @@ class Design:
                  filters: bool = True, hipass: float = 0.0,
                  th_h: float = TH_H, th_v: float = TH_V, f_ctrl: float = 0.0,
                  length: float = 0.0, fx: float = 0.0, order: str = "LR4", pad: float = 0.0,
-                 zobel: bool = True, cd_offset: float = 0.0, space: str = "half"):
+                 zobel: bool = True, cd_offset: float = 0.0, space: str = "half",
+                 bsc: bool = False, edge: str = "square", edge_r: float = 18.0):
         self.driver = driver
         self.cd = cd
         self.count = int(count)
@@ -1051,6 +1065,9 @@ class Design:
         self.extra = _num(extra, tr("Bracing"))
         self.terminal = _num(terminal, tr("Terminal plate"))
         self.free_space = bool(free_space)
+        self.bsc = bool(bsc)
+        self.edge = edge if edge in EDGES else "square"
+        self.edge_r = _num(edge_r, tr("Edge"))
         self.power = _num(power, tr("Power"))
         self.filters = bool(filters)
         self.hipass = _num(hipass, tr("High-pass"))
@@ -1112,6 +1129,7 @@ _DESIGN_FIELDS = (
     "port_area", "port_side", "printed_port", "thickness", "joints", "shape", "lock_width",
     "lock_height", "extra", "terminal", "free_space", "power", "filters", "hipass",
     "th_h", "th_v", "f_ctrl", "length", "fx", "order", "pad", "zobel", "cd_offset", "space",
+    "bsc", "edge", "edge_r",
 )
 
 
@@ -1128,6 +1146,9 @@ def clamp(design: Design) -> Design:
     out.box = design.box if design.box in sb.BOX_TYPES else "vented"
     out.alignment = design.alignment if design.alignment in sb.ALIGNMENTS else "flat"
     out.joints = design.joints if design.joints in sb.JOINTS else "butt"
+    out.edge = design.edge if design.edge in EDGES else "square"
+    # a router bit takes at most the board it runs along
+    out.edge_r = min(max(0.0, float(design.edge_r)), float(design.thickness))
     out.shape = design.shape if design.shape in ("golden", "lock") else "golden"
     out.port_kind = design.port_kind if design.port_kind in sb.PORT_KINDS else "round"
     out.port_count = min(4, max(1, int(design.port_count)))
@@ -1486,10 +1507,17 @@ def top_design_panels(design: Design) -> list:
     else:
         panels = sb.butt_panels(bw, bd, bh, t)
     items = []
+    d = clamp(design)                         # the top itself; cab["design"] is its box
     for key, panel in zip(sb.PANELS, panels):
+        note = holes[key]["note"]
+        if key == "front" and d.edge != "square":
+            what = (tr("rout a {r} mm round-over along the four front edges of the glued box")
+                    if d.edge == "round" else
+                    tr("rout a {r} mm chamfer along the four front edges of the glued box"))
+            note = ", ".join(x for x in (note, what.format(r=round(d.edge_r))) if x)
         items.append({"panel": panel, "holes": holes[key]["loops"], "name": key,
                       "label": str(boxgen.PANEL_LABELS[key]),
-                      "note": holes[key]["note"], "fits": holes[key]["fits"]})
+                      "note": note, "fits": holes[key]["fits"]})
     for panel in sb.port_panels(cab["design"], cab):
         note = tr("port duct {l} mm").format(l=round(cab["port"]["lphys"]))
         if str(panel.name) == str(tr("Corner panel")):
@@ -1532,8 +1560,45 @@ def cabinet_drawing(design: Design, layer: str = None, label_layer: str = None,
     return dr
 
 
+def edge_profile(edge: str, r: float) -> np.ndarray:
+    """The wood a router takes off one edge, in the corner's own (u, v) plane with the edge at
+    the origin and the two faces along +u and +v: a triangle for a chamfer, the square less a
+    quarter circle for a round-over."""
+    if edge == "chamfer":
+        return np.array([[0.0, 0.0], [r, 0.0], [0.0, r]], dtype=float)
+    arc = [(r - r * math.cos(a), r - r * math.sin(a))
+           for a in np.linspace(0.0, 0.5 * math.pi, 25)]
+    return np.array([[0.0, 0.0]] + arc[::-1], dtype=float)
+
+
+def edge_cutters(design: Design) -> list:
+    """The four front edges as solids to take away: along the width at the bottom and at the
+    top, along the height at the left and at the right (the front is at y = 0)."""
+    d = clamp(design)
+    if d.edge == "square" or d.edge_r <= 0.0:
+        return []
+    W, _D, H = (float(v) for v in cabinet(d)["outer"])
+    cs = mf.CrossSection([np.ascontiguousarray(edge_profile(d.edge, d.edge_r))],
+                         mf.FillRule.NonZero)
+    pad = 1.0
+    out = []
+    # along x: the profile lies in the (y, z) plane; mirror it for the top edge
+    bar = cs.extrude(W + 2 * pad)                 # profile in (u, v) = (x, y), extruded along z
+    for z0, sz in ((0.0, 1.0), (H, -1.0)):
+        m = bar.transform(np.ascontiguousarray(np.array(
+            [[0.0, 0.0, 1.0, -pad], [1.0, 0.0, 0.0, 0.0], [0.0, sz, 0.0, z0]], dtype=float)))
+        out.append(m)
+    bar = cs.extrude(H + 2 * pad)
+    for x0, sx in ((0.0, 1.0), (W, -1.0)):
+        m = bar.transform(np.ascontiguousarray(np.array(
+            [[sx, 0.0, 0.0, x0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, -pad]], dtype=float)))
+        out.append(m)
+    return out
+
+
 def cabinet_manifolds(design: Design) -> list:
-    """The panels of the top as volumes, every hole cut clean through."""
+    """The panels of the top as volumes, every hole cut clean through, and the front edges
+    rounded or chamfered as the router will."""
     out = []
     for it in top_design_panels(design):
         panel = it["panel"]
@@ -1541,6 +1606,10 @@ def cabinet_manifolds(design: Design) -> list:
         cs = mf.CrossSection(loops, mf.FillRule.NonZero)
         out.append(cs.extrude(float(panel.thickness))
                    .transform(np.ascontiguousarray(panel.matrix()[:3], dtype=np.float64)))
+    cut = edge_cutters(design)
+    if cut:
+        tool = mf.Manifold.batch_boolean(cut, mf.OpType.Add)
+        out = [m - tool for m in out]
     return out
 
 
@@ -1620,7 +1689,13 @@ def pad_need(design: Design) -> float:
         return d.pad
     if d.cd.sens <= 0:
         return 0.0
-    return d.cd.sens - sb.model_sensitivity(box_design(d))
+    # the two branches meet far above the baffle step, where the front holds the woofer's
+    # sound in front of it whether the top stands free or not; a baffle step network takes
+    # its 6 dB off there, and the horn driver has to come down as far
+    woofer = sb.model_sensitivity(box_design(d).with_(free_space=False))
+    if d.bsc:
+        woofer -= BSC_DB
+    return d.cd.sens - woofer
 
 
 def pad_db(design: Design) -> float:
@@ -1694,6 +1769,14 @@ def parts(design: Design) -> dict:
 
     lp, lp_real = ladder_of(_LR[d.order]["lp"], rl)
     hp, hp_real = ladder_of(_LR[d.order]["hp"], rh)
+    if d.bsc:
+        # a coil with a resistor across it, in series before the low pass: the coil passes the
+        # bass, above the baffle step the resistor of the woofer's own resistance takes 6 dB
+        # off what the step adds - for a top that stands free
+        r = rl
+        l = r / (2.0 * math.pi * baffle_step(d))
+        lp = [("s", "LR", (l, r))] + lp
+        lp_real = [("s", "LR", (coil(l), preferred(r)))] + lp_real
     pad = pad_of(d)
     if pad["db"] > 0:
         hp = hp + [("s", "R", pad["series"])]
@@ -1720,6 +1803,13 @@ def elements(design: Design) -> list:
     for branch, ideal, real in ((tr("Woofer"), p["lp"], p["lp_real"]),
                                 (tr("Horn driver"), p["hp"], p["hp_real"])):
         for (pos, kind, want), (_pos, _kind, value) in zip(ideal, real):
+            if kind == "LR":
+                rows.append({"branch": branch, "pos": POS_LABELS[pos],
+                             "what": tr("Baffle step network"),
+                             "ideal": f"{fmt('L', want[0])} // {fmt('R', want[1])}",
+                             "value": f"{fmt('L', value[0])} // {fmt('R', value[1])}",
+                             "watts": 0.0, "rating": 0.0})
+                continue
             burn = pad["watts_series"] if kind == "R" and pad["db"] > 0 else 0.0
             rows.append({"branch": branch, "pos": POS_LABELS[pos], "what": WHAT_LABELS[kind],
                          "ideal": fmt(kind, want), "value": fmt(kind, value),
@@ -1739,8 +1829,12 @@ def elements(design: Design) -> list:
     return rows
 
 
-def _impedance(kind: str, value: float, w):
-    """The impedance of one component at these angular frequencies."""
+def _impedance(kind: str, value, w):
+    """The impedance of one component at these angular frequencies; "LR" is a coil and a
+    resistor side by side, the baffle step network."""
+    if kind == "LR":
+        l, r = value
+        return 1.0 / (1.0 / (1j * w * l) + 1.0 / r)
     if kind == "L":
         return 1j * w * value
     if kind == "C":
@@ -1789,6 +1883,22 @@ def frequencies(count: int = 241):
     return np.logspace(math.log10(sb.FREQ_LO), math.log10(FREQ_TOP), int(count))
 
 
+def baffle_step(design: Design) -> float:
+    """Hz, where the front of this top stops holding the woofer's sound in front of it."""
+    w = max(1.0, float(cabinet(clamp(design))["outer"][0])) / 1000.0
+    return BAFFLE_STEP_K / w
+
+
+def baffle_shelf(design: Design, freqs) -> np.ndarray:
+    """The baffle step of a top that stands free: a first-order shelf from a half (6 dB down,
+    the whole room) far below `baffle_step` to one (the half room in front) far above it,
+    3 dB under the top at `baffle_step` itself."""
+    f = np.maximum(np.asarray(freqs, dtype=float), 0.1)
+    wa = 2.0 * math.pi * baffle_step(design) / math.sqrt(2.0)
+    s = 2j * math.pi * f
+    return (s + wa) / (s + 2.0 * wa)
+
+
 def woofer_pressure(design: Design, freqs) -> np.ndarray:
     """Pa (complex) at one metre of one volt at the terminals of the woofer in its box.
 
@@ -1807,8 +1917,11 @@ def woofer_pressure(design: Design, freqs) -> np.ndarray:
     f = np.maximum(np.asarray(freqs, dtype=float), 0.1)
     _ud, _up, u0, _zb = sb.loop_currents(bd, f, 1.0, filtered=False)
     u = u0 / math.sqrt(max(e["re_amp"], 1e-3))
-    area = 2.0 * math.pi * sb.R_MIC if not d.free_space else 4.0 * math.pi * sb.R_MIC
-    return 2j * math.pi * f * sb.RHO * u / area
+    # on the floor the floor holds the sound in front at every frequency; standing free the
+    # front only does so above the baffle step, and below it the woofer loses its 6 dB
+    area = 2.0 * math.pi * sb.R_MIC
+    p = 2j * math.pi * f * sb.RHO * u / area
+    return p * baffle_shelf(d, f) if d.free_space else p
 
 
 def qsec(kind: str, f0: float, freqs, q: float) -> np.ndarray:
@@ -2003,6 +2116,14 @@ def summary(design: Design) -> list:
                 v=round(r["sensitivity"], 1), volts=f"{r['volts']:g}")),
             (tr("Impedance"), tr("{nom} ohm nominal, {min} ohm minimum").format(
                 nom=round(r["z_nominal"]), min=round(r["z_min"], 1)))]
+    step = tr("{f} Hz").format(f=round(baffle_step(d)))
+    if d.free_space:
+        step += " " + (tr("- standing free, the network keeps the level") if d.bsc else
+                       tr("- standing free, the woofer is 6 dB softer below it"))
+    rows.append((tr("Baffle step"), step))
+    if d.edge != "square":
+        rows.append((tr("Front edges"), tr("{kind}, {r} mm").format(
+            kind=str(EDGE_LABELS[d.edge]), r=round(d.edge_r))))
     # the woofer of a top plays up to the crossover, so the air between its walls rings in
     # its band: the back, the lid and one side are lined, the waveguide and the port are not
     cab = cabinet(d)

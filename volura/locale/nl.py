@@ -4549,6 +4549,40 @@ TRANSLATIONS = {
     'rip {w} mm wide, then bevel both long edges at 45 degrees; it lies in a corner of a turn':
         'zaag {w} mm breed en schuin dan beide lange kanten af onder 45 graden; hij ligt in een hoek van een bocht',
     'Shelf {n}': 'Plank {n}',
+    'square':
+        'recht',
+    'chamfered':
+        'afgeschuind',
+    'rounded':
+        'afgerond',
+    'Edge':
+        'Rand',
+    'Baffle step network':
+        'Baffle-step-netwerk',
+    '- standing free, the network keeps the level':
+        '- vrijstaand, het netwerk houdt het niveau gelijk',
+    '- standing free, the woofer is 6 dB softer below it':
+        '- vrijstaand speelt de woofer daaronder 6 dB zachter',
+    'Baffle step':
+        'Baffle step',
+    'Front edges':
+        'Voorranden',
+    '{kind}, {r} mm':
+        '{kind}, {r} mm',
+    'rout a {r} mm round-over along the four front edges of the glued box':
+        'frees een afronding van {r} mm langs de vier voorranden van de gelijmde kast',
+    'rout a {r} mm chamfer along the four front edges of the glued box':
+        'frees een afschuining van {r} mm langs de vier voorranden van de gelijmde kast',
+    'compensate the baffle step of a top that stands free':
+        'compenseer de baffle step van een vrijstaande top',
+    'Standing free, the woofer loses 6 dB below the baffle step; a coil with a resistor across it takes as much off above it, so the level stays even. On the floor or against a wall it is not needed':
+        'Vrijstaand verliest de woofer 6 dB onder de baffle step; een spoel met een weerstand parallel haalt er daarboven evenveel af, zodat het niveau gelijk blijft. Op de vloer of tegen een muur is het niet nodig',
+    'Rounded or chamfered front edges soften the ripple round the baffle step; the router does them after gluing':
+        'Afgeronde of afgeschuinde voorranden verzachten de rimpel rond de baffle step; de frees doet ze na het lijmen',
+    'The radius of the round-over or the leg of the chamfer, at most the thickness of the board':
+        'De straal van de afronding of het been van de afschuining, hooguit de dikte van de plaat',
+    'Edge size':
+        'Randmaat',
     'width':
         'breedte',
     'depth':
