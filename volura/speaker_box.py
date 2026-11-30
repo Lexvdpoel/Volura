@@ -701,7 +701,52 @@ def align(design: Design) -> Design:
         vb, fb = _search(d, np.geomspace(start / 12.0, start * 6.0, 15),
                          np.linspace(0.35 * fs, 1.3 * fs, 15), _score_flat)
         filled = d.with_(vb=vb, fb=fb)
-    return filled.with_(port_area=filled.port_area or default_port_area(filled))
+    filled = filled.with_(port_area=filled.port_area or default_port_area(filled))
+    if d.alignment != "compact":
+        # the flat alignment is the flat one: a tuning raised for the port would give that
+        # up, so a port it cannot hold is refused and the advice offers the ports that fit
+        return filled
+    return _buildable_tuning(filled, keep_area=design.port_area > 0)
+
+
+def _refused(design: Design) -> bool:
+    """Whether the cabinet of this design leaves its duct out because it cannot hold it."""
+    try:
+        return cabinet(design)["port_layout"] == "refused"
+    except (ValueError, ZeroDivisionError, OverflowError):
+        return True
+
+
+def _buildable_tuning(design: Design, keep_area: bool = False) -> Design:
+    """The design, tuned up just as far as its duct needs to be built in its own cabinet.
+
+    The search of the alignments only has an estimate of the room a port gets; the cabinet
+    knows. A tuning that the cabinet has to refuse leaves a box without its port, so an
+    automatic alignment takes the lowest tuning above it whose duct is built - a port is
+    shorter the higher it is tuned, so halving finds it. When even `TUNE_MAX` does not help,
+    the design stays as it was and the advice says what does fit."""
+    if design.box != "vented" or not _refused(design):
+        return design
+
+    def tuned(fb: float) -> Design:
+        d = design.with_(fb=fb)
+        return d if keep_area else d.with_(port_area=default_port_area(d.with_(port_area=0.0)))
+
+    # no further than half again the tuning or 1.6 fs: a sub tuned far above its own
+    # resonance is not this design any more, and the advice offers the ports that do fit
+    fs = group(design.driver, design.count)["fs"]
+    lo, hi = float(design.fb), min(TUNE_MAX, max(1.5 * float(design.fb), 1.6 * fs))
+    if _refused(tuned(hi)):
+        return design
+    for _ in range(12):
+        mid = 0.5 * (lo + hi)
+        if _refused(tuned(mid)):
+            lo = mid
+        else:
+            hi = mid
+        if hi - lo < 0.25:
+            break
+    return tuned(round(hi, 1) if not _refused(tuned(round(hi, 1))) else hi)
 
 
 # --------------------------------------------------------------------------
@@ -1196,9 +1241,16 @@ def _port_advice(design: Design, port: dict, cab: dict) -> str:
     Only what fits is offered, and nothing is said about folding that cannot fold: a round
     tube or a corner port runs straight to the back wall and stays there.
     """
-    texts = [str(o["text"]) for o in port_options(design)]
-    what = ("; ".join(texts) if texts else
-            tr("nothing fits here, so the only way is a bigger cabinet or no port at all"))
+    opts = port_options(design)
+    texts = [str(o["text"]) for o in opts if not o["tune"]]
+    tune = [o for o in opts if o["tune"]]
+    if texts:
+        what = "; ".join(texts + [str(o["text"]) for o in tune])
+    elif tune:                                 # only a higher tuning helps: no "or" in front
+        what = tr("tune the box {f} Hz or higher, so that the tube is short enough").format(
+            f=round(tune[0]["fb"]))
+    else:
+        what = tr("nothing fits here, so the only way is a bigger cabinet or no port at all")
     fold = (tr(", even when the tube folds back")
             if port["kind"] == "slot" and design.port_side == "bottom" else "")
     return tr("The port is {len} mm long and the cabinet can hold at most {room} mm{fold}; "

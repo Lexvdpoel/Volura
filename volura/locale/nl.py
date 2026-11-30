@@ -4291,6 +4291,8 @@ TRANSLATIONS = {
     '{n} round tubes of {d} mm': '{n} ronde buizen van {d} mm',
     'corner ports of {a} mm2, one in every corner': 'hoekpoorten van {a} mm2, één in elke hoek',
     ', with the air at {v} m/s': ', met de lucht op {v} m/s',
+    'tune the box {f} Hz or higher, so that the tube is short enough':
+        'stem de box af op {f} Hz of hoger, zodat de buis kort genoeg is',
     'or tune the box {f} Hz or higher, so that the tube is short enough':
         'of stem de box op {f} Hz of hoger, zodat de buis kort genoeg is',
     'nothing fits here, so the only way is a bigger cabinet or no port at all':

@@ -429,6 +429,34 @@ def test_the_advice_of_a_refused_duct_offers_ports_that_fit():
     assert sb.cabinet(tune[0]["design"])["port_layout"] != "refused"
 
 
+@pytest.mark.parametrize("kind,count", (("slot", 1), ("round", 1), ("round", 2),
+                                        ("corners", 4)))
+def test_the_compact_alignment_of_a_big_sub_builds_its_port(kind, count):
+    """A user report (30 Nov 2026): the PA460-8 in a vented box of the compact alignment came
+    out as a closed box, whatever the port. The search only estimates the room a port gets,
+    and tuned the 112 litres to 17.6 Hz with a port of a metre that the cabinet then left out.
+    The alignment now tunes up to where the cabinet builds the duct."""
+    drv = next(x for x in KNOWN if x.name == "PA460-8")
+    d = sb.align(sb.Design(drv, box="vented", alignment="compact", port_kind=kind,
+                           port_count=count))
+    cab = sb.cabinet(d)
+    assert cab["port_layout"] != "refused", (d.fb, cab["port"]["lphys"])
+    front = [it for it in sb.design_panels(d) if it["name"] == "front"][0]
+    assert any("port" in s for s in [front["note"]]), "the baffle carries the mouth"
+    assert d.fb <= max(1.5 * 17.6, 1.6 * drv.fs) + 0.5
+
+
+def test_a_port_is_only_tuned_up_so_far_and_then_the_advice_has_its_word():
+    drv = next(x for x in KNOWN if x.name == "12PS100")
+    flat = sb.align(sb.Design(drv, box="vented", alignment="flat", port_kind="round"))
+    assert flat.fb == sb.align(sb.Design(drv, box="vented", alignment="flat",
+                                        port_kind="slot")).fb, "flat stays flat"
+    cab = sb.cabinet(flat)
+    if cab["port_layout"] == "refused":
+        said = [s for s in sb.warnings(flat) if "nothing of it is built" in s]
+        assert said and ": or " not in said[0], "the advice never begins with \"or\""
+
+
 def test_a_duct_that_is_built_here_asks_for_nothing():
     assert sb.port_options(SEALED) == []               # a sealed box has no duct to fit
     for d in (SLOT, VENTED.with_(fb=44.0), VENTED.with_(fb=80.0)):
