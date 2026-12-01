@@ -36,8 +36,8 @@ from .i18n import tr
 from .panels import note
 from .settings import flag, qsettings
 from .brand_combo import BRAND_ROLE, OWN_ROLE, SIZE_ROLE, BrandCombo
-from .speaker_drivers import (SETTING_DRIVERS, Driver, drivers_from_json, drivers_to_json,
-                              find_driver, known_drivers, validate)
+from .speaker_drivers import (SETTING_DRIVERS, Driver, derived_parameters, drivers_from_json,
+                              drivers_to_json, find_driver, known_drivers, validate)
 from .speaker_top import CompressionDriver
 
 #: setting prefix of the choices of this dialog
@@ -999,6 +999,9 @@ DRIVER_FIELDS = (("size_inch", tr("Size"), 1.0, 40.0, 0.5, ' "'),
                  ("le", tr("Le"), 0.0, 50.0, 0.1, " mH"),
                  ("pe", tr("Power"), 0.0, 20000.0, 50.0, " W"),
                  ("spl", tr("Sensitivity"), 0.0, 130.0, 0.5, " dB"),
+                 ("mms", tr("Mms"), 0.0, 5000.0, 1.0, " g"),
+                 ("cms", tr("Cms"), 0.0, 20.0, 0.001, " mm/N"),
+                 ("bl", tr("Bl"), 0.0, 100.0, 0.1, " T m"),
                  ("cutout", tr("Cutout"), 0.0, 1000.0, 1.0, " mm"),
                  ("frame", tr("Frame"), 0.0, 1200.0, 1.0, " mm"),
                  ("depth", tr("Mounting depth"), 0.0, 800.0, 1.0, " mm"),
@@ -1006,13 +1009,22 @@ DRIVER_FIELDS = (("size_inch", tr("Size"), 1.0, 40.0, 0.5, ' "'),
                  ("bolt_d", tr("Bolt"), 0.0, 30.0, 0.5, " mm"),
                  ("displacement", tr("Displacement"), 0.0, 200.0, 0.1, " l"))
 
+#: the fields of which the number needs more decimals than the step suggests: a compliance is
+#: a few thousandths of a mm/N
+DRIVER_DECIMALS = {"cms": 4}
+
+#: the fields Volura can work out from the rest of the data, with the unit it says so in
+DERIVED_UNITS = {"mms": "g", "cms": "mm/N", "bl": "T m"}
+
 
 class DriverEditDialog(QDialog):
     """One driver of the user: the Thiele-Small data of the datasheet and the sizes.
 
     Nothing is refused here: a sheet that gives only Qts is perfectly usable, so
     ``speaker_drivers.validate`` only says what could not be checked. A name is what is
-    needed to keep a driver, so without one there is nothing to accept.
+    needed to keep a driver, so without one there is nothing to accept. Beside Mms, Cms and Bl
+    the dialog shows in gray what the rest of the data amount to, so a sheet that does not give
+    them is still filled in completely.
     """
 
     def __init__(self, parent, driver: Driver | None = None):
@@ -1045,21 +1057,34 @@ class DriverEditDialog(QDialog):
         self.bolts.setValue(int(was.bolts))
         self.bolts.setToolTip(tr("How many screws hold the driver; 0 leaves their holes out"))
         self.boxes = {}
+        self.hints = {}
         for field, _label, lo, hi, step, suffix in DRIVER_FIELDS:
             box = QDoubleSpinBox()
             box.setRange(lo, hi)
-            box.setDecimals(2 if step < 1 else 1)
+            box.setDecimals(DRIVER_DECIMALS.get(field, 2 if step < 1 else 1))
             box.setSingleStep(step)
             box.setSuffix(suffix)
             box.setValue(float(getattr(was, field)))
             box.valueChanged.connect(self._check)
             self.boxes[field] = box
+            if field in DERIVED_UNITS:
+                hint = note("")
+                hint.setEnabled(False)      # gray: what Volura works out is not to type
+                self.hints[field] = hint
         self.bolts.valueChanged.connect(self._check)
         lay.addRow(tr("Name"), self.name)
         lay.addRow(tr("Brand"), self.brand)
         lay.addRow(tr("Kind"), self.kind)
         for field, label, _lo, _hi, _step, _suffix in DRIVER_FIELDS:
-            lay.addRow(label, self.boxes[field])
+            hint = self.hints.get(field)
+            if hint is None:
+                lay.addRow(label, self.boxes[field])
+                continue
+            line = QHBoxLayout()
+            line.setContentsMargins(0, 0, 0, 0)
+            line.addWidget(self.boxes[field], 1)
+            line.addWidget(hint)
+            lay.addRow(label, line)
         lay.addRow(tr("Bolt holes"), self.bolts)
         lay.addRow(tr("Datasheet"), self.source)
         outer.addWidget(area, 1)
@@ -1086,7 +1111,52 @@ class DriverEditDialog(QDialog):
         driver = self.driver()
         warns = [w for w in validate(driver) if w != tr("The driver has no name.")]
         self.checks.setText(" ".join(warns))
+        self._show_derived(driver)
         self._ok.setEnabled(bool(driver.name.strip()))
+
+    def _show_derived(self, driver: Driver):
+        """Beside every field of the datasheet that is still empty, what the rest amounts to."""
+        here = derived_parameters(driver)
+        for field, hint in self.hints.items():
+            value = getattr(here, field)
+            if getattr(driver, field) > 0 or value <= 0 or not math.isfinite(value):
+                hint.setText("")
+                continue
+            hint.setText(tr("{value} {unit} from the rest of the data").format(
+                value=f"{value:.{self.boxes[field].decimals()}f}", unit=DERIVED_UNITS[field]))
+
+
+#: the EBP below which a driver is only good in a sealed box or a horn, and the value above
+#: which it asks for a vent
+EBP_LOW, EBP_HIGH = 50.0, 100.0
+
+
+def ebp_note(driver: Driver) -> str:
+    """One line about the EBP of a driver and the box it asks for; "" when there is nothing.
+
+    The EBP is fs / Qes, the product of frequency and bandwidth the makers of the seventies used
+    to sort drivers with. A low EBP means a strong motor on a stiff suspension: such a driver is
+    easy to damp in a closed box and sits well in a horn, but in a vent it has too little
+    damping of its own. A high EBP is the other way round and wants the vent. A sheet without
+    Qes is helped out with its Qts, which is nearly the same for a driver whose Qms is high; the
+    line then says that the figure is an estimate.
+    """
+    qes, estimate = driver.qes, False
+    if qes <= 0:
+        qes, estimate = driver.qts, True
+    if driver.fs <= 0 or qes <= 0:
+        return ""
+    ebp = driver.fs / qes
+    if ebp < EBP_LOW:
+        box = tr("a sealed box or a horn")
+    elif ebp <= EBP_HIGH:
+        box = tr("sealed as well as vented")
+    else:
+        box = tr("a vented box")
+    if estimate:
+        return tr("EBP {ebp}, taken from Qts so an estimate: this driver suits {box}.").format(
+            ebp=f"{ebp:.1f}", box=box)
+    return tr("EBP {ebp}: this driver suits {box}.").format(ebp=f"{ebp:.1f}", box=box)
 
 
 #: the words the number fields of a compression driver are shown with
@@ -1187,6 +1257,15 @@ class CompressionDriverEditDialog(QDialog):
         self._ok.setEnabled(bool(self.name.text().strip()))
 
 
+#: the target Qtc of a sealed box the dialog offers as a quick choice, with what each one does
+#: to the low end: 0.707 is the flattest response that still goes deep, the others trade damping
+#: for depth or the other way round
+QTC_PRESETS = ((0.5, tr("no overshoot")),
+               (0.577, tr("Bessel")),
+               (0.707, tr("Butterworth")),
+               (1.0, tr("a little deeper, with a small peak")))
+
+
 # ---------------------------------------------------------------------- the dialog
 class SpeakerCabinetDialog(QDialog):
     """The "Speaker Cabinet…" dialog: the driver, the box, the port, and what that makes.
@@ -1274,9 +1353,11 @@ class SpeakerCabinetDialog(QDialog):
         self.kind.setToolTip(tr("What the box is for; it decides the power and the band the "
                                 "curves are worked out over"))
         self.driver_note = note("")
+        self.ebp_note = note("")
         lay.addRow(tr("Driver"), self.driver)
         lay.addRow(row)
         lay.addRow(self.driver_note)
+        lay.addRow(self.ebp_note)
         lay.addRow(tr("Drivers"), self.count)
         lay.addRow(tr("Wiring"), self.wiring)
         lay.addRow(tr("Cabinet for"), self.kind)
@@ -1307,6 +1388,13 @@ class SpeakerCabinetDialog(QDialog):
         self.qtc = self._spin("qtc", decimals=3, suffix="")
         self.qtc.setToolTip(tr("How damped a sealed box is; 0.707 is the flattest low end "
                                "that still goes deep"))
+        self.qtc_preset = QComboBox()
+        self.qtc_preset.setToolTip(tr("A Qtc that is known to work well, in the field; the "
+                                      "number you type yourself stays standing there too"))
+        self.qtc_preset.addItem(tr("choose"), -1)
+        for value, what in QTC_PRESETS:
+            self.qtc_preset.addItem(f"{value:g} ({what})", value)
+        self.qtc_preset.activated.connect(self._pick_qtc)
         self.vb = self._spin("vb", decimals=1, suffix=" l")
         self.vb.setToolTip(tr("The net volume inside the box, without the driver and the port"))
         self.fb = self._spin("fb", decimals=1, suffix=" Hz")
@@ -1354,7 +1442,11 @@ class SpeakerCabinetDialog(QDialog):
         lay.addRow(tr("Cabinet type"), self.box)
         lay.addRow(self.box_sketch)
         lay.addRow(tr("Alignment"), self.alignment)
-        lay.addRow(tr("Target Qtc"), self.qtc)
+        qtc_line = QHBoxLayout()
+        qtc_line.setContentsMargins(0, 0, 0, 0)
+        qtc_line.addWidget(self.qtc, 1)
+        qtc_line.addWidget(self.qtc_preset)
+        lay.addRow(tr("Target Qtc"), qtc_line)
         lay.addRow(tr("Net volume"), self.vb)
         lay.addRow(tr("Tuning"), self.fb)
         lay.addRow(tr("Panel thickness"), self.thickness)
@@ -1605,6 +1697,17 @@ class SpeakerCabinetDialog(QDialog):
             box.addItem(label, data)
         box.currentIndexChanged.connect(self._changed)
         return box
+
+    def _pick_qtc(self, index: int):
+        """One of the four Qtc of a sealed box, straight into the field."""
+        value = self.qtc_preset.itemData(index)
+        if value is not None and value >= 0:
+            self.qtc.setValue(float(value))
+
+    def _sync_qtc_preset(self, *_args):
+        """The quick choice shows the Qtc that stands in the field, or nothing at all."""
+        index = self.qtc_preset.findData(round(self.qtc.value(), 3))
+        self.qtc_preset.setCurrentIndex(max(0, index))
 
     def _buttons(self) -> QHBoxLayout:
         """The two ways out, like the box dialog: the worksheet or the 3D model."""
@@ -1857,12 +1960,14 @@ class SpeakerCabinetDialog(QDialog):
         driver = self._chosen_driver()
         if driver is None:
             self.driver_note.setText(tr("no datasheet known"))
+            self.ebp_note.setText("")
             self._changed()
             return
         self.driver_note.setText(
             tr("Xmax {xmax} mm, {vas} litre, {spl} dB SPL. {source}").format(
                 xmax=f"{driver.xmax:g}", vas=f"{driver.vas:g}", spl=f"{driver.spl:g}",
                 source=driver.source or tr("no datasheet known")))
+        self.ebp_note.setText(ebp_note(driver))
         want = "sub" if driver.kind == "sub" else "bass"
         if not self._sync and self.kind.currentData() != want:
             self._set_data(self.kind, want)
@@ -2058,6 +2163,8 @@ class SpeakerCabinetDialog(QDialog):
         # a recessed front needs the butt joints of a sawn box; a horn has its mouth there
         self.recess.setEnabled(not horn and str(self.joints.currentData()) != "fingers")
         self.qtc.setEnabled(sealed and not horn)
+        self.qtc_preset.setEnabled(sealed and not horn)
+        self._sync_qtc_preset()
         self.vb.setEnabled(manual and not horn)
         self.fb.setEnabled(manual and not sealed and not horn)
         self.lock_width.setEnabled(lock and not horn)

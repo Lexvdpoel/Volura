@@ -48,8 +48,9 @@ A sealed cabinet then is exactly the second-order high-pass with `fc = fs Qtc / 
 **The alignments** are the classic ones: a target Qtc for a sealed box, and for a vented
 box a flat alignment that searches the volume and the tuning for the lowest f3 with the
 passband within +-0.5 dB (started from the Keele-Hoge aligned alignment, `Vb = 15 Vas
-qts^2.87`, `fb = 0.42 fs qts^-0.9`), a compact one where the user fixes the volume, and a
-manual one.
+qts^2.87`, `fb = 0.42 fs qts^-0.9`), a compact one where the user fixes the volume, the
+tables of the named designs of Thiele, Small, Keele, Bullock and Riisbo (`VENTED_TABLES`
+and `QL_QC`), and a manual one.
 
 **The ports** are sized with Helmholtz' `Leff = c^2 Ap / ((2 pi fb)^2 Vb)` and the end
 correction of their mouth; see `PORT_KINDS` for the three shapes a wooden cabinet allows.
@@ -136,7 +137,66 @@ BAND_LO, BAND_TOP = 12.0, 500.0
 #: what the box of the cabinet is: a spring or a Helmoltz resonator
 BOX_TYPES = ("sealed", "vented")
 #: how the volume and the tuning of a vented box are chosen
-ALIGNMENTS = ("flat", "compact", "manual")
+ALIGNMENTS = ("flat", "compact", "qb3", "sbb4", "c4", "ebs", "qc", "manual")
+#: Qts of the fourth-order Butterworth alignment of Small, where the named designs of
+#: the tables below all meet: there Vb = Vas / sqrt(2) and fb = fs.
+QTS_B4 = 0.382683
+#: the named vented designs and the range of Qts each is published for; outside that
+#: range the nearest point of the table is used and `table_note` says so. The volume and
+#: the tuning of every one of them come from a condition on the response of the box,
+#: which `table_point` works out.
+#: QB3: A. D. Thiele, "Vented loudspeaker systems without acoustic labyrinth", JAES 19
+#: (1971) and H. Small, "Vented-box loudspeaker systems II", JAES 21 (1973): the droop
+#: under the passband loses its two first terms, so the curve hangs a little but never
+#: peaks. The design for a driver with a Qts below the Butterworth one: a small box,
+#: tuned above fs.
+#: SBB4: M. S. Keele, "Loudspeaker cabinet alignment for small vented enclosures", JAES
+#: 22 (1974): the box is tuned to fs and the response falls apart into two identical
+#: second-order sections with Q = 1 / (4 Qts); at Qts = 1 / (2 sqrt 2) those are the two
+#: halves of a Linkwitz-Riley fourth-order, which is why the drivers that like this one
+#: lie around that Qts.
+#: C4: the same paper: the fourth-order Chebyshev whose passband ripples by equal
+#: amounts above and below its plateau, with the ripple the Qts of the driver allows.
+#: Only a driver above the Butterworth Qts can pay for that ripple, and the higher its
+#: Qts, the bigger the ripple and the smaller and lower the box: no ripple at all at
+#: 0.383, 0.8 dB and a box of 2.3 times Vas at 0.60.
+#: EBS: J. Bullock, "Alignment charts for loudspeaker systems" (1984): for a driver with
+#: a Qts near or above the Butterworth one, the box as big and the tuning as low as the
+#: response can take without a peak. Of all of them this one comes lowest, and asks by
+#: far the biggest box and the least power in return.
+#: The papers count a box without leakage; here the alignments are used with the leakage
+#: of a real cabinet (`QL_VENTED`), which costs a little ripple and no low end.
+VENTED_TABLES = {
+    "qb3": {"lo": 0.15, "hi": 0.383},
+    "sbb4": {"lo": 0.20, "hi": 0.45},
+    "c4": {"lo": 0.383, "hi": 0.60},
+    "ebs": {"lo": 0.30, "hi": 0.60},
+}
+#: the Chebyshev of the C4 has no closed form in the Qts, so its points are kept here:
+#: qts, alpha = Vas / Vb and h = fb / fs, worked out from the condition of an equal
+#: ripple above and below the plateau, every 0.02 of Qts. Between the nodes `_c4_point`
+#: interpolates, which stays within a thousandth of a dB of the right ripple.
+C4_TABLE = (
+    (0.3827, 1.4142, 1.0000),
+    (0.4000, 1.2024, 0.9615),
+    (0.4200, 1.0093, 0.9167),
+    (0.4400, 0.8626, 0.8748),
+    (0.4600, 0.7519, 0.8373),
+    (0.4800, 0.6680, 0.8048),
+    (0.5000, 0.6036, 0.7769),
+    (0.5200, 0.5533, 0.7531),
+    (0.5400, 0.5135, 0.7327),
+    (0.5600, 0.4814, 0.7153),
+    (0.5800, 0.4552, 0.7002),
+    (0.6000, 0.4334, 0.6872),
+)
+#: dB, what the search of the EBS still calls "no peak"; the alignment itself has none,
+#: but a cabinet leaks and a real curve is never exactly flat.
+EBS_RIPPLE = 0.05
+#: Ql L. S. Riisbo counted his quasi-Chebyshev alignment with ("Optimal loudspeaker
+#: systems", JAES 40 (1992)). The ripple he allows is the FLAT_RIPPLE of the flat
+#: alignment, so `align` searches QC with the same score, only at this leakage.
+QL_QC = 15.0
 #: the port shapes a wooden cabinet can be built from, with k: the end correction of the
 #: mouths as a multiple of the equivalent radius r_eq = sqrt(Ap / pi) of one port.
 #: round tube in a flange (the baffle) and free at the other end: 0.85 + 0.61;
@@ -651,6 +711,68 @@ def _score_compact(design: Design, band: dict) -> float:
     return out
 
 
+def _score_ebs(design: Design, band: dict) -> float:
+    """How good a candidate is for the EBS: the lowest f3 of them all, with no peak at all.
+
+    The EBS sits on the border: a box any bigger or a tuning any lower and the curve stops
+    reaching its plateau and starts hanging under it, which is the shelf the alignment is
+    named for; a box any smaller and it peaks over the plateau instead. So the search only
+    has to keep the ripple away and ask for the lowest 3 dB point it can get, and it walks
+    to that border by itself. The big box is the price of the alignment and not something
+    to optimise away, but a score that is equal for two boxes takes the smaller one, so a
+    small part of the volume is in there to keep the search from wandering off.
+    """
+    fs = max(design.driver.fs, 1e-6)
+    out = band["f3"] / fs + 0.004 * design.vb / max(design.driver.vas, 1.0)
+    out += 200.0 * max(0.0, band["ripple"] - EBS_RIPPLE)
+    if not port_fits(design):
+        out += 1e5
+    return out
+
+
+def passband_edge(band: dict, ripple: float) -> float:
+    """Hz, below which the curve of `band` leaves the band of `ripple` dB around its plateau.
+
+    Riisbo's optimisation is written on this number and not on the f3: what has to be good
+    is the passband, and how far down it reaches says more about an alignment than where
+    the curve happens to be three decibel under its plateau.
+    """
+    f = np.asarray(band["freqs"], dtype=float)
+    s = np.asarray(band["spl"], dtype=float)
+    keep = (f >= BAND_LO) & (f <= BAND_TOP)
+    f, s = f[keep], s[keep]
+    if not f.size:
+        # nothing of the curve lies in the band it is measured on, which is as good as no
+        # passband at all and so the worst answer, like a curve that never settles
+        return float(BAND_TOP)
+    bad = np.abs(s - band["plateau"]) > ripple
+    if bad[-1]:
+        # the curve does not settle inside the band even at the top of the band: there is
+        # no passband to speak of here, which is the worst answer and not the best
+        return float(f[-1])
+    i = len(f)
+    while i > 0 and not bad[i - 1]:
+        i -= 1
+    return float(f[i])
+
+
+def _score_qc(design: Design, band: dict) -> float:
+    """How good a candidate is for the QC: the passband that starts lowest, with the
+    ripple Riisbo allowed.
+
+    That is his optimisation ("Optimal loudspeaker systems", JAES 40 (1992)): among the
+    boxes whose passband stays within the ripple, the one whose passband reaches deepest.
+    The volume is not part of it - with the leakage he counted with, the answer comes out
+    small on its own for a driver with a low Qts - but the port still has to fit.
+    """
+    fs = max(design.driver.fs, 1e-6)
+    out = passband_edge(band, FLAT_RIPPLE) / fs
+    out += 200.0 * max(0.0, band["ripple"] - FLAT_RIPPLE)
+    if not port_fits(design):
+        out += 1e5
+    return out
+
+
 def _search(design: Design, vbs, fbs, score, keep_vb: bool = False) -> tuple:
     """The best `(vb, fb)` on the grid, refined twice around the winner.
 
@@ -676,12 +798,145 @@ def _search(design: Design, vbs, fbs, score, keep_vb: bool = False) -> tuple:
     return best[0], best[1]
 
 
+def _table_qts(design: Design) -> float:
+    """The Qts the table of this alignment is used at: that of the driver, or the nearest
+    point of the range the table is published for."""
+    spec = VENTED_TABLES[design.alignment]
+    return min(max(float(design.driver.qts), spec["lo"]), spec["hi"])
+
+
+def _search_volume(design: Design) -> float:
+    """litre: the volume the search of a vented alignment spans around.
+
+    The sealed box of Qtc 0.707 is of the right order for every vented alignment, so the
+    grids of the searches are made around it. A driver whose own Qts stands higher has no
+    such box - nothing damps a driver more than its own suspension - and for those the
+    search starts one Vas wide, which is where a high Qts puts a low box anyway.
+    """
+    try:
+        return sealed_volume(design.driver, design.count, QTC_FLAT)
+    except ValueError:
+        return max(group(design.driver, design.count)["vas"] * 1e3, 1.0)
+
+
+# The named alignments are conditions on the response of the box, which without leakage
+# is a fourth-order high-pass in u = f / fs:
+#
+#     |H|^2 = u^8 / (u^8 + a6 u^6 + a4 u^4 + a2 u^2 + a0)
+#
+# with p = 1 + (1 + alpha) / h^2, q = 1 / h^2 and
+#
+#     a6 = (-2 p + q / Qts^2) / q        a4 = (p^2 + 2 q - 2 q / Qts^2) / q^2
+#     a2 = (-2 p + 1 / Qts^2) / q^2      a0 = 1 / q^2
+#
+# where alpha = Vas / Vb and h = fb / fs are the two numbers of a design. Killing the
+# coefficients one by one is what the classical alignments are, and that is how the
+# closed forms below are what they claim to be; tests/test_speaker_box.py writes the
+# same response and checks them on it.
+def _qb3_point(qts: float) -> tuple:
+    """alpha = Vas / Vb and h = fb / fs of the QB3, where a6 and a4 are gone.
+
+    The curve then hangs under its plateau the way a third-order filter does, without
+    every peaking; it is the design Thiele and Small published for a driver below the
+    Butterworth Qts, and at that Qts it is the Butterworth alignment itself.
+    """
+    h = 1.0 / (2.0 * qts * math.sqrt(2.0 * (1.0 - qts * qts)))
+    return 1.0 / (2.0 * qts * qts) - h * h - 1.0, h
+
+
+def _sbb4_point(qts: float) -> tuple:
+    """alpha = Vas / Vb and h = fb / fs of the SBB4, where the response is the square of
+    one second-order high-pass at fs with Q = 2 Qts.
+
+    The sub boom box: box and port together do exactly what a sealed box of the same
+    tuning does, only twice over, so the curve has neither peak nor dip as long as that Q
+    stays at or under 1 / sqrt(2) - which is the Qts = 1 / (2 sqrt 2) of the Linkwitz-Riley
+    fourth-order - and hangs a little above its plateau above it, which is why the range of
+    the alignment ends not far past that point.
+    """
+    return 1.0 / (4.0 * qts * qts), 1.0
+
+
+def _c4_point(qts: float) -> tuple:
+    """alpha = Vas / Vb and h = fb / fs of the C4, from `C4_TABLE`.
+
+    The ripple of the Chebyshev is not free: the Qts of the driver says how much of it
+    the box can have, and with it the volume and the tuning, so there is nothing to
+    choose here but the node of the table.
+    """
+    if qts <= C4_TABLE[0][0]:
+        return C4_TABLE[0][1], C4_TABLE[0][2]
+    for (q0, a0, h0), (q1, a1, h1) in zip(C4_TABLE, C4_TABLE[1:]):
+        if qts <= q1:
+            w = (qts - q0) / (q1 - q0)
+            return a0 + w * (a1 - a0), h0 + w * (h1 - h0)
+    return C4_TABLE[-1][1], C4_TABLE[-1][2]
+
+
+def table_note(design: Design) -> str:
+    """The sentence of the alignment about this driver, "" when it fits.
+
+    A table is published for a range of Qts; outside it `_table_qts` takes the nearest
+    point, which is not the design the papers describe, so that has to be said. The QC has
+    a different condition to mention: Riisbo counted it in a box that is damped, and the
+    cabinet of the user usually is not.
+    """
+    if design.alignment == "qc":
+        if design.box == "vented" and design.ql_used < QL_QC:
+            return tr("The QC is counted with a well-damped box, a Ql of about {ql}; in "
+                      "the box of this design, with its Ql of {ql_used}, the same tuning "
+                      "has more ripple.").format(ql=round(QL_QC),
+                                                 ql_used=round(design.ql_used, 1))
+        return ""
+    spec = VENTED_TABLES.get(design.alignment)
+    qts = float(design.driver.qts)
+    if (spec is None or design.box != "vented" or not qts > 0.0
+            or spec["lo"] <= qts <= spec["hi"]):
+        return ""
+    return tr("{table} is published for a Qts between {lo} and {hi}; this driver has "
+              "Qts {qts}, so the nearest point of the table is used.").format(
+                  table=ALIGNMENT_LABELS[design.alignment], lo=spec["lo"], hi=spec["hi"],
+                  qts=round(qts, 3))
+
+
+def table_point(design: Design) -> tuple:
+    """litre, Hz: the volume and the tuning of the table of this alignment.
+
+    The papers write their tables in alpha = Vas / Vb and h = fb / fs, which is what
+    `_qb3_point`, `_sbb4_point` and `_c4_point` answer from the Qts of the driver; the box
+    of the design is `Vas / alpha` and its tuning `h * fs`. The EBS is a condition on the
+    curve instead of a formula, so it is searched with `_score_ebs`; so is the
+    quasi-Chebyshev of Riisbo, which has no closed form either and is searched with
+    `_score_qc` at the leakage he counted with (`QL_QC`) and the ripple he allowed, which
+    is `FLAT_RIPPLE`. What a driver outside the published range of a table does to it:
+    `table_note`.
+    """
+    g = group(design.driver, design.count, design.wiring)
+    if design.alignment == "qc":
+        # the point of the QC is looked for in a box as leaky as Riisbo assumed, and kept
+        # there: with less leakage the same box has more ripple than he counted with
+        start = _search_volume(design)
+        return _search(design.with_(ql=QL_QC),
+                       np.geomspace(start / 12.0, start * 6.0, 15),
+                       np.linspace(0.35 * g["fs"], 1.35 * g["fs"], 15), _score_qc)
+    if design.alignment == "ebs":
+        start = _search_volume(design)
+        return _search(design, np.geomspace(start / 8.0, start * 8.0, 15),
+                       np.linspace(0.2 * g["fs"], 1.05 * g["fs"], 15), _score_ebs)
+    qts = _table_qts(design)
+    alpha, h = {"qb3": _qb3_point, "sbb4": _sbb4_point,
+                "c4": _c4_point}[design.alignment](qts)
+    return g["vas"] * 1e3 / alpha, g["fs"] * h
+
+
 def align(design: Design) -> Design:
     """A copy of `design` with the volume and the tuning filled in by its alignment.
 
     Sealed: the box of `qtc`. Vented and "flat": the smallest box whose passband stays
     within FLAT_RIPPLE dB down to about fs, which is the classical aligned alignment.
-    "compact": the volume the user filled in (or the flat one when that is still empty)
+    "qb3", "sbb4", "c4", "ebs" and "qc": the volume and the tuning of the table of that
+    named design, see `VENTED_TABLES` and `table_point`. "compact": the volume the user
+    filled in (or the flat one when that is still empty)
     with the tuning that makes the response as flat as it can be. "manual" keeps what is
     there and only fills in the blanks, starting from the flat alignment; `clamp` has
     already guaranteed that a manual design has both numbers.
@@ -696,7 +951,14 @@ def align(design: Design) -> Design:
                        fb=sealed_fc(d.driver, d.count, qtc))
     if d.alignment == "manual" and d.vb > 0 and d.fb > 0:
         return d.with_(port_area=d.port_area or default_port_area(d))
-    start = sealed_volume(d.driver, d.count, QTC_FLAT)
+    if d.alignment in VENTED_TABLES or d.alignment == "qc":
+        # a named design keeps the volume and the tuning of its table; a tuning raised for
+        # the port would not be that alignment any more, so a port it cannot hold is
+        # refused here, as with the flat alignment, and the advice offers the ports that fit
+        vb, fb = table_point(d)
+        filled = d.with_(vb=vb, fb=fb)
+        return filled.with_(port_area=filled.port_area or default_port_area(filled))
+    start = _search_volume(d)
     fs = group(d.driver, d.count)["fs"]
     if d.alignment == "compact":
         vb = d.vb if d.vb > 0 else start
@@ -2435,6 +2697,10 @@ def cabinet_manifolds(design: Design) -> list:
 #: the names of the box types and the alignments
 BOX_LABELS = {"sealed": tr("Sealed"), "vented": tr("Vented")}
 ALIGNMENT_LABELS = {"flat": tr("Flat alignment"), "compact": tr("Compact alignment"),
+                    "qb3": tr("QB3 quasi-Butterworth"),
+                    "sbb4": tr("SBB4 super boom box"), "c4": tr("C4 Chebyshev"),
+                    "ebs": tr("EBS extended bass shelf"),
+                    "qc": tr("QC quasi-Chebyshev"),
                     "manual": tr("Manual alignment")}
 
 
@@ -2460,6 +2726,10 @@ def warnings(design: Design) -> list:
     cab = cabinet(design)
     d, air = built_design(design), cab["air"]
     out = list(port_warnings(design, cab))
+    if d.box == "vented" and (design.alignment in VENTED_TABLES or design.alignment == "qc"):
+        note = table_note(design)
+        if note:
+            out.append(note)
     if holes_note(design.driver):
         out.append(holes_note(design.driver))
     if (d.box == "vented" and cab["port"] is not None

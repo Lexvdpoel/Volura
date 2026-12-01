@@ -7,8 +7,9 @@ import it without a QApplication.
 The data are the values of the manufacturer datasheets, transcribed by hand;
 ``source`` says which sheet. The parameters of a driver are only useful
 together, so ``validate`` checks the obvious consistency (Qts against Qes and
-Qms) and returns warnings for what looks off without refusing the driver: a
-datasheet that gives Qts only is still perfectly usable.
+Qms, and the Mms, Cms and Bl of the sheet against the ones that follow from Fs,
+Vas, Sd, Re and Qes) and returns warnings for what looks off without refusing
+the driver: a datasheet that gives Qts only is still perfectly usable.
 
 User drivers (the ones the user adds in the dialog) live as JSON in the
 setting ``speaker_drivers``; ``drivers_to_json`` and ``drivers_from_json``
@@ -37,6 +38,59 @@ def compute_qts(qes: float, qms: float) -> float:
     return qes * qms / (qes + qms)
 
 
+#: how far a value of the datasheet may stand from the one that follows from the rest of the
+#: data before ``validate`` says something about it
+PARAMETER_SPAN = 0.10      # relative, for Mms, Cms and Bl
+SENSITIVITY_SPAN = 3.0     # dB, for the sensitivity of the sheet
+#: the cone of a driver of N inch covers between this and this fraction of N inch; the rest of
+#: the name is the frame, the surround and the height of the roll
+SD_SPAN = (0.6, 0.95)
+
+
+def air() -> tuple[float, float]:
+    """The density of air and the speed of sound, as ``speaker_box`` uses them too.
+
+    The import stands inside the function because ``speaker_box`` imports this module; whoever
+    asks for the constants of the air has the acoustics loaded anyway.
+    """
+    from .speaker_box import C_AIR, RHO
+    return RHO, C_AIR
+
+
+@dataclass(frozen=True)
+class Derived:
+    """What the data of a driver amount to (0 = the data for it are not there)."""
+
+    cms: float = 0.0   # mm/N, compliance of the suspension
+    mms: float = 0.0   # g, mass of the moving system
+    bl: float = 0.0    # T m, force factor of the motor
+    spl: float = 0.0   # dB SPL with 1 W at 1 m, in front of a baffle
+
+
+def derived_parameters(driver: Driver) -> Derived:
+    """The Cms, Mms, Bl and sensitivity that follow from Fs, Vas, Sd, Re and Qes.
+
+    The equations of Small, turned around: Vas and Sd give the compliance of the suspension,
+    that compliance with Fs gives the moving mass, and Qes says how hard the motor drives it.
+    The sensitivity needs no data beyond these, so the figure of the sheet checks the whole
+    set at once. A missing Qes is filled with Qts, which is close for these drivers.
+    """
+    rho, c_air = air()
+    vas = driver.vas / 1000.0        # litre -> m3
+    sd = driver.sd / 10000.0         # cm2 -> m2
+    if driver.fs <= 0 or vas <= 0 or sd <= 0:
+        return Derived()
+    cms = vas / (rho * c_air ** 2 * sd ** 2)                # m/N
+    mms = 1.0 / ((2.0 * math.pi * driver.fs) ** 2 * cms)    # kg
+    out = Derived(cms=cms * 1000.0, mms=mms * 1000.0)
+    qes = driver.qes if driver.qes > 0 else driver.qts
+    if driver.re <= 0 or qes <= 0:
+        return out
+    bl = math.sqrt(2.0 * math.pi * driver.fs * mms * driver.re / qes)
+    eta = rho * bl ** 2 * sd ** 2 / (2.0 * math.pi * c_air * driver.re * mms ** 2)
+    return replace(out, bl=bl, spl=112.1 + 10.0 * math.log10(eta))
+
+
 @dataclass
 class Driver:
     """One loudspeaker driver with its Thiele-Small parameters.
@@ -62,6 +116,9 @@ class Driver:
     le: float = 0.0  # mH, voice coil inductance
     pe: float = 0.0  # W RMS, the datasheet power used as test power
     spl: float = 0.0  # dB SPL 1 W / 1 m of the datasheet
+    mms: float = 0.0  # g, moving mass of the datasheet, 0 = the sheet does not give it
+    cms: float = 0.0  # mm/N, compliance of the datasheet, 0 = the sheet does not give it
+    bl: float = 0.0  # T m, force factor of the datasheet, 0 = the sheet does not give it
     cutout: float = 0.0  # mm, mounting hole in the baffle
     frame: float = 0.0  # mm, outer diameter of the frame
     depth: float = 0.0  # mm, mounting depth behind the baffle
@@ -123,6 +180,9 @@ class Driver:
             "le": self.le,
             "pe": self.pe,
             "spl": self.spl,
+            "mms": self.mms,
+            "cms": self.cms,
+            "bl": self.bl,
             "cutout": self.cutout,
             "frame": self.frame,
             "depth": self.depth,
@@ -237,6 +297,53 @@ def validate(driver: Driver) -> list[str]:
                    "5% apart.").format(
                     qts=f"{driver.qts:.3f}", check=f"{check:.3f}"
                 )
+            )
+    warnings += _parameter_checks(driver)
+    return warnings
+
+
+#: the fields of the datasheet that follow from the rest of the data, with the unit the datasheet
+#: and the fields of the dialog use and the decimals they are shown with
+CHECKED_FIELDS = (("Mms", "mms", " g", 1), ("Cms", "cms", " mm/N", 4), ("Bl", "bl", " T m", 2))
+
+
+def _parameter_checks(driver: Driver) -> list[str]:
+    """Warnings about the data of a driver that disagree with each other.
+
+    Mms, Cms and Bl are on most sheets and all three follow from Fs, Vas, Sd, Re and Qes, so
+    the two figures have to agree. The sensitivity of a sheet is the one place where a maker is
+    free: some measure the maximum of the midband instead of the low end, and some drive the
+    coil with 2.83 V instead of 1 W, which is about 2 dB high here. The size of the cone is the
+    other way round: a radiating area that does not fit the name of the driver is a transcribed
+    0 or a wrong unit, and it moves the whole design.
+    """
+    warnings: list[str] = []
+    here = derived_parameters(driver)
+    for field, key, unit, decimals in CHECKED_FIELDS:
+        given, check = getattr(driver, key), getattr(here, key)
+        if given > 0 and check > 0 and abs(given - check) / check > PARAMETER_SPAN:
+            warnings.append(
+                tr("{field} of the datasheet ({given} {unit}) is over 10% away from the "
+                   "one of these parameters ({check} {unit}).").format(
+                        field=field, given=f"{given:g}", unit=unit.strip(),
+                        check=f"{check:.{decimals}f}")
+            )
+    if (driver.spl > 0 and here.spl > 0
+            and abs(driver.spl - here.spl) > SENSITIVITY_SPAN):
+        warnings.append(
+            tr("The sensitivity of the datasheet ({spl} dB) is over 3 dB away from the one "
+               "of these parameters ({check} dB); a sheet measured at 2.83 V instead of 1 W "
+               "stands about 2 dB high here.").format(
+                    spl=f"{driver.spl:.1f}", check=f"{here.spl:.1f}")
+        )
+    if driver.size_inch > 0 and driver.sd > 0:
+        cone = math.sqrt(4.0 * driver.sd / math.pi) / 2.54     # cm -> inch
+        if not SD_SPAN[0] <= cone / driver.size_inch <= SD_SPAN[1]:
+            warnings.append(
+                tr("The radiating area of {sd} cm2 is a cone of {cone} inch, which does not "
+                   "fit a driver of {size} inch.").format(
+                        sd=f"{driver.sd:g}", cone=f"{cone:.1f}",
+                        size=f"{driver.size_inch:g}")
             )
     return warnings
 

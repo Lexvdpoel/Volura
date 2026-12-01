@@ -1555,6 +1555,216 @@ def test_a_compact_alignment_trades_low_end_for_room():
     assert compact.vb <= flat.vb * 1.02              # and it does not ask for more air
 
 
+# ------------------------------------------------ the published vented alignments
+
+def _coefficients(qts, alpha, h):
+    """a6, a4, a2 and a0 of the box without leakage: u^8 + a6 u^6 + a4 u^4 + a2 u^2 + a0."""
+    p = 1.0 + (1.0 + alpha) / h ** 2
+    q = 1.0 / h ** 2
+    return ((-2.0 * p + q / qts ** 2) / q, (p ** 2 + 2.0 * q - 2.0 * q / qts ** 2) / q ** 2,
+            (-2.0 * p + 1.0 / qts ** 2) / q ** 2, 1.0 / q ** 2)
+
+
+def _lossless(qts, alpha, h, u):
+    """dB relative to its plateau, of the box without leakage, in u = f / fs."""
+    a6, a4, a2, a0 = _coefficients(qts, alpha, h)
+    u2 = np.asarray(u, dtype=float) ** 2
+    return 10.0 * np.log10(u2 ** 4 / (u2 ** 4 + a6 * u2 ** 3 + a4 * u2 ** 2 + a2 * u2 + a0))
+
+
+def _f3(qts, alpha, h):
+    """u = f / fs where the lossless curve is three decibel under its plateau."""
+    u = np.logspace(-2.0, 1.2, 16001)
+    under = np.where(_lossless(qts, alpha, h, u) <= -3.0)[0]
+    return float(u[int(under[-1])])
+
+
+def test_the_lossless_curve_the_alignments_are_checked_on_is_the_curve_of_the_model():
+    """The closed forms below are checked on `_lossless`, so that helper has to be what the
+    model of the module answers when every loss of the box is taken away."""
+    drv = KNOWN[0]
+    f = np.logspace(np.log10(0.25 * drv.fs), np.log10(6.0 * drv.fs), 301)
+    for vb, fb in ((20.0, 60.0), (60.0, 34.0)):
+        d = sb.Design(drv, box="vented", alignment="manual", vb=vb, fb=fb, ql=1e9, qp=0,
+                      filters=False)
+        _, _, u0, _ = sb.loop_currents(d, f, 1.0, filtered=False)
+        got = sb.pressure_spl(d, u0, f)
+        want = _lossless(drv.qts, drv.vas / vb, fb / drv.fs, f / drv.fs)
+        assert np.max(np.abs((got - got[-1]) - (want - want[-1]))) < 0.1
+
+
+def test_the_qb3_kills_the_two_coefficients_of_a_peaking_box():
+    """The QB3 is a4 = a6 = 0: the curve hangs under its plateau like a third-order filter,
+    without ever coming above it."""
+    for qts in (0.15, 0.20, 0.27, 0.32, sb.QTS_B4):
+        alpha, h = sb._qb3_point(qts)
+        a6, a4, _a2, a0 = _coefficients(qts, alpha, h)
+        assert alpha > 0.0 and h > 0.0 and a0 > 0.0
+        assert abs(a6) < 1e-9 and abs(a4) < 1e-9
+        assert float(np.max(_lossless(qts, alpha, h,
+                                      np.logspace(-1.0, 0.8, 901)))) < 1e-6
+
+
+def test_the_qb3_of_a_low_qts_driver_is_the_one_thiele_printed():
+    """Thiele, JAES 21 (1973), table of the QB3: at Qts 0.27 a box of alpha 4.09 tuned to
+    h = 1.42, whose curve reaches 1.68 times fs at -3 dB."""
+    alpha, h = sb._qb3_point(0.27)
+    assert alpha == pytest.approx(4.09, abs=0.15)
+    assert h == pytest.approx(1.42, abs=0.08)
+    assert _f3(0.27, alpha, h) == pytest.approx(1.68, rel=0.02)
+
+
+def test_the_tables_meet_where_the_butterworth_alignment_lives():
+    """Above the B4 Qts there is no flat box without a peak and no peak without a small
+    box; there the QB3 and the C4 are the same box, and that is what both tables show."""
+    qb3 = sb._qb3_point(sb.QTS_B4)
+    c4 = sb._c4_point(sb.QTS_B4)
+    assert qb3[0] == pytest.approx(math.sqrt(2.0), rel=2e-3)
+    assert qb3[1] == pytest.approx(1.0, abs=2e-3)
+    assert c4[0] == pytest.approx(qb3[0], abs=3e-3)
+    assert c4[1] == pytest.approx(qb3[1], abs=3e-3)
+
+
+def test_the_sbb4_is_one_second_order_box_twice_over():
+    """Keele's sub boom box: with h = 1 and alpha = 1 / (4 Qts^2) the fourth-order curve is
+    exactly the square of one second-order high-pass at fs with Q = 2 Qts."""
+    lr = 1.0 / (2.0 * math.sqrt(2.0))
+    u = np.logspace(-1.2, 1.4, 401)
+    for qts in (0.20, 0.28, lr, 0.45):
+        alpha, h = sb._sbb4_point(qts)
+        assert h == pytest.approx(1.0)
+        assert alpha == pytest.approx(1.0 / (4.0 * qts * qts))
+        section = u ** 2 / np.sqrt((1.0 - u ** 2) ** 2 + (u / (2.0 * qts)) ** 2)
+        got = np.sqrt(10.0 ** (0.1 * _lossless(qts, alpha, h, u)))
+        assert np.max(np.abs(got / (section ** 2) - 1.0)) < 1e-9
+    flat_u = np.logspace(-0.7, 0.7, 601)
+    assert sb._sbb4_point(lr)[0] == pytest.approx(2.0)
+    assert float(np.max(_lossless(lr, *sb._sbb4_point(lr), flat_u))) < 1e-9
+    assert float(np.max(_lossless(0.45, *sb._sbb4_point(0.45), flat_u))) > 0.05
+
+
+def test_the_c4_buys_its_low_end_with_a_little_ripple():
+    """The Chebyshev: the higher the Qts of the driver, the more of its peak the box can
+    spend, and the further down the curve reaches. At Qts 0.55 the published numbers are a
+    box of alpha 0.49, half a decibel of ripple and a bottom at 0.6 times fs."""
+    qts = [q for q, _a, _h in sb.C4_TABLE]
+    alpha = [a for _q, a, _h in sb.C4_TABLE]
+    hh = [h for _q, _a, h in sb.C4_TABLE]
+    ripple = [float(np.max(_lossless(q, a, h, np.logspace(-0.6, 0.4, 901))))
+              for q, a, h in sb.C4_TABLE]
+    assert all(b > a for a, b in zip(qts, qts[1:]))
+    assert all(b < a for a, b in zip(alpha, alpha[1:]))
+    assert all(b < a for a, b in zip(hh, hh[1:]))
+    assert all(b > a for a, b in zip(ripple, ripple[1:]))
+    assert ripple[0] < 0.01 and ripple[-1] > 0.5
+    assert sb._c4_point(0.2) == sb.C4_TABLE[0][1:]      # outside the table: the nearest node
+    assert sb._c4_point(1.2) == sb.C4_TABLE[-1][1:]
+    a, h = sb._c4_point(0.55)
+    assert a == pytest.approx(0.49, abs=0.03)
+    assert _f3(0.55, a, h) == pytest.approx(0.60, rel=0.03)
+    assert float(np.max(_lossless(0.55, a, h, np.logspace(-0.6, 0.4, 901)))) < 0.55
+
+
+def test_the_passband_edge_is_where_the_curve_stops_wobbling():
+    f = np.geomspace(sb.BAND_LO, sb.BAND_TOP, 201)
+    assert sb.passband_edge({"freqs": f, "spl": np.zeros_like(f), "plateau": 0.0}, 0.5) \
+        == pytest.approx(sb.BAND_LO)
+    under = np.where(f < 60.0, -6.0, 0.0)
+    assert 45.0 < sb.passband_edge({"freqs": f, "spl": under, "plateau": 0.0}, 0.5) < 70.0
+    over = np.where(f < 60.0, 0.0, 3.0)
+    assert sb.passband_edge({"freqs": f, "spl": over, "plateau": 0.0}, 0.5) \
+        == pytest.approx(sb.BAND_TOP)
+    below = np.where(f < 10.0, -20.0, 0.0)
+    assert sb.passband_edge({"freqs": f, "spl": below, "plateau": 0.0}, 0.5) \
+        == pytest.approx(sb.BAND_LO)
+    high = {"freqs": np.array([2.0 * sb.BAND_TOP, 3.0 * sb.BAND_TOP]),
+            "spl": np.zeros(2), "plateau": 0.0}
+    assert sb.passband_edge(high, 0.5) == pytest.approx(sb.BAND_TOP)
+
+
+def test_the_qc_search_does_not_choose_a_box_that_never_settles():
+    """The edge of the passband is the score of the QC; a dead box, whose curve stays under
+    its plateau to the top of the band, may not come out as the best one."""
+    drv = KNOWN[0]
+    vb, fb = sb.table_point(sb.Design(drv, box="vented", alignment="qc", power=100.0))
+    assert vb > 0.0 and fb > 0.0
+    band = sb.bandwidth(sb.built_design(sb.Design(drv, box="vented", alignment="manual",
+                                                 vb=vb, fb=fb, ql=sb.QL_QC, power=100.0)))
+    assert sb.passband_edge(band, sb.FLAT_RIPPLE) < sb.BAND_TOP
+
+
+@pytest.mark.parametrize("name", ["qb3", "sbb4", "c4", "ebs", "qc"])
+def test_every_published_alignment_fills_in_a_box_that_can_be_built(name):
+    d = sb.built_design(sb.Design(DRV, box="vented", alignment=name, power=100.0))
+    band = sb.bandwidth(d)
+    assert d.vb > 0.0 and d.fb > 0.0
+    assert band["f3"] > 0.0
+    assert band["ripple"] < 3.0
+
+
+def test_the_qc_is_counted_in_a_box_that_is_damped():
+    """Riisbo's QC is counted with a Ql of about 15, which a plain cabinet is not, so the
+    note has to be said - and it is not said when the box is as leaky as he assumed."""
+    drv = next(d for d in KNOWN if d.qts <= 0.22 and d.size_inch >= 12.0)
+    d = sb.align(sb.Design(drv, box="vented", alignment="qc", power=100.0))
+    assert d.vb > 0.0
+    assert d.fb > drv.fs                       # a low Qts driver: a small box, tuned high
+    said = [w for w in sb.warnings(d) if "well-damped" in w]
+    assert len(said) == 1 and str(round(sb.QL_QC)) in said[0]
+    assert not [w for w in sb.warnings(d.with_(ql=sb.QL_QC)) if "well-damped" in w]
+    assert not [w for w in sb.warnings(sb.Design(drv, box="sealed", alignment="qc"))
+                if "well-damped" in w]
+
+
+def test_the_ebs_reaches_deeper_than_the_flat_alignment():
+    """The extended bass shelf of a driver with a Qts high enough for it: deeper than the
+    flat box, with a top that stays flat, paid for with the air it asks for."""
+    drv = next(d for d in KNOWN if 0.40 <= d.qts <= 0.60 and d.size_inch >= 12.0)
+    ebs = sb.built_design(sb.Design(drv, box="vented", alignment="ebs", power=100.0))
+    flat = sb.built_design(sb.Design(drv, box="vented", alignment="flat", power=100.0))
+    be, bf = sb.bandwidth(ebs), sb.bandwidth(flat)
+    assert be["f3"] < bf["f3"]
+    assert be["ripple"] <= sb.EBS_RIPPLE + 0.1
+    assert ebs.vb > flat.vb
+
+
+def test_a_table_published_for_another_qts_says_so():
+    soft = next(d for d in KNOWN if d.qts <= 0.15)
+    note = sb.table_note(sb.Design(soft, box="vented", alignment="qb3"))
+    assert "QB3" in note and "0.15" in note and "0.383" in note
+    assert str(round(soft.qts, 3)) in note
+    stiff = next(d for d in KNOWN if d.qts >= 0.50)
+    assert "0.2" in sb.table_note(sb.Design(stiff, box="vented", alignment="sbb4"))
+    assert sb.table_note(sb.Design(stiff, box="vented", alignment="c4")) == ""
+    qc = sb.table_note(sb.Design(stiff, box="vented", alignment="qc"))
+    assert "Ql" in qc and "published" not in qc       # the QC has another thing to say
+    assert sb.table_note(sb.Design(stiff, box="sealed", alignment="flat")) == ""
+    bare = Driver(name="No datasheet")
+    assert sb.table_note(sb.Design(bare, box="vented", alignment="qb3")) == ""
+
+
+def test_a_vented_alignment_of_a_well_damped_driver_is_not_refused():
+    """A driver whose own Qts stands above the Qtc of the sealed box has no sealed box at
+    all; a vented alignment still has to answer with a volume and a tuning, and not with the
+    message of a sealed box the user never asked for."""
+    soft = Driver(name="Soft", brand="Tested", size_inch=12.0, fs=30.0, qts=0.9, qes=1.014,
+                  qms=8.0, vas=28.0, sd=200.0, xmax=6.0, re=5.0, spl=90.0)
+    assert soft.qts > sb.QTC_FLAT
+    for name in ("flat", "compact", "ebs", "qc"):
+        d = sb.align(sb.Design(soft, box="vented", alignment=name, power=100.0))
+        assert d.vb > 0.0 and d.fb > 0.0, name
+        assert math.isfinite(d.vb) and math.isfinite(d.fb), name
+
+
+def test_a_sealed_design_says_nothing_about_a_published_table():
+    """The tables of the named designs are tables of vented boxes; a design that is sealed
+    has no table to fall outside of, even with the alignment of a vented box still set."""
+    stiff = next(d for d in KNOWN if d.qts >= 0.50)
+    for name in ("qb3", "sbb4", "c4", "ebs", "qc"):
+        assert sb.table_note(sb.Design(stiff, box="sealed", alignment=name)) == "", name
+
+
+
 def _passband_removed(spl, freqs):
     """The curve in dB relative to its level far above the resonance."""
     return spl - spl[np.argmin(abs(freqs - 400.0))]

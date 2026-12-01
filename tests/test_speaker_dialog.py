@@ -39,7 +39,7 @@ import volura.app as app_module  # noqa: E402
 from volura import nesting, speaker_box, speaker_dialogs, window_sheet  # noqa: E402
 from volura.settings import qsettings  # noqa: E402
 from volura.speaker_dialogs import driver_named, user_drivers  # noqa: E402
-from volura.speaker_drivers import SETTING_DRIVERS, Driver  # noqa: E402
+from volura.speaker_drivers import SETTING_DRIVERS, Driver, derived_parameters  # noqa: E402
 
 _app = QApplication.instance() or QApplication(sys.argv[:1])
 
@@ -167,6 +167,26 @@ def test_broken_driver_data_gives_no_driver_rather_than_an_exception(no_speaker_
     assert user_drivers() == []
 
 
+def test_the_quick_choice_of_qtc_sets_the_field_and_shows_it_back(no_speaker_settings):
+    with speaker_dialog() as dlg:
+        assert not dlg.qtc_preset.isEnabled()            # the dialog starts vented
+        dlg._set_data(dlg.box, "sealed")
+        assert dlg.qtc.isEnabled() and dlg.qtc_preset.isEnabled()
+        assert dlg.qtc_preset.itemData(0) == -1          # "choose": nothing picked yet
+        assert [dlg.qtc_preset.itemData(i) for i in range(1, dlg.qtc_preset.count())] == \
+            [0.5, 0.577, 0.707, 1.0]
+        index = dlg.qtc_preset.findData(0.707)
+        dlg.qtc_preset.setCurrentIndex(index)
+        dlg._pick_qtc(index)
+        assert dlg.qtc.value() == pytest.approx(0.707)
+        assert dlg.qtc_preset.currentData() == pytest.approx(0.707)
+        dlg.qtc.setValue(0.9)                            # a number of your own stays put
+        assert dlg.qtc.value() == pytest.approx(0.9)
+        assert dlg.qtc_preset.currentData() == -1        # and the quick choice shows nothing
+        dlg._set_data(dlg.box, "vented")
+        assert not dlg.qtc_preset.isEnabled() and not dlg.qtc.isEnabled()
+
+
 def test_a_sealed_cabinet_says_that_it_has_no_port(no_speaker_settings):
     with speaker_dialog() as dlg:
         dlg._set_data(dlg.box, "sealed")
@@ -222,6 +242,66 @@ def test_a_user_driver_can_be_added_edited_and_removed(no_speaker_settings, monk
         dlg._remove_driver()
         assert user_drivers() == []
         assert dlg.driver.findData(OWN.name) < 0
+
+
+# ------------------------------------------------------------------ driver advice
+
+def test_the_ebp_note_says_what_the_driver_asks_for():
+    both = speaker_dialogs.ebp_note(Driver(name="X", fs=30.0, qes=0.4))
+    assert "75" in both and "sealed as well as vented" in both
+    assert "sealed box or a horn" in speaker_dialogs.ebp_note(
+        Driver(name="X", fs=24.5, qes=0.5))                 # EBP 49
+    assert "a vented box" in speaker_dialogs.ebp_note(
+        Driver(name="X", fs=35.0, qes=0.2))                 # EBP 175
+    # 50 and 100 are the borders themselves and belong to the middle
+    assert "sealed as well as vented" in speaker_dialogs.ebp_note(
+        Driver(name="X", fs=25.0, qes=0.5))                 # EBP 50
+    assert "sealed as well as vented" in speaker_dialogs.ebp_note(
+        Driver(name="X", fs=50.0, qes=0.5))                 # EBP 100
+    assert "a vented box" in speaker_dialogs.ebp_note(
+        Driver(name="X", fs=50.5, qes=0.5))                 # EBP 101
+    # a sheet that does not give Qes is helped out with Qts, and the line says so
+    guess = speaker_dialogs.ebp_note(Driver(name="X", fs=30.0, qts=0.35))
+    assert "taken from Qts" in guess and "85.7" in guess
+    assert speaker_dialogs.ebp_note(Driver(name="X")) == ""
+    assert speaker_dialogs.ebp_note(Driver(name="X", fs=30.0)) == ""
+
+
+def test_the_driver_page_tells_what_the_chosen_driver_suits(no_speaker_settings):
+    with speaker_dialog() as dlg:
+        assert "EBP" in dlg.ebp_note.text()
+        deep, fast = dlg.driver.findData("18.00SW"), dlg.driver.findData("MB12N351")
+        assert deep >= 0 and fast >= 0                      # 65 against 262
+        dlg.driver.setCurrentIndex(deep)
+        dlg._driver_changed()
+        assert "sealed as well as vented" in dlg.ebp_note.text()
+        dlg.driver.setCurrentIndex(fast)
+        dlg._driver_changed()
+        assert "a vented box" in dlg.ebp_note.text()
+
+
+def test_the_driver_editor_shows_what_the_rest_of_the_data_amount_to(no_speaker_settings):
+    dlg = speaker_dialogs.DriverEditDialog(None, OWN)
+    try:
+        here = derived_parameters(dlg.driver())
+        assert here.mms > 0.0 and here.cms > 0.0 and here.bl > 0.0
+        assert f"{here.mms:.1f} g" in dlg.hints["mms"].text()
+        assert f"{here.cms:.4f} mm/N" in dlg.hints["cms"].text()   # a compliance is small
+        assert f"{here.bl:.2f} T m" in dlg.hints["bl"].text()
+        assert all(not hint.isEnabled() for hint in dlg.hints.values())
+        dlg.boxes["mms"].setValue(here.mms)     # the sheet gives it: nothing to suggest
+        assert dlg.hints["mms"].text() == ""
+        assert dlg.hints["cms"].text() != ""
+    finally:
+        dlg.deleteLater()
+
+
+def test_the_driver_editor_keeps_quiet_when_it_has_nothing_to_work_out(no_speaker_settings):
+    dlg = speaker_dialogs.DriverEditDialog(None, Driver(name="Bare", fs=40.0))
+    try:
+        assert all(hint.text() == "" for hint in dlg.hints.values())
+    finally:
+        dlg.deleteLater()
 
 
 # ------------------------------------------------------------------ the worksheet

@@ -912,13 +912,19 @@ gets for free.
 - **Speaker cabinet**: a box, a horn or a two-way top from the Thiele-Small data of a driver -
   over 120 pro drivers of eighteen brands to choose from, by brand, or one of your own -
   sealed, vented, a front loaded horn, a tapped horn, or a box for the woofer with a printed
-  waveguide and a compression driver - with the response (also as the cabinet stands without
+  waveguide and a compression driver - a vented box can follow one of the published
+  alignments (QB3, SBB4, C4, EBS or QC), which gives the volume and the tuning that belong
+  to the Qts of the driver - with the response (also as the cabinet stands without
   the crossover filters), excursion, port or mouth velocity and impedance, warnings, a cut list,
   the parts of the crossover of the top, and for a horn a cut through the middle of the duct;
   the panels go on the worksheet or into the model as an assembled 3D preview with dummy drivers,
   where a top also shows its mounted waveguide and the printed pieces that fit the bed; a
   waveguide longer than the box is deep makes the box deeper instead of standing through the
-  back panel, and the warnings say how much bigger the box became for that
+  back panel, and the warnings say how much bigger the box became for that -
+  while you type the data of one of your own, what the datasheet does not give stands in gray
+  beside it: Mms, Cms and Bl as the rest of the data amount to, and a sheet that contradicts
+  its own numbers is pointed out; the driver page says what the EBP of the driver asks for and
+  a sealed box has four Qtc to choose from
   (Draw > *Speaker Cabinet…*)
 - **Living hinges**: fill a selected rectangle with staggered slits, so plywood or MDF
   bends there when it is cut

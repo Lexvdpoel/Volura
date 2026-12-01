@@ -4234,6 +4234,11 @@ TRANSLATIONS = {
     'Vented': 'Bassreflex',
     'Flat alignment': 'Vlakke afstemming',
     'Compact alignment': 'Compacte afstemming',
+    'QB3 quasi-Butterworth': 'QB3 quasi-Butterworth',
+    'SBB4 super boom box': 'SBB4 super-boombox',
+    'C4 Chebyshev': 'C4 Chebyshev',
+    'EBS extended bass shelf': 'EBS diep laag',
+    'QC quasi-Chebyshev': 'QC quasi-Chebyshev',
     'Manual alignment': 'Handmatige afstemming',
     'straight to the back wall': 'rechtstreeks naar de achterwand',
     'along the bottom and up the inside of the back wall':
@@ -4261,6 +4266,23 @@ TRANSLATIONS = {
     'The driver has no excursion Xmax.': 'De luidspreker heeft geen uitwijking Xmax.',
     'The driver has no cutout diameter.': 'De luidspreker heeft geen uitsparingdiameter.',
     'The frame is smaller than the cutout.': 'Het frame is kleiner dan de uitsparing.',
+    '{field} of the datasheet ({given} {unit}) is over 10% away from the one of these '
+    'parameters ({check} {unit}).':
+        '{field} van het datasheet ({given} {unit}) wijkt meer dan 10% af van wat deze '
+        'gegevens zelf geven ({check} {unit}).',
+    'The sensitivity of the datasheet ({spl} dB) is over 3 dB away from the one of these '
+    'parameters ({check} dB); a sheet measured at 2.83 V instead of 1 W stands about 2 dB '
+    'high here.':
+        'De gevoeligheid van het datasheet ({spl} dB) wijkt meer dan 3 dB af van wat deze '
+        'gegevens zelf geven ({check} dB); een blad dat op 2,83 V in plaats van 1 W is '
+        'gemeten staat hier ongeveer 2 dB te hoog.',
+    'The radiating area of {sd} cm2 is a cone of {cone} inch, which does not fit a driver of '
+    '{size} inch.':
+        'Het stralingsoppervlak van {sd} cm2 is een membraan van {cone} inch; dat past niet '
+        'bij een luidspreker van {size} inch.',
+    'Mms': 'Mms',
+    'Cms': 'Cms',
+    'Bl': 'Bl',
     'A cabinet holds one to four drivers.': 'Een kast houdt één tot vier luidsprekers.',
     'The drivers are wired "parallel" or "series".':
         'De luidsprekers staan "parallel" of "in serie".',
@@ -4342,6 +4364,14 @@ TRANSLATIONS = {
         'De kast houdt {net} liter in plaats van de {want} liter van de afstemming: de '
         'luidspreker en zijn poort hebben een front van {wide} x {high} mm nodig, dus kleiner '
         'kan niet. De curves tonen deze kast.',
+    '{table} is published for a Qts between {lo} and {hi}; this driver has Qts {qts}, so the '
+    'nearest point of the table is used.':
+        '{table} is gepubliceerd voor een Qts tussen {lo} en {hi}; deze luidspreker heeft '
+        'Qts {qts}, dus het dichtste punt van de tabel wordt gebruikt.',
+    'The QC is counted with a well-damped box, a Ql of about {ql}; in the box of this design, '
+    'with its Ql of {ql_used}, the same tuning has more ripple.':
+        'De QC is berekend voor een goed gedempte kast, een Ql van ongeveer {ql}; in de kast '
+        'van dit ontwerp, met zijn Ql van {ql_used}, geeft dezelfde afstemming meer rimpel.',
     'The datasheet says {want} dB but the Thiele-Small data of this driver give {got} dB for '
     'this box; the alignment is computed on the model.':
         'Het datasheet zegt {want} dB, maar de Thiele-Small-gegevens van deze luidspreker geven '
@@ -4366,6 +4396,10 @@ TRANSLATIONS = {
     'High-pass': 'Hoogdoorlaat',
     'Low-pass': 'Laagdoorlaat',
     'Target Qtc': 'Doel-Qtc',
+    'no overshoot': 'geen overschot',
+    'Bessel': 'Bessel',
+    'Butterworth': 'Butterworth',
+    'a little deeper, with a small peak': 'iets dieper, met een klein piekje',
     'Port area': 'Poortoppervlak',
     'unknown': 'onbekend',
     '{brand}{name} ({size}, {fs} Hz)': '{brand}{name} ({size}, {fs} Hz)',
@@ -4436,6 +4470,19 @@ TRANSLATIONS = {
     'Xmax {xmax} mm, {vas} litre, {spl} dB SPL. {source}':
         'Xmax {xmax} mm, {vas} liter, {spl} dB SPL. {source}',
     'no datasheet known': 'geen datasheet bekend',
+    '{value} {unit} from the rest of the data':
+        '{value} {unit} uit de andere gegevens',
+    'EBP {ebp}, taken from Qts so an estimate: this driver suits {box}.':
+        'EBP {ebp}, uit Qts dus een schatting: deze luidspreker past bij {box}.',
+    'EBP {ebp}: this driver suits {box}.':
+        'EBP {ebp}: deze luidspreker past bij {box}.',
+    'a sealed box or a horn': 'een gesloten box of een hoorn',
+    'sealed as well as vented': 'gesloten net als bassreflex',
+    'a vented box': 'een bassreflex',
+    'A Qtc that is known to work well, in the field; the number you type yourself stays '
+    'standing there too':
+        'Een Qtc die in de praktijk goed werkt; het getal dat je zelf typt blijft er ook staan',
+    'choose': 'kies',
     'Summary': 'Overzicht',
     'Curves of the cabinet': 'Curves van de kast',
     'Response': 'Respons',
