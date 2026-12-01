@@ -38,12 +38,14 @@
     <p lang="nl">Volura werkt op Windows 10 en 11, met de installatie of rechtstreeks uit een zip.</p>
     <ul lang="en">
       <li><b>Installer</b>: download <a href="https://github.com/Lexvdpoel/Volura/releases/latest/download/Volura-windows-setup.exe"><code>Volura-windows-setup.exe</code></a> and run it. No administrator rights: it installs for you only, in <code>%LOCALAPPDATA%\Programs\Volura</code>, adds Volura to the Start menu and opens <code>.volura</code> files with Volura.</li>
+      <li><b>AI assistant</b>: the installer asks whether it may also download a model for the <a href="#ai">AI assistant</a>; No is fine too, and you can change your mind later under <b>Window &gt; Preferences &gt; AI assistant</b>.</li>
       <li><b>Uninstall</b>: from <b>Settings &gt; Apps</b>.</li>
       <li><b>Without installation</b>: unzip <a href="https://github.com/Lexvdpoel/Volura/releases/latest/download/Volura-windows-x86_64.zip"><code>Volura-windows-x86_64.zip</code></a> anywhere and start <code>Volura\Volura.exe</code>.</li>
       <li><b>Your files</b>: settings and the automatic backup of an unsaved model are kept in <code>%APPDATA%\Volura</code>.</li>
     </ul>
     <ul lang="nl">
       <li><b>Installatie</b>: download <a href="https://github.com/Lexvdpoel/Volura/releases/latest/download/Volura-windows-setup.exe"><code>Volura-windows-setup.exe</code></a> en start het. Geen beheerdersrechten nodig: het installeert alleen voor jou, in <code>%LOCALAPPDATA%\Programs\Volura</code>, zet Volura in het Startmenu en opent <code>.volura</code>-bestanden met Volura.</li>
+      <li><b>AI-assistent</b>: de installatie vraagt of ook een model voor de <a href="#ai">AI-assistent</a> gedownload mag worden; Nee kan ook, en later veranderen kan onder <b>Venster &gt; Voorkeuren &gt; AI-assistent</b>.</li>
       <li><b>Verwijderen</b>: via <b>Instellingen &gt; Apps</b>.</li>
       <li><b>Zonder installatie</b>: pak <a href="https://github.com/Lexvdpoel/Volura/releases/latest/download/Volura-windows-x86_64.zip"><code>Volura-windows-x86_64.zip</code></a> uit waar je wilt en start <code>Volura\Volura.exe</code>.</li>
       <li><b>Jouw bestanden</b>: je instellingen en de automatische reservekopie van een niet-opgeslagen model staan in <code>%APPDATA%\Volura</code>.</li>
@@ -72,11 +74,13 @@ volura</code></pre>
     <ul lang="en">
       <li><b>Installed with the installer</b>: <b>Update Now</b> downloads and verifies the new version, installs it and starts Volura again; your model is saved first if you want.</li>
       <li><b>Zip and Linux versions</b>: open the <a href="https://github.com/Lexvdpoel/Volura/releases/latest">download page</a>.</li>
+      <li><b>Printer profiles you edited yourself</b> stay exactly as they are during an update or reinstall, with the installer as with <code>install.sh</code>; profiles that are new in the release come in next to them.</li>
       <li><b>Yourself</b>: <b>Help &gt; Check for Updates…</b>; the daily check goes off under <b>Window &gt; Preferences &gt; General</b>.</li>
     </ul>
     <ul lang="nl">
       <li><b>Met de installatie geplaatst</b>: <b>Nu bijwerken</b> downloadt en controleert de nieuwe versie, installeert die en start Volura opnieuw; je model wordt eerst bewaard als je dat wilt.</li>
       <li><b>Zip- en Linux-versie</b>: openen de <a href="https://github.com/Lexvdpoel/Volura/releases/latest">downloadpagina</a>.</li>
+      <li><b>Printerprofielen die je zelf bewerkte</b> blijven bij een update of herinstallatie precies zoals ze zijn, zowel met de installatie als met <code>install.sh</code>; profielen die nieuw zijn in de release komen er naast.</li>
       <li><b>Zelf kijken</b>: <b>Help &gt; Controleren op updates…</b>; de dagelijkse controle zet je uit in <b>Venster &gt; Voorkeuren &gt; Algemeen</b>.</li>
     </ul>
     <h3><span lang="en">From source</span><span lang="nl">Vanaf de broncode</span></h3>
@@ -2703,8 +2707,8 @@ volura</code></pre>
       <li><b>Printbed</b>: de printer en het <a href="#filament">filament</a>; <b>3D-printen &gt; Printer instellen…</b> opent deze pagina meteen.</li>
     </ul>
     <h3><span lang="en">Preferences</span><span lang="nl">Voorkeuren</span></h3>
-    <p lang="en">The few things Volura should do your way, in six pages.</p>
-    <p lang="nl">Het paar dingen die Volura op jouw manier moet doen, in zes pagina's.</p>
+    <p lang="en">The few things Volura should do your way, in seven pages.</p>
+    <p lang="nl">Het paar dingen die Volura op jouw manier moet doen, in zeven pagina's.</p>
     <p class="where" lang="en">Where: <b>Window &gt; Preferences</b></p>
     <p class="where" lang="nl">Waar: <b>Venster &gt; Voorkeuren</b></p>
     <ul lang="en">
@@ -2713,6 +2717,7 @@ volura</code></pre>
       <li><b>Drawing</b>: the <a href="#overhangs">overhang limit</a>, the <a href="#thin-walls">thinnest wall</a> and the snapping of lengths.</li>
       <li><b><a href="#printers">Printers</a></b>: OctoPrint, Klipper (Moonraker) and PrusaLink, so a slice goes from the preview straight to the printer.</li>
       <li><b>3D Mouse</b>: the <a href="#spacemouse">3D mouse</a> and its speed.</li>
+      <li><b><a href="#ai">AI assistant</a></b>: which model to download for the assistant, or to take it off the computer again.</li>
       <li><b>Shortcuts</b>: search, add, remove and reset every key.</li>
     </ul>
     <ul lang="nl">
@@ -2721,6 +2726,7 @@ volura</code></pre>
       <li><b>Tekenen</b>: de <a href="#overhangs">overhanggrens</a>, de <a href="#thin-walls">dunste wand</a> en het snappen van lengtes.</li>
       <li><b><a href="#printers">Printers</a></b>: OctoPrint, Klipper (Moonraker) en PrusaLink, zodat een slice vanuit het voorbeeld meteen naar de printer gaat.</li>
       <li><b>3D-muis</b>: de <a href="#spacemouse">3D-muis</a> en zijn snelheid.</li>
+      <li><b><a href="#ai">AI-assistent</a></b>: welk model je voor de assistent downloadt of juist weer van de computer haalt.</li>
       <li><b>Sneltoetsen</b>: elke toets zoeken, toevoegen, weghalen en terugzetten.</li>
     </ul>
     <h3 id="printers"><span lang="en">Printers on the network</span><span lang="nl">Printers op het netwerk</span></h3>
@@ -2918,6 +2924,25 @@ volura</code></pre>
       <li><i>Normaal</i> (standaard), <i>Dik</i>, <i>Dikker</i> en <i>Dikst</i>: tot drie keer zo dik.</li>
       <li>Het geldt voor de randen, hulplijnen en assen van het 3D-venster en voor de contouren, de plaat en het raster op het werkblad.</li>
       <li>De nieuwe dikte geldt zodra je op OK drukt.</li>
+    </ul>
+    <h3 id="ai"><span lang="en">AI assistant</span><span lang="nl">AI-assistent</span></h3>
+    <p lang="en">An assistant that thinks along while you work and runs completely on your own computer; the model itself is not part of the Volura download.</p>
+    <p lang="nl">Een assistent die met je meedenkt terwijl je werkt en volledig op je eigen computer draait; het model zelf zit niet bij de download van Volura.</p>
+    <p class="where" lang="en">Where: <b>Window &gt; Preferences &gt; AI assistant</b></p>
+    <p class="where" lang="nl">Waar: <b>Venster &gt; Voorkeuren &gt; AI-assistent</b></p>
+    <ul lang="en">
+      <li>Two models can be chosen: one that runs on a recent NVIDIA graphics card with at least 6 GB of memory, and one that also runs on the processor without a graphics card; both are a few gigabytes. The <b>Advice</b> line says which one suits this computer.</li>
+      <li><b>Download</b> puts the model and its runtime on the computer with a progress bar, <b>Cancel</b> stops halfway and <b>Remove</b> takes both away again.</li>
+      <li>The files do not stand in the program folder but in the folder <code>Volura\ai</code> in your profile (<code>.local/share/volura/ai</code> on Linux), so uninstalling or updating Volura leaves them alone.</li>
+      <li>The Windows installer asks about the model during the installation and downloads it when you want; you can always change your mind later on this page.</li>
+      <li>Nothing leaves the computer except the download itself; the assistant afterwards works completely locally.</li>
+    </ul>
+    <ul lang="nl">
+      <li>Er zijn twee modellen te kiezen: een die draait op een recente NVIDIA-videokaart met minstens 6 GB geheugen, en een die ook zonder videokaart op de processor draait; beide zijn een paar gigabyte. De regel <b>Advies</b> zegt welke bij deze computer past.</li>
+      <li><b>Downloaden</b> zet het model en zijn runtime op de computer met een voortgangsbalk, <b>Annuleren</b> stopt halverwege en <b>Verwijderen</b> haalt beide weer weg.</li>
+      <li>De bestanden staan niet in de programmamap maar in de map <code>Volura\ai</code> in je profiel (<code>.local/share/volura/ai</code> op Linux), dus Volura verwijderen of bijwerken laat ze met rust.</li>
+      <li>De Windows-installatie vraagt tijdens het installeren ook naar het model en downloadt het als je wilt; je kunt het later altijd op deze pagina nog veranderen.</li>
+      <li>Er verlaat niets de computer behalve de download zelf; de assistent werkt daarna volledig lokaal.</li>
     </ul>
 
     <!-- ===================================================== keys -->

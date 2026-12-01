@@ -2,23 +2,23 @@
 
 The quality slider of Tools > Simplify Model, the pages of Window > Model Info (units,
 statistics and print bed) and of Window > Preferences (general, display, drawing,
-printers, 3D mouse and the editable shortcuts). The window they talk to and the actions
-that open them live in `volura/app.py`.
+printers, 3D mouse, AI assistant and the editable shortcuts). The window they talk to
+and the actions that open them live in `volura/app.py`.
 """
 from __future__ import annotations
 
 import threading
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox,
                                QDoubleSpinBox, QFormLayout, QGroupBox, QHBoxLayout,
                                QHeaderView, QInputDialog, QLabel, QLineEdit, QKeySequenceEdit,
-                               QListWidget, QListWidgetItem, QPushButton, QSlider,
-                               QSpinBox, QStackedWidget, QTreeWidget, QTreeWidgetItem,
-                               QVBoxLayout, QWidget)
+                               QListWidget, QListWidgetItem, QProgressBar, QPushButton,
+                               QSlider, QSpinBox, QStackedWidget, QTreeWidget,
+                               QTreeWidgetItem, QVBoxLayout, QWidget)
 
-from . import background, i18n, keyschemes, ops, part_favourites, printer_link, theme
+from . import ai_models, background, i18n, keyschemes, ops, part_favourites, printer_link, theme
 from .i18n import tr, tr_noop
 from .panels import note
 from .tools import format_length, set_length_precision
@@ -192,7 +192,10 @@ class PageDialog(QDialog):
         self.select_page(page)
 
     def add_page(self, widget):
-        self.stack.addWidget(widget)
+        index = self.stack.addWidget(widget)
+        if index == self.pages_list.currentRow():
+            # the page asked for was chosen before the subclass built its pages
+            self.stack.setCurrentIndex(index)
         return widget
 
     def select_page(self, page):
@@ -397,13 +400,14 @@ class ModelInfoDialog(PageDialog):
 
 
 class PreferencesDialog(PageDialog):
-    """Window > Preferences: General, Display, Drawing, Printers, 3D Mouse and Shortcuts.
+    """Window > Preferences: General, Display, Drawing, Printers, 3D Mouse, AI assistant
+    and Shortcuts.
 
     The four first pages hold what SketchUp 2017 has there; Printers is Volura's own: the
     printers on the network that File > Slice can send a G-code straight to."""
 
     PAGES = (tr("General"), tr("Display"), tr("Drawing"), tr("Printers"), tr("3D Mouse"),
-             tr("Shortcuts"))
+             tr("AI assistant"), tr("Shortcuts"))
     SIZE = (680, 470)
     SPEED_STEPS = 20                       # slider 1..40 = speed 0.05..2 times
 
@@ -414,8 +418,15 @@ class PreferencesDialog(PageDialog):
         self._build_drawing()
         self._build_printers()
         self._build_spacemouse()
+        self._build_ai()
         self.shortcuts = ShortcutsPanel(win)
         self.add_page(self.shortcuts)
+        self.pages_list.currentRowChanged.connect(self._page_shown)
+        self._page_shown(self.pages_list.currentRow())
+
+    def _page_shown(self, row):
+        if row == self._ai_page and self._ai_job is None:
+            self._refresh_ai()          # only this page wants the hardware scan
 
     def _build_general(self):
         page = QWidget()
@@ -712,6 +723,236 @@ class PreferencesDialog(PageDialog):
         """What the printer answered, or what went wrong; the button works again."""
         self.p_answer.setText(text)
         self.p_test.setEnabled(self._chosen_printer() >= 0)
+
+    # ----------------------------------------------------------------- AI
+    def _build_ai(self):
+        """Preferences > AI assistant: the optional local model behind the AI."""
+        page = QWidget()
+        form = QFormLayout(page)
+        self.ai_status = QLabel()
+        self.ai_status.setWordWrap(True)
+        self.ai_advice = QLabel()
+        self.ai_advice.setWordWrap(True)
+        self.ai_choice = QComboBox()
+        self.ai_choice.setToolTip(tr("Which model to put on this computer, with its size "
+                                     "and licence"))
+        self.ai_download = QPushButton(tr("Download"))
+        self.ai_download.clicked.connect(self._download_ai)
+        self.ai_cancel = QPushButton(tr("Cancel"))
+        self.ai_cancel.clicked.connect(self._cancel_ai)
+        self.ai_cancel.hide()
+        self.ai_remove = QPushButton(tr("Remove"))
+        self.ai_remove.setToolTip(tr("Take the model and the runtime out of the AI folder "
+                                     "again"))
+        self.ai_remove.clicked.connect(self._remove_ai)
+        buttons = QHBoxLayout()
+        buttons.addWidget(self.ai_download)
+        buttons.addWidget(self.ai_cancel)
+        buttons.addWidget(self.ai_remove)
+        buttons.addStretch(1)
+        self.ai_progress = QProgressBar()
+        self.ai_progress.setRange(0, 1000)
+        self.ai_progress.setValue(0)
+        self.ai_progress.setTextVisible(False)
+        self.ai_progress.hide()
+        form.addRow(tr("Status"), self.ai_status)
+        form.addRow(tr("Advice"), self.ai_advice)
+        form.addRow(tr("Model"), self.ai_choice)
+        form.addRow(buttons)
+        form.addRow(self.ai_progress)
+        form.addRow(note(tr("The AI assistant thinks along while you work and can draw "
+                            "what you describe. It runs completely locally with llama.cpp "
+                            "and does not come with Volura: download it here when your "
+                            "computer can run it. Nothing leaves your computer during the "
+                            "download or afterwards.")))
+        try:
+            self._ai_data = ai_models.load_manifest()
+        except (OSError, ValueError):
+            self._ai_data = {}
+        self._ai_root = ai_models.ai_dir()
+        self._ai_page = self.PAGES.index(tr("AI assistant"))
+        self._ai_installed = None
+        self._ai_rec = None
+        self._ai_job = None
+        self._ai_permille = 0
+        self._ai_timer = QTimer(self)                    # keeps the bar honest
+        self._ai_timer.setInterval(200)
+        self._ai_timer.timeout.connect(self._tick_ai)
+        self._fill_ai_choices()
+        self.add_page(page)
+
+    def _fill_ai_choices(self):
+        """The options of the manifest in the box; unpublished ones are listed too, so
+        the user sees that they are coming."""
+        self.ai_choice.clear()
+        for name in (self._ai_data.get("options") or {}):
+            self.ai_choice.addItem(name, name)
+        self._fit_ai_sizes()
+
+    def _fit_ai_sizes(self):
+        """The text per option: label with its model size and licence."""
+        for i in range(self.ai_choice.count()):
+            name = self.ai_choice.itemData(i)
+            entry = (self._ai_data.get("options") or {}).get(name) or {}
+            label = str(entry.get("label") or name)
+            if ai_models.published(self._ai_data, option=name):
+                size = sum(int(f.get("size") or 0)
+                           for f in ai_models.files_of(self._ai_data, "options", name))
+                text = "{} · {} · {}".format(label, ai_models.size_text(size),
+                                             entry.get("licence") or "")
+            else:
+                text = label + tr(" — not published yet")
+            self.ai_choice.setItemText(i, text)
+
+    def _refresh_ai(self):
+        """What this PC can run and what is installed, without blocking the page."""
+        self.ai_status.setText(tr("Checking the computer…"))
+
+        def scan(report):
+            return {"installed": ai_models.installed(self._ai_root),
+                    "recommend": ai_models.recommend(ai_models.detect())}
+
+        self._ai_job = background.run(self, scan, text=tr("Checking the computer…"),
+                                      can_cancel=False, show_dialog=False,
+                                      on_done=self._show_ai,
+                                      on_error=lambda exc: self._show_ai(None))
+
+    def _ai_label(self, option):
+        entry = (self._ai_data.get("options") or {}).get(option) or {}
+        return str(entry.get("label") or option or "")
+
+    def _show_ai(self, state):
+        """The scan is over: status, advice and the buttons follow (GUI thread)."""
+        if not background.alive(self):
+            return
+        self._ai_job = None
+        state = state or {}
+        self._ai_installed = state.get("installed")
+        self._ai_rec = state.get("recommend")
+        if self._ai_installed:
+            self.ai_status.setText(tr("Installed: {option}").format(
+                option=self._ai_label(self._ai_installed["option"])))
+        else:
+            self.ai_status.setText(tr("Not installed."))
+        if self._ai_rec:
+            self.ai_advice.setText(tr("Recommended for this computer: {option} "
+                                      "({reason})").format(
+                                          option=self._ai_label(self._ai_rec["option"]),
+                                          reason=self._ai_rec["reason"]))
+        else:
+            self.ai_advice.setText(tr("This computer cannot run a local model; Volura "
+                                      "works normally without it."))
+        for i in range(self.ai_choice.count()):
+            published = bool(self._ai_data) and ai_models.published(
+                self._ai_data, option=self.ai_choice.itemData(i))
+            item = self.ai_choice.model().item(i)
+            if item is not None:
+                item.setEnabled(published)
+            if self._ai_rec and self.ai_choice.itemData(i) == self._ai_rec["option"]:
+                self.ai_choice.setCurrentIndex(i)
+        self.ai_remove.setEnabled(self._ai_installed is not None)
+        self._set_ai_busy(False)
+
+    def _set_ai_busy(self, busy):
+        """While a download runs the box and the other button stand aside."""
+        self.ai_download.setEnabled(not busy)
+        self.ai_choice.setEnabled(not busy)
+        self.ai_remove.setEnabled(not busy and self._ai_installed is not None)
+        self.ai_cancel.setVisible(busy)
+        self.ai_progress.setVisible(busy)
+
+    def _tick_ai(self):
+        if self._ai_job is not None:
+            self.ai_progress.setValue(self._ai_permille)
+
+    def _download_ai(self):
+        """Download: the chosen option with the runtime for this system, in the
+        background, resumable; the page stays usable and Cancel stays possible."""
+        option = self.ai_choice.currentData()
+        if option is None or self._ai_job is not None:
+            return
+        runtime = ai_models.default_runtime(option)
+        if not ai_models.published(self._ai_data, option=option, runtime=runtime):
+            self.ai_status.setText(tr("This model is not published yet."))
+            return
+        if self._ai_installed and self._ai_installed["option"] != option:
+            ai_models.remove(self._ai_root)          # the old model makes room
+        total = ai_models.total_size(self._ai_data, option, runtime)
+
+        def task(report):
+            def progress(done, _total):
+                self._ai_permille = round(1000 * done / total) if total else 0
+            ai_models.download(option, progress=progress, cancelled=report,
+                               root=self._ai_root)
+            return option
+
+        def done(result):
+            if not background.alive(self):
+                return
+            self._ai_job = None
+            self._ai_timer.stop()
+            self._ai_installed = ai_models.installed(self._ai_root)
+            self.ai_status.setText(tr("Installed: {option}").format(
+                option=self._ai_label(result)))
+            self._set_ai_busy(False)
+
+        def failed(exc):
+            if not background.alive(self):
+                return
+            self._ai_job = None
+            self._ai_timer.stop()
+            self.ai_status.setText(str(exc))
+            self._set_ai_busy(False)
+
+        def cancelled():
+            if not background.alive(self):
+                return
+            self._ai_job = None
+            self._ai_timer.stop()
+            self.ai_status.setText(tr("The download was stopped; the rest comes down "
+                                      "when you download again."))
+            self._set_ai_busy(False)
+
+        self._ai_permille = 0
+        self.ai_progress.setValue(0)
+        self.ai_status.setText(tr("Downloading {label}…").format(
+            label=self._ai_label(option)))
+        self._set_ai_busy(True)
+        self._ai_timer.start()
+        self._ai_job = background.run(self, task, text=tr("Downloading {label}…").format(
+            label=self._ai_label(option)), on_done=done, on_error=failed,
+            on_cancel=cancelled, show_dialog=False)
+
+    def _cancel_ai(self):
+        if self._ai_job is not None:
+            self._ai_job.cancel()                    # the partial file stays for resume
+
+    def _remove_ai(self):
+        """Remove: the whole AI folder out again, in the background like the download."""
+        if self._ai_job is not None:
+            return
+
+        def task(report):
+            return ai_models.remove(self._ai_root)
+
+        def done(_result):
+            if not background.alive(self):
+                return
+            self._ai_job = None
+            self._ai_installed = None
+            self.ai_status.setText(tr("Not installed."))
+            self._set_ai_busy(False)
+
+        def failed(exc):
+            if not background.alive(self):
+                return
+            self._ai_job = None
+            self.ai_status.setText(str(exc))
+            self._set_ai_busy(False)
+
+        self._set_ai_busy(True)
+        self._ai_job = background.run(self, task, text=tr("Removing…"), can_cancel=False,
+                                      on_done=done, on_error=failed, show_dialog=False)
 
     def apply(self):
         s = self.win.settings

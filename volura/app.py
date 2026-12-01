@@ -4852,7 +4852,8 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
         return self.model_info("Print Bed")
 
     def preferences(self, checked=False):
-        """Window > Preferences: General, Display, Drawing, 3D Mouse and Shortcuts."""
+        """Window > Preferences: General, Display, Drawing, Printers, 3D Mouse, AI assistant
+    and Shortcuts."""
         dlg = PreferencesDialog(self)
         dlg.exec()
         return dlg

@@ -740,6 +740,13 @@ gets for free.
   Rotate and Scale have no letter, and the middle mouse button pans (with Shift it orbits). The
   shortcuts you changed yourself stay as they are and Reset All goes back to the keys of the
   scheme you chose
+- **AI assistant** (*Window > Preferences > AI assistant*): an assistant that thinks along while you
+  work and runs completely locally with llama.cpp; the model does not come with Volura and is
+  downloaded from this page. Two models: one for a recent NVIDIA graphics card with at least 6 GB
+  and one that also runs on the processor, with the advice of what suits this computer; Download
+  with a progress bar, Cancel halfway and Remove takes the model and its runtime out again. The
+  Windows installer asks for the model along the way too, and downloads it with the rest when you
+  want
 - A welcome screen at startup (Help > Welcome to Volura), which can be turned off
 - Export:
   - **STL**: all (or the selected) parts merged into one watertight object
@@ -1006,6 +1013,10 @@ Download [`Volura-windows-setup.exe`](https://github.com/Lexvdpoel/Volura/releas
 and run it. The installer needs no administrator rights (it installs for you only, in
 `%LOCALAPPDATA%\Programs\Volura`), creates a Start menu shortcut and opens `.volura` files with
 Volura. Uninstall through *Settings > Apps*. The installer is available in English and Dutch.
+It also asks whether it may download a model for the AI assistant
+(*Window > Preferences > AI assistant*); saying no is fine and the choice can be changed there
+later. Printer profiles you edited yourself are kept by every install and update, here and in
+`install.sh`; profiles that are new in the release come in next to them.
 
 Prefer no installation? Unpack [`Volura-windows-x86_64.zip`](https://github.com/Lexvdpoel/Volura/releases/latest/download/Volura-windows-x86_64.zip)
 and start `Volura\Volura.exe`. Your settings and your unsaved model live in the app's own data folder

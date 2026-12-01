@@ -126,7 +126,7 @@ def test_dialogs_can_be_made_without_showing(win):
         assert dlg.windowTitle()
     assert ModelInfoDialog(win).page_titles == ["Units", "Statistics", "Print Bed"]
     assert PreferencesDialog(win).page_titles == ["General", "Display", "Drawing", "Printers",
-                                                 "3D Mouse", "Shortcuts"]
+                                                 "3D Mouse", "AI assistant", "Shortcuts"]
 
 
 def test_model_info_has_a_page_list_and_a_page_per_title(win):

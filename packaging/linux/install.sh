@@ -32,12 +32,38 @@ if [ ! -f "$HERE/volura.desktop" ]; then
     exit 1
 fi
 
+# your own printer profile edits survive an update: keep the old profiles, install
+# the new program and put the saved profiles back afterwards; what you had stays as
+# you had it, and profiles that are new in this build simply come in with the copy
+PROF=""
+if [ -d "$DEST" ]; then
+    PROF=$(mktemp -d 2>/dev/null) || PROF="${TMPDIR:-/tmp}/volura-profiles.$$"
+    mkdir -p "$PROF"
+    for d in curaengine/resources uvtools/profiles; do
+        if [ -d "$DEST/$d" ]; then
+            mkdir -p "$PROF/$d"
+            cp -R "$DEST/$d"/. "$PROF/$d"/
+        fi
+    done
+fi
+
 rm -rf "$DEST"
 mkdir -p "$DEST" "$BIN" "$APPS" "$ICONS"
 cp -R "$HERE"/. "$DEST"/
+
+if [ -n "$PROF" ]; then
+    for d in curaengine/resources uvtools/profiles; do
+        if [ -d "$PROF/$d" ]; then
+            mkdir -p "$DEST/$d"
+            cp -R "$PROF/$d"/. "$DEST/$d"/
+        fi
+    done
+    rm -rf "$PROF"
+fi
 chmod 755 "$DEST/Volura"
 
-ln -sf "$DEST/Volura" "$BIN/volura"
+# ln fails on filesystems without symlinks (network drives); a copy still starts Volura
+ln -sf "$DEST/Volura" "$BIN/volura" 2>/dev/null || cp -f "$DEST/Volura" "$BIN/volura"
 if [ -f "$HERE/volura.png" ]; then
     cp "$HERE/volura.png" "$ICONS/volura.png"
 fi

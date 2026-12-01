@@ -89,7 +89,7 @@ def test_model_info_still_reads_the_settings_of_the_window(win):
 def test_preferences_still_holds_the_shortcut_panel(win):
     dlg = app_module.PreferencesDialog(win)
     assert dlg.page_titles == ["General", "Display", "Drawing", "Printers", "3D Mouse",
-                               "Shortcuts"]
+                               "AI assistant", "Shortcuts"]
     assert isinstance(dlg.shortcuts, app_module.ShortcutsPanel)
     assert dlg.shortcuts.select_command("File/New")
 
@@ -101,5 +101,45 @@ def test_the_simplify_dialog_still_lists_the_steps(win):
     dlg.deleteLater()
 
 
+def test_the_ai_page_advises_without_installing_anything(win, tmp_path, monkeypatch):
+    """The page scans the hardware in the background and advises; it downloads nothing
+    by itself, and the unpublished manifest entries cannot be chosen."""
+    monkeypatch.setenv("VOLURA_AI_DIR", str(tmp_path / "ai"))
+    monkeypatch.setattr(app_dialogs.ai_models, "detect",
+                        lambda **kw: {"gpus": [], "ram": 16384})
+    dlg = app_module.PreferencesDialog(win, "AI assistant")
+    try:
+        job = dlg._ai_job
+        assert job is not None and job.wait(60000)
+        QCoreApplication.processEvents()
+        assert dlg.ai_status.text() == "Not installed."
+        assert "Qwen" in dlg.ai_advice.text()          # 16 GB of RAM: the CPU model
+        assert dlg.ai_choice.currentData() == "cpu"
+        for i in range(dlg.ai_choice.count()):         # both models are on the ai-1 release
+            assert dlg.ai_choice.model().item(i).isEnabled()
+        assert not (tmp_path / "ai").exists()          # advising installs nothing
+    finally:
+        dlg.deleteLater()
+
+
+def test_a_dialog_opens_on_the_page_asked_for(win, tmp_path, monkeypatch):
+    """The list and the page beside it agree, also for a page built after the first."""
+    monkeypatch.setenv("VOLURA_AI_DIR", str(tmp_path / "ai"))
+    monkeypatch.setattr(app_dialogs.ai_models, "detect",
+                        lambda **kw: {"gpus": [], "ram": 16384})
+    dlg = app_module.PreferencesDialog(win, "AI assistant")
+    if dlg._ai_job is not None:
+        assert dlg._ai_job.wait(60000)
+        QCoreApplication.processEvents()
+    assert dlg.pages_list.currentRow() == dlg.stack.currentIndex() == 5
+    info = app_module.ModelInfoDialog(win, "Print Bed")
+    assert info.pages_list.currentRow() == info.stack.currentIndex() == 2
+    dlg.pages_list.setCurrentRow(1)
+    assert dlg.stack.currentIndex() == 1
+    info.deleteLater()
+    dlg.deleteLater()
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-q"]))
+

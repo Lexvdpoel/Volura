@@ -1,0 +1,126 @@
+{
+  "release": "ai-1",
+  "base_url": "https://github.com/Lexvdpoel/Volura/releases/download/ai-1/",
+  "options": {
+    "gpu": {
+      "model": "NVIDIA-Nemotron-3.5-Bolt-E4B",
+      "label": "NVIDIA Nemotron 3.5 Bolt E4B (GPU)",
+      "think": true,
+      "ctx": 8192,
+      "licence": "OpenMDW-1.1",
+      "files": [
+        {
+          "name": "nemotron-3.5-bolt-e4b-ud-q4_k_xl-00001-of-00003.gguf",
+          "size": 1656295872,
+          "sha256": "62bc0fa40bac4f94c87cfc64d318d6f3caa56e64c8cbc8ca53f6356e38fe500f"
+        },
+        {
+          "name": "nemotron-3.5-bolt-e4b-ud-q4_k_xl-00002-of-00003.gguf",
+          "size": 1895638048,
+          "sha256": "9f859cf4fa15f71f5a00c33de496731433b5f9891a9c7bdf3243aafd984e7583"
+        },
+        {
+          "name": "nemotron-3.5-bolt-e4b-ud-q4_k_xl-00003-of-00003.gguf",
+          "size": 1508548640,
+          "sha256": "ee8766fa4a3cedeade6af9a1bc9fe107c782c117f2c831d2faf16e0e0069bd4a"
+        },
+        {
+          "name": "LICENSE-OpenMDW-1.1.txt",
+          "size": 2619,
+          "sha256": "2ab44b68365473c112f5092211a38f231cb23e50de68b75a13369adbd76a74df"
+        },
+        {
+          "name": "LICENSE-Apache-2.0.txt",
+          "size": 11358,
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+        },
+        {
+          "name": "NOTICE-models.txt",
+          "size": 1069,
+          "sha256": "9614a7c54fd2881589e1242e1128985c98fd570939603bdab4b999895d7127ed"
+        }
+      ]
+    },
+    "cpu": {
+      "model": "Qwen3.8-4B",
+      "label": "Qwen3.8-4B (CPU)",
+      "think": true,
+      "ctx": 8192,
+      "licence": "Apache-2.0",
+      "files": [
+        {
+          "name": "qwen3.8-4b-q4_k_m-00001-of-00002.gguf",
+          "size": 1901243072,
+          "sha256": "37c0c21deae026cbe490cb35f922236a1efaa7ffb7ecfce131de6ce04d84099d"
+        },
+        {
+          "name": "qwen3.8-4b-q4_k_m-00002-of-00002.gguf",
+          "size": 882203424,
+          "sha256": "ee6fde5f6196c8cb1ff47f226bcbb2beda5e1ce72ef85e2e31542ccd5f4d9d79"
+        },
+        {
+          "name": "LICENSE-Apache-2.0.txt",
+          "size": 11358,
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+        },
+        {
+          "name": "NOTICE-models.txt",
+          "size": 1069,
+          "sha256": "9614a7c54fd2881589e1242e1128985c98fd570939603bdab4b999895d7127ed"
+        }
+      ]
+    }
+  },
+  "runtimes": {
+    "win-cuda": {
+      "files": [
+        {
+          "name": "llama-b12858-bin-win-cuda-13.5-x64.zip",
+          "size": 232569674,
+          "sha256": "f10324f739e3d0b56a85069bc870a84a5f217f2a37202ede33c4a120d4db5e0b"
+        },
+        {
+          "name": "cudart-llama-bin-win-cuda-13.5-x64.zip",
+          "size": 426314199,
+          "sha256": "c2bf4cc202bfbaaa7a0b75f5082457c3811326947bb216059b72839d844e9cba"
+        }
+      ]
+    },
+    "win-vulkan": {
+      "files": [
+        {
+          "name": "llama-b12858-bin-win-vulkan-x64.zip",
+          "size": 39435042,
+          "sha256": "377280d58527a80449248cdacbdd556f4f92e735e3b0de375dc60adf7380f0ed"
+        }
+      ]
+    },
+    "win-cpu": {
+      "files": [
+        {
+          "name": "llama-b12858-bin-win-cpu-x64.zip",
+          "size": 25421298,
+          "sha256": "6be1a0b1e55219299935126468fe50f5b9b74656bbb940492627574dc1c77f31"
+        }
+      ]
+    },
+    "linux-vulkan": {
+      "files": [
+        {
+          "name": "llama-b12858-bin-ubuntu-vulkan-x64.tar.gz",
+          "size": 37436641,
+          "sha256": "b7ff62e5e1a005d7cd1fdd6dd3046d1f17a7dad7df65b6bb70b0a5b256cf0539"
+        }
+      ]
+    },
+    "linux-cpu": {
+      "files": [
+        {
+          "name": "llama-b12858-bin-ubuntu-x64.tar.gz",
+          "size": 23598475,
+          "sha256": "ad3157ecc1cc5be078d3b3928b425bd57dfea1b180e5788cc11bf3571aa9ece6"
+        }
+      ]
+    }
+  }
+}
