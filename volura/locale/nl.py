@@ -4401,6 +4401,9 @@ TRANSLATIONS = {
     'Mounting depth': 'Inbouwdiepte',
     'Displacement': 'Verplaatsing',
     'Bolt holes': 'Boutgaten',
+    'this driver': 'deze luidspreker',
+    'The mounting holes of {name} are not on the baffle: its maker does not publish them, so only the cutout is cut. Set the driver in the cutout, mark its screw holes and drill them by hand.':
+        'De montagegaten van {name} staan niet op het front: de fabrikant publiceert ze niet, dus alleen het gat voor de luidspreker wordt gezaagd. Zet de luidspreker in het gat, teken de schroefgaten af en boor ze met de hand.',
     'How many screws hold the driver; 0 leaves their holes out':
         'Hoeveel schroeven de luidspreker houden; bij 0 vallen hun gaten weg',
     'Xmax {xmax} mm, {vas} litre, {spl} dB SPL. {source}':

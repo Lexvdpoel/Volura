@@ -74,7 +74,7 @@ import manifold3d as mf
 
 from . import boxgen
 from .i18n import tr
-from .speaker_drivers import Driver
+from .speaker_drivers import Driver, holes_note
 from .vector2d import Drawing, default_layer_names, polygon_area, VPath
 
 RHO = 1.204          # kg/m3, air at 20 degrees
@@ -2460,6 +2460,8 @@ def warnings(design: Design) -> list:
     cab = cabinet(design)
     d, air = built_design(design), cab["air"]
     out = list(port_warnings(design, cab))
+    if holes_note(design.driver):
+        out.append(holes_note(design.driver))
     if (d.box == "vented" and cab["port"] is not None
             and cab["port_layout"] != "refused"
             and d.joints == "fingers" and d.port_kind in ("slot", "corners")):

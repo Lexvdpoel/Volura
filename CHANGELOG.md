@@ -6,10 +6,12 @@ What changed in each version of Volura. Downloads are on the
 ## Unreleased
 
 ### New
-- **Over a hundred speaker drivers**: the speaker dialog now knows 110 pro bass and midbass
-  drivers of sixteen brands (B&C, Beyma, Celestion, Ciare, Dayton Audio, Eighteen Sound,
-  Electro-Voice, Faital Pro, Fane, Lavoce, Monacor, P.Audio, Precision Devices, RCF, Sica and
-  Visaton), every value from the maker's own datasheet. The list opens as a menu with a
+- **Over a hundred speaker drivers**: the speaker dialog now knows 123 pro bass and midbass
+  drivers of eighteen brands (B&C, Beyma, Celestion, Ciare, Dayton Audio, Eighteen Sound,
+  Electro-Voice, Eminence, Faital Pro, Fane, JBL, Lavoce, Monacor, P.Audio, Precision Devices,
+  RCF, Sica and Visaton), every value from the maker's own datasheet. Eminence and JBL do not
+  publish their mounting holes: for those drivers the baffle gets only its cutout, and the
+  dialog says to mark and drill the screw holes by hand from the driver itself. The list opens as a menu with a
   submenu per brand, the drivers in it by size, and your own drivers under *My drivers*.
 
 ### Fixed

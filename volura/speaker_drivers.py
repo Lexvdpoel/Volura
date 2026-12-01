@@ -241,6 +241,20 @@ def validate(driver: Driver) -> list[str]:
     return warnings
 
 
+def holes_note(driver: Driver) -> str:
+    """The note for a driver without bolt holes, "" for one with them.
+
+    Some makers (Eminence, JBL) do not publish how many screws hold the driver; Volura then
+    cuts only the hole the driver sits in, and the builder marks the screw holes from the driver
+    itself. The dialog shows this with the warnings, so the baffle is never drilled blind.
+    """
+    if int(driver.bolts) > 0:
+        return ""
+    return tr("The mounting holes of {name} are not on the baffle: its maker does not publish "
+              "them, so only the cutout is cut. Set the driver in the cutout, mark its screw "
+              "holes and drill them by hand.").format(name=driver.name or tr("this driver"))
+
+
 def known_drivers() -> list[Driver]:
     """A copy of the built-in drivers, in the order of the combobox."""
     return [replace(d) for d in KNOWN]
@@ -1032,5 +1046,100 @@ KNOWN: list[Driver] = [
         re=6.1, le=1.5, pe=700, spl=93,
         cutout=422, frame=460, depth=202, bolts=8, bolt_circle=443, bolt_d=7,
         source='Visaton PAW 46 8 Ohm datasheet, visaton.de',
+    ),
+    # ---- drivers whose maker does not publish the mounting holes (Eminence, JBL and three
+    # EV models): bolts=0, so the baffle gets only the cutout and `holes_note` asks the
+    # builder to mark and drill the screw holes from the driver itself. An inductance the
+    # sheet does not give is left at 0.
+    Driver(
+        name='DL12BFH', brand='Electro-Voice', kind='woofer', size_inch=12,
+        fs=60.04, qts=0.307, qes=0.317, qms=9.611, vas=55.02, sd=558.6, xmax=4.06,
+        re=4.4, le=0, pe=300, spl=96,
+        cutout=281, frame=309.6, depth=133.4, bolts=0, bolt_circle=293.7, bolt_d=0,
+        source='Electro-Voice Woofer Data Summary (EV document, copy hosted by Thomann)',
+    ),
+    Driver(
+        name='DL15BFH', brand='Electro-Voice', kind='woofer', size_inch=15,
+        fs=45.63, qts=0.291, qes=0.302, qms=7.684, vas=127.43, sd=889.9, xmax=4.06,
+        re=4.9, le=0, pe=350, spl=96,
+        cutout=357.2, frame=385, depth=152.4, bolts=0, bolt_circle=369.9, bolt_d=0,
+        source='Electro-Voice Woofer Data Summary (EV document, copy hosted by Thomann)',
+    ),
+    Driver(
+        name='DL18MT', brand='Electro-Voice', kind='sub', size_inch=18,
+        fs=32.93, qts=0.36, qes=0.381, qms=6.264, vas=435.72, sd=1257.3, xmax=5.59,
+        re=6.4, le=0, pe=400, spl=94,
+        cutout=425.5, frame=460.5, depth=177.8, bolts=0, bolt_circle=441.3, bolt_d=0,
+        source='Electro-Voice Woofer Data Summary (EV document, copy hosted by Thomann)',
+    ),
+    Driver(
+        name='Beta-8A', brand='Eminence', kind='woofer', size_inch=8,
+        fs=65, qts=0.38, qes=0.42, qms=4.95, vas=23.3, sd=210, xmax=3,
+        re=5.99, le=0.49, pe=225, spl=95.1,
+        cutout=181.1, frame=209.3, depth=88.9, bolts=0, bolt_circle=196.9, bolt_d=5.6,
+        source='Eminence Beta-8A datasheet, eminence.com',
+    ),
+    Driver(
+        name='Kappa Pro-10A', brand='Eminence', kind='woofer', size_inch=10,
+        fs=46, qts=0.2, qes=0.2, qms=10.1, vas=52.2, sd=344.9, xmax=3.2,
+        re=6.5, le=1.15, pe=500, spl=97,
+        cutout=231.9, frame=260.4, depth=110, bolts=0, bolt_circle=247.7, bolt_d=6.9,
+        source='Eminence Kappa Pro-10A datasheet, eminence.com',
+    ),
+    Driver(
+        name='Delta-12A', brand='Eminence', kind='woofer', size_inch=12,
+        fs=55, qts=0.43, qes=0.46, qms=5.27, vas=81.3, sd=519.5, xmax=2.4,
+        re=6.3, le=0.74, pe=400, spl=98.3,
+        cutout=281.2, frame=305.6, depth=135.9, bolts=0, bolt_circle=294.4, bolt_d=6.4,
+        source='Eminence Delta-12A datasheet, eminence.com',
+    ),
+    Driver(
+        name='Kappalite 3012LF', brand='Eminence', kind='sub', size_inch=12,
+        fs=37, qts=0.32, qes=0.34, qms=6.94, vas=106.65, sd=545.4, xmax=9.1,
+        re=5.6, le=0.98, pe=450, spl=95.5,
+        cutout=280.9, frame=314.5, depth=152.4, bolts=0, bolt_circle=295.2, bolt_d=7.1,
+        source='Eminence Kappalite 3012LF datasheet, eminence.com',
+    ),
+    Driver(
+        name='Kappa-15A', brand='Eminence', kind='woofer', size_inch=15,
+        fs=33, qts=0.32, qes=0.33, qms=8.9, vas=321.3, sd=856.3, xmax=4,
+        re=5.22, le=1.05, pe=450, spl=100.5,
+        cutout=352.3, frame=385.1, depth=155.7, bolts=0, bolt_circle=369.8, bolt_d=6.4,
+        source='Eminence Kappa-15A datasheet, eminence.com',
+    ),
+    Driver(
+        name='Kappalite 3015LF', brand='Eminence', kind='sub', size_inch=15,
+        fs=44, qts=0.46, qes=0.48, qms=8.97, vas=150.9, sd=881.1, xmax=9.6,
+        re=5.5, le=0.93, pe=450, spl=98.4,
+        cutout=356.4, frame=389.1, depth=184.2, bolts=0, bolt_circle=369.8, bolt_d=7.1,
+        source='Eminence Kappalite 3015LF datasheet, eminence.com',
+    ),
+    Driver(
+        name='Sigma Pro-18A-2', brand='Eminence', kind='sub', size_inch=18,
+        fs=28, qts=0.29, qes=0.3, qms=8.28, vas=441.2, sd=1140, xmax=6.1,
+        re=6.29, le=1.9, pe=650, spl=99,
+        cutout=420.6, frame=457.2, depth=207, bolts=0, bolt_circle=438.2, bolt_d=7.1,
+        source='Eminence Sigma Pro-18A-2 datasheet, eminence.com',
+    ),
+    Driver(
+        name='2206H', brand='JBL', kind='woofer', size_inch=12,
+        fs=52, qts=0.32, qes=0.34, qms=4.5, vas=62, sd=550, xmax=7.5,
+        re=5.3, le=1.5, pe=600, spl=95,
+        cutout=280, frame=311, depth=127, bolts=0, bolt_circle=294, bolt_d=0,
+        source='JBL Professional 2206H/J datasheet, jblpro.com',
+    ),
+    Driver(
+        name='2226H', brand='JBL', kind='woofer', size_inch=15,
+        fs=40, qts=0.31, qes=0.33, qms=5, vas=175, sd=880, xmax=7.6,
+        re=5, le=1.75, pe=600, spl=97,
+        cutout=355, frame=388, depth=137, bolts=0, bolt_circle=370, bolt_d=0,
+        source='JBL Professional 2226G/H/J datasheet, jblpro.com',
+    ),
+    Driver(
+        name='2241H', brand='JBL', kind='sub', size_inch=18,
+        fs=35, qts=0.4, qes=0.43, qms=5.7, vas=310, sd=1240, xmax=7.6,
+        re=5, le=1.75, pe=600, spl=98,
+        cutout=427, frame=464, depth=191, bolts=0, bolt_circle=441, bolt_d=0,
+        source='JBL Professional 2241G/H datasheet, jblpro.com',
     ),
 ]

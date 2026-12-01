@@ -71,7 +71,7 @@ from . import joints
 from . import speaker_box as sb
 from . import speaker_horn as sh
 from .i18n import tr
-from .speaker_drivers import Driver, _num as json_num, known_drivers
+from .speaker_drivers import Driver, _num as json_num, holes_note, known_drivers
 from .vector2d import Drawing, default_layer_names, polygon_area, VPath
 
 RHO, C_AIR, P_REF = sb.RHO, sb.C_AIR, sb.P_REF
@@ -2101,7 +2101,7 @@ def warnings(design: Design) -> list:
     """What is wrong with this top, as sentences for the dialog."""
     d = clamp(design)
     r = response(d)
-    out = []
+    out = [holes_note(d.driver)] if holes_note(d.driver) else []
     cab = cabinet(d)
     if cab["port"] is not None and cab["port_layout"] == "refused":
         # the woofer box of a top can be refused its port like any box: say so, and what fits

@@ -21,7 +21,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import pytest  # noqa: E402
 
 from volura.speaker_drivers import (KNOWN, Driver, compute_qts, drivers_from_json,  # noqa: E402
-                                    drivers_to_json, find_driver, known_drivers, validate)
+                                    drivers_to_json, find_driver, holes_note, known_drivers,
+                                    validate)
 
 GOOD = Driver(name="Test 15", brand="Tested", size_inch=15.0, fs=35.0, qts=0.35, qes=0.4,
               qms=4.7, vas=45.0, sd=800.0, xmax=6.0, re=6.0, le=0.6, pe=400.0, spl=95.0,
@@ -42,7 +43,10 @@ def test_every_built_in_driver_has_every_number_a_box_needs():
         for field in NEEDED:
             assert getattr(drv, field) > 0.0, f"{drv.name}: {field} is missing"
         assert drv.kind in ("sub", "woofer"), f"{drv.name}: kind {drv.kind}"
-        assert drv.bolts > 0 and drv.bolt_d > 0.0, f"{drv.name}: no bolt circle to drill"
+        if drv.bolts == 0:          # the maker does not publish them: the builder is told
+            assert holes_note(drv), f"{drv.name}: no bolt holes and nothing said about it"
+        else:
+            assert drv.bolt_d > 0.0, f"{drv.name}: no bolt circle to drill"
         assert drv.frame >= drv.cutout, f"{drv.name}: the frame is smaller than the cutout"
         assert drv.source, f"{drv.name}: where the numbers come from is not known"
 
@@ -208,3 +212,31 @@ def test_known_drivers_are_copies_of_the_list():
     got.append(Driver(name="extra"))
     assert KNOWN[0].name != "hernoemd"
     assert len(known_drivers()) == len(KNOWN)
+
+
+def test_a_driver_without_published_holes_gets_only_its_cutout_and_a_note():
+    """Eminence and JBL do not publish their screw holes: no holes on the baffle, and every
+    kind of cabinet tells the builder to mark and drill them by hand."""
+    from volura import speaker_box as sb
+    from volura import speaker_horn as sh
+    from volura import speaker_top as st
+    drv = find_driver("Kappa-15A")
+    assert drv.brand == "Eminence" and drv.bolts == 0
+    note = holes_note(drv)
+    assert "Kappa-15A" in note and holes_note(find_driver("15PS100")) == ""
+    box = sb.Design(drv, box="vented", alignment="flat", power=100.0)
+    assert note in sb.warnings(box)
+    with_bolts = sb.Design(find_driver("15PS100"), box="vented", alignment="flat", power=100.0)
+    assert note not in sb.warnings(with_bolts)
+
+    def loops(design):
+        return sum(len(it["holes"]) for it in sb.design_panels(design))
+    # the driver with bolts has its cutout plus one loop per bolt more than without
+    bolted = sb.Design(drv.__class__(**{**drv.to_dict(), "bolts": 8, "bolt_d": 6.5}),
+                       box="vented", alignment="flat", power=100.0)
+    assert loops(bolted) == loops(box) + 8
+    small = find_driver("Beta-8A")
+    horn = sh.resolved(sh.clamp(sh.Design(small, horn="front", fc=40.0, size=40.0, power=200.0)))
+    assert holes_note(small) in sh.warnings(horn)
+    top = st.Design(find_driver("Delta-12A"), st.default_cd(), box="vented")
+    assert holes_note(find_driver("Delta-12A")) in st.warnings(top)

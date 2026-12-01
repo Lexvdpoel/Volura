@@ -82,7 +82,7 @@ import numpy as np
 from . import boxgen
 from . import speaker_box as sb
 from .i18n import tr
-from .speaker_drivers import Driver
+from .speaker_drivers import Driver, holes_note
 from .vector2d import Drawing, VPath, default_layer_names, polygon_area
 
 RHO, C_AIR, P_REF = sb.RHO, sb.C_AIR, sb.P_REF
@@ -2384,7 +2384,7 @@ def warnings(design: Design) -> list:
     """What is wrong with this horn in this cabinet, as sentences for the dialog."""
     cab = cabinet(design)
     d, p, air = cab["design"], cab["plan"], cab["air"]
-    out = []
+    out = [holes_note(design.driver)] if holes_note(design.driver) else []
     bad = [it["label"] for it in design_panels(design) if not it["fits"]]
     if bad:
         out.append(tr("The holes of {panels} do not fit with {m} mm of margin: this cabinet "

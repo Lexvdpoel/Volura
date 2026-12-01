@@ -903,7 +903,7 @@ gets for free.
 - **Sheet size and automatic arrange** (nesting) over one or more sheets
 - **Boxes with finger joints**, on the worksheet or as a 3D preview
 - **Speaker cabinet**: a box, a horn or a two-way top from the Thiele-Small data of a driver -
-  over a hundred pro drivers of sixteen brands to choose from, by brand, or one of your own -
+  over 120 pro drivers of eighteen brands to choose from, by brand, or one of your own -
   sealed, vented, a front loaded horn, a tapped horn, or a box for the woofer with a printed
   waveguide and a compression driver - with the response (also as the cabinet stands without
   the crossover filters), excursion, port or mouth velocity and impedance, warnings, a cut list,
