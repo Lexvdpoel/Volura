@@ -24,7 +24,7 @@ from PySide6.QtCore import QCoreApplication  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 import volura.app as app_module  # noqa: E402
-from volura import nesting, speaker_dialogs, speaker_horn  # noqa: E402
+from volura import nesting, speaker_box, speaker_dialogs, speaker_horn  # noqa: E402
 from volura.settings import qsettings  # noqa: E402
 
 _app = QApplication.instance() or QApplication(sys.argv[:1])
@@ -107,6 +107,11 @@ def horn_options(box="front_horn", **changes):
 
 # ------------------------------------------------------------------ the pages
 
+def graph_tab(dlg, key: str) -> int:
+    """The number of the tab of one of the graphs, so a test does not depend on their order."""
+    return next(i for i, (k, _label, _unit) in enumerate(speaker_dialogs.GRAPHS) if k == key)
+
+
 def test_a_horn_takes_the_place_of_the_port_page(no_speaker_settings):
     with speaker_dialog() as dlg:
         dlg.box.setCurrentIndex(dlg.box.findData("front_horn"))
@@ -145,13 +150,34 @@ def test_the_dialog_plots_the_curves_of_a_horn(no_speaker_settings):
         built = dlg.design()
         assert isinstance(built, speaker_horn.Design)
         want = speaker_horn.response(built.driver, built)
-        for key in ("spl", "excursion_mm", "impedance", "mouth_ms", "throat_ms", "port_ms"):
+        for key in ("spl", "max_spl", "phase_deg", "delay_ms", "excursion_mm", "impedance",
+                    "mouth_ms", "throat_ms", "port_ms"):
             assert key in dlg.curves()
         assert np.allclose(np.asarray(dlg.curves()["spl"], dtype=float),
                            np.asarray(want["spl"], dtype=float))
         names = [dlg.summary.item(r, 0).text() for r in range(dlg.summary.rowCount())]
         assert "Low end -3 dB" in names
         assert "Mouth of the matched one" in names
+
+
+def test_the_maximum_of_a_horn_names_the_limit_that_rules_it(no_speaker_settings):
+    """A horn is held down by the air in its duct as much as by its cone, so the graph of the
+    maximum has to say which of the two rules, and in the words the model speaks."""
+    with speaker_dialog() as dlg:
+        dlg.fill_drivers("18DS115")
+        dlg.box.setCurrentIndex(dlg.box.findData("front_horn"))
+        dlg._recompute()
+        dlg.graph_tabs.setCurrentIndex(graph_tab(dlg, "max_spl"))
+        note = dlg.graph_note.text()
+        assert "held down by" in note
+        assert any(str(v) in note for v in speaker_box.SPL_LIMITS.values())
+        want = speaker_horn.response(dlg.design().driver, dlg.design())
+        top = np.asarray(dlg.curves()["max_spl"], dtype=float)
+        assert np.all(np.isfinite(top))
+        assert list(top) == pytest.approx(list(np.asarray(want["max_spl"], dtype=float)),
+                                          rel=1e-9)
+        dlg.graph.resize(520, 300)
+        assert not dlg.graph.grab().isNull()
 
 
 def test_the_horn_section_is_drawn_for_a_horn_and_empty_for_a_box(no_speaker_settings):

@@ -1306,6 +1306,12 @@ def response(driver: Driver, design: Design, freqs=None, power=None) -> dict:
     where part 1 gives the velocity in the port this gives the velocity at the `mouth_ms`,
     and `throat_ms` is the velocity in the throat, where the noise of the air starts first.
 
+    Along with these the dict carries how loud the horn gets, exactly as part 1 does it:
+    `max_spl` is the dB SPL at which the first limit is reached, `max_spl_w` the wattage that
+    does it, `max_spl_limit` which of the limits rules at every frequency and `max_spl_text`
+    the sentence of it; `phase_deg` is the phase of the pressure at one metre and `delay_ms`
+    the group delay.
+
     A design that is not filled in yet gets its sizes from `rules` first, so the dialog can
     call this with whatever the user has typed so far.
     """
@@ -1323,14 +1329,53 @@ def response(driver: Driver, design: Design, freqs=None, power=None) -> dict:
     w = 2.0 * np.pi * f
     s_drive = horn_duct(d)[0][0]
     excursion = math.sqrt(2.0) * np.abs(ud) / (w * e["sd"]) * 1000.0       # mm, peak
-    return {"freqs": f, "spl": pressure_at(d.space, u_mouth, f),
-            "excursion_mm": excursion,
-            "mouth_ms": math.sqrt(2.0) * np.abs(u_mouth) / max(1e-9, d.sm),
-            "throat_ms": math.sqrt(2.0) * np.abs(u_duct) / max(1e-9, s_drive),
-            "port_ms": math.sqrt(2.0) * np.abs(u_mouth) / max(1e-9, d.sm),
-            "impedance": sb.impedance(e, _filters(d), f, zload),
-            "filter_db": 20.0 * np.log10(np.abs(sb.filter_response(f, _filters(d))) + 1e-30),
-            "cone": ud, "port_flow": u_mouth, "duct_flow": u_duct, "load": zload}
+    out = {"freqs": f, "spl": pressure_at(d.space, u_mouth, f),
+           "excursion_mm": excursion,
+           "mouth_ms": math.sqrt(2.0) * np.abs(u_mouth) / max(1e-9, d.sm),
+           "throat_ms": math.sqrt(2.0) * np.abs(u_duct) / max(1e-9, s_drive),
+           "port_ms": math.sqrt(2.0) * np.abs(u_mouth) / max(1e-9, d.sm),
+           "impedance": sb.impedance(e, _filters(d), f, zload),
+           "filter_db": 20.0 * np.log10(np.abs(sb.filter_response(f, _filters(d))) + 1e-30),
+           "cone": ud, "port_flow": u_mouth, "duct_flow": u_duct, "load": zload}
+    out.update(_max_spl(d, f, out["spl"], excursion, out["throat_ms"], out["mouth_ms"], p))
+    out["phase_deg"], out["delay_ms"] = sb.phase_delay(1j * w * u_mouth, f)
+    return out
+
+
+def _max_spl(design: Design, freqs, spl, excursion, throat, mouth, power) -> dict:
+    """The ceiling of a horn, out of the curves that `power` watts give.
+
+    Four limits take turns: the cone at Xmax, the air in the throat and at the mouth at the
+    speed where it starts to make noise (`THROAT_VMAX` and `MOUTH_VMAX`), and the coil at the
+    rating of the drivers, or the wattage of the design when the user set one that is lower.
+    Along with the keys of `speaker_box.spl_ceiling` this gives `max_spl_w`, the wattage that
+    reaches the ceiling.
+    """
+    p = max(_num(power, tr("Power")), 1e-30)
+    limits = []
+    xmax = max(0.0, _num(design.driver.xmax, tr("Xmax")))
+    if xmax > 0:
+        limits.append(("excursion", excursion, xmax, 1.0))
+    limits.append(("throat", throat, THROAT_VMAX, 1.0))
+    limits.append(("mouth", mouth, MOUTH_VMAX, 1.0))
+    limits.append(("power", np.full(np.shape(spl), p), sb.power_ceiling(design), 2.0))
+    out = sb.spl_ceiling(freqs, spl, limits)
+    out["max_spl_w"] = out["max_spl_gain"] * max(_num(power, tr("Power")), 0.0)
+    return out
+
+
+def max_spl(design: Design, freqs=None) -> dict:
+    """The loudest the horn gets at every frequency, and the limit that holds it there.
+
+    The same keys as `speaker_box.max_spl`: `spl` is the dB SPL at one metre of the level
+    where the *first* limit is reached - the cone at Xmax, the air in the throat or at the
+    mouth, or the drivers at their rating, with the filters of the design on - `w` the
+    wattage that reaches it, `limit` which of them rules and `text` the sentence for the
+    summary.
+    """
+    r = response(design.driver, design, freqs)
+    return {"freqs": r["freqs"], "spl": r["max_spl"], "w": r["max_spl_w"],
+            "limit": r["max_spl_limit"], "text": r["max_spl_text"]}
 
 
 # ------------------------------------------------------------- the low end

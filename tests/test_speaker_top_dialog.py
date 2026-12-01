@@ -126,6 +126,11 @@ def wait_pieces(dlg) -> str:
     return dlg.wg_pieces_note.text()
 
 
+def graph_tab(dlg, key: str) -> int:
+    """The number of the tab of one of the graphs, so a test does not depend on their order."""
+    return next(i for i, (k, _label, _unit) in enumerate(speaker_dialogs.GRAPHS) if k == key)
+
+
 def top_options(**changes):
     """A small top of the 8 inch woofer: a waveguide that fits a normal bed and builds quickly."""
     o = speaker_dialogs.defaults()
@@ -168,7 +173,9 @@ def test_a_top_replaces_the_type_of_box_by_the_box_of_the_woofer(no_speaker_sett
         assert dlg.result_tabs.isTabVisible(dlg._parts_tab)
         assert not dlg.result_tabs.isTabVisible(dlg._section_tab)
         assert not dlg.top_graph.isHidden()
-        assert dlg.graph_tabs.isHidden()
+        shown = [speaker_dialogs.GRAPHS[i][0] for i in range(dlg.graph_tabs.count())
+                 if dlg.graph_tabs.isTabVisible(i)]
+        assert shown == list(speaker_dialogs.TOP_GRAPHS)
         assert dlg.alignment.isEnabled() and dlg.shape.isEnabled()
         assert dlg.hipass.isEnabled() and not dlg.lowpass.isEnabled()
         assert dlg.top_box.currentData() == "vented"
@@ -185,7 +192,9 @@ def test_turning_back_to_a_box_leaves_part_1_as_it_was(no_speaker_settings):
         dlg._recompute()
         assert not dlg.tabs.isTabVisible(dlg._top_tab)
         assert not dlg.result_tabs.isTabVisible(dlg._parts_tab)
-        assert dlg.graph_tabs.isHidden() is False and dlg.top_graph.isHidden()
+        assert not dlg.graph_tabs.isHidden() and dlg.top_graph.isHidden()
+        assert dlg.top_curve.isHidden()
+        assert all(dlg.graph_tabs.isTabVisible(i) for i in range(dlg.graph_tabs.count()))
         assert dlg.wg_note.text() == "" and dlg.wg_pieces_note.text() == ""
         box = speaker_dialogs.design_from_options(dlg.options())
         assert not isinstance(box, speaker_top.Design) and box.box == "vented"
@@ -323,6 +332,50 @@ def test_the_dialog_plots_the_summed_response_of_a_top(no_speaker_settings):
         names = [dlg.summary.item(r, 0).text() for r in range(dlg.summary.rowCount())]
         assert "Coverage" in names and "Crossover" in names and "Waveguide" in names
         assert dlg.top_graph.curves is dlg.curves()
+
+
+def test_a_top_shows_only_the_curves_it_has_over_its_own_band(no_speaker_settings):
+    """The response of a top carries no curve of the cone or of the port of its box, so those
+    tabs stay away, but what it does with a transient is worth seeing - and on the band of a
+    top, not the decade of the lumped model."""
+    with speaker_dialog() as dlg:
+        top_fields(dlg)
+        dlg._recompute()
+        assert not dlg._error
+        want = speaker_top.response(dlg.design())
+        for key in ("max_spl", "phase_deg", "delay_ms", "impedance"):
+            dlg.graph_tabs.setCurrentIndex(graph_tab(dlg, key))
+            assert not dlg.top_curve.isHidden()
+            assert dlg.top_graph.isHidden() and dlg.graph.isHidden()
+            assert dlg.top_curve.key == key and dlg.top_curve.HI > speaker_box.FREQ_HI
+            assert list(dlg.curves()[key]) == pytest.approx(list(want[key]), rel=1e-9)
+        dlg.graph_tabs.setCurrentIndex(graph_tab(dlg, "max_spl"))
+        assert dlg.graph_note.text() == speaker_dialogs.tr(
+            "The maximum is held down by {what}.").format(
+                what=dlg.curves()["max_spl_text"])
+        dlg.top_curve.resize(520, 300)
+        assert not dlg.top_curve.grab().isNull()
+        dlg.graph_tabs.setCurrentIndex(graph_tab(dlg, "spl"))
+        assert not dlg.top_graph.isHidden() and dlg.top_curve.isHidden()
+        assert dlg.graph_note.text().startswith("The dashed line is the crossover")
+
+
+def test_a_top_leaves_the_tab_of_a_curve_it_has_not(no_speaker_settings):
+    """Whoever looked at the excursion of a box and then chooses a top cannot keep that tab: the
+    response of a top has no curve of the cone. Turning back to a box gives the tab back."""
+    with speaker_dialog() as dlg:
+        dlg._set_data(dlg.box, "vented")
+        dlg._recompute()
+        dlg.graph_tabs.setCurrentIndex(graph_tab(dlg, "excursion_mm"))
+        top_fields(dlg)
+        dlg._enable_fields()
+        assert dlg._graph_key() == "spl"
+        assert not dlg.top_graph.isHidden() and dlg.top_curve.isHidden()
+        dlg._set_data(dlg.box, "vented")
+        dlg._enable_fields()
+        assert dlg._graph_key() == "spl"
+        assert dlg.graph_tabs.isTabVisible(graph_tab(dlg, "excursion_mm"))
+        assert dlg.graph_tabs.isTabVisible(graph_tab(dlg, "port_ms"))
 
 
 def test_the_parts_table_says_what_to_order(no_speaker_settings):

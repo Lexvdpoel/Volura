@@ -4489,6 +4489,11 @@ TRANSLATIONS = {
     'dB SPL': 'dB SPL',
     'Excursion': 'Uitwijking',
     'Port velocity': 'Poortsnelheid',
+    'Maximum SPL': 'Maximaal SPL',
+    'Phase': 'Fase',
+    'Group delay': 'Groepsvertraging',
+    'The maximum is held down by {what}.':
+        'Het maximum wordt teruggehouden door {what}.',
     'The dashed line is the maximum excursion Xmax of the driver.':
         'De stippellijn is de maximale uitwijking Xmax van de luidspreker.',
     'The dashed line is {v} m/s; above it the air of the port starts to chuff.':
@@ -4596,6 +4601,19 @@ TRANSLATIONS = {
     '{n} parts of the preview clash: {parts}':
         '{n} delen van het voorbeeld staan in elkaar: {parts}',
     'How many of this driver one cabinet holds': 'Hoeveel van deze luidspreker één kast bevat',
+    'excursion': 'de uitwijking',
+    'port velocity': 'de snelheid van de poort',
+    'throat velocity': 'de snelheid in de keel',
+    'mouth velocity': 'de snelheid bij de monding',
+    'woofer power': 'het vermogen van de woofer',
+    'horn driver power': 'het vermogen van de hoornluidspreker',
+    'power': 'het vermogen',
+    'nothing to say about it yet': 'daar is nog niets over te zeggen',
+    '{what} over the whole band': '{what} over het hele gebied',
+    '{what} below {f} Hz': '{what} onder {f} Hz',
+    '{what} above {f} Hz': '{what} boven {f} Hz',
+    '{what} between {f1} and {f2} Hz': '{what} tussen {f1} en {f2} Hz',
+    'no limit is known for this driver': 'van deze luidspreker is geen grens bekend',
     # Bass horns: the flare of the duct, the folds it is laid in and the cabinet around it
     # (volura/speaker_horn.py)
     'Horn': 'Hoorn',

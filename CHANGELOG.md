@@ -6,6 +6,9 @@ What changed in each version of Volura. Downloads are on the
 ## Unreleased
 
 ### New
+- **Maximum SPL, phase and group delay**: every speaker cabinet gets three more graphs: how loud
+  it can play at each frequency and which limit holds it there (excursion, power or port air),
+  and the phase and group delay of its sound with the filters.
 - **Named vented alignments and a driver check**: next to *Flat* the vented box offers the
   classic QB3, SBB4, C4, EBS and quasi-Chebyshev alignments, and the sealed box quick Qtc
   choices. The driver page gives the EBP (fs/Qes) with the box it suits, and the driver
@@ -26,6 +29,7 @@ What changed in each version of Volura. Downloads are on the
   submenu per brand, the drivers in it by size, and your own drivers under *My drivers*.
 
 ### Fixed
+- The subsonic filter of a speaker cabinet was computed with a mirrored phase (its level was right).
 - Window > Preferences and Model Info opened on their first page when another one was asked for.
 - A port mouth placed exactly on the margin of the baffle was reported as not fitting.
 - The cabinet sketches: the driver of a front loaded horn faced into a wall instead of into

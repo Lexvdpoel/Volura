@@ -93,6 +93,11 @@ def speaker_dialog():
         dlg.deleteLater()
 
 
+def graph_tab(dlg, key: str) -> int:
+    """The number of the tab of one of the graphs, so a test does not depend on their order."""
+    return next(i for i, (k, _label, _unit) in enumerate(speaker_dialogs.GRAPHS) if k == key)
+
+
 def sealed_options(**changes):
     """A small sealed cabinet that does not need a port search."""
     o = speaker_dialogs.defaults()
@@ -191,7 +196,7 @@ def test_a_sealed_cabinet_says_that_it_has_no_port(no_speaker_settings):
     with speaker_dialog() as dlg:
         dlg._set_data(dlg.box, "sealed")
         dlg._recompute()
-        dlg.graph_tabs.setCurrentIndex(2)
+        dlg.graph_tabs.setCurrentIndex(graph_tab(dlg, "port_ms"))
         assert dlg.curves() is not None
         assert dlg.graph.message == "This cabinet has no port."
 
@@ -484,9 +489,75 @@ def test_the_gray_line_is_left_away_when_there_is_nothing_to_compare(no_speaker_
         assert dlg.graph._no_filter() is None
         dlg.filters.setChecked(True)
         dlg._recompute()
-        dlg.graph_tabs.setCurrentIndex(1)
+        dlg.graph_tabs.setCurrentIndex(graph_tab(dlg, "excursion_mm"))
         assert dlg.graph._no_filter() is None
         assert not dlg.graph.grab().isNull()
+
+
+def test_the_impedance_is_drawn_as_much_ohm_as_it_is(no_speaker_settings):
+    """The load an amplifier sees is a complex number while the axis of the graph is in ohm, so
+    the curve comes as its absolute value; a level or a phase keeps its sign."""
+    with speaker_dialog() as dlg:
+        dlg._set_data(dlg.box, "vented")
+        dlg._recompute()
+        z = np.asarray(dlg.curves()["impedance"])
+        assert np.iscomplexobj(z) and np.any(np.abs(z.imag) > 1.0)
+        assert list(dlg.graph._values("impedance")) == pytest.approx(np.abs(z), rel=1e-12)
+        assert float(np.min(dlg.graph._values("phase_deg"))) < 0.0
+
+
+def test_the_maximum_stands_under_a_graph_of_its_own(no_speaker_settings):
+    """The maximum is a level like the response, so it comes on the axis of the response
+    without a line at zero, and the words under it say which limit holds the level down."""
+    with speaker_dialog() as dlg:
+        dlg._set_data(dlg.box, "vented")
+        dlg._recompute()
+        dlg.graph_tabs.setCurrentIndex(graph_tab(dlg, "max_spl"))
+        assert dlg.graph.key == "max_spl" and dlg.graph._no_filter() is None
+        spl = np.asarray(dlg.curves()["max_spl"], dtype=float)
+        assert np.all(np.isfinite(spl))
+        lo, _hi = dlg.graph._limits(spl, None)
+        assert lo > 0.0, "a level of a hundred decibels needs no axis down to zero"
+        assert dlg.graph_note.text() == speaker_dialogs.tr(
+            "The maximum is held down by {what}.").format(what=dlg.curves()["max_spl_text"])
+
+
+def test_a_cabinet_that_knows_no_limit_says_that_rather_than_a_band(no_speaker_settings):
+    """A driver without Xmax and without a wattage has no ceiling to draw; the words under the
+    graph then say that, instead of pretending that a limit holds the level down."""
+    with speaker_dialog() as dlg:
+        dlg._set_data(dlg.box, "sealed")
+        dlg._recompute()
+        dlg.graph_tabs.setCurrentIndex(graph_tab(dlg, "max_spl"))
+        words = speaker_dialogs.tr("no limit is known for this driver")
+        grid = np.asarray(dlg.curves()["freqs"], dtype=float)
+        dlg._curves = dict(dlg.curves(), max_spl_limit=np.full(grid.shape, "", dtype=object),
+                           max_spl_text=words)
+        dlg._draw()
+        assert dlg.graph_note.text() == words
+        assert "held down" not in dlg.graph_note.text()
+        dlg.graph.resize(520, 300)
+        assert not dlg.graph.grab().isNull()
+
+
+def test_every_graph_of_a_cabinet_draws_a_line_of_its_own(no_speaker_settings):
+    """Every tab of the graphs has to give a curve with numbers and an axis of its own, or the
+    tab is an empty promise; the phase and the delay belong with the response."""
+    with speaker_dialog() as dlg:
+        dlg._set_data(dlg.box, "vented")
+        dlg._recompute()
+        curves = dlg.curves()
+        grid = np.asarray(curves["freqs"], dtype=float)
+        for i, (key, _label, unit) in enumerate(speaker_dialogs.GRAPHS):
+            dlg.graph_tabs.setCurrentIndex(i)
+            assert dlg.graph.key == key and dlg.graph.unit == unit
+            values = dlg.graph._values(key)
+            assert values.shape == grid.shape and np.all(np.isfinite(values))
+            dlg.graph.resize(520, 300)
+            assert not dlg.graph.grab().isNull()
+        assert np.any(np.abs(np.asarray(curves["phase_deg"], dtype=float)) > 1.0)
+        delay = np.asarray(curves["delay_ms"], dtype=float)
+        assert np.all(np.isfinite(delay)) and float(np.max(delay)) > 0.5
 
 
 # ------------------------------------------------------------------ dialog to document

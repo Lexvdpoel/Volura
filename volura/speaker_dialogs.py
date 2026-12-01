@@ -52,9 +52,17 @@ SHEET, MODEL = "sheet", "model"
 
 #: the graphs, with the key of the curve in speaker_box.response and the unit of its axis
 GRAPHS = (("spl", tr("Response"), tr("dB SPL")),
+          ("max_spl", tr("Maximum SPL"), tr("dB SPL")),
           ("excursion_mm", tr("Excursion"), "mm"),
           ("port_ms", tr("Port velocity"), "m/s"),
+          ("phase_deg", tr("Phase"), "°"),
+          ("delay_ms", tr("Group delay"), "ms"),
           ("impedance", tr("Impedance"), "Ω"))
+
+#: of these the curves a top has: the response of a top carries no curve of the cone or of the
+#: port of its box, but how loud it gets and what it does to a transient are worth seeing over
+#: the wide band a top plays
+TOP_GRAPHS = ("spl", "max_spl", "phase_deg", "delay_ms", "impedance")
 
 #: how the panels are joined, in the words of the shop
 JOINT_CHOICES = (("butt", tr("Butt joints (CNC router)")),
@@ -522,7 +530,7 @@ class ResponseGraph(QWidget):
         data = None
         if self.curves is not None:
             freqs = np.asarray(self.curves["freqs"], dtype=float)
-            values = np.asarray(self.curves[self.key], dtype=float)
+            values = self._values(self.key)
             keep = np.isfinite(values) & np.isfinite(freqs) & (freqs > 0)
             if int(keep.sum()) >= 2:
                 data = (freqs[keep], values[keep])
@@ -539,6 +547,16 @@ class ResponseGraph(QWidget):
             self._draw_limit(p, area, lo, hi)
         self._draw_curve(p, area, lo, hi, data[0], data[1], QColor("#1565c0"), False)
         self._draw_axes(p, area, lo, hi)
+
+    def _values(self, key: str) -> np.ndarray:
+        """One curve as real numbers; an impedance as its absolute value.
+
+        Only a complex curve (the impedance) becomes its absolute value, like on the graph of a
+        top: the axis is in ohm and an amplifier sees the whole number. A level in dB or a phase
+        in degrees keeps its sign.
+        """
+        raw = np.asarray(self.curves[key])
+        return (np.abs(raw) if np.iscomplexobj(raw) else raw).astype(float)
 
     def _no_filter(self):
         """The response of the box alone: the SPL with the filters of the crossover out.
@@ -567,7 +585,7 @@ class ResponseGraph(QWidget):
                 hi = max(hi, float(np.max(gray[keep])))
         if self.limit > 0:
             lo, hi = min(lo, self.limit), max(hi, self.limit)
-        if self.key != "spl":
+        if self.key not in ("spl", "max_spl"):
             lo = min(lo, 0.0)
         if hi <= lo:
             hi = lo + 1.0
@@ -588,6 +606,10 @@ class ResponseGraph(QWidget):
         font.setPointSizeF(max(6.5, float(p.font().pointSizeF()) - 1.0))
         return font
 
+    def _tick_label(self, tick: float) -> str:
+        """The number under one tick of the frequency axis."""
+        return f"{tick:g}"
+
     def _draw_grid(self, p, area, lo, hi):
         """The thin lines of the grid, with the number of every one of them."""
         p.setFont(self._small(p))
@@ -599,7 +621,7 @@ class ResponseGraph(QWidget):
             p.drawLine(int(x), area.top(), int(x), area.bottom())
             p.setPen(QColor("#666666"))
             p.drawText(QRect(int(x) - 18, area.bottom() + 4, 36, 14),
-                       Qt.AlignHCenter | Qt.AlignTop, f"{tick:g}")
+                       Qt.AlignHCenter | Qt.AlignTop, self._tick_label(tick))
         step = _nice_step(hi - lo)
         value = math.ceil(lo / step) * step
         while value <= hi + 1e-9:
@@ -655,6 +677,22 @@ class ResponseGraph(QWidget):
                    Qt.AlignLeft | Qt.AlignBottom, self.unit)
         p.drawText(QRect(2, area.bottom() + 2, self.LEFT - 4, 16),
                    Qt.AlignLeft | Qt.AlignTop, "Hz")
+
+
+class TopCurveGraph(ResponseGraph):
+    """One curve of a top over the band a top plays.
+
+    The graphs of part 1 stop at 1 kHz, where the lumped model ends; a top is designed to
+    20 kHz and so gets the axis of `TopResponseGraph` under the single curve of
+    `ResponseGraph`.
+    """
+
+    LEFT, TOP, RIGHT, BOTTOM = 46, 10, 12, 24
+    LO, HI = 20.0, st.FREQ_TOP
+    XTICKS = (20.0, 50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10000.0, 20000.0)
+
+    def _tick_label(self, tick: float) -> str:
+        return f"{tick / 1000:g}k" if tick >= 1000 else f"{tick:g}"
 
 
 class HornSectionGraph(QWidget):
@@ -1742,6 +1780,8 @@ class SpeakerCabinetDialog(QDialog):
         col.addWidget(self.graph, 1)
         self.top_graph = TopResponseGraph()
         col.addWidget(self.top_graph, 1)
+        self.top_curve = TopCurveGraph()
+        col.addWidget(self.top_curve, 1)
         self.graph_note = note("")
         col.addWidget(self.graph_note)
         col.addWidget(self._advice_box())
@@ -2183,9 +2223,15 @@ class SpeakerCabinetDialog(QDialog):
             self.vrc.setEnabled(front)
         self.result_tabs.setTabVisible(self._section_tab, horn)
         self.result_tabs.setTabVisible(self._parts_tab, top)
-        self.graph_tabs.setVisible(not top)
-        self.graph.setVisible(not top)          # the lumped model of part 1 has no curve of a top
-        self.top_graph.setVisible(top)
+        # a top has curves to show too, but only those its response carries: no cone and no
+        # port; its sum comes on the graph that draws both branches, the rest as a single line
+        key = self._graph_key()
+        for n, (name, _label, _unit) in enumerate(GRAPHS):
+            self.graph_tabs.setTabVisible(n, not top or name in TOP_GRAPHS)
+        if top and key not in TOP_GRAPHS:
+            self.graph_tabs.setCurrentIndex(0)        # a top has no curve of part 1 to show
+            key = GRAPHS[0][0]
+        self._show_graph(top, key)
 
     def _changed(self, *_args):
         """A field is changed: the curves come back, but only when the hand stops moving."""
@@ -2195,10 +2241,30 @@ class SpeakerCabinetDialog(QDialog):
         self._enable_fields()
         self._timer.start()
 
+    def _show_graph(self, top: bool, key: str):
+        """Which of the widgets of the graphs shows the chosen curve: the lumped model of part
+        1, the summed response of a top, or a single curve of a top on the same wide axis."""
+        self.graph.setVisible(not top)
+        self.top_graph.setVisible(top and key == "spl")
+        self.top_curve.setVisible(top and key != "spl")
+
     def _graph_key(self) -> str:
-        """Which of the four graphs is shown now."""
+        """Which of the graphs is shown now."""
         i = self.graph_tabs.currentIndex()
         return GRAPHS[min(max(0, i), len(GRAPHS) - 1)][0]
+
+    def _graph_unit(self, key: str) -> str:
+        """The unit of the axis of one of the graphs."""
+        return next(u for k, _label, u in GRAPHS if k == key)
+
+    def _max_spl_words(self) -> str:
+        """Under the graph of the maximum: the limit that holds the level down, and where."""
+        if self._curves is None or "max_spl_text" not in self._curves:
+            return ""
+        text = str(self._curves["max_spl_text"])
+        if not any(str(k) for k in self._curves.get("max_spl_limit", ())):
+            return text     # of this driver nothing is known, so that is what there is to say
+        return tr("The maximum is held down by {what}.").format(what=text)
 
     # ------------------------------------------------------------------ recomputing
     def _recompute(self):
@@ -2434,11 +2500,12 @@ class SpeakerCabinetDialog(QDialog):
 
     def _draw(self, *_args):
         """The chosen curve, with the limit line and the words that say what they mean."""
-        if is_top(str(self.box.currentData())):
-            self._draw_top()
-            return
         key = self._graph_key()
-        unit = next(u for k, _label, u in GRAPHS if k == key)
+        if is_top(str(self.box.currentData())):
+            self._draw_top(key)
+            return
+        self._show_graph(False, key)
+        unit = self._graph_unit(key)
         box = str(self.box.currentData())
         horn = is_horn(box)
         sealed = box == "sealed"
@@ -2460,6 +2527,8 @@ class SpeakerCabinetDialog(QDialog):
                 limit = sb.PORT_VMAX_FLARED if flared else sb.PORT_VMAX
                 words = tr("The dashed line is {v} m/s; above it the air of the port starts to "
                            "chuff.").format(v=f"{limit:g}")
+        elif key == "max_spl":
+            words = self._max_spl_words()
         elif key == "spl":
             words = tr("The gray line is the cabinet without the filters of the crossover.")
         message = ""
@@ -2472,8 +2541,20 @@ class SpeakerCabinetDialog(QDialog):
         self.graph.set_curve(None if message and self._curves is not None else self._curves,
                              key, unit, limit, message)
 
-    def _draw_top(self):
-        """The curves of the top: both branches, their sum and the load of the amplifier."""
+    def _draw_top(self, key: str = "spl"):
+        """The chosen curve of the top.
+
+        The response comes on the graph that draws both branches and their sum, because that
+        is where the crossover can be seen; every other curve of the top is a single line and
+        so comes on `TopCurveGraph`, over the same wide band.
+        """
+        self._show_graph(True, key)
+        if key != "spl":
+            message = "" if self._curves is not None else (self._error
+                                                           or tr("Nothing to draw yet."))
+            self.graph_note.setText(self._max_spl_words() if key == "max_spl" else "")
+            self.top_curve.set_curve(self._curves, key, self._graph_unit(key), 0.0, message)
+            return
         if self._curves is None:
             self.graph_note.setText("")
             self.top_graph.set_curves(None, self._error or tr("Nothing to draw yet."))

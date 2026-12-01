@@ -413,6 +413,66 @@ def test_the_finished_top_is_a_finite_curve_at_its_own_level():
         CD.sens - sb.model_sensitivity(st.box_design(BASE)))
 
 
+def test_the_top_carries_the_maximum_and_the_timing_of_both_drivers():
+    for key in ("max_spl", "max_spl_v", "max_spl_gain", "max_spl_limit", "phase_deg",
+                "delay_ms"):
+        assert key in RESP
+    assert all(np.all(np.isfinite(RESP[key]))
+               for key in ("max_spl", "max_spl_v", "max_spl_gain", "phase_deg", "delay_ms"))
+    assert RESP["max_spl_limit"].size == RESP["freqs"].size
+    assert RESP["max_spl_text"]
+
+
+def test_the_maximum_of_a_top_stands_where_a_driver_of_its_own_gives_out():
+    """The ceiling is the voltage at which the branch that rules reaches what it cannot take:
+    the cone its Xmax, either coil the wattage it is wound for. A top has two drivers, so it
+    is the branch of each one that has to be looked at, and not the level of the sum."""
+    for design in (BASE, VENT):
+        r = st.response(design)
+        f, net = r["freqs"], st.network(r["freqs"], design)
+        bd = st.box_design(design)
+        e = sb.elements(bd)
+        v = np.asarray(r["max_spl_v"], dtype=float)
+        uw = np.abs(net["h_lp"]) * v
+        limits = (("excursion", st.woofer_excursion(design, f) * uw / math.sqrt(e["re_amp"]),
+                   DRV.xmax),
+                  ("woofer", uw ** 2 / e["re_amp"], sb.power_ceiling(bd)),
+                  ("cd", np.abs(net["h_hp"]) ** 2 * v ** 2 / CD.re, CD.power))
+        got = np.asarray(r["max_spl_limit"], dtype=str)
+        for key, curve, want in limits:
+            where = got == key
+            if np.any(where):
+                assert curve[where] == pytest.approx(want, rel=1e-9), key
+
+
+def test_the_ceiling_of_a_top_belongs_to_the_cabinet_and_not_to_the_knob():
+    """Twice the volts is 6 dB more of everything: the voltage that reaches a limit stays the
+    same, because a top is as linear as the two models it is built of."""
+    a = st.response(BASE, volts=st.SENS_VOLTS)
+    b = st.response(BASE, volts=2.0 * st.SENS_VOLTS)
+    assert np.max(np.abs(a["max_spl"] - b["max_spl"])) < 1e-9
+    assert b["max_spl_v"] == pytest.approx(a["max_spl_v"], rel=1e-12)
+
+
+def test_a_top_delays_a_transient_in_the_band_it_plays():
+    r = st.response(VENT)
+    f = r["freqs"]
+    inside = (f >= 3.0 * VENT.fb) & (f <= 0.3 * r["fx"])
+    assert np.any(inside)
+    assert np.all(np.asarray(r["delay_ms"], dtype=float)[inside] > 0.0)
+
+
+def test_a_top_without_a_figure_to_go_on_has_the_response_as_its_ceiling():
+    bare = st.response(BASE.with_(driver=replace(DRV, xmax=0.0, pe=0.0),
+                                  cd=replace(CD, power=0.0), power=0.0))
+    assert bare["max_spl_text"] == "no limit is known for this driver"
+    assert bare["max_spl"] == pytest.approx(bare["spl"])
+    assert [str(k) for k in bare["max_spl_limit"]] == [""] * bare["freqs"].size
+    one = st.response(BASE, [100.0])
+    assert one["delay_ms"] == pytest.approx([0.0]) and np.all(np.isfinite(one["max_spl"]))
+    assert np.all(np.isfinite(st.response(BASE, volts=0.0)["max_spl_v"]))
+
+
 # ------------------------------------------------------------------ warnings and summary
 
 def test_a_clean_top_has_nothing_to_complain_about():

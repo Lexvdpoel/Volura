@@ -915,8 +915,10 @@ gets for free.
   waveguide and a compression driver - a vented box can follow one of the published
   alignments (QB3, SBB4, C4, EBS or QC), which gives the volume and the tuning that belong
   to the Qts of the driver - with the response (also as the cabinet stands without
-  the crossover filters), excursion, port or mouth velocity and impedance, warnings, a cut list,
-  the parts of the crossover of the top, and for a horn a cut through the middle of the duct;
+  the crossover filters), the maximum SPL with the words that say which limit holds it down and
+  where, the phase and the group delay, excursion, port or mouth velocity and impedance,
+  warnings, a cut list, the parts of the crossover of the top, and for a horn a cut through the
+  middle of the duct;
   the panels go on the worksheet or into the model as an assembled 3D preview with dummy drivers,
   where a top also shows its mounted waveguide and the printed pieces that fit the bed; a
   waveguide longer than the box is deep makes the box deeper instead of standing through the

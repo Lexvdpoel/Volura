@@ -584,6 +584,59 @@ def test_the_response_has_the_curves_of_a_cabinet_and_two_of_its_own():
     assert np.nanmax(r["mouth_ms"]) < np.nanmax(r["throat_ms"])
 
 
+def test_the_response_carries_the_maximum_and_the_timing_of_a_cabinet_too():
+    r = sh.response(DRV, BUILT_T)
+    for key in ("max_spl", "max_spl_w", "max_spl_limit", "phase_deg", "delay_ms"):
+        assert key in r
+        assert len(np.atleast_1d(r[key])) == len(r["freqs"])
+    assert np.all(np.isfinite(r["max_spl"])) and np.all(np.isfinite(r["delay_ms"]))
+    assert sh.max_spl(BUILT_T)["text"] == r["max_spl_text"]
+    # one frequency alone still says something about the level, but nothing about the delay
+    one = sh.response(DRV, BUILT_T, freqs=np.array([80.0]))
+    assert np.all(np.isfinite(one["phase_deg"]))
+    assert one["delay_ms"] == pytest.approx(0.0, abs=1e-12)
+
+
+def test_the_maximum_of_a_horn_stands_where_the_limit_that_rules_is_reached():
+    r = sh.response(DRV, BUILT_F)
+    lim = np.asarray(r["max_spl_limit"], dtype=str)
+    drive = 10.0 ** ((r["max_spl"] - r["spl"]) / 20.0)        # how much stronger the drive is
+    for key, curve, cap in (("excursion", r["excursion_mm"], DRV.xmax),
+                            ("throat", r["throat_ms"], sh.THROAT_VMAX),
+                            ("mouth", r["mouth_ms"], sh.MOUTH_VMAX)):
+        where = lim == key
+        if int(np.count_nonzero(where)):
+            assert curve[where] * drive[where] == pytest.approx(cap, rel=1e-6)
+    # the cone of an 8" on a horn gives out long before its air does
+    assert int(np.count_nonzero(lim == "excursion")) > 0
+    where = lim == "power"
+    assert int(np.count_nonzero(where)) > 0
+    assert r["max_spl_w"][where] == pytest.approx(sb.power_ceiling(BUILT_F), rel=1e-6)
+
+
+def test_a_horn_delays_a_transient_in_the_band_it_plays():
+    d = BUILT_F
+    r = sh.response(DRV, d)
+    band = (r["freqs"] >= sh.bandwidth(d)["f3"]) & (r["freqs"] <= 4.0 * d.fc)
+    assert int(np.count_nonzero(band)) > 10
+    assert np.all(r["delay_ms"][band] > 0.0)
+    # the delay is the slope of the very phase that comes with it, in ms per rad/s
+    want = -np.gradient(np.unwrap(np.radians(r["phase_deg"])), 2.0 * np.pi * r["freqs"])
+    assert r["delay_ms"] == pytest.approx(want * 1000.0, rel=1e-9, abs=1e-9)
+
+
+def test_a_horn_whose_driver_keeps_silent_is_still_held_by_its_air():
+    bare = Driver(name="Bare", brand="Tested", size_inch=12.0, fs=30.0, qts=0.4, qes=0.5,
+                  qms=6.0, vas=90.0, sd=500.0, xmax=0.0, re=6.0, le=0.5, pe=0.0, spl=0.0,
+                  cutout=300.0, frame=315.0, depth=140.0, bolts=8, bolt_circle=288.0,
+                  bolt_d=6.0)
+    m = sh.max_spl(sh.resolved(sh.clamp(sh.Design(bare, horn="front", fc=40.0, size=40.0))))
+    assert set(str(k) for k in m["limit"]) <= {"throat", "mouth"}
+    assert sb.SPL_LIMITS["throat"] in m["text"]
+    assert np.all(np.isfinite(np.asarray(m["spl"], dtype=float)))
+    assert np.all(np.asarray(m["w"], dtype=float) > 0.0)
+
+
 def test_the_filters_protect_the_cone_below_and_beaming_above_the_band():
     f = np.array([20.0, 300.0, 600.0])
     bare = sh.response(DRV, BUILT_T.with_(filters=False), freqs=f, power=1.0)["spl"]

@@ -38,7 +38,7 @@ import pytest  # noqa: E402
 
 from volura import boxgen  # noqa: E402
 from volura import speaker_box as sb  # noqa: E402
-from volura.speaker_drivers import KNOWN, Driver  # noqa: E402
+from volura.speaker_drivers import KNOWN, Driver, find_driver  # noqa: E402
 from volura.vector2d import default_layer_names, polygon_area  # noqa: E402
 
 #: a 15" PA woofer with round numbers; no datasheet sensitivity, so the model may not
@@ -224,6 +224,151 @@ def test_the_sensitivity_of_the_model_stays_near_the_datasheet():
         got = sb.model_sensitivity(sb.Design(drv, box="sealed", alignment="manual", vb=80.0))
         assert abs(got - drv.spl) < sb.SENS_TOL, f"{drv.name}: {got:.1f} against {drv.spl}"
     assert lw.spl > 0.0
+
+
+# ------------------------------------------- how loud the box gets, and when it arrives
+
+def flat_alignment(driver, qtc=0.707):
+    """(litres, Hz) of the sealed box of `driver` whose system Q is `qtc`, as the theory gives it.
+
+    The Q of the driver on its own comes from the same lumped parts the model works with, and
+    a closed box raises it with the root of `1 + Vas / Vb`; the -3 dB point follows with `fs`.
+    """
+    e = sb.elements(sb.Design(driver, box="sealed", vb=20.0))
+    qdr = 1.0 / ((e["ras"] + e["rae"]) * math.sqrt(e["cas"] / e["mas"]))
+    vb = driver.vas / ((qtc / qdr) ** 2 - 1.0)
+    return vb, driver.fs * math.sqrt(1.0 + driver.vas / vb)
+
+
+def at(freqs, value):
+    """the index of the frequency in `freqs` that is nearest to `value`."""
+    return int(np.argmin(np.abs(np.asarray(freqs, dtype=float) - value)))
+
+
+def test_the_power_a_box_may_take_is_that_of_the_drivers_or_what_the_user_sets():
+    sealed = sb.Design(DRV, box="sealed", alignment="manual", vb=60.0)
+    assert sb.power_ceiling(sealed) == pytest.approx(DRV.pe)
+    assert sb.power_ceiling(sealed.with_(power=0.25 * DRV.pe)) == pytest.approx(0.25 * DRV.pe)
+    assert sb.power_ceiling(sealed.with_(power=2.0 * DRV.pe)) == pytest.approx(DRV.pe)
+    assert sb.power_ceiling(sealed.with_(count=2)) == pytest.approx(2.0 * DRV.pe)
+    assert sb.power_ceiling(sb.Design(replace(DRV, pe=0.0), box="sealed", vb=60.0)) == 0.0
+
+
+def test_the_loudest_a_sealed_box_gets_above_its_tuning_is_the_level_of_its_power():
+    fr = np.array([25.0, 100.0, 300.0])
+    sealed = sb.Design(DRV, box="sealed", alignment="manual", vb=60.0, filters=False)
+    one = sb.response(DRV, sealed, fr, power=1.0)
+    got = sb.max_spl(sealed, fr)
+    assert str(got["limit"][2]) == "power"
+    assert got["w"][2] == pytest.approx(DRV.pe)
+    assert got["spl"][2] == pytest.approx(one["spl"][2] + 10.0 * math.log10(DRV.pe))
+    # the maximum does not care at which wattage the curves were made
+    for p in (0.1, 1.0, 1000.0):
+        assert sb.response(DRV, sealed, fr, power=p)["max_spl"] == pytest.approx(got["spl"])
+    # a design that is fed less than the drivers can take stops at that wattage
+    fed = sb.max_spl(sealed.with_(power=100.0), fr)
+    assert fed["w"][2] == pytest.approx(100.0)
+    assert fed["spl"][2] == pytest.approx(got["spl"][2] - 10.0 * math.log10(DRV.pe / 100.0))
+    assert np.all(fed["spl"] <= got["spl"] + 1e-9)
+
+
+def test_below_its_tuning_a_sealed_box_is_held_down_by_the_cone():
+    sealed = sb.Design(DRV, box="sealed", alignment="manual", vb=60.0, filters=False)
+    fr = np.logspace(1.0, 2.6, 400)
+    got = sb.max_spl(sealed, fr)
+    one = sb.response(DRV, sealed, fr, power=1.0)
+    assert str(got["limit"][at(fr, 25.0)]) == "excursion"
+    for low in (10.0, 12.0, 15.0, 20.0):
+        # below the tuning the cone travels twice as far for every doubling of the note
+        assert got["spl"][at(fr, 2.0 * low)] - got["spl"][at(fr, low)] == pytest.approx(12.0,
+                                                                                         abs=0.2)
+    k = at(fr, 20.0)
+    assert one["excursion_mm"][k] * math.sqrt(got["w"][k]) == pytest.approx(DRV.xmax)
+
+
+def test_a_sealed_box_delays_a_transient_just_like_a_second_order_high_pass():
+    vb, fc = flat_alignment(DRV)
+    # the leak of the box is set out of the way, so that only the air and the cone are left
+    sealed = sb.Design(DRV, box="sealed", alignment="manual", vb=vb, filters=False, ql=1e6)
+    fr = np.logspace(np.log10(0.2 * fc), np.log10(8.0 * fc), 600)
+    got = sb.response(DRV, sealed, fr, power=1.0)
+    s = 1j * fr / fc
+    h = s * s / (s * s + s / 0.707 + 1.0)
+    assert got["phase_deg"] == pytest.approx(np.degrees(np.unwrap(np.angle(h))), abs=0.02)
+    want = -np.gradient(np.unwrap(np.angle(h)), 2.0 * math.pi * fr) * 1000.0
+    band = (fr >= 0.5 * fc) & (fr <= 4.0 * fc)
+    assert got["delay_ms"][band] == pytest.approx(want[band], rel=0.02)
+    assert np.all(got["delay_ms"] > 0.0) and got["delay_ms"][0] > got["delay_ms"][-1]
+
+
+def test_a_narrow_port_holds_a_vented_box_down_around_the_tuning():
+    vented = sb.Design(DRV, box="vented", alignment="manual", vb=60.0, fb=40.0, power=400.0,
+                       port_area=800.0, filters=False)
+    fr = np.logspace(np.log10(20.0), np.log10(300.0), 281)
+    got = sb.max_spl(vented, fr)
+    one = sb.response(DRV, vented, fr, power=1.0)
+    k = int(np.argmin(got["w"]))
+    assert str(got["limit"][k]) == "port"
+    assert fr[k] == pytest.approx(vented.fb, rel=0.1)          # the port works hardest at fb
+    assert one["port_ms"][k] * math.sqrt(got["w"][k]) == pytest.approx(sb.port_vmax(vented))
+    assert got["w"][k] < DRV.pe                                # it gives up before the coil does
+    assert str(got["limit"][at(fr, 200.0)]) == "power"
+    # a port of the area the module advises is never the one that holds the box down
+    sized = sb.max_spl(vented.with_(port_area=sb.default_port_area(vented)), fr)
+    assert "port" not in {str(key) for key in sized["limit"]}
+    # without an area there is nothing to hold the air down, so no port limit either
+    assert "port" not in {str(key) for key in sb.max_spl(vented.with_(port_area=0.0), fr)["limit"]}
+
+
+def test_the_sentence_of_the_maximum_spl_says_which_limit_rules_where():
+    sealed = sb.Design(DRV, box="sealed", alignment="manual", vb=20.0, filters=False)
+    text = sb.max_spl(sealed)["text"]
+    both = re.match(r"^excursion below ([\d.,]+) Hz, power above ([\d.,]+) Hz$", text)
+    assert both is not None, text
+    assert float(both.group(1).replace(",", ".")) == pytest.approx(
+        float(both.group(2).replace(",", ".")), abs=0.2)
+    assert sb.max_spl(sealed.with_(power=2.0 * DRV.pe), [100.0])["text"] == \
+        "power over the whole band"
+    bare = sb.Design(replace(DRV, xmax=0.0, pe=0.0), box="sealed", alignment="manual", vb=40.0)
+    none = sb.max_spl(bare, [30.0, 100.0])
+    assert none["text"] == "no limit is known for this driver"
+    assert none["spl"] == pytest.approx(sb.response(bare.driver, bare, [30.0, 100.0])["spl"])
+    assert none["w"] == pytest.approx(np.ones(2))
+
+
+def test_one_frequency_alone_gives_a_phase_but_no_delay():
+    got = sb.response(DRV, sb.Design(DRV, box="sealed", alignment="manual", vb=20.0), [100.0])
+    assert np.isfinite(got["phase_deg"]).all() and abs(got["phase_deg"][0]) <= 180.0
+    assert got["delay_ms"] == pytest.approx(np.zeros(1))
+    assert np.isfinite(got["max_spl"]).all()
+
+
+def test_a_ceiling_follows_the_limit_that_needs_the_least_drive():
+    f = np.array([20.0, 40.0, 80.0, 160.0])
+    out = sb.spl_ceiling(f, np.full(f.shape, 100.0),
+                         [("mouth", np.array([6.0, 3.0, 1.5, 0.75]), 12.0, 1.0),
+                          ("throat", np.array([1.0, 2.0, 4.0, 8.0]), 25.0, 1.0),
+                          ("power", np.full(f.shape, 100.0), 1000.0, 2.0)])
+    # what follows the pressure asks for the drive itself, a wattage only for its square root
+    assert out["max_spl"] == pytest.approx([100.0 + 20.0 * math.log10(2.0), 110.0, 110.0,
+                                            100.0 + 20.0 * math.log10(25.0 / 8.0)])
+    assert out["max_spl_gain"] == pytest.approx([4.0, 10.0, 10.0, (25.0 / 8.0) ** 2])
+    assert [str(k) for k in out["max_spl_limit"]] == ["mouth", "power", "power", "throat"]
+    assert out["max_spl_text"] == ("mouth velocity below 40.0 Hz, power between 40.0 and "
+                                  "160.0 Hz, throat velocity above 160.0 Hz")
+
+
+def test_a_limit_that_rules_only_a_short_stretch_is_not_named():
+    f = np.logspace(math.log10(20.0), math.log10(2000.0), 25)      # a third of an octave apart
+    keys = ["power"] * f.size
+    keys[9] = "excursion"                                           # one point: a hiccup
+    assert sb.max_spl_text(keys, f) == "power over the whole band"
+    keys[10:13] = ["excursion"] * 3                                 # now it is a band
+    parts = sb.max_spl_text(keys, f).split(", ")
+    assert len(parts) == 3
+    assert parts[0].startswith("power below ")
+    assert parts[1].startswith("excursion between ")
+    assert parts[2].startswith("power above ")
 
 
 # ---------------------------------------------------------------------- the port
@@ -1826,3 +1971,28 @@ def test_a_recessed_front_leaves_a_frame_for_a_grille_and_the_air_alone():
     assert f"{round(bw)} x {round(bh)} mm" in note and "25 mm" in note
     assert sb.clamp(deep.with_(joints="fingers")).recess == 0.0     # fingers end at the baffle
     assert sb.clamp(deep.with_(recess=500.0)).recess == sb.RECESS_MAX
+
+
+def test_the_filters_have_the_phase_of_their_analog_prototypes():
+    """The subsonic high-pass leads and the low-pass lags, as a Butterworth does: the high-pass
+    is the low-pass with fc / s for s, not with j fc / f (which has the right magnitude and the
+    mirrored phase). With the filters on, a vented sub still delays every frequency below its
+    tuning: a negative group delay would mean the sound comes before the signal."""
+    drv = find_driver("18DS115")
+    d = sb.built_design(sb.Design(drv, box="vented", alignment="flat"))
+    hp, lp = d.hipass_used, d.lowpass_used
+    assert hp > 0 and lp > 0
+    f = np.logspace(0.5, 3.0, 300)
+    h = sb.filter_response(f, d)
+    s = 1j * f
+    want = np.ones_like(s)
+    for p in np.exp(1j * np.pi * (2.0 * np.arange(sb.HIPASS_ORDER) + sb.HIPASS_ORDER + 1.0)
+                    / (2.0 * sb.HIPASS_ORDER)):
+        # 1 / B(hp / s) and 1 / B(s / lp), one pole at a time
+        want = want * (s / hp) * (-1.0 / p) / (s / hp - 1.0 / p) / (s / lp - p)
+    assert np.max(np.abs(np.abs(h) - np.abs(want))) < 1e-9
+    assert np.max(np.abs(np.angle(h / want))) < 1e-6
+    r = sb.response(drv, d, f)
+    below = f < d.fb
+    assert np.all(r["delay_ms"][below] > 0.0)
+

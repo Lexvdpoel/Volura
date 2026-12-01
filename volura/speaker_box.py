@@ -493,7 +493,9 @@ def filter_response(freqs, design: Design) -> np.ndarray:
     out = np.ones(s.shape, dtype=complex)
     hp = design.hipass_used
     if hp > 0:
-        out = out / _butter(1j * hp / np.where(f > 0, f, 1e-9), HIPASS_ORDER)
+        # s -> hp / s: at j f that is hp / (j f) = -j hp / f; the sign is what gives the
+        # high-pass its leading phase (the magnitude is the same either way)
+        out = out / _butter(hp / (1j * np.where(f > 0, f, 1e-9)), HIPASS_ORDER)
     lp = design.lowpass_used
     if lp > 0:
         out = out / _butter(s / lp, HIPASS_ORDER)
@@ -583,6 +585,11 @@ def response(driver: Driver, design: Design, freqs=None, power=None) -> dict:
     ohmic load of the amplifier. `filter_db` is what the subsonic filter and the low-pass
     do, so the dialog can draw them as dotted lines.
 
+    Along with these the dict carries how loud the design gets: `max_spl` is the dB SPL at
+    which the first limit is reached, `max_spl_w` the wattage that does it, `max_spl_limit`
+    which of the limits rules at every frequency and `max_spl_text` the sentence of it;
+    `phase_deg` is the phase of the pressure at one metre and `delay_ms` the group delay.
+
     A design without a volume gets one from its alignment, so a dialog can call this with
     whatever the user has filled in so far.
     """
@@ -602,10 +609,189 @@ def response(driver: Driver, design: Design, freqs=None, power=None) -> dict:
     if design.box == "vented" and design.port_area > 0:
         ap = design.port_area * design.port_count * 1e-6                   # mm2 -> m2
         port = math.sqrt(2.0) * np.abs(up) / max(ap, 1e-9)
-    return {"freqs": f, "spl": spl, "excursion_mm": excursion, "port_ms": port,
-            "impedance": impedance(e, design, f, zb),
-            "filter_db": 20.0 * np.log10(np.abs(filter_response(f, design)) + 1e-30),
-            "cone": ud, "port_flow": up}
+    out = {"freqs": f, "spl": spl, "excursion_mm": excursion, "port_ms": port,
+           "impedance": impedance(e, design, f, zb),
+           "filter_db": 20.0 * np.log10(np.abs(filter_response(f, design)) + 1e-30),
+           "cone": ud, "port_flow": up}
+    out.update(_max_spl(design, f, spl, excursion, port, p))
+    out["phase_deg"], out["delay_ms"] = phase_delay(1j * w * u0, f)
+    return out
+
+
+# --------------------------------------------------------------------------
+#  how loud it gets, and when it arrives
+# --------------------------------------------------------------------------
+
+def power_ceiling(design: Design) -> float:
+    """W, the most power this design may take: the rating of the drivers together, or the
+    wattage the user set when that is the lower of the two."""
+    rated = max(0.0, float(design.driver.pe)) * max(1, int(design.count))
+    return min(rated, design.power) if design.power > 0 else rated
+
+
+#: what holds the maximum SPL down, in the words of the summary
+SPL_LIMITS = {"excursion": tr("excursion"), "port": tr("port velocity"),
+              "throat": tr("throat velocity"), "mouth": tr("mouth velocity"),
+              "woofer": tr("woofer power"), "cd": tr("horn driver power"),
+              "power": tr("power")}
+
+
+#: octaves, the shortest stretch a limit has to rule to be worth naming in the sentence
+SPL_RUN_MIN = 0.5
+
+
+def _spl_runs(limit, freqs) -> list:
+    """The runs of one and the same limit as `(key, first, last)` indices over `freqs`.
+
+    A horn makes the maximum ripple, and then the cone and the wattage take turns every few
+    hertz; that is not something to tell somebody who wants to know where the box is loud. The
+    width of a run is what its points are worth on the grid, so a run of less than
+    `SPL_RUN_MIN` octaves goes to the wider neighbour next to it, as many times as it takes,
+    until every run that is left is a band worth naming.
+    """
+    f = np.asarray(freqs, dtype=float).ravel()
+    keys = [str(k) for k in np.asarray(limit, dtype=object).ravel()]
+    if f.size == 0:
+        return []
+    starts = [i for i, k in enumerate(keys) if i == 0 or keys[i - 1] != k]
+    runs = [[keys[i], i, (starts[n + 1] if n + 1 < len(starts) else len(keys)) - 1]
+            for n, i in enumerate(starts)]
+    step = abs(math.log2(max(float(f[-1]), 1e-9) / max(float(f[0]), 1e-9))) / max(1, f.size - 1)
+    while len(runs) > 1:
+        wide = [(r[2] - r[1] + 1) * step for r in runs]        # octaves the run rules
+        n = int(np.argmin(wide))
+        if wide[n] >= SPL_RUN_MIN:
+            break
+        back = n > 0 and (n == len(runs) - 1 or wide[n - 1] >= wide[n + 1])
+        if back:
+            runs[n - 1][2] = runs[n][2]
+        else:
+            runs[n + 1][1] = runs[n][1]
+        del runs[n]
+        kept = [runs[0]]
+        for run in runs[1:]:
+            if run[0] == kept[-1][0]:
+                kept[-1][2] = run[2]
+            else:
+                kept.append(run)
+        runs = kept
+    return runs
+
+
+def max_spl_text(limit, freqs) -> str:
+    """The sentence that says which limit holds the maximum SPL down where.
+
+    `limit` is the array of `max_spl`: the runs of one and the same limit are read from left
+    to right, so a sealed box says "excursion below 42 Hz, power above"."""
+    f = np.asarray(freqs, dtype=float).ravel()
+    runs = _spl_runs(limit, f)
+    if not runs:
+        return tr("nothing to say about it yet")
+    parts = []
+    for n, (key, i, _last) in enumerate(runs):
+        what = str(SPL_LIMITS.get(key, key))
+        if len(runs) == 1:
+            parts.append(tr("{what} over the whole band").format(what=what))
+        elif n == 0:
+            parts.append(tr("{what} below {f} Hz").format(
+                what=what, f=round(float(f[runs[1][1]]), 1)))
+        elif n == len(runs) - 1:
+            parts.append(tr("{what} above {f} Hz").format(what=what, f=round(float(f[i]), 1)))
+        else:
+            parts.append(tr("{what} between {f1} and {f2} Hz").format(
+                what=what, f1=round(float(f[i]), 1), f2=round(float(f[runs[n + 1][1]]), 1)))
+    return ", ".join(parts)
+
+
+def spl_ceiling(freqs, spl, limits) -> dict:
+    """The dB SPL at which one of the `limits` is reached, over the same `freqs` as `spl`.
+
+    Every limit is a `(key, curve, limit, growth)`: a quantity that the drive of `spl` gives -
+    an excursion in millimetres, a velocity in metres per second, the wattage in the coil - the
+    value of it at which the design stops being good, and how fast it grows with the drive: one
+    for what follows the pressure, two for a wattage. The model is linear, so a drive that is
+    `a` times as strong gives a level that is twenty times the log of `a` higher and a wattage
+    of `a` squared; from that the level of every limit follows, and the ceiling is the lowest of
+    them. A design that knows no limit at all has the response itself as its ceiling.
+
+    The keys are those the curves of a design carry: the dB SPL of the ceiling, how much more
+    drive it takes to get there, which of the limits rules at every frequency and the sentence
+    that says that in words.
+    """
+    f = np.asarray(freqs, dtype=float)
+    base = np.asarray(spl, dtype=float)
+    level, keys = [], []
+    for key, curve, limit, growth in limits:
+        if limit <= 0:
+            continue
+        q = np.asarray(curve, dtype=float)
+        with np.errstate(divide="ignore"):
+            level.append(np.where(q > 0, base + (20.0 / growth)
+                                  * np.log10(limit / np.maximum(q, 1e-30)), np.inf))
+        keys.append(str(key))
+    if not level:
+        return {"max_spl": base, "max_spl_gain": np.ones(f.shape),
+                "max_spl_limit": np.full(f.shape, "", dtype=object),
+                "max_spl_text": tr("no limit is known for this driver")}
+    stack = np.vstack(level)
+    who = np.argmin(stack, axis=0)
+    top = stack[who, np.arange(f.size)]
+    return {"max_spl": top,
+            "max_spl_gain": np.power(10.0, 0.1 * (top - base)),
+            "max_spl_limit": np.array([keys[i] for i in who], dtype=object),
+            "max_spl_text": max_spl_text([keys[i] for i in who], f)}
+
+
+def _max_spl(design: Design, freqs, spl, excursion, port, power) -> dict:
+    """The ceiling of a box, out of the curves that `power` watts give.
+
+    Three limits take turns: the cone that reaches Xmax, the air of the port that reaches
+    `port_vmax`, and the coil that reaches the rating of the drivers, or the wattage of the
+    design when the user set one that is lower. A vented box that has no port area yet has no
+    port limit; it gets one when the port is sized. Along with the keys of `spl_ceiling` this
+    gives `max_spl_w`, the wattage that reaches the ceiling.
+    """
+    p = max(_num(power, tr("Power")), 1e-30)
+    limits = []
+    xmax = max(0.0, _num(design.driver.xmax, tr("Xmax")))
+    if xmax > 0:
+        limits.append(("excursion", excursion, xmax, 1.0))
+    if design.box == "vented" and design.port_area > 0:
+        limits.append(("port", port, port_vmax(design), 1.0))
+    limits.append(("power", np.full(np.shape(spl), p), power_ceiling(design), 2.0))
+    out = spl_ceiling(freqs, spl, limits)
+    out["max_spl_w"] = out["max_spl_gain"] * max(_num(power, tr("Power")), 0.0)
+    return out
+
+
+def max_spl(design: Design, freqs=None) -> dict:
+    """The loudest the design gets at every frequency, and the limit that holds it there.
+
+    `spl` is the dB SPL at one metre of the level where the *first* limit is reached - the
+    cone at Xmax, the port at its chuffing speed or the drivers at their rating, with the
+    filters of the design on - `limit` says which of them rules there, `w` is the wattage
+    that reaches it and `text` the sentence for the summary. A design that is not filled in
+    yet gets its volume and its tuning from its alignment, like `response`, which carries the
+    same curves along with its own.
+    """
+    r = response(design.driver, design, freqs)
+    return {"freqs": r["freqs"], "spl": r["max_spl"], "w": r["max_spl_w"],
+            "limit": r["max_spl_limit"], "text": r["max_spl_text"]}
+
+
+def phase_delay(p, freqs) -> tuple:
+    """The phase in degrees and the group delay in ms of a complex `p`ressure.
+
+    The phase is unwrapped, so that the sign change a vented box makes at fb does not cut the
+    line in half; the delay is `-d phase / d omega` of that same phase, on the grid the
+    frequencies give, which is what the ear hears as the time the box adds to a transient.
+    A flow is not a pressure: multiply it by `omega` first, or the delay is a period too long.
+    """
+    w = 2.0 * math.pi * np.maximum(np.asarray(freqs, dtype=float), 1e-9)
+    ph = np.unwrap(np.angle(np.atleast_1d(np.asarray(p, dtype=complex))))
+    if ph.size < 2:
+        return np.degrees(ph), np.zeros(ph.shape)
+    return np.degrees(ph), -np.gradient(ph, w) * 1000.0
 
 
 # --------------------------------------------------------------------------

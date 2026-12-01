@@ -2060,6 +2060,57 @@ def plateau(freqs, spl, design: Design) -> float:
     return float(np.median(y[inside])) if np.any(inside) else float(np.median(y))
 
 
+def woofer_excursion(design: Design, freqs) -> np.ndarray:
+    """mm (peak) the cone of the woofer makes at one watt at its own terminals.
+
+    The low-pass of part 1 is switched off in `box_design`, because the crossover of the top
+    *is* the filter of the woofer; this is therefore the bare curve of the cone, which
+    `response` takes down with the transfer of the low-pass branch. One watt of the model of
+    part 1 is `sqrt(re_amp)` volts at the terminals, so the curve is what a branch voltage of
+    the crossover scales with.
+    """
+    bd = box_design(clamp(design))
+    e = sb.elements(bd)
+    f = np.maximum(np.asarray(freqs, dtype=float), 0.1)
+    ud = sb.loop_currents(bd, f, 1.0, filtered=False)[0]
+    return math.sqrt(2.0) * np.abs(ud) / (2.0 * math.pi * f * max(e["sd"], 1e-9)) * 1000.0
+
+
+def _max_spl(design: Design, freqs, spl, net, volts) -> dict:
+    """The dB SPL this top reaches, and which of its two drivers holds it down where.
+
+    A top is driven by a VOLTAGE, so every limit is judged with what the branch that serves it
+    gets of that voltage: the cone and the coil of the woofer follow the low-pass, the coil of
+    the horn driver follows the high-pass with its pad. The watt of a datasheet is the watt in
+    the DC resistance, so `u` volts at a driver is `u squared / re` watt, and an excursion
+    follows the voltage itself. Along with the keys of `speaker_box.spl_ceiling` this gives
+    `max_spl_v`, the volts at the input that reach the ceiling: the number that says how much
+    amplifier a top wants. Without a volt at all there is nothing to scale, so the ceiling is
+    worked out at one volt and keeps the level the design has.
+    """
+    d = clamp(design)
+    bd = box_design(d)
+    e = sb.elements(bd)
+    v = max(_num(volts, tr("Voltage")), 1e-9)
+    uw = np.abs(net["h_lp"]) * v                           # volts at the woofer
+    uc = np.abs(net["h_hp"]) * v                           # volts at the horn driver
+    re_w = max(e["re_amp"], 1e-3)
+    pw_rated = max(0.0, _num(d.cd.power, tr("Power")))
+    limits = []
+    xmax = max(0.0, _num(d.driver.xmax, tr("Xmax")))
+    if xmax > 0:
+        limits.append(("excursion", woofer_excursion(d, freqs) * uw / math.sqrt(re_w),
+                       xmax, 1.0))
+    rated = sb.power_ceiling(bd)
+    if rated > 0:
+        limits.append(("woofer", uw ** 2 / re_w, rated, 2.0))
+    if pw_rated > 0:
+        limits.append(("cd", uc ** 2 / max(d.cd.re, 1.0), pw_rated, 2.0))
+    out = sb.spl_ceiling(freqs, spl, limits)
+    out["max_spl_v"] = v * np.sqrt(out["max_spl_gain"])
+    return out
+
+
 def response(design: Design, freqs=None, volts: float = SENS_VOLTS) -> dict:
     """The curves of the finished top, as arrays over `freqs`.
 
@@ -2070,6 +2121,12 @@ def response(design: Design, freqs=None, volts: float = SENS_VOLTS) -> dict:
     crossover falls under the level of the rest of the band - the number that says whether the
     polarity of LR2 and the offset of the horn driver are right. An LR2 plays its horn branch
     in reverse, which is the only difference between the two orders at the listening position.
+
+    Along with these the dict carries how loud the top gets: `max_spl` is the dB SPL at which
+    the first limit is reached - the cone of the woofer at Xmax or either coil at its rating -
+    `max_spl_v` the volts at the input that do it, `max_spl_limit` which of the limits rules at
+    every frequency and `max_spl_text` the sentence of it; `phase_deg` is the phase of the two
+    branches together and `delay_ms` the group delay they give.
     """
     d = clamp(design)
     f = frequencies() if freqs is None else np.asarray(freqs, dtype=float)
@@ -2083,18 +2140,24 @@ def response(design: Design, freqs=None, volts: float = SENS_VOLTS) -> dict:
         if d.order == "LR2":
             hi = -hi
         out[real] = {"woofer": _spl(lo), "cd": _spl(hi), "spl": _spl(lo + hi)}
-    z = network(f, d, True)["impedance"]
+    net = network(f, d, True)
+    hi = pc * net["h_hp"] * v
+    summed = pw * net["h_lp"] * v - hi if d.order == "LR2" else pw * net["h_lp"] * v + hi
+    z = net["impedance"]
     z_min = float(np.min(np.abs(z))) if z.size else 0.0
     near = (f >= d.fx_used / 2.0) & (f <= 2.0 * d.fx_used)
     dip = 0.0
     if np.any(near):
         dip = plateau(f, out[True]["spl"], d) - float(np.min(out[True]["spl"][near]))
-    return {"freqs": f, "spl": out[True]["spl"], "spl_ideal": out[False]["spl"],
-            "woofer": out[True]["woofer"], "cd": out[True]["cd"], "impedance": z,
-            "z_min": z_min, "z_nominal": nominal(z_min), "volts": v, "dip": max(0.0, dip),
-            "sensitivity": plateau(f, out[True]["spl"], d), "pad_db": pad_db(d),
-            "pad_need": pad_need(d), "fx": d.fx_used, "order": d.order,
-            "cutoff": waveguide_cutoff(d)}
+    r = {"freqs": f, "spl": out[True]["spl"], "spl_ideal": out[False]["spl"],
+         "woofer": out[True]["woofer"], "cd": out[True]["cd"], "impedance": z,
+         "z_min": z_min, "z_nominal": nominal(z_min), "volts": v, "dip": max(0.0, dip),
+         "sensitivity": plateau(f, out[True]["spl"], d), "pad_db": pad_db(d),
+         "pad_need": pad_need(d), "fx": d.fx_used, "order": d.order,
+         "cutoff": waveguide_cutoff(d)}
+    r.update(_max_spl(d, f, out[True]["spl"], net, v))
+    r["phase_deg"], r["delay_ms"] = sb.phase_delay(summed, f)
+    return r
 
 
 def warnings(design: Design) -> list:
