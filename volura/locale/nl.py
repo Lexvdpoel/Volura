@@ -4974,4 +4974,8 @@ TRANSLATIONS = {
         '({w:g} × {d:g} × {h:g} mm), met {pieces}',
     # the driver list by brand
     'My drivers': 'Mijn luidsprekers',
+    # the bandpass box, its two chambers and the mouth it radiates through
+    # (volura/speaker_bandpass.py)
+    'There is no driver named {name} in the library.':
+        'Er is geen luidspreker genaamd {name} in de bibliotheek.',
 }
