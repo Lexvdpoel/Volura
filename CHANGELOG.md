@@ -6,6 +6,13 @@ What changed in each version of Volura. Downloads are on the
 ## Unreleased
 
 ### New
+- **AI assistant models to download**: Window > Preferences > AI assistant advises the model
+  this computer can run (NVIDIA Nemotron 3.5 Bolt E4B on a graphics card with 6 GB or more,
+  Qwen3.8-4B on the processor) and downloads it with llama.cpp from Volura's own GitHub
+  release, checked file by file. The Windows installer offers the same choice, or no AI at
+  all; everything runs on your own computer.
+- **Printer profiles kept on update**: the installers bring the printer profiles in only on a
+  clean install or when a release ships new ones, and never over a profile you changed.
 - **Over a hundred speaker drivers**: the speaker dialog now knows 123 pro bass and midbass
   drivers of eighteen brands (B&C, Beyma, Celestion, Ciare, Dayton Audio, Eighteen Sound,
   Electro-Voice, Eminence, Faital Pro, Fane, JBL, Lavoce, Monacor, P.Audio, Precision Devices,
@@ -15,6 +22,7 @@ What changed in each version of Volura. Downloads are on the
   submenu per brand, the drivers in it by size, and your own drivers under *My drivers*.
 
 ### Fixed
+- Window > Preferences and Model Info opened on their first page when another one was asked for.
 - A port mouth placed exactly on the margin of the baffle was reported as not fitting.
 - The cabinet sketches: the driver of a front loaded horn faced into a wall instead of into
   its fold, and the corner ports of a top were drawn through the waveguide.
