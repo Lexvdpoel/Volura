@@ -4942,4 +4942,6 @@ TRANSLATIONS = {
     '({w:g} × {d:g} × {h:g} mm), with {pieces}':
         '{n} panelen, {drivers} en de gemonteerde hoorn in het model geplaatst '
         '({w:g} × {d:g} × {h:g} mm), met {pieces}',
+    # the driver list by brand
+    'My drivers': 'Mijn luidsprekers',
 }

@@ -3,6 +3,20 @@
 What changed in each version of Volura. Downloads are on the
 [releases page](https://github.com/Lexvdpoel/Volura/releases).
 
+## Unreleased
+
+### New
+- **Over a hundred speaker drivers**: the speaker dialog now knows 110 pro bass and midbass
+  drivers of sixteen brands (B&C, Beyma, Celestion, Ciare, Dayton Audio, Eighteen Sound,
+  Electro-Voice, Faital Pro, Fane, Lavoce, Monacor, P.Audio, Precision Devices, RCF, Sica and
+  Visaton), every value from the maker's own datasheet. The list opens as a menu with a
+  submenu per brand, the drivers in it by size, and your own drivers under *My drivers*.
+
+### Fixed
+- A port mouth placed exactly on the margin of the baffle was reported as not fitting.
+- The cabinet sketches: the driver of a front loaded horn faced into a wall instead of into
+  its fold, and the corner ports of a top were drawn through the waveguide.
+
 ## 0.2.87 — 2026-11-30
 
 ### New

@@ -2057,14 +2057,19 @@ def _triangle(x: float, y: float, leg: float, sx: float, sy: float) -> np.ndarra
     return np.array([[x, y], [x + sx * leg, y], [x, y + sy * leg]], dtype=float)
 
 
+#: mm a hole may be off in `_fits`: what floating point leaves of a circle placed on the margin
+FIT_EPS = 1e-6
+
+
 def _fits(loops, x0: float, y0: float, x1: float, y1: float) -> bool:
-    """Whether every loop lies inside the rectangle, with nothing hanging over."""
+    """Whether every loop lies inside the rectangle, with nothing hanging over (a hole that
+    lies exactly on the edge fits: within FIT_EPS, the rounding of its circle points)."""
     for q in loops:
         p = np.asarray(q, dtype=float)
         if len(p) < 3:
             return False
-        if (p[:, 0].min() < x0 or p[:, 0].max() > x1
-                or p[:, 1].min() < y0 or p[:, 1].max() > y1):
+        if (p[:, 0].min() < x0 - FIT_EPS or p[:, 0].max() > x1 + FIT_EPS
+                or p[:, 1].min() < y0 - FIT_EPS or p[:, 1].max() > y1 + FIT_EPS):
             return False
     return True
 

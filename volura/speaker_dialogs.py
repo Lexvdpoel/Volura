@@ -35,6 +35,7 @@ from . import (background, speaker_box as sb, speaker_horn as sh, speaker_sketch
 from .i18n import tr
 from .panels import note
 from .settings import flag, qsettings
+from .brand_combo import BRAND_ROLE, OWN_ROLE, SIZE_ROLE, BrandCombo
 from .speaker_drivers import (SETTING_DRIVERS, Driver, drivers_from_json, drivers_to_json,
                               find_driver, known_drivers, validate)
 from .speaker_top import CompressionDriver
@@ -1248,7 +1249,7 @@ class SpeakerCabinetDialog(QDialog):
     def _driver_page(self) -> QWidget:
         page = QWidget()
         lay = QFormLayout(page)
-        self.driver = QComboBox()
+        self.driver = BrandCombo()
         self.driver.setToolTip(tr("The driver that goes in the box; the data come from the "
                                   "datasheet Volura knows or from one you added yourself"))
         self.driver.currentIndexChanged.connect(self._driver_changed)
@@ -1783,7 +1784,10 @@ class SpeakerCabinetDialog(QDialog):
             if i == known and known:
                 self.driver.insertSeparator(self.driver.count())
             self.driver.addItem(driver.label, driver.name)
-            self.driver.setItemData(self.driver.count() - 1, i >= known, Qt.UserRole + 1)
+            row = self.driver.count() - 1
+            self.driver.setItemData(row, i >= known, OWN_ROLE)
+            self.driver.setItemData(row, driver.brand, BRAND_ROLE)
+            self.driver.setItemData(row, driver.size_inch, SIZE_ROLE)
         row = self.driver.findData(want)
         if row < 0:
             row = max(0, self.driver.findData(default_driver().name))
