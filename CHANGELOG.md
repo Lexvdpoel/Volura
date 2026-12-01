@@ -6,6 +6,10 @@ What changed in each version of Volura. Downloads are on the
 ## Unreleased
 
 ### New
+- **Named vented alignments and a driver check**: next to *Flat* the vented box offers the
+  classic QB3, SBB4, C4, EBS and quasi-Chebyshev alignments, and the sealed box quick Qtc
+  choices. The driver page gives the EBP (fs/Qes) with the box it suits, and the driver
+  check derives Mms, Cms, Bl and the sensitivity from the sheet and says where they disagree.
 - **AI assistant models to download**: Window > Preferences > AI assistant advises the model
   this computer can run (NVIDIA Nemotron 3.5 Bolt E4B on a graphics card with 6 GB or more,
   Qwen3.8-4B on the processor) and downloads it with llama.cpp from Volura's own GitHub
