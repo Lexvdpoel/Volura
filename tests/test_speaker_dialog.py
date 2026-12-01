@@ -560,6 +560,140 @@ def test_every_graph_of_a_cabinet_draws_a_line_of_its_own(no_speaker_settings):
         assert np.all(np.isfinite(delay)) and float(np.max(delay)) > 0.5
 
 
+def _ink(px, colour: str) -> int:
+    """How many pixels are of one colour, within a little: a line is painted with antialiasing,
+    so only its core is exactly the colour of the pen."""
+    rgb = np.array([int(colour[i:i + 2], 16) for i in (1, 3, 5)])
+    return int(np.count_nonzero(np.abs(px[..., :3].astype(int) - rgb).sum(axis=-1) < 60))
+
+
+def test_the_amplifier_graph_shows_the_current_with_its_watts(no_speaker_settings):
+    """The graph of the amplifier is three curves on two axes: the watts the box burns, the
+    volt-amperes it asks for and the current that goes with them, in the colours of the legend."""
+    with speaker_dialog() as dlg:
+        dlg._set_data(dlg.box, "vented")
+        dlg._recompute()
+        dlg.graph_tabs.setCurrentIndex(graph_tab(dlg, "current_a"))
+        assert dlg.graph.key == "current_a"
+        assert [key for key, *_rest in dlg.graph.series] == ["power_w", "va", "current_a"]
+        curves = dlg.curves()
+        current = dlg.graph._values("current_a")
+        watts = dlg.graph._values("power_w")
+        assert current.shape == watts.shape and np.all(np.isfinite(current))
+        assert float(np.max(current)) > 0.0 and float(np.max(watts)) > 0.0
+        # the voltage follows the filters: the current is that voltage over the load
+        z = np.abs(np.asarray(curves["impedance"], dtype=complex))
+        assert current == pytest.approx(np.asarray(curves["amp_v"]) / z, rel=1e-9)
+        assert float(np.max(watts)) < float(np.max(dlg.graph._values("va"))), \
+            "the apparent power is never below the real one"
+        assert f"{speaker_box.epdr(curves['impedance']):.1f}" in dlg.graph_note.text()
+        dlg.graph.resize(520, 300)
+        px = _pixels(dlg.graph)
+        inks = {_ink(px, colour) for *_rest, colour, _own in dlg.graph.series}
+        assert len(inks) == 3 and min(inks) > 40, "three curves, three colours, all painted"
+
+
+def test_the_cone_force_graph_shows_the_force_the_baffle_feels(no_speaker_settings):
+    """The bracing is worked out from the peak of this line, so the line has to be there."""
+    with speaker_dialog() as dlg:
+        dlg._set_data(dlg.box, "vented")
+        dlg._recompute()
+        dlg.graph_tabs.setCurrentIndex(graph_tab(dlg, "force_n"))
+        assert dlg.graph.key == "force_n"
+        force = dlg.graph._values("force_n")
+        accel = dlg.graph._values("accel_ms2")
+        assert np.all(np.isfinite(force)) and np.all(np.isfinite(accel))
+        assert float(np.max(force)) > 1.0 and float(np.max(accel)) > 1.0
+        assert dlg.graph.extra > 0, "the acceleration has an axis of its own"
+        assert dlg.graph_note.text()
+        dlg.graph.resize(520, 300)
+        px = _pixels(dlg.graph)
+        assert _ink(px, "#1565c0") > 40 and _ink(px, "#c62828") > 40
+
+
+def test_an_amplifier_that_gives_nothing_still_draws_its_axis(no_speaker_settings):
+    """A cabinet driven with no watts has three flat lines of zeros; the graph keeps its axis
+    and its legend instead of dividing the plot by a span of nothing."""
+    with speaker_dialog() as dlg:
+        dlg._set_data(dlg.box, "vented")
+        dlg._recompute()
+        dlg.graph_tabs.setCurrentIndex(graph_tab(dlg, "current_a"))
+        grid = np.asarray(dlg.curves()["freqs"], dtype=float)
+        dlg._curves = dict(dlg.curves(), power_w=np.zeros(grid.shape),
+                           va=np.zeros(grid.shape), current_a=np.zeros(grid.shape))
+        dlg._draw()
+        dlg.graph.resize(520, 300)
+        assert dlg.graph.head == dlg.graph.LEGEND_ROW
+        assert not dlg.graph.grab().isNull()
+
+
+def test_a_graph_whose_curve_is_not_there_says_so_rather_than_crash(no_speaker_settings):
+    """A model that carries no curve of the cone - a horn, a top, or a design that was computed
+    before it was known - may not take the dialog down with it."""
+    with speaker_dialog() as dlg:
+        dlg._set_data(dlg.box, "sealed")
+        dlg._recompute()
+        dlg.graph_tabs.setCurrentIndex(graph_tab(dlg, "force_n"))
+        dlg._curves = {k: v for k, v in dlg.curves().items()
+                       if k not in ("force_n", "accel_ms2")}
+        dlg._draw()
+        assert dlg.graph._values("force_n").size == 0
+        dlg.graph.resize(520, 300)
+        assert not dlg.graph.grab().isNull()
+
+
+@pytest.mark.parametrize("box", ("front_horn", "tapped_horn"))
+def test_a_horn_shows_only_the_graphs_its_model_knows(no_speaker_settings, box):
+    """The lumped model of a horn carries no force of the cone and no curve of the amplifier;
+    those tabs may not stand there empty."""
+    with speaker_dialog() as dlg:
+        dlg._set_data(dlg.box, box)
+        dlg._recompute()
+        curves = dlg.curves()
+        hidden = {key for key, *_rest in speaker_dialogs.GRAPHS
+                  if not dlg.graph_tabs.isTabVisible(graph_tab(dlg, key))}
+        assert hidden == {"force_n", "current_a"}
+        grid = np.asarray(curves["freqs"], dtype=float).shape
+        for key, _label, _unit in speaker_dialogs.GRAPHS:
+            if key in hidden:
+                continue
+            dlg.graph_tabs.setCurrentIndex(graph_tab(dlg, key))
+            assert dlg.graph.key == key
+            assert dlg.graph._values(key).shape == grid, f"{key} is promised but not there"
+            dlg.graph.resize(520, 300)
+            assert not dlg.graph.grab().isNull()
+
+
+def test_a_top_has_no_graph_of_the_amplifier_or_of_the_cone(no_speaker_settings):
+    """A top is computed by its own model, which knows neither the cone of a box nor the power
+    an amplifier gives it; the two new tabs stay hidden there too."""
+    with speaker_dialog() as dlg:
+        dlg._set_data(dlg.box, speaker_dialogs.TOP_BOX)
+        dlg._recompute()
+        for key in ("force_n", "current_a"):
+            assert not dlg.graph_tabs.isTabVisible(graph_tab(dlg, key))
+        assert dlg.graph_tabs.isTabVisible(graph_tab(dlg, "impedance"))
+
+
+def test_the_material_of_the_panel_is_the_material_of_the_cabinet(no_speaker_settings):
+    """MDF is the softer board: the same cabinet in MDF is braced at least as much, and what the
+    user chooses is what the Design and the cut list get."""
+    with speaker_dialog() as dlg:
+        assert dlg.material.currentData() == speaker_dialogs.defaults()["material"] == "birch"
+        assert [dlg.material.itemData(i) for i in range(dlg.material.count())] == \
+            list(speaker_box.MATERIALS)
+        pick = dict(driver="18LW2400", box="sealed", alignment="manual", vb=240.0,
+                    thickness=18.0, power=2000.0, material="mdf")
+        assert speaker_dialogs.design_from_options(vented_options(**pick)).material == "mdf"
+        o = vented_options(driver="18LW2400", box="sealed", alignment="manual", vb=240.0,
+                           thickness=18.0, power=2000.0)
+        soft = speaker_box.cabinet(speaker_dialogs.design_from_options(dict(o, material="mdf")))
+        stiff = speaker_box.cabinet(speaker_dialogs.design_from_options(dict(o,
+                                                                             material="birch")))
+        assert len(soft["braces"]) >= len(stiff["braces"])
+        assert len(soft["braces"]) > len(stiff["braces"]), "here the softer board asks for more"
+
+
 # ------------------------------------------------------------------ dialog to document
 
 def pick_flat_18(dlg):

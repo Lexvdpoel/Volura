@@ -4418,6 +4418,18 @@ TRANSLATIONS = {
     '{v} dB SPL 1 W / 1 m': '{v} dB SPL 1 W / 1 m',
     'Impedance': 'Impedantie',
     '{v} ohm minimum': '{v} ohm minimaal',
+    'Amplifier (EPDR)': 'Versterker (EPDR)',
+    'Cone force': 'Kegelkracht',
+    '{v} N peak': '{v} N piek',
+    'no window braces: the panels are short enough to stay quiet as they are':
+        'geen raamschotten: de panelen zijn kort genoeg om zo al stil te blijven',
+    '{n} window braces keep the panels short, so none rings in the band this box plays and the '
+    'cone cannot bend the baffle; the tallest span rings at {f} Hz':
+        '{n} raamschotten houden de panelen kort, zodat geen van ze meeklinkt in de band '
+        'die deze kast speelt en de kegel het voorblad niet kan doorbuigen; de langste '
+        'overspanning resoneert op {f} Hz',
+    'birch multiplex': 'berken multiplex',
+    'MDF': 'MDF',
     # The dialog around it: the driver you add, the cabinet you build and what you cut
     '&Speaker Cabinet…': '&Luidsprekerkast…',
     'Loudspeaker cabinet from the Thiele-Small data of a driver, on the worksheet or as a preview in 3D':
@@ -4548,6 +4560,28 @@ TRANSLATIONS = {
     'Butt joints are the normal ones for a thick board and a CNC router; finger joints need a thin sheet and a laser':
         'Lapnaden zijn de normale keuze voor een dikke plaat en een CNC-frees; vingerverbindingen vragen een dunne plaat en een laser',
     'The board the panels are sawn from': 'De plaat waar de panelen uit gezaagd worden',
+    'Panel material': 'Paneelmateriaal',
+    'Birch multiplex is the stiffer board and rings at a higher pitch, so a panel of it needs '
+    'bracing later than one of MDF of the same thickness':
+        'Berken multiplex is de stijvere plaat en klinkt een toon hoger, dus een paneel ervan '
+        'heeft eerder versteviging nodig dan een van MDF van dezelfde dikte',
+    'Amplifier': 'Versterker',
+    'W / VA': 'W / VA',
+    'Power (W)': 'Vermogen (W)',
+    'Apparent power (VA)': 'Schijnlijk vermogen (VA)',
+    'Current (A)': 'Stroom (A)',
+    'Force (N)': 'Kracht (N)',
+    'Acceleration (m/s²)': 'Versnelling (m/s²)',
+    'The force with which the cone pushes on the baffle; the peak of this line is what the '
+    'bracing is worked out from. The red acceleration is read on the axis at the right.':
+        'De kracht waarmee de kegel tegen het voorblad duwt; de piek van deze lijn is waar de '
+        'versteviging op berekend is. De rode versnelling lees je op de as rechts.',
+    'The amplifier swings the voltage the filters in front of it leave, so inside the band the '
+    'red current and the watts peak where the impedance dips. With its phase the load heats the '
+    'amplifier at worst like a resistor of {v} ohm: the EPDR of the cabinet.':
+        'De versterker geeft de spanning die de filters ervoor overlaten, dus binnen de band '
+        'pieken de rode stroom en de watts waar de impedantie zakt. Met zijn fase belast de kast '
+        'de versterker op zijn zwaarst als een weerstand van {v} ohm: de EPDR van de kast.',
     'How much of the air the bracing and the terminal may take; the box becomes a little bigger for it':
         'Hoeveel lucht de versteviging en het aansluitplaatje mogen innemen; de box wordt er iets groter door',
     'The size of the connector plate in the back wall; 0 leaves it out':

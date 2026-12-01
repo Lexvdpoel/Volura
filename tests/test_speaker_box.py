@@ -934,7 +934,7 @@ def test_the_braces_of_a_tall_box_stand_clear_of_drivers_ports_and_plate(name, k
         assert zs == []
         return
     assert zs, "a box taller than a panel may span gets braces"
-    assert len(zs) <= math.ceil(bh / sb.brace_span(t)) - 1
+    assert len(zs) <= math.floor((bh - 2 * t) / (t + sb.BRACE_CLEAR)), "they have to fit"
     for z in zs:
         assert t < z < bh - 2 * t
         for lo, hi in _bands(d, cab):
@@ -973,6 +973,216 @@ def test_a_top_and_a_short_box_get_no_braces():
     small = sb.align(sb.Design(next(x for x in KNOWN if x.name == "8PS21"), box="sealed"))
     assert sb.cabinet(small)["braces"] == []                 # its panels are short enough
     assert sb.cabinet(VENTED.with_(braces=False))["braces"] == []
+
+
+# -------------------------------------------- what the amplifier has to give and do
+
+@pytest.mark.parametrize("filters", (False, True))
+def test_the_amplifier_swings_the_voltage_the_filters_leave_it(filters):
+    """the current, the real power and the apparent power are `V / Z` of the cabinet, with `V`
+    the full swing times what the subsonic filter and the low-pass in front of it let through."""
+    built = sb.built_design(VENTED.with_(filters=filters))
+    r = sb.response(DRV, built)
+    z = np.asarray(r["impedance"], dtype=complex)
+    v = r["current_a"] * np.abs(z)
+    full = math.sqrt(built.power_used * sb.elements(built)["re_amp"])
+    h = np.abs(sb.filter_response(r["freqs"], built))
+    assert v == pytest.approx(full * h, rel=1e-9)
+    if filters:
+        f = r["freqs"]
+        assert float(v[np.argmin(np.abs(f - 4 * built.lowpass_used))]) < 0.1 * full,             "two octaves above the low-pass the amplifier hardly swings"
+    else:
+        assert v == pytest.approx(np.full(v.shape, full), rel=1e-9)     # one swing, all tones
+    assert r["power_w"] == pytest.approx(v ** 2 * np.real(1.0 / z), rel=1e-9)
+    assert r["va"] == pytest.approx(v ** 2 / np.abs(z), rel=1e-9)
+    assert np.all(r["power_w"] <= r["va"] + 1e-9)             # what burns is never more than
+
+
+def test_the_amplifier_follows_the_power_the_user_sets():
+    """four times the watts is twice the current everywhere, also in the dip."""
+    built = sb.built_design(VENTED)
+    a = sb.response(DRV, built)
+    b = sb.response(DRV, built, power=4.0 * built.power_used)
+    assert b["current_a"] == pytest.approx(2.0 * a["current_a"], rel=1e-9)
+    assert b["power_w"] == pytest.approx(4.0 * a["power_w"], rel=1e-9)
+    assert b["va"] == pytest.approx(4.0 * a["va"], rel=1e-9)
+
+
+def test_the_epdr_of_a_resistor_is_that_resistor():
+    """Merilainen's number of a load that does not move with frequency is the load itself."""
+    for ohm in (4.0, 6.5, 8.0):
+        assert sb.epdr(np.full(32, ohm + 0j)) == pytest.approx(ohm, rel=1e-12)
+    assert sb.epdr([]) == 0.0 and sb.epdr([0.0 + 0j]) == 0.0   # nothing to burn
+
+
+def _brute_epdr(z: complex) -> float:
+    """Howard's definition worked out by brute force: one class-B device on a rail of 1 V drives
+    `m sin x` into `z`; the peak it burns, against the `1 / 4R` a resistor R gives."""
+    x = np.linspace(0.0, 2.0 * math.pi, 7201)[:, None]
+    m = np.linspace(0.0, 1.0, 1001)[None, :]
+    v = m * np.sin(x)
+    i = (m / abs(z)) * np.sin(x - np.angle(z))          # current lags the voltage by the angle
+    burn = np.where(i > 0.0, (1.0 - v) * i, 0.0)
+    return 1.0 / (4.0 * float(burn.max()))
+
+
+@pytest.mark.parametrize("deg", (-70.0, -45.0, -20.0, 10.0, 30.0, 45.0, 60.0, 89.0))
+def test_a_reactive_load_heats_the_amplifier_as_a_smaller_resistor(deg):
+    """the EPDR at a phase angle against the brute force peak of a class-B output device; at
+    45 degrees it is |Z| / (2 sqrt 2), the known value."""
+    z = 8.0 * np.exp(1j * math.radians(deg))
+    assert sb.epdr([z]) == pytest.approx(_brute_epdr(z), rel=2e-3)
+    assert sb.epdr([z]) < 8.0
+    if abs(deg) == 45.0:
+        assert sb.epdr([z]) == pytest.approx(8.0 / (2.0 * math.sqrt(2.0)), rel=1e-3)
+
+
+def test_the_epdr_of_a_cabinet_is_the_hardest_point_of_its_impedance():
+    r = sb.response(DRV, sb.built_design(VENTED))
+    z = np.asarray(r["impedance"], dtype=complex)
+    assert sb.epdr(VENTED) == pytest.approx(float(np.min(sb.epdr_curve(z))), rel=1e-9)
+    assert 0.0 < sb.epdr(VENTED) <= sb.min_impedance(VENTED) + 1e-9,         "the phase only ever makes the load harder than its lowest modulus"
+
+
+# --------------------------------------------------- the cone, the baffle and the panels
+
+def test_the_cone_pushes_the_baffle_with_its_own_inertia():
+    """`F = Mms Xpeak (2 pi f)^2`, with `Xpeak` from the volume velocity of the model."""
+    built = sb.built_design(VENTED)
+    e = sb.elements(built)
+    got = sb.cone_force(built)
+    f, force = got["freqs"], got["force_n"]
+    w = 2.0 * math.pi * f
+    ud = sb.loop_currents(built, f, built.power_used)[0]
+    xpeak = math.sqrt(2.0) * np.abs(ud) / (w * e["sd"])
+    assert force == pytest.approx(e["mms"] * xpeak * w ** 2, rel=1e-9)
+    assert got["accel_ms2"] == pytest.approx(xpeak * w ** 2 / math.sqrt(2.0), rel=1e-9)
+    assert got["peak_force"] == pytest.approx(float(force.max()), rel=1e-9)
+    assert float(force.min()) > 0.0
+    r = sb.response(DRV, built)                     # the same curve the dialog plots
+    assert r["force_n"] == pytest.approx(force, rel=1e-9)
+    assert r["accel_ms2"] == pytest.approx(got["accel_ms2"], rel=1e-9)
+
+
+def test_four_times_the_power_pushes_the_cone_twice_as_hard():
+    """the force is a force, not a wattage: it grows with the current, so with root `P`."""
+    built = sb.built_design(VENTED)
+    a = sb.cone_force(built)
+    b = sb.cone_force(built, power=4.0 * built.power_used)
+    assert b["force_n"] == pytest.approx(2.0 * a["force_n"], rel=1e-9)
+    assert b["accel_ms2"] == pytest.approx(2.0 * a["accel_ms2"], rel=1e-9)
+    assert b["peak_force"] > a["peak_force"] > 0.0
+
+
+def test_a_panel_rings_at_the_mode_the_plate_theory_gives():
+    """`f11 = (pi / 2) sqrt(D / (rho h)) (1 / a^2 + 1 / b^2)`."""
+    a, b, t = 500.0, 400.0, 18.0
+    mat = sb.MATERIALS["birch"]
+    h = t * 1e-3
+    d = mat["E"] * h ** 3 / (12.0 * (1.0 - sb.PANEL_NU ** 2))
+    want = (math.pi / 2.0) * math.sqrt(d / (mat["rho"] * h)) * (
+        1.0 / (a * 1e-3) ** 2 + 1.0 / (b * 1e-3) ** 2)
+    got = sb.panel_f11(a, b, t)
+    assert got == pytest.approx(want, rel=1e-9) and got > 0.0
+    assert sb.panel_f11(a, b, t) == pytest.approx(sb.panel_f11(b, a, t), rel=1e-12)
+    assert sb.panel_f11(a, b, 2.0 * t) == pytest.approx(2.0 * got, rel=1e-9)   # D over rho h
+    assert sb.panel_f11(2.0 * a, b, t) < got                # a wider panel rings lower
+    assert sb.panel_f11(a, b, t, "mdf") < got               # MDF is softer than birch
+    assert sb.panel_f11(a, 0.0, t) == 0.0                   # and nothing at all without one
+    assert sb.panel_f11(a, b, t, "ondie") == pytest.approx(got, rel=1e-12)   # unknown board
+
+
+def test_a_panel_bends_as_a_plate_under_the_force_of_the_driver():
+    """`0.0116 P b^2 / D` over the short side, so twice the board eight times as stiff."""
+    a, b, t, p = 500.0, 400.0, 18.0, 250.0
+    got = sb.panel_bend(a, b, t, p)
+    d = sb.panel_stiffness(t)
+    assert got == pytest.approx(sb.PANEL_POINT * p * (b * 1e-3) ** 2 / d, rel=1e-9)
+    assert sb.panel_bend(a, b, 2.0 * t, p) == pytest.approx(got / 8.0, rel=1e-9)
+    assert sb.panel_bend(a, b, t, 2.0 * p) == pytest.approx(2.0 * got, rel=1e-9)
+    assert sb.panel_bend(a, b, t, 0.0) == 0.0 and sb.panel_bend(a, 0.0, t, p) == 0.0
+    assert sb.panel_bend(a, b, t, -5.0) == 0.0
+
+
+@pytest.mark.parametrize("name", ("18LW2400", "18DS115"))
+def test_a_bigger_amplifier_braces_a_big_sub_more(name):
+    """the cone of an 18" sub at 2000 W pushes its baffle far harder than at 100 W."""
+    drv = next(x for x in KNOWN if x.name == name)
+    base = dict(box="sealed", alignment="manual", vb=170.0, material="mdf", thickness=15.0)
+    few = sb.cabinet(sb.Design(drv, power=100.0, **base))
+    many = sb.cabinet(sb.Design(drv, power=2000.0, **base))
+    assert len(many["braces"]) > len(few["braces"])
+    assert sb.cone_force(sb.built_design(sb.Design(drv, power=2000.0, **base)))["peak_force"] \
+        > sb.cone_force(sb.built_design(sb.Design(drv, power=100.0, **base)))["peak_force"]
+
+
+@pytest.mark.parametrize("box,kind", (("sealed", "manual"), ("vented", "flat")))
+def test_a_small_cabinet_keeps_the_plan_of_the_span_rule_alone(box, kind):
+    """a soft 8" design at 100 W is braced no more than its height asks for."""
+    small = next(x for x in KNOWN if x.name == "8PS21")
+    d = sb.align(sb.Design(small, box=box, alignment=kind, power=100.0))
+    cab = sb.cabinet(d)
+    bh, t = cab["inner"][2], cab["thickness"]
+    n_span = max(0, math.ceil(bh / sb.brace_span(t)) - 1)
+    assert sb._stiff_brace_count(sb.built_design(d), cab["inner"], t, n_span) == n_span
+    assert len(cab["braces"]) <= n_span
+
+
+def test_the_span_rule_stays_the_minimum_of_the_brace_plan():
+    """stiffening only ever adds to what the height of the box asks for."""
+    for t in (15.0, 18.0, 21.0):
+        for bh in (300.0, 760.0, 1088.0, 1500.0):
+            for n in (0, 1, 3):
+                want = sb._stiff_brace_count(VENTED, (425.0, 233.0, bh), t, n)
+                assert n <= want <= sb.BRACE_MAX_COUNT
+    assert sb._stiff_brace_count(VENTED, (425.0, 233.0, 760.0), 18.0, 2) >= 2
+    assert sb._stiff_brace_count(VENTED, (0.0, 233.0, 760.0), 18.0, 2) == 2   # no baffle
+
+
+def test_a_cabinet_that_cannot_be_measured_keeps_the_braces_of_its_height():
+    """a driver without Xmax, or with data that does not add up, gives the stiffening nothing to
+    work with: the span rule of the height stays, nothing is added and nothing crashes."""
+    drv = next(x for x in KNOWN if x.name == "18LW2400")
+    base = dict(box="sealed", alignment="manual", vb=240.0, thickness=18.0, power=2000.0)
+    tall = (425.0, 233.0, 1088.0)
+    plain = sb.Design(drv, **base)
+    no_xmax = sb.Design(replace(drv, xmax=0.0), **base)
+    assert sb._stiff_brace_count(no_xmax, tall, 18.0, 2) <= sb._stiff_brace_count(
+        plain, tall, 18.0, 2), "without Xmax the bend rule has nothing to say"
+    blind = sb.Design(replace(drv, sd=0.0), **base)
+    with pytest.raises(ValueError):
+        sb.cone_force(blind)                       # the data does not add up at all
+    assert sb._stiff_brace_count(blind, tall, 18.0, 2) == 2
+    assert sb._stiff_brace_count(blind, (425.0, 233.0, 0.0), 18.0, 3) == 3
+
+
+def test_the_board_of_the_cabinet_is_the_board_the_bracing_is_worked_out_from():
+    """a softer board is braced at least as much, and the design keeps what the user chose."""
+    drv = next(x for x in KNOWN if x.name == "18LW2400")
+    base = dict(box="sealed", alignment="manual", vb=240.0, thickness=18.0, power=2000.0)
+    soft = sb.Design(drv, material="mdf", **base)
+    stiff = sb.Design(drv, material="birch", **base)
+    assert soft.material == "mdf" and stiff.material == "birch"
+    assert sb.clamp(soft.with_(material="iepthout")).material == "birch"
+    assert len(sb.cabinet(soft)["braces"]) >= len(sb.cabinet(stiff)["braces"])
+    assert sb.panel_stiffness(18.0, "mdf") < sb.panel_stiffness(18.0, "birch")
+
+
+def test_the_summary_shows_the_dip_the_force_and_the_bracing():
+    plain = VENTED.with_(braces=False)
+    rows = dict(sb.summary(plain))
+    assert rows[sb.tr("Amplifier (EPDR)")] == sb.tr("{v} ohm minimum").format(
+        v=round(sb.epdr(sb.built_design(plain)), 1))
+    assert rows[sb.tr("Cone force")] == sb.tr("{v} N peak").format(
+        v=round(sb.cone_force(sb.built_design(plain))["peak_force"]))
+    assert sb.cabinet(plain)["braces"] == []
+    assert rows[sb.tr("Bracing")] == sb.tr(
+        "no window braces: the panels are short enough to stay quiet as they are")
+    tall = sb.align(sb.Design(next(x for x in KNOWN if x.name == "18LW2400"),
+                              box="vented", alignment="flat", port_kind="slot"))
+    said = dict(sb.summary(tall))[sb.tr("Bracing")]
+    assert said != rows[sb.tr("Bracing")] and "Hz" in said
+    assert str(len(sb.cabinet(tall)["braces"])) in said
 
 
 # ------------------------------------------------- damping and the standing waves inside

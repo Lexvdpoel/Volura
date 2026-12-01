@@ -65,6 +65,29 @@ the baffle, held open by a shelf panel; a corner port gets four diagonal panels.
 the driver, the port and the bracing have taken their room, `design_panels` gives the
 panels with the holes for the 3D model and the worksheet, `cut_list` as rows for the saw
 and `warnings` / `summary` the sentences for the dialog.
+
+**What the amplifier gives** follows from the impedance and the source voltage the model
+drives the box with, `e = sqrt(P Re_amp)`: the current `|e / Z|`, the real power
+`e^2 Re(1 / Z)` and the apparent power `e^2 / |Z|`. How hard the load is on the amplifier is
+its EPDR, the *equivalent peak dissipation resistance* of Keith Howard ("Ask the Amplifier",
+Stereophile, 2006): the resistor that would heat a class-B output transistor to the same
+peak as the real load does. A reactive load is harder than its modulus says, because the
+current flows while a large part of the rail voltage still stands over the transistor; at
+45 degrees of phase the EPDR is about a third of `|Z|`.
+
+**The cone pushes back on the baffle** with `F = Xpeak (2 pi f)^2 Mms` per driver - the
+inertia force of the moving mass at its peak acceleration - times the number of drivers,
+with `Mms` the moving mass of one driver as `group` finds it. `cone_force` gives that force
+and the peak acceleration `Xpeak (2 pi f)^2` of the cone over the band.
+
+**The panels are plates.** A square panel of thickness `h`, simply supported all round, has
+its first bending mode at `f11 = (pi / 2) sqrt(D / (rho h)) (1 / a^2 + 1 / b^2)` with the
+stiffness `D = E h^3 / (12 (1 - nu^2))`, and a force `P` in its middle bends it
+`0.0116 P b^2 / D` over the short side `b` (`panel_f11`, `panel_bend`). A brace cuts a tall
+panel into shorter ones, which lifts the mode and stiffens the baffle; `brace_plan` takes the
+span rule it always used as the minimum and adds braces until no panel rings inside the band
+the cabinet plays and none bends under the cone more than `PANEL_BEND` of `Xmax`. The board -
+birch multiplex or MDF - decides how far it can span; see `MATERIALS`.
 """
 from __future__ import annotations
 
@@ -126,6 +149,29 @@ RECESS_MAX = 60.0
 #: tuning down. Twice that, half the opening, leaves the end free; the usual rule of thumb of
 #: a whole diameter costs a big port a cabinet that is far deeper for no measurable gain.
 PORT_CLEAR = 0.5
+
+#: the board a cabinet is sawn from, with the Young's modulus `E` (Pa) and the density `rho`
+#: (kg/m3) that decide how far a panel of it may span and how hard it is to bend; the same
+#: board for the panels and for the bracing, which is how people build these boxes.
+MATERIALS = {
+    "birch": {"E": 9.0e9, "rho": 680.0},       # birch multiplex, the usual choice
+    "mdf": {"E": 3.5e9, "rho": 750.0},         # MDF, heavier and much softer
+}
+MATERIAL_LABELS = {"birch": tr("birch multiplex"), "mdf": tr("MDF")}
+#: the board the dialog starts from and every design falls back on
+BRACE_MATERIAL = "birch"
+#: Poisson's number of a wood fibre board, dimensionless; hardly matters for a panel and
+#: the same for both boards, so it is not a field the user is asked for
+PANEL_NU = 0.3
+#: the least a panel may be allowed to bend under the force of the cone, as a part of the
+#: one-way excursion Xmax of the driver: past that the baffle moves with the cone and the
+#: box starts to sound
+PANEL_BEND = 0.02
+#: the factor of the middle deflection of a square panel that is supported all round under a
+#: force `P` in its centre: `alpha P b^2 / D` over the shorter side `b` and the stiffness `D`,
+#: with alpha about 0.0116 for a square that is simply supported (a baffle that is screwed to
+#: its neighbours sits between that and the clamped value, so it is a safe guess)
+PANEL_POINT = 0.0116
 
 #: the cabinet kinds; part 2 adds the horn-loaded sub and part 3 the top
 KINDS = {
@@ -267,7 +313,7 @@ class Design:
                  port_kind: str = "round", port_count: int = 1, port_area: float = 0.0,
                  port_side: str = "bottom", printed_port: bool = True,
                  thickness: float = THICKNESS, joints: str = "butt",
-                 shape: str = "golden",
+                 material: str = BRACE_MATERIAL, shape: str = "golden",
                  lock_width: float = 0.0, lock_height: float = 0.0, extra: float = 0.0,
                  power: float = 0.0, free_space: bool = False, filters: bool = True,
                  hipass: float = 0.0, lowpass: float = 0.0, ql: float = 0.0,
@@ -291,6 +337,7 @@ class Design:
         self.printed_port = bool(printed_port)
         self.thickness = _num(thickness, tr("Panel thickness"))
         self.joints = joints if joints in JOINTS else "butt"
+        self.material = material if material in MATERIALS else BRACE_MATERIAL
         self.shape = shape if shape in ("golden", "lock") else "golden"
         self.lock_width = _num(lock_width, tr("Width"))
         self.lock_height = _num(lock_height, tr("Height"))
@@ -349,7 +396,8 @@ class Design:
 _DESIGN_FIELDS = (
     "count", "wiring", "kind", "box", "alignment", "qtc", "vb", "fb", "port_kind",
     "port_count", "port_area", "port_side", "printed_port", "thickness", "joints",
-    "shape", "lock_width", "lock_height", "extra", "power", "free_space", "filters",
+    "material", "shape", "lock_width", "lock_height", "extra", "power", "free_space",
+    "filters",
     "hipass", "lowpass", "ql", "qp", "terminal", "tnuts", "show_driver", "braces", "recess",
 )
 
@@ -364,6 +412,7 @@ def clamp(design: Design) -> Design:
     out.count = min(4, max(1, int(design.count)))
     out.thickness = min(THICKNESS_MAX, max(THICKNESS_MIN, design.thickness))
     out.joints = design.joints if design.joints in JOINTS else "butt"
+    out.material = (design.material if design.material in MATERIALS else BRACE_MATERIAL)
     out.port_count = min(4, max(1, int(design.port_count)))
     if design.port_kind == "corners":
         out.port_count = 4
@@ -589,6 +638,10 @@ def response(driver: Driver, design: Design, freqs=None, power=None) -> dict:
     which the first limit is reached, `max_spl_w` the wattage that does it, `max_spl_limit`
     which of the limits rules at every frequency and `max_spl_text` the sentence of it;
     `phase_deg` is the phase of the pressure at one metre and `delay_ms` the group delay.
+    What the amplifier has to give is there too: `current_a` the RMS current, `power_w` the
+    real power and `va` the apparent power it drives the box with over `impedance`; and what
+    the cone does to the baffle: `force_n` the peak force all the cones push it with and
+    `accel_ms2` the RMS acceleration of the cone.
 
     A design without a volume gets one from its alignment, so a dialog can call this with
     whatever the user has filled in so far.
@@ -609,10 +662,22 @@ def response(driver: Driver, design: Design, freqs=None, power=None) -> dict:
     if design.box == "vented" and design.port_area > 0:
         ap = design.port_area * design.port_count * 1e-6                   # mm2 -> m2
         port = math.sqrt(2.0) * np.abs(up) / max(ap, 1e-9)
+    z = impedance(e, design, f, zb)
+    # V rms at the amplifier's output: the filters sit in the processor before it, so the
+    # voltage it swings follows them, as the cone does
+    h = np.abs(filter_response(f, design))           # as loop_currents filters the cone
+    v = math.sqrt(max(p, 0.0) * e["re_amp"]) * h
+    xpeak = excursion * 1e-3                          # m, peak cone travel of one driver
+    force = e["mms"] * xpeak * w ** 2                 # N, all the cones pushing the baffle
+    accel = xpeak * w ** 2 / math.sqrt(2.0)           # m/s2, rms acceleration of the cone
     out = {"freqs": f, "spl": spl, "excursion_mm": excursion, "port_ms": port,
-           "impedance": impedance(e, design, f, zb),
+           "impedance": z,
+           "current_a": v / np.abs(z),                                   # A rms
+           "power_w": v ** 2 * np.real(1.0 / z),                         # W, real
+           "va": v ** 2 / np.abs(z),                                     # VA, apparent
+           "force_n": force, "accel_ms2": accel,
            "filter_db": 20.0 * np.log10(np.abs(filter_response(f, design)) + 1e-30),
-           "cone": ud, "port_flow": up}
+           "amp_v": v, "cone": ud, "port_flow": up}
     out.update(_max_spl(design, f, spl, excursion, port, p))
     out["phase_deg"], out["delay_ms"] = phase_delay(1j * w * u0, f)
     return out
@@ -2270,11 +2335,122 @@ BRACE_SPAN, BRACE_REF = 350.0, 18.0
 BRACE_RIM, BRACE_RIM_T = 40.0, 3.0
 #: mm, what a brace keeps clear of a driver, a port or the terminal plate above and below it
 BRACE_CLEAR = 15.0
+#: the most braces the stiffening ever asks for; a box that would need more is built wrong
+BRACE_MAX_COUNT = 8
 
 
 def brace_span(thickness: float) -> float:
     """mm, the span a panel of `thickness` mm may have between its braces."""
     return BRACE_SPAN * math.sqrt(max(1.0, float(thickness)) / BRACE_REF)
+
+
+def panel_stiffness(t: float, material: str = BRACE_MATERIAL, nu: float = PANEL_NU) -> float:
+    """N m, the bending stiffness `D = E h^3 / (12 (1 - nu^2))` of a panel of `t` mm."""
+    mat = MATERIALS.get(material, MATERIALS[BRACE_MATERIAL])
+    h = max(0.0, float(t)) * 1e-3
+    return mat["E"] * h ** 3 / (12.0 * (1.0 - nu ** 2))
+
+
+def panel_f11(a: float, b: float, t: float, material: str = BRACE_MATERIAL,
+              nu: float = PANEL_NU) -> float:
+    """Hz, the first bending mode of a square panel `a` by `b` millimetres of `t` mm.
+
+    A panel that is supported all round rings at `f11 = (pi/2) sqrt(D / (rho h))` times
+    `(1 / a^2 + 1 / b^2)`, with the stiffness `D` of the board and `rho h` its weight per
+    square metre: thicker or stiffer rings higher, wider rings lower. A brace cuts a tall
+    panel into shorter ones, so it raises this frequency.
+    """
+    am, bm, h = float(a) * 1e-3, float(b) * 1e-3, max(0.0, float(t)) * 1e-3
+    if min(am, bm, h) <= 0.0:
+        return 0.0
+    mat = MATERIALS.get(material, MATERIALS[BRACE_MATERIAL])
+    d = mat["E"] * h ** 3 / (12.0 * (1.0 - nu ** 2))
+    return (math.pi / 2.0) * math.sqrt(d / (mat["rho"] * h)) * (1.0 / am ** 2 + 1.0 / bm ** 2)
+
+
+def panel_bend(a: float, b: float, t: float, load: float,
+               material: str = BRACE_MATERIAL, nu: float = PANEL_NU) -> float:
+    """m, how far a square panel `a` by `b` millimetres of `t` mm bends under a `load` newtons
+    in its middle: `PANEL_POINT P b^2 / D`, the shorter side `b` over the stiffness. A driver
+    bolted to a baffle is such a load: it is the reaction of the cone, drawn together over the
+    magnet, and the panel in front of it bulges by that amount.
+    """
+    am, bm = float(a) * 1e-3, float(b) * 1e-3
+    if min(am, bm) <= 0.0:
+        return 0.0
+    d = panel_stiffness(t, material, nu)
+    if d <= 0.0:
+        return 0.0
+    short = min(am, bm)
+    return PANEL_POINT * max(0.0, float(load)) * short ** 2 / d
+
+
+def cone_force(design: Design, freqs=None, power: float = None) -> dict:
+    """The force the cones push the baffle with, and how hard they accelerate.
+
+    At the drive level of the design (`power`, else what the datasheet says it handles) the
+    cone travels `Xpeak = sqrt(2) |Ud| / (w Sd)` metres at its peak, so it pushes the baffle
+    with `F = Mms Xpeak (2 pi f)^2` newtons - the inertia force of the moving mass of all the
+    cones - and accelerates at `Xpeak (2 pi f)^2` (the RMS `accel_ms2` is that over root two).
+    `peak_force` is the biggest force over the band, which is what bracing has to hold.
+    """
+    if design.vb <= 0 or (design.box == "vented" and design.fb <= 0):
+        design = align(design)
+    f = frequencies() if freqs is None else np.asarray(freqs, dtype=float)
+    p = design.power_used if power is None else _num(power, tr("Power"))
+    p = p if p > 0 else 1.0
+    e = elements(design)
+    ud, up, u0, zb = loop_currents(design, f, p)
+    w = 2.0 * math.pi * f
+    xpeak = math.sqrt(2.0) * np.abs(ud) / (w * e["sd"])          # m, peak travel of one cone
+    force = e["mms"] * xpeak * w ** 2                            # N, all the cones together
+    accel = xpeak * w ** 2 / math.sqrt(2.0)                      # m/s2, rms
+    peak = float(np.max(force)) if force.size else 0.0
+    return {"freqs": f, "force_n": force, "accel_ms2": accel, "peak_force": peak}
+
+
+def _worst_span(bh: float, n: int) -> float:
+    """mm, the tallest span a height `bh` gets when it is split by `n` braces as `brace_plan`
+    splits it: each span a fifth longer than the one below, so the worst one is the top."""
+    if n <= 0:
+        return float(bh)
+    weights = [1.2 ** k for k in range(n + 1)]
+    return float(bh) * max(weights) / sum(weights)
+
+
+def _stiff_brace_count(d: Design, inner, t: float, n_span: int) -> int:
+    """The least number of braces at least `n_span` that keeps every panel out of the band the
+    cabinet plays and lets none bend under the cone more than `PANEL_BEND` of `Xmax`.
+
+    The span rule of `brace_plan` stays the minimum; this only ever adds to it. A panel whose
+    first mode lies inside the playing band rings along with the music, and a baffle the cone
+    can bend is a second diaphragm; both are cured by shorter spans, so braces are added until
+    the worst span - the top one, the tallest - is out of the band and stiff enough.
+    """
+    bw, _bd, bh = (float(v) for v in inner)
+    if bh <= 0.0 or bw <= 0.0:
+        return int(n_span)
+    material = getattr(d, "material", BRACE_MATERIAL)
+    lp = d.lowpass_used
+    band_hi = min(lp if lp > 0 else BAND_TOP, BAND_TOP)
+    xmax = max(0.0, float(d.driver.xmax)) * 1e-3                 # m
+    try:
+        peak = cone_force(d, freqs=frequencies(61))["peak_force"]
+    except (ValueError, ZeroDivisionError, OverflowError):
+        peak = 0.0
+    if not math.isfinite(peak):
+        peak = 0.0                                    # a driver whose data does not add up
+    n = int(n_span)
+    while n < BRACE_MAX_COUNT:
+        span = _worst_span(bh, n)
+        f11 = panel_f11(bw, span, t, material)
+        inside = BAND_LO <= f11 <= band_hi
+        bent = (xmax > 0.0 and peak > 0.0
+                and panel_bend(bw, span, t, peak, material) > PANEL_BEND * xmax)
+        if not inside and not bent:
+            return n
+        n += 1
+    return n
 
 
 def _brace_free(d: Design, p, lay: dict, inner, t: float) -> list:
@@ -2317,12 +2493,16 @@ def brace_plan(d: Design, p, lay: dict, inner, t: float, legs=(0.0, 0.0)) -> lis
     """The heights of the window braces of a cabinet of `inner`: none when its panels are no
     taller than `brace_span`, otherwise as many as split the height into spans that are, set at
     unequal places - each span a fifth longer than the one below, so no two panels ring alike -
-    and moved to the nearest height where no driver, port or plate is in the way."""
+    and moved to the nearest height where no driver, port or plate is in the way.
+
+    The span rule is the minimum; on top of it `_stiff_brace_count` adds braces when a panel
+    would ring inside the band the cabinet plays or the cone would bend the baffle under its
+    own force (see the panels in the module docstring)."""
     if not getattr(d, "braces", True):
         return []
     bw, bd, bh = (float(v) for v in inner)
     span = brace_span(t)
-    n = max(0, math.ceil(bh / span) - 1)
+    n = _stiff_brace_count(d, (bw, bd, bh), t, max(0, math.ceil(bh / span) - 1))
     if n == 0:
         return []
     free = _brace_free(d, p, lay, inner, t)
@@ -2907,6 +3087,48 @@ def min_impedance(design: Design) -> float:
     return float(np.min(np.abs(r["impedance"])))
 
 
+def _epdr_factor_table(steps: int = 91) -> np.ndarray:
+    """the worst peak dissipation of a class-B output device against the phase of its load.
+
+    One device of a class-B stage with rail `V` drives `v = m V sin x` into `|Z|` at phase
+    `theta`, so it burns `(V - v) i = V^2 / |Z| (1 - m sin x) m sin(x - theta)`. The factor is
+    the most of `(1 - m sin x) m sin(x - theta)` over the moment `x` and the level `0 < m <= 1`:
+    a quarter for a resistor (at half the rail), more for a reactive load.
+    """
+    x = np.linspace(0.0, 2.0 * math.pi, 1441)[:, None]
+    m = np.linspace(0.0, 1.0, 201)[None, :]
+    rail = (1.0 - m * np.sin(x)) * m                   # what stands over the device, times m
+    return np.array([float((rail * np.sin(x - t)).max())
+                     for t in np.radians(np.linspace(0.0, 90.0, steps))])
+
+
+_EPDR_FACTOR = _epdr_factor_table()
+
+
+def epdr_curve(z) -> np.ndarray:
+    """ohm, the EPDR of a complex impedance at every frequency: `|Z| / (4 k(theta))` with `k`
+    the worst peak dissipation of `_epdr_factor_table` at the phase of the load, so a resistor
+    R has an EPDR of R and a reactive load less than its modulus."""
+    z = np.asarray(z, dtype=complex)
+    theta = np.minimum(np.degrees(np.abs(np.angle(z))), 90.0)
+    k = np.interp(theta, np.linspace(0.0, 90.0, _EPDR_FACTOR.size), _EPDR_FACTOR)
+    return np.abs(z) / (4.0 * k)
+
+
+def epdr(z) -> float:
+    """ohm, the lowest EPDR (equivalent peak dissipation resistance, Keith Howard, Stereophile
+    2006) of a load over the band: the resistor that would heat the output transistors of a
+    class-B amplifier as much as this load does at its hardest point. Pass a `Design` (its own
+    impedance curve is used) or a complex impedance array; a pure resistor of R ohm has an EPDR
+    of R, and a phase angle makes it lower than `|Z|`.
+    """
+    if isinstance(z, Design):
+        z = response(z.driver, built_design(z))["impedance"]
+    z = np.asarray(z, dtype=complex)
+    z = z[np.isfinite(z) & (np.abs(z) > 0.0)]
+    return float(np.min(epdr_curve(z))) if z.size else 0.0
+
+
 def warnings(design: Design) -> list:
     """What is wrong with this cabinet, as sentences for the dialog."""
     cab = cabinet(design)
@@ -3003,6 +3225,19 @@ def damping(design: Design, cab: dict = None) -> dict:
                            mm=round(LINING_MM), a=f"{area:.2f}")}
 
 
+def _brace_note(d: Design, cab: dict) -> str:
+    """one line for the summary on why this cabinet is braced as it is."""
+    braces = cab.get("braces") or []
+    if not braces:
+        return tr("no window braces: the panels are short enough to stay quiet as they are")
+    bw, _bd, bh = cab["inner"]
+    f11 = panel_f11(bw, _worst_span(bh, len(braces)), cab["thickness"],
+                    getattr(d, "material", BRACE_MATERIAL))
+    return tr("{n} window braces keep the panels short, so none rings in the band this box "
+              "plays and the cone cannot bend the baffle; the tallest span rings at {f} Hz") \
+        .format(n=len(braces), f=round(f11))
+
+
 def summary(design: Design) -> list:
     """The design as rows for the dialog: (name, value), both ready to show."""
     cab = cabinet(design)
@@ -3030,9 +3265,14 @@ def summary(design: Design) -> list:
         v=round(model_sensitivity(d), 1))))
     rows.append((tr("Impedance"), tr("{v} ohm minimum").format(
         v=round(min_impedance(d), 1))))
+    rows.append((tr("Amplifier (EPDR)"), tr("{v} ohm minimum").format(
+        v=round(epdr(built), 1))))
+    force = cone_force(built)
+    rows.append((tr("Cone force"), tr("{v} N peak").format(v=round(force["peak_force"]))))
     f0, axis = box_modes(cab["inner"])[0]
     rows.append((tr("Lowest standing wave"), tr("{f} Hz over the {axis}").format(
         f=round(f0), axis=axis)))
+    rows.append((tr("Bracing"), _brace_note(d, cab)))
     rows.append((tr("Damping"), damping(design, cab)["text"]))
     return rows
 

@@ -54,15 +54,33 @@ SHEET, MODEL = "sheet", "model"
 GRAPHS = (("spl", tr("Response"), tr("dB SPL")),
           ("max_spl", tr("Maximum SPL"), tr("dB SPL")),
           ("excursion_mm", tr("Excursion"), "mm"),
+          ("force_n", tr("Cone force"), "N"),
           ("port_ms", tr("Port velocity"), "m/s"),
           ("phase_deg", tr("Phase"), "°"),
           ("delay_ms", tr("Group delay"), "ms"),
-          ("impedance", tr("Impedance"), "Ω"))
+          ("impedance", tr("Impedance"), "Ω"),
+          ("current_a", tr("Amplifier"), tr("W / VA")))
 
 #: of these the curves a top has: the response of a top carries no curve of the cone or of the
 #: port of its box, but how loud it gets and what it does to a transient are worth seeing over
 #: the wide band a top plays
 TOP_GRAPHS = ("spl", "max_spl", "phase_deg", "delay_ms", "impedance")
+
+#: of these the curves a horn has: the model of a horn knows the cone, the excursion and the
+#: impedance of its driver, but not what an amplifier has to deliver for it, nor the force that
+#: the excursion turns into
+HORN_GRAPHS = ("spl", "max_spl", "excursion_mm", "port_ms", "phase_deg", "delay_ms",
+               "impedance")
+
+#: the graphs that show more than one curve: the key of the curve in the response, the word of
+#: its legend, its colour, and whether it has an axis of its own at the right; the current of an
+#: amplifier is two powers of ten below the watts that go with it and would be a flat line on the
+#: axis of the watts, and the acceleration of a cone is not in newtons
+GRAPH_CURVES = {"current_a": (("power_w", tr("Power (W)"), "#1565c0", False),
+                              ("va", tr("Apparent power (VA)"), "#2e7d32", False),
+                              ("current_a", tr("Current (A)"), "#c62828", True)),
+                "force_n": (("force_n", tr("Force (N)"), "#1565c0", False),
+                            ("accel_ms2", tr("Acceleration (m/s²)"), "#c62828", True))}
 
 #: how the panels are joined, in the words of the shop
 JOINT_CHOICES = (("butt", tr("Butt joints (CNC router)")),
@@ -155,6 +173,8 @@ CHOICES = {"wiring": ("parallel", (("parallel", tr("parallel")), ("series", tr("
            "alignment": ("flat", tuple((key, str(sb.ALIGNMENT_LABELS[key]))
                                        for key in sb.ALIGNMENTS)),
            "joints": ("butt", JOINT_CHOICES),
+           "material": ("birch", tuple((key, str(sb.MATERIAL_LABELS[key]))
+                                       for key in sb.MATERIALS)),
            "shape": ("golden", SHAPES),
            "port_kind": ("slot", tuple((key, str(info["label"]))
                                        for key, info in sb.PORT_KINDS.items())),
@@ -175,8 +195,9 @@ FLAGS = {"printed_port": True, "free_space": False, "filters": True, "zobel": Tr
 #: the fields of speaker_box.Design this dialog asks for
 OPTION_FIELDS = ("count", "wiring", "kind", "box", "alignment", "qtc", "vb", "fb",
                  "port_kind", "port_count", "port_area", "port_side", "printed_port",
-                 "thickness", "joints", "shape", "lock_width", "lock_height", "extra",
-                 "power", "free_space", "filters", "hipass", "lowpass", "terminal", "recess")
+                 "thickness", "material", "joints", "shape", "lock_width", "lock_height",
+                 "extra", "power", "free_space", "filters", "hipass", "lowpass", "terminal",
+                 "recess")
 
 #: the fields of speaker_horn.Design the horn page asks for, beside the shared ones; the areas
 #: and the sizes come from the dialog as cm2 and as outer millimetres and are turned over below
@@ -191,7 +212,8 @@ NUMBER_BOXES = ("count", "qtc", "vb", "fb", "thickness", "lock_width", "lock_hei
                 "horn_width", "horn_depth", "horn_height",
                 "th_h", "th_v", "f_ctrl", "wg_length", "fx", "pad", "cd_offset",
                 "bed_w", "bed_d", "bed_h", "edge_r", "recess")
-CHOICE_BOXES = ("wiring", "kind", "box", "alignment", "joints", "shape", "port_kind",
+CHOICE_BOXES = ("wiring", "kind", "box", "alignment", "joints", "material", "shape",
+                "port_kind",
                 "port_side", "flare", "space", "top_box", "order", "wg_joint", "edge")
 
 
@@ -488,11 +510,17 @@ class ResponseGraph(QWidget):
     the two lines is what the subsonic filter and the low-pass do to the box. The vertical
     range covers both curves, otherwise that line would fall outside the plot.
 
+    A graph of `GRAPH_CURVES` shows several curves at once, with their legend in a band of its
+    own above the plot so that no line hides behind it; the current of an amplifier is drawn on a
+    scale of its own at the right, because it is two powers of ten below the watts that belong to
+    it, and a second curve of the same axis is dashed where it lies over the first.
+
     The plot stays light in every theme, like the sheet on the worksheet: a measurement is
     read on white, and the blue curve and the orange limit line keep their meaning then.
     """
 
     LEFT, TOP, RIGHT, BOTTOM = 48, 10, 12, 24      # the margins of the plot
+    LEGEND_ROW = 16                                # the band of the legend of several curves
     LO, HI = sb.BAND_LO, sb.FREQ_HI                # the band of the model
     XTICKS = (10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0)
 
@@ -505,6 +533,9 @@ class ResponseGraph(QWidget):
         self.unit = GRAPHS[0][2]
         self.limit = 0.0
         self.message = ""
+        self.series = ()
+        self.extra = 0
+        self.head = 0
 
     def set_curve(self, curves, key: str, unit: str = "", limit: float = 0.0,
                   message: str = ""):
@@ -514,6 +545,9 @@ class ResponseGraph(QWidget):
         self.unit = unit or ""
         self.limit = float(limit or 0.0)
         self.message = str(message or "")
+        self.series = GRAPH_CURVES.get(key, ())
+        self.extra = 46 if any(own for *_rest, own in self.series) else 0
+        self.head = self.LEGEND_ROW if self.series else 0
         self.update()
 
     def sizeHint(self):
@@ -524,8 +558,12 @@ class ResponseGraph(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         p.fillRect(self.rect(), QColor("#ffffff"))
-        area = self.rect().adjusted(self.LEFT, self.TOP, -self.RIGHT, -self.BOTTOM)
+        area = self.rect().adjusted(self.LEFT, self.TOP + self.head,
+                                    -(self.RIGHT + self.extra), -self.BOTTOM)
         if area.width() < 30 or area.height() < 30:
+            return
+        if self.series:
+            self._draw_many(p, area)
             return
         data = None
         if self.curves is not None:
@@ -553,9 +591,10 @@ class ResponseGraph(QWidget):
 
         Only a complex curve (the impedance) becomes its absolute value, like on the graph of a
         top: the axis is in ohm and an amplifier sees the whole number. A level in dB or a phase
-        in degrees keeps its sign.
+        in degrees keeps its sign. A response that does not carry the curve at all - a horn knows
+        no force of the cone - gives no numbers, and the graph says there is nothing to draw.
         """
-        raw = np.asarray(self.curves[key])
+        raw = np.asarray(self.curves.get(key, ()))
         return (np.abs(raw) if np.iscomplexobj(raw) else raw).astype(float)
 
     def _no_filter(self):
@@ -673,10 +712,70 @@ class ResponseGraph(QWidget):
         p.setPen(QPen(QColor("#303030"), 1.0))
         p.drawRect(area)
         p.setFont(self._small(p))
-        p.drawText(QRect(area.left(), 0, area.width(), self.TOP + 2),
-                   Qt.AlignLeft | Qt.AlignBottom, self.unit)
+        if not self.head:
+            p.drawText(QRect(area.left(), 0, area.width(), self.TOP + 2),
+                       Qt.AlignLeft | Qt.AlignBottom, self.unit)
         p.drawText(QRect(2, area.bottom() + 2, self.LEFT - 4, 16),
                    Qt.AlignLeft | Qt.AlignTop, "Hz")
+
+    def _draw_many(self, p, area):
+        """The curves of a graph that shows more than one, each in the colour of its legend.
+
+        The curves that may share an axis are plotted on the one at the left; a curve with an
+        axis of its own gets a scale at the right, in its own colour, with its own numbers.
+        """
+        main, solo = [], []
+        if self.curves is not None and "freqs" in self.curves:
+            freqs = np.asarray(self.curves["freqs"], dtype=float)
+            for key, label, colour, own in self.series:
+                if key not in self.curves:
+                    continue
+                values = self._values(key)
+                keep = np.isfinite(values) & np.isfinite(freqs) & (freqs > 0)
+                if int(keep.sum()) >= 2:
+                    (solo if own else main).append(
+                        (label, QColor(colour), freqs[keep], values[keep]))
+        if not main and not solo:
+            p.setPen(QColor("#666666"))
+            p.drawText(self.rect(), Qt.AlignCenter,
+                       self.message or tr("Nothing to draw yet."))
+            return
+        lo, hi = self._limits(np.concatenate([c[3] for c in main]) if main else solo[0][3])
+        self._draw_grid(p, area, lo, hi)
+        for _label, colour, f, v in solo:
+            own_lo, own_hi = self._limits(v)
+            self._draw_curve(p, area, own_lo, own_hi, f, v, colour, False)
+            self._draw_scale(p, area, colour, own_lo, own_hi)
+        for n, (_label, colour, f, v) in enumerate(main):
+            self._draw_curve(p, area, lo, hi, f, v, colour, n > 0)
+        self._draw_axes(p, area, lo, hi)
+        self._draw_legend(p, area, [(label, colour) for label, colour, *_ in main + solo])
+
+    def _draw_scale(self, p, area, colour, lo: float, hi: float):
+        """The numbers of a curve that has an axis of its own, at the right of the plot."""
+        p.setFont(self._small(p))
+        step = _nice_step(hi - lo)
+        value = math.ceil(lo / step) * step
+        while value <= hi + 1e-9:
+            y = round(self._y(value, area, lo, hi))
+            p.setPen(colour)
+            p.drawLine(area.right() + 1, int(y), area.right() + 4, int(y))
+            p.drawText(QRect(area.right() + 6, int(y) - 7, self.extra, 14),
+                       Qt.AlignLeft | Qt.AlignVCenter, f"{value:g}")
+            value += step
+
+    def _draw_legend(self, p, area, curves):
+        """Which colour is which curve, in the free band above the plot."""
+        p.setFont(self._small(p))
+        x = area.left()
+        for label, colour in curves:
+            p.setPen(QPen(colour, 1.8))
+            p.drawLine(int(x), int(self.TOP) - 4, int(x) + 16, int(self.TOP) - 4)
+            wide = p.fontMetrics().horizontalAdvance(label)
+            p.setPen(QColor("#303030"))
+            p.drawText(QRect(int(x) + 20, 0, wide + 6, self.TOP),
+                       Qt.AlignLeft | Qt.AlignVCenter, label)
+            x += 30 + wide
 
 
 class TopCurveGraph(ResponseGraph):
@@ -1439,6 +1538,10 @@ class SpeakerCabinetDialog(QDialog):
         self.fb.setToolTip(tr("The frequency the port is tuned to"))
         self.thickness = self._spin("thickness")
         self.thickness.setToolTip(tr("The board the panels are sawn from"))
+        self.material = self._combo("material")
+        self.material.setToolTip(tr("Birch multiplex is the stiffer board and rings at a higher "
+                                    "pitch, so a panel of it needs bracing later than one of MDF "
+                                    "of the same thickness"))
         self.joints = self._combo("joints")
         self.joints.setToolTip(tr("Butt joints are the normal ones for a thick board and a CNC "
                                   "router; finger joints need a thin sheet and a laser"))
@@ -1488,6 +1591,7 @@ class SpeakerCabinetDialog(QDialog):
         lay.addRow(tr("Net volume"), self.vb)
         lay.addRow(tr("Tuning"), self.fb)
         lay.addRow(tr("Panel thickness"), self.thickness)
+        lay.addRow(tr("Panel material"), self.material)
         lay.addRow(tr("Joints"), self.joints)
         lay.addRow(tr("Front recess"), self.recess)
         lay.addRow(tr("Shape"), self.shape)
@@ -2226,9 +2330,10 @@ class SpeakerCabinetDialog(QDialog):
         # a top has curves to show too, but only those its response carries: no cone and no
         # port; its sum comes on the graph that draws both branches, the rest as a single line
         key = self._graph_key()
+        only = TOP_GRAPHS if top else (HORN_GRAPHS if horn else None)
         for n, (name, _label, _unit) in enumerate(GRAPHS):
-            self.graph_tabs.setTabVisible(n, not top or name in TOP_GRAPHS)
-        if top and key not in TOP_GRAPHS:
+            self.graph_tabs.setTabVisible(n, only is None or name in only)
+        if only is not None and key not in only:
             self.graph_tabs.setCurrentIndex(0)        # a top has no curve of part 1 to show
             key = GRAPHS[0][0]
         self._show_graph(top, key)
@@ -2531,6 +2636,16 @@ class SpeakerCabinetDialog(QDialog):
             words = self._max_spl_words()
         elif key == "spl":
             words = tr("The gray line is the cabinet without the filters of the crossover.")
+        elif key == "force_n" and self._curves is not None:
+            words = tr("The force with which the cone pushes on the baffle; the peak of this "
+                       "line is what the bracing is worked out from. The red acceleration is "
+                       "read on the axis at the right.")
+        elif key == "current_a" and self._curves is not None:
+            words = tr("The amplifier swings the voltage the filters in front of it leave, so "
+                       "inside the band the red current and the watts peak where the impedance "
+                       "dips. With its phase the load heats the amplifier at worst like a "
+                       "resistor of {v} ohm: the EPDR of the cabinet.").format(
+                v=f"{sb.epdr(self._curves['impedance']):.1f}")
         message = ""
         if self._curves is None:
             message = self._error or tr("Nothing to draw yet.")
