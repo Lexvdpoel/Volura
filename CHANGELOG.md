@@ -6,6 +6,11 @@ What changed in each version of Volura. Downloads are on the
 ## Unreleased
 
 ### New
+- **The amplifier and the cone**: two more speaker graphs show the watts, volt-amperes and
+  current the cabinet asks of the amplifier, with its EPDR (the load's hardest point, phase
+  included), and the force with which the cone loads the baffle. The window braces now also
+  follow from that force and from the board (birch multiplex or MDF), so a big sub on a big
+  amplifier gets more of them.
 - **Maximum SPL, phase and group delay**: every speaker cabinet gets three more graphs: how loud
   it can play at each frequency and which limit holds it there (excursion, power or port air),
   and the phase and group delay of its sound with the filters.
