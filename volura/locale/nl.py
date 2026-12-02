@@ -5097,10 +5097,25 @@ TRANSLATIONS = {
     # the boards of the bandpass box: its inner baffle and the ports in walls and baffle
     # (volura/speaker_bandpass_cab.py)
     'Inner baffle': 'Binnenschot',
+    'service panel: screw it down on a gasket, never glue it':
+        'servicepaneel: op een pakking aandraaien, nooit verlijmen',
+    '{n} driver seats Ø {d} mm': '{n} luidsprekerzittingen Ø {d} mm',
+    'Port tube': 'Poortbuis',
+    'Port tube {n}': 'Poortbuis {n}',
     'front chamber': 'voorkamer',
     'rear chamber': 'achterkamer',
     'The port of the {chamber} is {l} mm long, but that chamber is only {h} mm high: tune that '
     'chamber higher or make the port narrower.':
         'De poort van de {chamber} is {l} mm lang, maar die kamer is maar {h} mm hoog: stem die '
         'kamer hoger af of maak de poort smaller.',
+    'The port of the {chamber} is {l} mm long, but that chamber is only {h} mm high and the '
+    'magnet of the driver hangs {d} mm deep in it: tune that chamber higher or make the port '
+    'narrower.':
+        'De poort van de {chamber} is {l} mm lang, maar die kamer is maar {h} mm hoog en de '
+        'magneet van de luidspreker hangt {d} mm diep in die kamer: stem die kamer hoger af of '
+        'maak de poort smaller.',
+    'The front chamber is only {h} mm high, but this driver is {d} mm deep: it cannot be lifted '
+    'out of its seat through the lid, so make the front chamber higher.':
+        'De voorkamer is maar {h} mm hoog, maar deze luidspreker is {d} mm diep: hij kan niet '
+        'omhoog uit zijn zitting door het deksel, maak de voorkamer hoger.',
 }
