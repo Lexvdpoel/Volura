@@ -5187,6 +5187,10 @@ TRANSLATIONS = {
     '{n} driver seats Ø {d} mm': '{n} luidsprekerzittingen Ø {d} mm',
     'Port tube': 'Poortbuis',
     'Port tube {n}': 'Poortbuis {n}',
+    'Port duct': 'Poortkanaal',
+    'Port duct {n}': 'Poortkanaal {n}',
+    'Port divider {n} of the {chamber}': 'Poorttussenschot {n} van de {chamber}',
+    'folded port divider': 'gevouwen poorttussenschot',
     'front chamber': 'voorkamer',
     'rear chamber': 'achterkamer',
     'The port of the {chamber} is {l} mm long, but that chamber is only {h} mm high: tune that '

@@ -288,6 +288,17 @@ STARTS, ROUNDS = 3, 3
 #: comes first but not at any price: a bandpass closed down to a flat line is flat too, and
 #: a level term that is too weak chooses that one.
 FLAT_COST = 1.5
+#: what a candidate costs in `align` whose port is a tube no chamber holds: a design that
+#: cannot be built is not a design, so this is more than any band or box is worth and the
+#: search looks for a chamber that holds the tube, or for a port that is narrow enough
+UNBUILDABLE_COST = 1e6
+#: what every millimetre of that overshoot costs on top of it, so that the descent feels which
+#: way shortens the tube: without it a coordinate pass stands on the cliff and cannot see the
+#: chamber that would hold the port
+SHORT_COST = 1.0
+#: the port areas are searched with the rest, but never in the grid of `_grid`: they only
+#: ever go down, and a coarse grid over them costs more boxes than it ever finds
+PORT_FIELDS = ("af", "ar")
 
 
 def sealed_volume(g: dict, fc: float) -> float:
@@ -324,6 +335,37 @@ def port_area(design: Design, side: str = "af") -> float:
     n = d.nr if side == "ar" else d.nf
     total = math.sqrt(2.0) * flow / (sb.PORT_VMAX * PORT_HEADROOM) if flow > 0 else 0.0
     return max(sb.PORT_AREA_MIN * 1e-6, total / max(1, int(n)))
+
+
+def port_shortfall(design: Design) -> float:
+    """mm, how far the tubes of this design overshoot the chambers that have to hold them.
+
+    The Helmholtz tuning fixes `Leff / Ap`, so the wider the port the longer its tube, and the
+    front chamber of a bandpass box is small and stiff on purpose: a front port that sounds
+    right is quickly longer than that chamber is high, and for a 6th order the rear tube has
+    the magnet of every driver to stand clear of on top of that. This is the very statement
+    ``speaker_bandpass_cab.cabinet`` makes - it is asked what the box is and what its ports do
+    inside it, so the two can never disagree about what is buildable - and the module is
+    imported here, because it imports this one. Nothing overshoots when every tube stands in
+    its chamber, so `port_fits` is this same statement asked as a yes or a no.
+    """
+    if rules(design).kind == "horn":          # a horn duct is not a tube standing in a chamber
+        return 0.0
+    from . import speaker_bandpass_cab as bc
+    cab = bc.cabinet(design)
+    out = 0.0
+    for port in cab["ports"]:
+        if port["fits"]:
+            continue
+        # a port that does not fit always overshoot by something, even when it is only the
+        # height of its own mouth the chamber is too shallow for
+        out += max(port["length"] - port["room"], 1e-6)
+    return out
+
+
+def port_fits(design: Design) -> bool:
+    """Whether every port of this design is a tube that stands in the chamber it belongs to."""
+    return port_shortfall(design) <= 0.0
 
 
 def rules(design: Design) -> Design:
@@ -495,9 +537,18 @@ def _score(design: Design, f_lo: float, f_hi: float, vas: float, loud: bool,
     apart. So the first pass pays for the ripple and is paid with the level, and the second
     one, from the winner of that, sees how much box can be given back as long as it keeps
     the level `ref` it won.
+
+    A port that stands longer than its chamber is paid for first of all, with more than a
+    band is worth: the flattest box in the world is still no box if its tube has to be sawn
+    in half. The cost of that is flat - so a design that fits is always the better one - but
+    it grows with the millimetres the tubes overshoot, because a search that walks one field
+    at a time would else feel nothing at all on its way to a chamber that holds them.
     """
     band = bandwidth(design, f_lo, f_hi, SEARCH_POINTS)
     cost = FLAT_COST * band["ripple"] ** 2
+    overshoot = port_shortfall(design)
+    if overshoot > 0.0:
+        cost += UNBUILDABLE_COST + SHORT_COST * overshoot
     if loud:
         return cost - band["level"]
     return (cost + (design.vr + design.vf) / max(vas, 1e-6)
@@ -561,6 +612,13 @@ def align(design: Design, f_lo: float = BAND_LO, f_hi: float = BAND_HI) -> Desig
     The search runs twice: once for the level of the band and once for the volume of the box,
     the second one holding the level the first won. The band is smooth in every one of these
     fields, so a grid with a few descents is enough.
+
+    A candidate is only a design when its ports are tubes their chambers hold, so one whose
+    front port stands longer than the front chamber is high is scored as unbuildable and the
+    search looks on: at a bigger front chamber, at a higher tuning, or at a port narrowed to
+    the speed of the air, which is the one thing that makes a tube shorter. When nothing it
+    tries fits, the best of them comes back anyway and `speaker_bandpass_cab.warnings` tells
+    the user what is wrong with it.
     """
     d = rules(design)
     g = sb.group(d)
@@ -581,14 +639,26 @@ def align(design: Design, f_lo: float = BAND_LO, f_hi: float = BAND_HI) -> Desig
         free.append(("fb", max(15.0, 0.7 * f_lo), f_hi, False))
     if design.kind == "6th" and design.fr <= 0:
         free.append(("fr", 0.5 * d.fb, d.fb, False))
+    if design.kind != "horn":
+        # a port may be narrowed as far as the speed of the air allows - which is the limit
+        # `port_area` holds back by PORT_HEADROOM - and never wider than the rules made it
+        if design.af <= 0:
+            free.append(("af", max(sb.PORT_AREA_MIN * 1e-6, PORT_HEADROOM * d.af), d.af,
+                         False))
+        if design.kind == "6th" and design.ar <= 0:
+            free.append(("ar", max(sb.PORT_AREA_MIN * 1e-6, PORT_HEADROOM * d.ar), d.ar,
+                         False))
     if not free:
         return d
 
     def loud(cand: Design) -> float:
         return _score(cand, f_lo, f_hi, vas, True)
 
-    best = min((_descend(cand, free, loud) for cand in _grid(d, free, loud,
-                                                             5 if len(free) <= 3 else 4)),
+    # the grid is laid over the chambers and their tunings only; the areas of the ports are
+    # walked by the descents, which is all the short way down they have
+    grid = [x for x in free if x[0] not in PORT_FIELDS]
+    best = min((_descend(cand, free, loud) for cand in _grid(d, grid, loud,
+                                                             5 if len(grid) <= 3 else 4)),
                key=loud)
     ref = bandwidth(best, f_lo, f_hi)["level"]
 

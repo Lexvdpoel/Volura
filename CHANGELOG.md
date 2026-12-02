@@ -56,6 +56,9 @@ What changed in each version of Volura. Downloads are on the
   submenu per brand, the drivers in it by size, and your own drivers under *My drivers*.
 
 ### Fixed
+- **Bandpass ports that fit**: the ports of a bandpass subwoofer are now slots folded along a
+  chamber wall, and the alignment only chooses ports that fit in their chamber; no board of the
+  3D box cuts through a driver or a port duct any more.
 - The subsonic filter of a speaker cabinet was computed with a mirrored phase (its level was right).
 - Window > Preferences and Model Info opened on their first page when another one was asked for.
 - A port mouth placed exactly on the margin of the baffle was reported as not fitting.

@@ -38,11 +38,14 @@ SIXTH = bp.align(bp.Design("18DS115", kind="6th"))
 #: through the lid and the rear tube stays under the magnet
 FITTED = bp.align(bp.Design("18DS115", kind="6th", vf=64.0, af=0.0008, ar=0.02))
 
-#: the same box with a rear port that fits the chamber but not the magnet above it
-HEAVY = bp.align(bp.Design("18DS115", kind="6th", vf=64.0, af=0.0008, ar=0.025))
+#: the same box with a rear port that fits its chamber but not the magnet above it
+HEAVY = bp.align(bp.Design("18DS115", kind="6th", vr=50.0, vf=60.0, af=0.01, ar=0.08))
 
 #: a 4th order whose port is narrow enough to be a short tube that its chamber holds
 TIGHT = bp.align(bp.Design("18DS115", kind="4th", af=0.0003))
+
+#: the built-in drivers the bandpass dialog offers
+BUILT_INS = ("18DS115", "18LW2400", "15PS100", "12PS100")
 
 
 def rear_port(cab: dict) -> dict:
@@ -66,6 +69,21 @@ def chamber_air(design, cab: dict, side: str) -> float:
         if port["chamber"] == side:
             out -= bc.duct_litres(port["area"], port["count"], port["length"])
     return out
+
+
+def air_box(cab: dict, port: dict) -> tuple:
+    """(lo, hi), the corners of the box around the air path of a folded slot, millimetres."""
+    q = np.array([[c[0] - 0.5 * s[0], c[0] + 0.5 * s[0],
+                   c[1] - 0.5 * s[1], c[1] + 0.5 * s[1],
+                   c[2] - 0.5 * s[2], c[2] + 0.5 * s[2]]
+                  for c, s in bc._slot_path(cab, port)], dtype=float)
+    return q.min(axis=0)[[0, 2, 4]], q.max(axis=0)[[1, 3, 5]]
+
+
+def board_box(item: dict) -> tuple:
+    """(lo, hi), the corners of the box around a board of the cut list, millimetres."""
+    q = item["panel"].placed()
+    return q.min(axis=0), q.max(axis=0)
 
 
 @pytest.mark.parametrize("design", (FOURTH, SIXTH))
@@ -125,7 +143,9 @@ def test_the_ports_are_cut_in_the_wall_of_their_own_chamber():
 @pytest.mark.parametrize("design", (FOURTH, SIXTH))
 def test_every_board_holds_its_holes(design):
     items = {it["name"]: it for it in bc.design_panels(design)}
-    assert list(items) == list(sb.PANELS) + ["baffle"]
+    names, walls = list(items), list(sb.PANELS) + ["baffle"]
+    assert names[:len(walls)] == walls
+    assert all(" port divider " in q for q in names[len(walls):])
     assert all(it["fits"] for it in items.values())
     assert items["baffle"]["holes"] and items["lid"]["holes"]
     for name in ("front", "back", "left", "right"):
@@ -150,7 +170,10 @@ def test_the_lid_is_the_service_panel_of_the_box():
     assert len(side) >= 2                 # a side is never held by one screw only
     assert max(b - a for a, b in zip(side, side[1:])) <= bc.SCREW_SPACING + 1e-6
     # the mouth of the front port is still in that lid, and the note says how to close it
-    assert any(width(q) == pytest.approx(cab["ports"][0]["diameter"], rel=0.01)
+    port = cab["ports"][0]
+    assert any(width(q) == pytest.approx(port["width"], rel=0.01)
+               and float(np.max(q[:, 1]) - np.min(q[:, 1])) == pytest.approx(port["height"],
+                                                                              rel=0.01)
                for q in items["lid"]["holes"])
     assert "gasket" in items["lid"]["note"] and "never glue it" in items["lid"]["note"]
 
@@ -185,7 +208,7 @@ def test_the_screws_of_a_long_lid_are_kept_within_the_spacing():
 
 def test_the_cut_list_is_one_row_per_board():
     cab, rows = bc.cabinet(SIXTH), bc.cut_list(SIXTH)
-    assert len(rows) == len(sb.PANELS) + 1               # the walls, the lid and the baffle
+    assert len(rows) == len(bc.design_panels(SIXTH)) >= len(sb.PANELS) + 1
     assert all(r["thickness"] == cab["thickness"] and r["qty"] == 1 for r in rows)
     assert max(r["width"] for r in rows) == math.ceil(max(cab["outer"][:2]))
     assert max(r["height"] for r in rows) == math.ceil(cab["inner"][2])
@@ -268,8 +291,8 @@ def test_a_rear_port_under_a_driver_makes_room_for_its_magnet():
     cab = bc.cabinet(HEAVY)
     port = rear_port(cab)
     assert port["magnet"] and not port["fits"]
-    assert port["length"] < cab["rear_h"] - port["diameter"]     # the chamber alone is big enough
-    assert port["length"] > cab["rear_h"] - HEAVY.driver.depth - 0.5 * port["diameter"]
+    straight_room = bc._port_room(cab, dict(port, magnet=False), cab["rear_h"])[1]
+    assert port["room"] < port["length"] < straight_room
     warn = [w for w in bc.warnings(HEAVY) if str(round(HEAVY.driver.depth)) in w]
     assert len(warn) == 1 and str(round(port["length"])) in warn[0]
 
@@ -285,10 +308,11 @@ def test_a_rear_port_under_a_driver_can_still_fit():
 def test_a_rear_port_beside_the_seats_only_has_to_fit_the_chamber():
     """Two drivers leave a strip of chamber between them; a tube standing there may use the
     whole height of the chamber."""
-    design = bp.align(bp.Design("18DS115", kind="6th", count=2))
+    design = bp.align(bp.Design("18DS115", kind="6th", count=2, vr=50.0, vf=60.0,
+                                af=0.02, ar=0.005))
     cab = bc.cabinet(design)
     port = rear_port(cab)
-    assert not port["magnet"]
+    assert port["kind"] == "round" and not port["magnet"]
     assert port["fits"] == (port["length"] < cab["rear_h"] - port["diameter"])
 
 
@@ -373,6 +397,143 @@ def test_the_preview_parts_stay_in_the_box_and_clear_of_each_other(design):
             assert both.volume() < 1e3, "a part should not run into another one"
 
 
+@pytest.mark.parametrize("kind", ("4th", "6th"))
+@pytest.mark.parametrize("name", BUILT_INS)
+def test_no_board_cuts_a_driver_or_a_port_of_an_aligned_design(name, kind):
+    """Every board of the box stays clear of the drivers and of the air of the ports: a channel
+    may lie against the boards of its own slot, but nothing may run through a board."""
+    design = bp.align(bp.Design(name, kind=kind))
+    items, mans = bc.design_panels(design), bc.cabinet_manifolds(design)
+    parts = bc.driver_solids(design)
+    assert len(mans) == len(items) and parts
+    for it, board in zip(items, mans):
+        for part_name, part in parts:
+            both = mf.Manifold.batch_boolean([board, part], mf.OpType.Intersect)
+            assert both.volume() < 1e3, f'{it["name"]} cuts {part_name} of {name} {kind}'
+
+
+@pytest.mark.parametrize("kind", ("4th", "6th"))
+@pytest.mark.parametrize("name", BUILT_INS)
+def test_a_folded_slot_keeps_to_the_band_of_its_own_chamber(name, kind):
+    """The legs, the turns and the dividers of a slot keep to the part of its chamber the slot
+    runs in: nothing of a front port reaches through the inner baffle, and nothing of a rear one
+    rises into the space the magnet of the driver hangs in."""
+    design = bp.align(bp.Design(name, kind=kind))
+    cab = bc.cabinet(design)
+    t, top = cab["thickness"], cab["baffle_z"] + cab["thickness"]
+    slots = [p for p in cab["ports"] if p["kind"] == "slot"]
+    assert slots and all(p["fits"] for p in slots)
+    for port in slots:
+        low, high = bc._slot_band(cab, port)
+        if port["chamber"] == "front":
+            assert low >= top + sb.PREVIEW_FRAME - 1e-6
+            assert high <= t + cab["inner"][2] + 1e-6
+        else:
+            assert low >= t - 1e-6
+            assert high <= cab["baffle_z"] - sb.PREVIEW_FRAME + 1e-6
+        air_lo, air_hi = air_box(cab, port)
+        assert air_lo[2] >= low - 1e-6 and air_hi[2] <= high + 1e-6
+    for item in bc.design_panels(design):
+        if " port divider " not in item["name"]:
+            continue
+        side = item["name"].split()[0]
+        low, high = bc._slot_band(cab, next(p for p in cab["ports"] if p["chamber"] == side))
+        board_lo, board_hi = board_box(item)
+        assert board_lo[2] >= low - 1e-6 and board_hi[2] <= high + 1e-6
+
+
+def test_a_port_divider_stands_between_the_two_legs_it_turns():
+    """The divider fills the strip between the legs on both sides of it, and runs from the closed
+    end of the band to the bend it turns under: the air has no way round it but over that bend."""
+    design = bp.align(bp.Design("12PS100", kind="6th"))
+    cab = bc.cabinet(design)
+    t = cab["thickness"]
+    checked = 0
+    for side in ("front", "rear"):
+        port = next(p for p in cab["ports"] if p["chamber"] == side)
+        assert port["kind"] == "slot"
+        if port["used"] < 2:
+            continue
+        ys = bc._slot_centres(cab, dict(port, used=port["used"]))
+        low, high = bc._slot_band(cab, port)
+        dividers = [it for it in bc.design_panels(design)
+                    if it["name"].startswith(f"{side} port divider ")]
+        turns = bc._slot_turns(cab, port)
+        assert len(dividers) == len(turns) == port["used"] - 1
+        for n, (item, (cy, _cz, opens_high)) in enumerate(zip(dividers, turns)):
+            board_lo, board_hi = board_box(item)
+            near = min(ys[n], ys[n + 1]) + 0.5 * port["height"]
+            far = max(ys[n], ys[n + 1]) - 0.5 * port["height"]
+            assert item["panel"].thickness == pytest.approx(t)
+            assert board_lo[1] == pytest.approx(cy + 0.5 * t, abs=1e-6)
+            assert board_lo[1] - t == pytest.approx(near, abs=1e-6)
+            assert board_lo[1] == pytest.approx(far, abs=1e-6)
+            if opens_high:
+                assert board_lo[2] == pytest.approx(low, abs=1e-6)
+                assert board_hi[2] == pytest.approx(high - port["height"], abs=1e-6)
+            else:
+                assert board_lo[2] == pytest.approx(low + port["height"], abs=1e-6)
+                assert board_hi[2] == pytest.approx(high, abs=1e-6)
+            checked += 1
+    assert checked >= 2
+
+
+def test_a_slot_is_judged_on_all_its_legs_and_not_on_its_mouth_only():
+    """The legs of a folded slot spread across the depth of the chamber, and the board between two
+    of them lies in the same strip: a slot counts as standing under a driver as soon as one of its
+    legs does, even when its mouth is against the wall."""
+    t = sb.THICKNESS
+    cab = {"design": SIXTH, "thickness": t, "count": 1, "inner": (900.0, 900.0, 400.0),
+           "outer": (936.0, 936.0, 436.0), "rear_h": 400.0, "front_h": 300.0,
+           "baffle_z": t + 400.0, "ports": []}
+    port = {"chamber": "rear", "kind": "slot", "width": 840.0, "height": 60.0,
+            "area": 0.005, "count": 1, "diameter": 80.0, "length": 200.0}
+    v0 = t + sb.BAFFLE_MARGIN + 0.5 * port["height"]
+    assert not bc._mouth_stands_under(cab, port, v0, 1, 1)
+    assert not bc._mouth_stands_under(cab, port, v0, -1, 4)
+    assert bc._mouth_stands_under(cab, port, v0, 1, 4)
+
+
+def test_a_driver_that_hangs_nothing_in_the_box_loses_no_height():
+    """A library entry without a mounting depth, or one without a frame and without a cutout,
+    hangs nothing into the chamber: a slot under it has the whole chamber to fold in."""
+    t = sb.THICKNESS
+    bare = bp.Design("18DS115", kind="6th")
+    port = {"chamber": "rear", "kind": "slot", "width": 460.0, "height": 60.0,
+            "area": 0.005, "count": 1, "diameter": 80.0, "length": 200.0}
+    for depth, frame, cutout in ((0.0, 460.0, 425.0), (248.0, 0.0, 0.0)):
+        bare.driver = replace(SIXTH.driver, depth=depth, frame=frame, cutout=cutout)
+        cab = {"design": bare, "thickness": t, "count": 1, "inner": (490.0, 490.0, 400.0),
+               "outer": (526.0, 526.0, 436.0), "rear_h": 400.0, "front_h": 300.0,
+               "baffle_z": t + 400.0, "ports": []}
+        assert not bc._mouth_stands_under(cab, port, t + sb.BAFFLE_MARGIN + 30.0, 1, 4)
+
+
+def test_a_slot_that_cannot_fold_keeps_its_boards_in_the_chamber():
+    """A port that does not fit is shown whole and hangs out of the box, see the test below, but
+    the boards that would have folded it still stand in their chamber and clear of the driver, and
+    `fits` with `warnings` say why this box cannot be built."""
+    design = bp.align(bp.Design("18DS115", kind="6th", vr=10.0, vf=30.0, af=0.02, ar=0.04))
+    cab = bc.cabinet(design)
+    port = rear_port(cab)
+    assert port["kind"] == "slot" and port["magnet"] and not port["fits"]
+    low, high = bc._slot_band(cab, port)
+    assert high <= cab["baffle_z"] - design.driver.depth + 1e-6
+    items = bc.design_panels(design)
+    boards = {it["name"]: m for it, m in zip(items, bc.cabinet_manifolds(design))
+              if it["name"].startswith("rear port divider ")}
+    assert boards
+    drivers = [m for name, m in bc.driver_solids(design) if name.startswith("Woofer")]
+    assert drivers
+    for name, board in boards.items():
+        board_lo, board_hi = board_box(next(it for it in items if it["name"] == name))
+        assert board_lo[2] >= low - 1e-6 and board_hi[2] <= high + 1e-6
+        for driver in drivers:
+            assert mf.Manifold.batch_boolean([board, driver],
+                                             mf.OpType.Intersect).volume() < 1e3
+    assert any(str(round(port["length"])) in w for w in bc.warnings(design))
+
+
 def test_a_group_of_drivers_stands_in_the_seats_that_are_cut_for_it():
     design = bp.align(bp.Design("18DS115", kind="4th", count=2))
     cab = bc.cabinet(design)
@@ -381,8 +542,7 @@ def test_a_group_of_drivers_stands_in_the_seats_that_are_cut_for_it():
     seats = [np.asarray(q, dtype=float) for q in bc.panel_holes(cab)["baffle"]["loops"]
              if width(q) > 100.0]
     assert len(seats) == 2
-    barrels = sorted((q for q in bc.driver_solids(design)
-                      if bbox(q[1])[1][0] - bbox(q[1])[0][0] >= bore - 2.0),
+    barrels = sorted((q for q in bc.driver_solids(design) if q[0].startswith("Woofer")),
                      key=lambda nm: bbox(nm[1])[0][0])
     assert len(barrels) == 2
     for (_name, barrel), seat in zip(barrels, seats):
@@ -404,16 +564,15 @@ def test_a_port_that_does_not_fit_is_modelled_at_its_full_length():
     """A tube that is too long for its chamber is shown whole: shortening it here would hide
     from the user that the box does not hold what the alignment asks for - and that the tube of
     the rear chamber rises into the space the magnet of the driver hangs in."""
-    cab = bc.cabinet(SIXTH)
+    design = bp.align(bp.Design("18DS115", kind="6th", vr=10.0, vf=5.0, af=0.005, ar=0.002))
+    cab = bc.cabinet(design)
     port, front = rear_port(cab), cab["ports"][0]
-    bore = bc._bore(SIXTH.driver)
-    assert not port["fits"] and port["magnet"]
+    assert port["kind"] == "round" and not port["fits"] and port["magnet"]
     assert front["length"] > cab["inner"][2]          # not even the whole box holds this one
-    parts = bc.driver_solids(SIXTH)
+    parts = bc.driver_solids(design)
     tube = next(m for _n, m in parts
                 if bbox(m)[0][2] == pytest.approx(cab["thickness"]))
-    driver = next(m for _n, m in parts
-                  if bbox(m)[1][0] - bbox(m)[0][0] >= bore - 2.0)
+    driver = next(m for n, m in parts if n.startswith("Woofer"))
     hang = next(m for _n, m in parts
                 if bbox(m)[1][2] == pytest.approx(cab["thickness"] + cab["inner"][2]))
     lo, hi = bbox(tube)
@@ -423,8 +582,36 @@ def test_a_port_that_does_not_fit_is_modelled_at_its_full_length():
     assert bbox(hang)[0][2] < 0.0, "the long tube hangs out of the box, as it really does"
 
 
+def test_a_folded_port_that_does_not_fit_keeps_all_its_legs():
+    """The path is folded, so its bounding box is much shorter than the port.  All the legs and
+    the last too-long piece must still be there, hanging out of the box on purpose."""
+    design = bp.align(bp.Design("18DS115", kind="6th", vr=10.0, vf=30.0, af=0.02, ar=0.04))
+    cab = bc.cabinet(design)
+    port = rear_port(cab)
+    assert port["kind"] == "slot" and not port["fits"] and port["used"] == port["legs"]
+    boxes = bc._slot_path(cab, port)
+    length = sum(float(s[2]) if s[2] > s[1] else float(s[1]) for _c, s in boxes)
+    assert length == pytest.approx(port["length"], abs=1e-6)
+    assert sum(1 for _c, s in boxes if s[2] > s[1]) == port["used"]
+    box = mf.Manifold.cube(size=list(cab["outer"]))
+    ducts = [m for n, m in bc.driver_solids(design) if n.startswith("Port duct")]
+    assert (bc._slot_solid(cab, port) - box).volume() > 1e3
+    assert any((m - box).volume() > 1e3 for m in ducts), "the folded path is shown whole, not cut"
+
+
+def test_a_slot_with_no_room_to_fold_stands_as_one_leg():
+    design = bp.align(bp.Design("18DS115", kind="6th", vr=20.0, vf=5.0, af=0.02, ar=0.02))
+    cab = bc.cabinet(design)
+    port = rear_port(cab)
+    assert port["kind"] == "slot" and port["run"] == 0.0 and port["used"] == 1
+    boxes = bc._slot_path(cab, port)
+    assert len(boxes) == 1
+    assert boxes[0][1][2] == pytest.approx(port["length"], abs=1e-6)
+    assert not [it for it in bc.design_panels(design) if it["name"].startswith("rear port divider ")]
+
+
 def test_a_mouth_too_wide_for_its_board_says_so_and_is_still_cut():
-    design = FOURTH.with_(af=0.2)
+    design = bp.align(bp.Design("18DS115", kind="4th", af=0.3))
     items = {it["name"]: it for it in bc.design_panels(design)}
     names = [it["name"] for it in bc.design_panels(design)]
     mans = bc.cabinet_manifolds(design)
