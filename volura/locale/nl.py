@@ -4634,6 +4634,22 @@ TRANSLATIONS = {
         '{n} deel van het voorbeeld staat in een ander deel: {parts}',
     '{n} parts of the preview clash: {parts}':
         '{n} delen van het voorbeeld staan in elkaar: {parts}',
+    'Keep as reference': 'Als referentie bewaren',
+    'Draw the cabinet of the fields behind the curves of every graph, in a colour of its own; the list keeps six':
+        'De kast uit de velden achter de curves van elke grafiek tekenen, in een eigen kleur; de lijst bewaart er zes',
+    'Reference': 'Referentie',
+    'Load': 'Laden',
+    'Fill every field with what this design stored':
+        'Elk veld vullen met wat dit ontwerp bewaarde',
+    'Take this design out of the list': 'Dit ontwerp uit de lijst halen',
+    'cabinet': 'kast',
+    'Draw this design behind the curves': 'Dit ontwerp achter de curves tekenen',
+    'Double-click to give this design another name':
+        'Dubbelklik om dit ontwerp een andere naam te geven',
+    'Computing the references…': 'De referenties berekenen…',
+    'This design has no driver.': 'Dit ontwerp heeft geen luidspreker.',
+    'The driver {name} of this design is gone.':
+        'De luidspreker {name} van dit ontwerp bestaat niet meer.',
     'How many of this driver one cabinet holds': 'Hoeveel van deze luidspreker één kast bevat',
     'excursion': 'de uitwijking',
     'port velocity': 'de snelheid van de poort',

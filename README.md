@@ -929,7 +929,10 @@ gets for free.
   while you type the data of one of your own, what the datasheet does not give stands in gray
   beside it: Mms, Cms and Bl as the rest of the data amount to, and a sheet that contradicts
   its own numbers is pointed out; the driver page says what the EBP of the driver asks for and
-  a sealed box has four Qtc to choose from
+  a sealed box has four Qtc to choose from; a cabinet can be kept as a reference:
+  six of them stay behind every curve in a colour of their own, can be named, hidden,
+  reloaded and removed, and their curves are computed again from the stored design
+  instead of a saved picture
   (Draw > *Speaker Cabinet…*)
 - **Living hinges**: fill a selected rectangle with staggered slits, so plywood or MDF
   bends there when it is cut

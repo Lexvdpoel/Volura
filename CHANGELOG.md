@@ -6,6 +6,10 @@ What changed in each version of Volura. Downloads are on the
 ## Unreleased
 
 ### New
+- **Compare speaker designs**: *Keep as reference* under the graphs of Draw > Speaker Cabinet…
+  keeps up to six designs, drawn in their own colour behind the current one in every graph.
+  They are worked out again from their stored settings, can be hidden, renamed, loaded back
+  into the fields or removed, and are still there after a restart.
 - **The amplifier and the cone**: two more speaker graphs show the watts, volt-amperes and
   current the cabinet asks of the amplifier, with its EPDR (the load's hardest point, phase
   included), and the force with which the cone loads the baffle. The window braces now also

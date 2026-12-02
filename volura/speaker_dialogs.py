@@ -33,11 +33,13 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
 from . import (background, speaker_box as sb, speaker_horn as sh, speaker_sketch,
                speaker_top as st, theme)
 from .i18n import tr
-from .panels import note
+from .panels import note, swatch
 from .settings import flag, qsettings
 from .brand_combo import BRAND_ROLE, OWN_ROLE, SIZE_ROLE, BrandCombo
 from .speaker_drivers import (SETTING_DRIVERS, Driver, derived_parameters, drivers_from_json,
                               drivers_to_json, find_driver, known_drivers, validate)
+from .speaker_refs import (MAX_REFERENCES, SETTING_REFS, Reference, from_json, reference_color,
+                           to_json)
 from .speaker_top import CompressionDriver
 
 #: setting prefix of the choices of this dialog
@@ -407,6 +409,49 @@ def built_design(design):
     return mod.built_design(design)
 
 
+def design_and_response(options: dict) -> tuple:
+    """The Design of an options dict, that design as it is really built, and its curves.
+
+    The one road from the fields of the dialog to the curves: the cabinet that is shown now and
+    every design that was kept as a reference go through here, so a reference can never be
+    drawn with another model than the one the dialog would have made of it.
+    """
+    design = design_from_options(options)
+    if isinstance(design, st.Design):
+        built = top_built(design)
+        return design, built, st.response(built)
+    if isinstance(design, sh.Design):
+        built = sh.built_design(design)
+        return design, built, sh.response(built.driver, built)
+    built = sb.built_design(design)
+    return design, built, sb.response(built.driver, built)
+
+
+def response_from_options(options: dict) -> dict:
+    """The response dict of an options dict, be it a box, a horn or a top."""
+    return design_and_response(options)[2]
+
+
+def reference_curves(options: dict) -> tuple:
+    """The curves of a kept design, and the reason there are none.
+
+    A reference is drawn with the data of the driver it was kept with, so a driver that was
+    removed since or a design that cannot be built may never break a graph: what is wrong is
+    said in the list instead, and there is no curve to draw.
+    """
+    name = str((options or {}).get("driver") or "")
+    if not name:
+        return {}, tr("This design has no driver.")
+    if find_driver(name, extra=user_drivers()) is None:
+        return {}, tr("The driver {name} of this design is gone.").format(name=name)
+    try:
+        return response_from_options(options), ""
+    except ValueError as e:                      # what was kept cannot be built any more
+        return {}, str(e)
+    except Exception as e:                       # the model must never crash the dialog
+        return {}, tr("The cabinet could not be computed: {error}").format(error=e)
+
+
 def cut_list_rows(options: dict) -> list:
     """The panels to saw, as the rows of the cut list of the box, the horn or the top."""
     design = design_from_options(options)
@@ -457,6 +502,14 @@ def _number(field) -> float:
         return type(default)(float(qsettings().value(SETTING + field, default)))
     except (TypeError, ValueError):
         return default
+
+
+def _set_number(box, value):
+    """A stored number back in its field, as the box can take it; a wild one is left alone."""
+    try:
+        box.setValue(type(box.value())(float(value)))
+    except (TypeError, ValueError):
+        pass
 
 
 def _choice(field, table):
@@ -529,6 +582,7 @@ class ResponseGraph(QWidget):
         self.setMinimumSize(340, 210)
         self.setSizePolicy(QSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding))
         self.curves = None
+        self.refs = ()
         self.key = GRAPHS[0][0]
         self.unit = GRAPHS[0][2]
         self.limit = 0.0
@@ -538,9 +592,14 @@ class ResponseGraph(QWidget):
         self.head = 0
 
     def set_curve(self, curves, key: str, unit: str = "", limit: float = 0.0,
-                  message: str = ""):
-        """Show `key` of a response dict; `message` says why there is nothing to show."""
+                  message: str = "", references=()):
+        """Show `key` of a response dict; `message` says why there is nothing to show.
+
+        `references` are the designs that were kept: the name, the colour and the response dict
+        of every one of them, drawn thin behind this curve so that the two can be compared.
+        """
         self.curves = curves
+        self.refs = tuple(references or ())
         self.key = key
         self.unit = unit or ""
         self.limit = float(limit or 0.0)
@@ -578,23 +637,29 @@ class ResponseGraph(QWidget):
                        self.message or tr("Nothing to draw yet."))
             return
         gray = self._no_filter()
-        lo, hi = self._limits(data[1], gray)
+        refs = self._ref_curves()
+        lo, hi = self._limits(data[1], gray, [r[3] for r in refs])
         self._draw_grid(p, area, lo, hi)
         self._draw_filter(p, area, lo, hi, gray)
+        for _name, colour, f, v in refs:
+            self._draw_curve(p, area, lo, hi, f, v, colour, False, 1.0)
         if self.limit > 0:
             self._draw_limit(p, area, lo, hi)
         self._draw_curve(p, area, lo, hi, data[0], data[1], QColor("#1565c0"), False)
         self._draw_axes(p, area, lo, hi)
 
-    def _values(self, key: str) -> np.ndarray:
+    def _values(self, key: str, curves=None) -> np.ndarray:
         """One curve as real numbers; an impedance as its absolute value.
+
+        `curves` is the response dict to read: that of the dialog when nothing is given, and
+        that of a kept reference when one is drawn.
 
         Only a complex curve (the impedance) becomes its absolute value, like on the graph of a
         top: the axis is in ohm and an amplifier sees the whole number. A level in dB or a phase
         in degrees keeps its sign. A response that does not carry the curve at all - a horn knows
         no force of the cone - gives no numbers, and the graph says there is nothing to draw.
         """
-        raw = np.asarray(self.curves.get(key, ()))
+        raw = np.asarray((self.curves if curves is None else curves).get(key, ()))
         return (np.abs(raw) if np.iscomplexobj(raw) else raw).astype(float)
 
     def _no_filter(self):
@@ -614,14 +679,38 @@ class ResponseGraph(QWidget):
             return None
         return spl - db
 
-    def _limits(self, values, gray=None) -> tuple:
-        """The lowest and highest value of the plot: the curves, the limit line and zero."""
+    def _main_key(self) -> str:
+        """The curve a kept design is drawn for: the one of the graph, or the first of a graph
+        that shows several, because a reference is one line and not a whole legend."""
+        return self.series[0][0] if self.series else self.key
+
+    def _ref_curves(self) -> list:
+        """The kept designs that have a curve here: name, colour, frequencies and values."""
+        key = self._main_key()
+        out = []
+        for name, colour, curves in self.refs:
+            if not curves or key not in curves:
+                continue
+            freqs = np.asarray(curves.get("freqs", ()), dtype=float)
+            values = self._values(key, curves)
+            keep = np.isfinite(values) & np.isfinite(freqs) & (freqs > 0)
+            if int(keep.sum()) >= 2:
+                out.append((str(name), QColor(colour), freqs[keep], values[keep]))
+        return out
+
+    def _limits(self, values, gray=None, others=()) -> tuple:
+        """The lowest and highest value of the plot: the curves, the limit line and zero.
+
+        `others` are the curves that are drawn beside this one - the box without the filters
+        and the kept references - because an axis that stops at the current curve would cut
+        them off.
+        """
         lo, hi = float(np.min(values)), float(np.max(values))
-        if gray is not None:
-            keep = np.isfinite(gray)
+        for other in list(others) + ([gray] if gray is not None else []):
+            keep = np.isfinite(other)
             if int(keep.sum()):
-                lo = min(lo, float(np.min(gray[keep])))
-                hi = max(hi, float(np.max(gray[keep])))
+                lo = min(lo, float(np.min(other[keep])))
+                hi = max(hi, float(np.max(other[keep])))
         if self.limit > 0:
             lo, hi = min(lo, self.limit), max(hi, self.limit)
         if self.key not in ("spl", "max_spl"):
@@ -688,8 +777,13 @@ class ResponseGraph(QWidget):
             return
         self._draw_curve(p, area, lo, hi, self.curves["freqs"], gray, QColor("#9aa0a6"), True)
 
-    def _draw_curve(self, p, area, lo, hi, freqs, values, colour, dashed: bool):
-        """One curve; a point outside the band or without a value is left out."""
+    def _draw_curve(self, p, area, lo, hi, freqs, values, colour, dashed: bool,
+                    width: float = 0.0):
+        """One curve; a point outside the band or without a value is left out.
+
+        `width` is the thickness of the line, 0 for the one that belongs to a solid or a dashed
+        curve; a kept reference asks a thin one, so that it stays behind the current cabinet.
+        """
         freqs = np.asarray(freqs, dtype=float)
         values = np.asarray(values, dtype=float)
         keep = np.isfinite(values) & np.isfinite(freqs) & (freqs > 0)
@@ -703,7 +797,8 @@ class ResponseGraph(QWidget):
             else:
                 path.lineTo(x, y)
         p.setClipRect(area)
-        p.setPen(QPen(colour, 1.2 if dashed else 1.8, Qt.DashLine if dashed else Qt.SolidLine))
+        p.setPen(QPen(colour, width or (1.2 if dashed else 1.8),
+                      Qt.DashLine if dashed else Qt.SolidLine))
         p.drawPath(path)
         p.setClipping(False)
 
@@ -740,8 +835,12 @@ class ResponseGraph(QWidget):
             p.drawText(self.rect(), Qt.AlignCenter,
                        self.message or tr("Nothing to draw yet."))
             return
-        lo, hi = self._limits(np.concatenate([c[3] for c in main]) if main else solo[0][3])
+        refs = self._ref_curves()
+        base = np.concatenate([c[3] for c in main]) if main else solo[0][3]
+        lo, hi = self._limits(base, others=[r[3] for r in refs])
         self._draw_grid(p, area, lo, hi)
+        for _name, colour, f, v in refs:
+            self._draw_curve(p, area, lo, hi, f, v, colour, False, 1.0)
         for _label, colour, f, v in solo:
             own_lo, own_hi = self._limits(v)
             self._draw_curve(p, area, own_lo, own_hi, f, v, colour, False)
@@ -906,11 +1005,17 @@ class TopResponseGraph(QWidget):
         self.setMinimumSize(340, 210)
         self.setSizePolicy(QSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding))
         self.curves = None
+        self.refs = ()
         self.message = ""
 
-    def set_curves(self, curves, message: str = ""):
-        """Show a response dict of ``speaker_top``; `message` says why there is nothing."""
+    def set_curves(self, curves, message: str = "", references=()):
+        """Show a response dict of ``speaker_top``; `message` says why there is nothing.
+
+        `references` are the designs that were kept: the name, the colour and the response dict
+        of every one of them, drawn thin behind this curve so that the two can be compared.
+        """
         self.curves = curves
+        self.refs = tuple(references or ())
         self.message = str(message or "")
         self.update()
 
@@ -942,8 +1047,9 @@ class TopResponseGraph(QWidget):
             p.drawText(self.rect(), Qt.AlignCenter,
                        self.message or tr("Nothing to draw yet."))
             return
+        refs = self._ref_curves()
         lo, hi = self._limits(spl, [self._curve(freqs, key) for key in
-                                    ("spl_ideal", "woofer", "cd")])
+                                    ("spl_ideal", "woofer", "cd")] + [r[3] for r in refs])
         zlo, zhi = self._z_limits(z)
         self._draw_grid(p, area, lo, hi, zlo, zhi)
         fx = float(self.curves.get("fx") or 0.0)
@@ -954,19 +1060,22 @@ class TopResponseGraph(QWidget):
                 ("woofer", self.WOOFER, 1.1, False),
                 ("cd", self.DRIVER, 1.1, False)):
             self._draw_points(p, area, lo, hi, *self._pair(freqs, key), colour, width, dashed)
+        for _name, colour, f, v in refs:
+            self._draw_points(p, area, lo, hi, f, v, colour, 1.0, False)
         self._draw_points(p, area, lo, hi, fs, spl, self.SPL, 2.0, False)
         self._draw_points(p, area, lo, hi, _fz, z, self.Z, 1.4, False, zlo, zhi)
         self._draw_axes(p, area, lo, hi, zlo, zhi)
         self._draw_legend(p, area)
 
-    def _curve(self, freqs, key) -> np.ndarray:
+    def _curve(self, freqs, key, curves=None) -> np.ndarray:
         """One curve of the response as finite numbers; an impedance as its absolute value.
 
         Only a complex curve (the impedance) becomes its absolute value: a level in dB keeps
-        its sign, or the far stopband of a branch would come back up as a high level.
+        its sign, or the far stopband of a branch would come back up as a high level. `curves`
+        is the response dict to read: that of the top on the screen unless another is given.
         """
         try:
-            values = np.asarray(self.curves[key])
+            values = np.asarray((self.curves if curves is None else curves)[key])
             values = (np.abs(values) if np.iscomplexobj(values) else values).astype(float)
         except (KeyError, TypeError, ValueError):
             return np.full(np.shape(freqs), np.nan)
@@ -974,11 +1083,29 @@ class TopResponseGraph(QWidget):
         values[~np.isfinite(values)] = np.nan
         return values
 
-    def _pair(self, freqs, key) -> tuple:
+    def _pair(self, freqs, key, curves=None) -> tuple:
         """The frequencies and one curve, both only where the curve has a value."""
-        values = self._curve(freqs, key)
+        values = self._curve(freqs, key, curves)
         keep = np.isfinite(values)
         return freqs[keep], values[keep]
+
+    def _ref_curves(self) -> list:
+        """The kept designs that have a level here: name, colour, frequencies and values.
+
+        A reference carries a frequency grid of its own and only its summed level is drawn:
+        that is the line the curve of the top on the screen is read on too.
+        """
+        out = []
+        for name, colour, curves in self.refs:
+            try:
+                own = np.asarray(curves["freqs"], dtype=float)
+            except (KeyError, TypeError, ValueError):
+                continue
+            keep = np.isfinite(own) & (own > 0)
+            f, values = self._pair(own[keep], "spl", curves)
+            if len(values) >= 2:
+                out.append((str(name), QColor(colour), f, values))
+        return out
 
     def _limits(self, values, others) -> tuple:
         """The vertical range of the level: every curve that is drawn, down to `RANGE_DB`.
@@ -1427,6 +1554,11 @@ class SpeakerCabinetDialog(QDialog):
         self._cuts = []
         self._parts = []
         self._error = ""
+        self._refs = []                 # the designs the user keeps beside this cabinet
+        self._ref_curves = []           # their curves, as the background job gave them
+        self._refs_job = None           # the job that computes them, if it still runs
+        self._refs_seq = 0              # how many lists were asked for; the answer is one of them
+        self._renaming = False          # the list is being built, not edited by the hand
         self._pieces_key = None           # the waveguide the note on the screen is about
         self._pieces_job = None           # the search that is still running, if any
         self._pieces_text = ""            # what the note says about the pieces
@@ -1448,6 +1580,9 @@ class SpeakerCabinetDialog(QDialog):
         lay.addLayout(self._buttons())
         self._restore()
         self._enable_fields()
+        self._refs = self._load_references()
+        self._show_references()
+        self._refresh_references()
         self._recompute()
 
     # ------------------------------------------------------------------ the questions
@@ -1888,6 +2023,7 @@ class SpeakerCabinetDialog(QDialog):
         col.addWidget(self.top_curve, 1)
         self.graph_note = note("")
         col.addWidget(self.graph_note)
+        col.addWidget(self._reference_box())
         col.addWidget(self._advice_box())
         self.warn_note = note("")
         col.addWidget(self.warn_note)
@@ -1907,6 +2043,234 @@ class SpeakerCabinetDialog(QDialog):
         lay.addLayout(self.advice_buttons)
         self.advice.setVisible(False)
         return self.advice
+
+    # ------------------------------------------------------------------ the references
+    REF_SHOWN, REF_COLOR, REF_NAME, REF_WHERE = range(4)
+
+    def _reference_box(self) -> QWidget:
+        """The designs the user keeps: the button that adds one and the list of them."""
+        box = QWidget()
+        lay = QVBoxLayout(box)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(2)
+        row = QHBoxLayout()
+        self.b_ref_keep = QPushButton(tr("Keep as reference"))
+        self.b_ref_keep.setToolTip(tr("Draw the cabinet of the fields behind the curves of every "
+                                      "graph, in a colour of its own; the list keeps six"))
+        self.b_ref_keep.clicked.connect(self._keep_reference)
+        self.refs_note = note("")
+        row.addWidget(self.b_ref_keep)
+        row.addWidget(self.refs_note, 1)
+        lay.addLayout(row)
+        self.refs = QTableWidget(0, 4)
+        self.refs.setHorizontalHeaderLabels(("", "", tr("Reference"), ""))
+        self.refs.verticalHeader().setVisible(False)
+        self.refs.verticalHeader().setDefaultSectionSize(26)
+        self.refs.setSelectionMode(QAbstractItemView.NoSelection)
+        self.refs.setEditTriggers(QAbstractItemView.DoubleClicked
+                                  | QAbstractItemView.EditKeyPressed)
+        self.refs.setMaximumHeight(104)
+        for col, width in enumerate((26, 28, 10, 140)):
+            self.refs.setColumnWidth(col, width)
+        self.refs.horizontalHeader().setSectionResizeMode(self.REF_NAME, QHeaderView.Stretch)
+        self.refs.itemChanged.connect(self._reference_changed)
+        lay.addWidget(self.refs)
+        self.refs_box = box
+        self.refs.setVisible(False)     # the button is always there; the list once it has rows
+        return box
+
+    def _reference_buttons(self, i: int) -> QWidget:
+        """The two hands of a row: this design back in the fields, or this design away."""
+        row = QWidget()
+        lay = QHBoxLayout(row)
+        lay.setContentsMargins(2, 0, 2, 0)
+        lay.setSpacing(4)
+        load = QPushButton(tr("Load"))
+        load.setToolTip(tr("Fill every field with what this design stored"))
+        load.clicked.connect(lambda checked=False, n=i: self._load_reference(n))
+        gone = QPushButton(tr("Remove"))
+        gone.setToolTip(tr("Take this design out of the list"))
+        gone.clicked.connect(lambda checked=False, n=i: self._remove_reference(n))
+        lay.addWidget(load)
+        lay.addWidget(gone)
+        return row
+
+    def _keep_reference(self):
+        """The cabinet of the fields joins the list; the seventh replaces the one oldest."""
+        options = self.options()
+        ref = Reference(self._reference_name(options), options)
+        self._set_references(list(self._refs) + [ref])
+
+    def _load_reference(self, i: int):
+        """A kept design back in the fields, every option of it exactly as it was stored."""
+        if 0 <= i < len(self._refs):
+            self._apply_options(self._refs[i].options)
+            self._recompute()
+
+    def _remove_reference(self, i: int):
+        """One design out of the list; the colours of the ones behind it move up with it."""
+        if 0 <= i < len(self._refs):
+            self._set_references([r for j, r in enumerate(self._refs) if j != i])
+
+    def _set_references(self, refs):
+        """The list as it is now: keep it, show it and let the curves of it follow."""
+        self._refs = list(refs)[-MAX_REFERENCES:]
+        self._save_references()
+        self._show_references()
+        self._refresh_references()
+        self._draw()
+
+    def _load_references(self) -> list:
+        """What the setting keeps; nothing at all when it was never written or is rubbish."""
+        return from_json(str(qsettings().value(SETTING_REFS, "") or ""))
+
+    def _save_references(self):
+        """The list as it stands, so the next cabinet starts with the same references."""
+        qsettings().setValue(SETTING_REFS, to_json(self._refs))
+        qsettings().sync()
+
+    def _reference_name(self, options: dict) -> str:
+        """The three a cabinet is known by: the driver, the kind of box and the air it got."""
+        box = str(options.get("box") or "")
+        label = next((str(text) for key, text in BOX_CHOICES if str(key) == box), box)
+        name = f"{options.get('driver') or ''} - {label}".strip(" -")
+        vb = float(getattr(self._design, "vb", 0.0) or 0.0)
+        fb = float(getattr(self._design, "fb", 0.0) or 0.0)
+        if vb > 0:
+            name = f"{name} - {vb:.1f} l"
+            if fb > 0 and box != "sealed":         # a sealed box has no tuning
+                name = f"{name} / {fb:.1f} Hz"
+        return name.strip(" -") or tr("cabinet")
+
+    def _reference_curves(self, i: int) -> tuple:
+        """The curves of the design on place i, and the reason there are none."""
+        if 0 <= i < len(self._ref_curves):
+            return self._ref_curves[i]
+        return {}, ""
+
+    def _reference_series(self) -> list:
+        """The designs that are drawn now: their name, their colour and their curves."""
+        out = []
+        for i, ref in enumerate(self._refs):
+            curves, _why = self._reference_curves(i)
+            if ref.visible and curves:
+                out.append((ref.name, reference_color(i), curves))
+        return out
+
+    def _reference_words(self) -> str:
+        """Under the graph: which colour is which kept design."""
+        return "   ".join(f'<span style="color:{colour}">&#9644;</span> {name}'
+                          for name, colour, _curves in self._reference_series())
+
+    def _set_graph_note(self, words: str):
+        """The line under the graph: what the curve means, and what the colours are."""
+        self.graph_note.setText("  ".join(t for t in (words, self._reference_words()) if t))
+
+    def _show_references(self):
+        """The list: a box to show it, its colour, its name, and what is wrong with it."""
+        problems = []
+        self._renaming = True
+        try:
+            self.refs.setRowCount(0)
+            for i, ref in enumerate(self._refs):
+                _curves, why = self._reference_curves(i)
+                if why:
+                    problems.append(f"{ref.name}: {why}")
+                r = self.refs.rowCount()
+                self.refs.insertRow(r)
+                shown = QTableWidgetItem()
+                shown.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled)
+                shown.setCheckState(Qt.Checked if ref.visible else Qt.Unchecked)
+                shown.setToolTip(tr("Draw this design behind the curves"))
+                self.refs.setItem(r, self.REF_SHOWN, shown)
+                self.refs.setItem(r, self.REF_COLOR,
+                                  QTableWidgetItem(swatch(reference_color(i), 14), ""))
+                name = QTableWidgetItem(ref.name)
+                if why:
+                    name.setToolTip(why)
+                    name.setForeground(QColor(theme.color("muted")))
+                    name.setFlags(Qt.ItemIsEnabled)
+                else:
+                    name.setToolTip(tr("Double-click to give this design another name"))
+                self.refs.setItem(r, self.REF_NAME, name)
+                self.refs.setCellWidget(r, self.REF_WHERE, self._reference_buttons(r))
+        finally:
+            self._renaming = False
+        self.refs_note.setText("<br>".join(
+            f'<span style="color:{theme.color("warn")}">{text}</span>' for text in problems))
+        self.refs.setVisible(bool(self._refs))
+
+    def _reference_changed(self, item):
+        """A click in the list: the box says whether the design is drawn, and a name that is
+        typed is the user's own word for it; an empty one is no name and goes back."""
+        if self._renaming or item.column() not in (self.REF_SHOWN, self.REF_NAME):
+            return
+        if not 0 <= item.row() < len(self._refs):
+            return
+        ref = self._refs[item.row()]
+        if item.column() == self.REF_SHOWN:
+            ref.visible = item.checkState() == Qt.Checked
+        else:
+            name = str(item.text()).strip()
+            if name == ref.name:
+                return
+            if not name:
+                self._show_references()
+                return
+            ref.name = name
+        self._save_references()
+        self._draw()
+
+    def _apply_options(self, options: dict):
+        """A stored design back in the fields: every option of it, exactly as it was kept."""
+        o = dict(options or {})
+        self._sync = True
+        try:
+            if "driver" in o:
+                self.fill_drivers(str(o["driver"] or ""))
+            if "cd" in o:
+                self.fill_cds(str(o["cd"] or ""))
+            for field in CHOICE_BOXES:
+                if field in o:
+                    self._set_data(getattr(self, field), o[field])
+            for field in FLAGS:
+                if field in o:
+                    getattr(self, field).setChecked(bool(o[field]))
+            for field in NUMBER_BOXES:
+                if field in o:
+                    _set_number(getattr(self, field), o[field])
+            self._port_kind_changed()
+        finally:
+            self._sync = False
+        self._timer.stop()          # the fields are filled: one recomputation is enough
+
+    def _refresh_references(self):
+        """The curves of the kept designs, which are not kept as curves but computed again.
+
+        A reference costs as much to work out as the cabinet of the fields does, so six of them
+        are far too much to do on the GUI thread; the model runs in the background and an answer
+        about a list that changed in the meantime is thrown away.
+        """
+        seq = self._refs_seq = self._refs_seq + 1
+        wanted = [dict(ref.options) for ref in self._refs]
+        if not wanted:
+            self._ref_curves = []
+            self._show_references()
+            return
+
+        def work(_report):
+            return [reference_curves(options) for options in wanted]
+
+        def answer(found):
+            if not background.alive(self) or seq != self._refs_seq:
+                return              # the dialog is gone, or the list already went on
+            self._ref_curves = list(found)
+            self._show_references()
+            self._draw()
+
+        self._refs_job = background.run(
+            None, work, text=tr("Computing the references…"), can_cancel=False,
+            show_dialog=False, on_done=answer, on_error=lambda _error: None)
 
     def _result_tabs(self) -> QTabWidget:
         """The numbers of the cabinet and the panels to saw, on two pages."""
@@ -2376,30 +2740,19 @@ class SpeakerCabinetDialog(QDialog):
         """The cabinet of the fields: its curves, its warnings and its panels."""
         options = self.options()
         try:
-            design = design_from_options(options)
+            design, built, curves = design_and_response(options)
             if isinstance(design, st.Design):
-                built = top_built(design)
-                curves = st.response(built)
-                warns = st.warnings(built)
-                rows = st.summary(built)
-                cuts = top_cut_list_rows(built)
-                advice, parts = [], st.elements(built)
+                warns, rows = st.warnings(built), st.summary(built)
+                cuts, parts = top_cut_list_rows(built), st.elements(built)
+                advice = []
             elif isinstance(design, sh.Design):
-                built = sh.built_design(design)
-                curves = sh.response(built.driver, built)
-                warns = sh.warnings(design)
-                rows = sh.summary(design)
-                cuts = sh.cut_list(design)
-                advice, parts = [], []
+                warns, rows = sh.warnings(design), sh.summary(design)
+                cuts, advice, parts = sh.cut_list(design), [], []
             else:
-                built = sb.built_design(design)
-                curves = sb.response(built.driver, built)
-                warns = sb.warnings(design)
-                rows = sb.summary(design)
-                cuts = sb.cut_list(design)
+                warns, rows = sb.warnings(design), sb.summary(design)
+                cuts, parts = sb.cut_list(design), []
                 refused = sb.cabinet(design)["port_layout"] == "refused"
                 advice = sb.port_options(design) if refused else []
-                parts = []
         except ValueError as e:                     # what the fields ask cannot be built
             self._fail(str(e))
             return
@@ -2652,9 +3005,9 @@ class SpeakerCabinetDialog(QDialog):
         elif key == "port_ms" and not horn and (sealed or not bool(np.any(
                 np.abs(np.asarray(self._curves["port_ms"], dtype=float)) > 1e-9))):
             message = tr("This cabinet has no port.")
-        self.graph_note.setText(words)
+        self._set_graph_note(words)
         self.graph.set_curve(None if message and self._curves is not None else self._curves,
-                             key, unit, limit, message)
+                             key, unit, limit, message, self._reference_series())
 
     def _draw_top(self, key: str = "spl"):
         """The chosen curve of the top.
@@ -2667,17 +3020,18 @@ class SpeakerCabinetDialog(QDialog):
         if key != "spl":
             message = "" if self._curves is not None else (self._error
                                                            or tr("Nothing to draw yet."))
-            self.graph_note.setText(self._max_spl_words() if key == "max_spl" else "")
-            self.top_curve.set_curve(self._curves, key, self._graph_unit(key), 0.0, message)
+            self._set_graph_note(self._max_spl_words() if key == "max_spl" else "")
+            self.top_curve.set_curve(self._curves, key, self._graph_unit(key), 0.0, message,
+                                     self._reference_series())
             return
         if self._curves is None:
-            self.graph_note.setText("")
+            self._set_graph_note("")
             self.top_graph.set_curves(None, self._error or tr("Nothing to draw yet."))
             return
-        self.graph_note.setText(
+        self._set_graph_note(
             tr("The dashed line is the crossover; the gray line is the top with the components "
                "of the drawing instead of the ones of the shop."))
-        self.top_graph.set_curves(self._curves)
+        self.top_graph.set_curves(self._curves, "", self._reference_series())
 
     # ------------------------------------------------------------------ the result
     def _copy_cuts(self):
