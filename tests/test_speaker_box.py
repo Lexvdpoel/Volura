@@ -38,6 +38,7 @@ import pytest  # noqa: E402
 
 from volura import boxgen  # noqa: E402
 from volura import speaker_box as sb  # noqa: E402
+from volura import speaker_dsp as sd  # noqa: E402
 from volura.speaker_drivers import KNOWN, Driver, find_driver  # noqa: E402
 from volura.vector2d import default_layer_names, polygon_area  # noqa: E402
 
@@ -119,6 +120,18 @@ def test_clamp_keeps_a_design_in_what_a_cabinet_can_be_built_from():
     assert out.count == 1 and out.thickness == sb.THICKNESS_MAX and out.port_count == 1
     assert sb.clamp(sb.Design(DRV, port_kind="corners")).port_count == 4
     assert sb.clamp(sb.Design(DRV, port_kind="slot", port_count=4)).port_count == 1
+    good = {"kind": "peq", "f": 100.0, "gain": 3.0}
+    assert sb.clamp(sb.Design(DRV, dsp=(good,))).dsp == (good,)
+    broken = (good, "no block", {"kind": "hiss"}, {}, {"kind": "peq"},
+              {"kind": "lowpass", "f": 0.0}, {"kind": "gain", "gain": float("nan")})
+    assert sb.clamp(sb.Design(DRV, dsp=broken)).dsp == (good,)
+    assert sb.clamp(sb.Design(DRV, dsp=None)).dsp == ()
+    # a chain that survives the clamp still moves the curves, and one that does not cannot
+    half = sb.clamp(sb.Design(DRV, dsp=broken))
+    same = sb.clamp(sb.Design(DRV, dsp=(good,)))
+    assert sb.filter_response([100.0], half) == pytest.approx(sb.filter_response([100.0], same))
+    assert sb.filter_response([100.0], half) != pytest.approx(
+        sb.filter_response([100.0], sb.clamp(sb.Design(DRV))))
     out = sb.clamp(sb.Design(DRV, qtc=12.0, vb=-20.0, fb=-5.0, extra=-9.0, terminal=-3.0))
     assert out.qtc <= 4.0 and out.vb == 0.0 and out.fb == 0.0
     assert out.extra == 0.0 and out.terminal == 0.0
@@ -247,6 +260,80 @@ def test_the_subsonic_filter_and_the_low_pass_are_butterworth():
     none = sb.Design(DRV, box="vented", alignment="manual", vb=60.0, fb=40.0, kind="bass",
                      filters=False)
     assert np.abs(sb.filter_response(fr, none)) == pytest.approx(np.ones(3), abs=1e-9)
+
+
+GAIN_UP = {"kind": "gain", "gain": 6.0}
+
+
+def test_a_dsp_chain_sits_in_front_of_the_amplifier():
+    fr = [25.0, 63.0, 160.0, 400.0]
+    flat = VENTED.with_(kind="bass", filters=False)
+    loud = flat.with_(dsp=(GAIN_UP,))
+    assert flat.dsp == () and loud.dsp == (GAIN_UP,)
+    up = 10.0 ** (6.0 / 20.0)
+    assert sb.filter_response(fr, loud) == pytest.approx(up * sb.filter_response(fr, flat),
+                                                         rel=1e-12)
+    a, b = sb.response(DRV, flat), sb.response(DRV, loud)
+    assert b["spl"] == pytest.approx(a["spl"] + 6.0, abs=1e-9)
+    assert b["filter_db"] == pytest.approx(a["filter_db"] + 6.0, abs=1e-9)
+    assert b["excursion_mm"] == pytest.approx(up * a["excursion_mm"], rel=1e-9)
+    # the cone travels exactly as much more, so where the cone rules the ceiling stays put;
+    # where the wattage rules it rises by the gain, because the chain sits before the
+    # amplifier and the wattage of the design is what it delivers before the chain
+    la, lb = np.asarray(a["max_spl_limit"]), np.asarray(b["max_spl_limit"])
+    cone = (la == "excursion") & (lb == "excursion")
+    watt = (la == "power") & (lb == "power")
+    assert cone.any() and watt.any()
+    assert b["max_spl"][cone] == pytest.approx(a["max_spl"][cone], abs=1e-9)
+    assert b["max_spl_w"][cone] == pytest.approx(a["max_spl_w"][cone] / up ** 2, rel=1e-9)
+    assert b["max_spl"][watt] == pytest.approx(a["max_spl"][watt] + 6.0, abs=1e-9)
+    # and since the cone gets further with the same wattage, it rules over a wider band
+    assert (lb == "excursion").sum() > (la == "excursion").sum()
+    # and the amplifier still looks at the same ohmic load: the chain changes the drive
+    assert b["impedance"] == pytest.approx(a["impedance"], rel=1e-9)
+
+
+def test_the_blocks_of_a_chain_are_taken_in_the_order_they_are_listed():
+    fr = np.array([20.0, 50.0, 100.0, 400.0])
+    flat = VENTED.with_(kind="bass", filters=False)
+    shelf = {"kind": "lowshelf", "f": 100.0, "gain": -6.0}
+    one = flat.with_(dsp=(shelf,))
+    two = flat.with_(dsp=(shelf, GAIN_UP))
+    assert sb.filter_response(fr, two) == pytest.approx(
+        sb.filter_response(fr, one) * sd.responses((GAIN_UP,), fr), rel=1e-12)
+    assert sb.filter_response(fr, flat.with_(dsp=(GAIN_UP, shelf))) == pytest.approx(
+        sb.filter_response(fr, two), rel=1e-12)
+    # a boost and a cut of the same shape cancel, and the design is back where it was
+    back = flat.with_(dsp=({"kind": "peq", "f": 100.0, "gain": 6.0},
+                          {"kind": "peq", "f": 100.0, "gain": -6.0}))
+    assert sb.filter_response(fr, back) == pytest.approx(sb.filter_response(fr, flat),
+                                                        rel=1e-9)
+
+
+def test_a_linkwitz_transform_moves_a_sealed_box_down_to_its_new_pole():
+    qtc, lower = sb.QTC_FLAT, 30.0
+    vb, fc = sb.sealed_volume(DRV, qtc=qtc), sb.sealed_fc(DRV, qtc=qtc)
+    assert lower < fc
+    plain = sb.Design(DRV, box="sealed", alignment="manual", vb=vb, kind="bass",
+                      filters=False)
+    transform = plain.with_(dsp=({"kind": "lt", "f0": fc, "q0": qtc, "f": lower,
+                                  "q": sb.QTC_FLAT},))
+    for design, want in ((plain, fc), (transform, lower)):
+        r = sb.response(DRV, design)
+        top = float(np.max(r["spl"]))
+        assert float(np.interp(top - 3.0, r["spl"], r["freqs"])) == pytest.approx(want, rel=0.05)
+    # the box itself is untouched: only the signal that drives it has changed
+    assert np.array_equal(r["impedance"], sb.response(DRV, plain)["impedance"])
+
+
+def test_an_empty_chain_is_the_design_as_it_was():
+    a = sb.response(DRV, VENTED)
+    b = sb.response(DRV, VENTED.with_(dsp=()))
+    for key in ("spl", "impedance", "excursion_mm", "port_ms", "filter_db", "phase_deg",
+                "delay_ms", "max_spl", "max_spl_w", "current_a", "power_w", "va"):
+        assert np.array_equal(a[key], b[key]), key
+    assert np.array_equal(a["max_spl_limit"], b["max_spl_limit"])
+    assert a["max_spl_text"] == b["max_spl_text"]
 
 
 @pytest.mark.parametrize("wiring,expect", (("parallel", 0.5), ("series", 2.0)))
@@ -670,6 +757,7 @@ def test_the_bracing_takes_its_percentage_of_the_box():
 def test_the_same_design_keeps_the_cabinet_it_once_had():
     assert sb.cabinet(SEALED) is sb.cabinet(SEALED)
     assert sb.cabinet(SEALED) is not sb.cabinet(SEALED.with_(thickness=25.0))
+    assert sb.cabinet(SEALED) is sb.cabinet(SEALED.with_(dsp=(GAIN_UP,)))
     assert sb.cabinet(SEALED)["inner"] != sb.cabinet(SEALED.with_(vb=300.0))["inner"]
 
 

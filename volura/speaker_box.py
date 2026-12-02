@@ -96,7 +96,7 @@ import math
 import numpy as np
 import manifold3d as mf
 
-from . import boxgen, speaker_air as sa
+from . import boxgen, speaker_air as sa, speaker_dsp as sdsp
 from .i18n import tr
 from .speaker_drivers import Driver, holes_note
 from .vector2d import Drawing, default_layer_names, polygon_area, VPath
@@ -387,7 +387,10 @@ class Design:
     `coil_rise`, `hot_re` and `Design.re_hot`.
 
     `isobaric` puts the drivers in isobaric pairs, so `count` counts the pairs and `cones`
-    says how many drivers really sit in the cabinet; see `group`.
+    says how many drivers really sit in the cabinet; see `group`. `dsp` is the chain of DSP
+    blocks the signal goes through on its way to the amplifier - see `speaker_dsp`. It moves
+    the curves of the design and nothing of the cabinet; an empty chain is a design with no
+    filter beyond the subsonic one and the low-pass of the kind.
 
     A `passive` box replaces the port with one or more passive radiators: a cone without a
     motor. `pr_mms` is its moving mass in grams (with its air load), `pr_vas` the equivalent
@@ -407,7 +410,7 @@ class Design:
                  material: str = BRACE_MATERIAL, shape: str = "golden",
                  lock_width: float = 0.0, lock_height: float = 0.0, extra: float = 0.0,
                  power: float = 0.0, free_space: bool = False, filters: bool = True,
-                 hipass: float = 0.0, lowpass: float = 0.0, ql: float = 0.0,
+                 hipass: float = 0.0, lowpass: float = 0.0, dsp: tuple = (), ql: float = 0.0,
                  qp: float = QP, terminal: float = 70.0, tnuts: bool = False,
                  show_driver: bool = True, braces: bool = True, recess: float = 0.0,
                  air: sa.Air = None, added_mass: float = 0.0, distance: float = R_MIC,
@@ -445,6 +448,7 @@ class Design:
         self.filters = bool(filters)
         self.hipass = _num(hipass, tr("High-pass"))
         self.lowpass = _num(lowpass, tr("Low-pass"))
+        self.dsp = tuple(dsp or ())
         self.ql = _num(ql, "Ql")
         self.qp = _num(qp, "Qp")
         self.terminal = _num(terminal, tr("Terminal plate"))
@@ -577,10 +581,14 @@ _DESIGN_FIELDS = (
     "port_count", "port_area", "port_side", "printed_port", "thickness", "joints",
     "material", "shape", "lock_width", "lock_height", "extra", "power", "free_space",
     "filters",
-    "hipass", "lowpass", "ql", "qp", "terminal", "tnuts", "show_driver", "braces", "recess",
-    "air", "added_mass", "distance", "r_source", "hot_coil", "isobaric",
+    "hipass", "lowpass", "dsp", "ql", "qp", "terminal", "tnuts", "show_driver",
+    "braces", "recess", "air", "added_mass", "distance", "r_source", "hot_coil", "isobaric",
     "pr_sd", "pr_mms", "pr_vas", "pr_qms", "pr_xmax", "pr_count", "pr_added",
 )
+
+# the settings the geometry is built from: `dsp` is not among them, because it moves the
+# curves of the design and never the shape of the box, and a tuple of dicts is no key
+_CABINET_FIELDS = tuple(key for key in _DESIGN_FIELDS if key != "dsp")
 
 
 def clamp(design: Design) -> Design:
@@ -590,6 +598,7 @@ def clamp(design: Design) -> Design:
     script may be off; nothing here may make the geometry or the physics hang.
     """
     out = design.with_()
+    out.dsp = tuple(b for b in design.dsp if sdsp.usable(b))
     out.count = min(4, max(1, int(design.count)))
     out.thickness = min(THICKNESS_MAX, max(THICKNESS_MIN, design.thickness))
     out.joints = design.joints if design.joints in JOINTS else "butt"
@@ -948,15 +957,18 @@ def _butter(s, order: int) -> np.ndarray:
 
 
 def filter_response(freqs, design: Design) -> np.ndarray:
-    """What the subsonic filter and the low-pass do to the signal at these frequencies.
+    """What the DSP chain, the subsonic filter and the low-pass do to the signal here.
 
-    Both are Butterworth of `HIPASS_ORDER`; substituting `fc / s` for `s` turns the
-    low-pass into the high-pass. The excursion below fb is computed again with the filter
-    applied by multiplying the source pressure of the loop by this.
+    The two filters are Butterworth of `HIPASS_ORDER`; substituting `fc / s` for `s` turns
+    the low-pass into the high-pass. The excursion below fb is computed again with the filter
+    applied by multiplying the source pressure of the loop by this. The blocks of `dsp` come
+    first of all, as the analog chain of `speaker_dsp`; an empty chain leaves this exactly as
+    it was, and everything that follows - the SPL, the excursion, the ceiling of the design -
+    takes the chain with it.
     """
     f = np.asarray(freqs, dtype=float)
     s = 1j * f                       # Hz instead of rad/s: only the ratio to the cutoff matters
-    out = np.ones(s.shape, dtype=complex)
+    out = sdsp.responses(design.dsp, f) if design.dsp else np.ones(s.shape, dtype=complex)
     hp = design.hipass_used
     if hp > 0:
         # s -> hp / s: at j f that is hp / (j f) = -j hp / f; the sign is what gives the
@@ -2823,12 +2835,12 @@ _CABINETS: dict = {}
 
 
 def _cabinet_key(design: Design) -> tuple:
-    """What the cabinet depends on: the numbers of the driver and every setting."""
+    """What the cabinet depends on: the numbers of the driver and every setting of the box."""
     drv = design.driver
     return ((drv.name, drv.brand, drv.fs, drv.qts, drv.qes, drv.qms, drv.vas, drv.sd,
              drv.xmax, drv.re, drv.le, drv.pe, drv.spl, drv.cutout, drv.frame, drv.depth,
              drv.bolts, drv.bolt_circle, drv.bolt_d, drv.displacement),
-            tuple(getattr(design, key) for key in _DESIGN_FIELDS))
+            tuple(getattr(design, key) for key in _CABINET_FIELDS))
 
 
 def _box_size(design: Design, gross: float, need, depth_min: float,
