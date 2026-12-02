@@ -118,6 +118,15 @@ COPPER = 0.0172
 #: mm2, the cross-section of the loudspeaker cable the dialog assumes
 CABLE_MM2 = 2.5
 
+#: 1/K, how much the resistance of the wire of a voice coil grows per kelvin: copper as most
+#: coils are wound, aluminium for the coils that are wound of it
+ALPHA_CU, ALPHA_AL = 0.00393, 0.00403
+#: K, how far above the surrounding air the coil gets at the datasheet (AES) power of the
+#: driver: typical pro-audio coils reach some 200 °C at AES power, about 180 K above the box
+RISE_RATED = 180.0
+#: °C, above this the coil of a driver is driven beyond what its winding wire survives
+COIL_MAX = 250.0
+
 #: m/s, the peak port velocity above which the chuffing becomes audible
 PORT_VMAX = 17.0
 #: m/s, the same for a printed tube whose bore flares at both ends (`FLARE_GROW`): the noise
@@ -324,6 +333,30 @@ def cable_resistance(length_m, mm2: float = CABLE_MM2) -> float:
     return 2.0 * COPPER * length / area
 
 
+def hot_re(re, rise_k, alpha: float = ALPHA_CU) -> float:
+    """ohm, the resistance of a voice coil whose wire is `rise_k` kelvin hotter than when the
+    driver was cold: the metal of the winding grows its resistance with about 0.4% per kelvin,
+    which is a lot over the hundred and more kelvin a coil runs at. A coil with nothing to
+    heat - no resistance, or no rise - comes back as it stands."""
+    res = _num(re, tr("Coil resistance"))
+    rise = _num(rise_k, tr("Coil temperature rise"))
+    if not res > 0.0 or not rise > 0.0:
+        return res
+    return res * (1.0 + alpha * rise)
+
+
+def coil_rise(power_w, rated_w, rise_at_rated: float = RISE_RATED) -> float:
+    """kelvin, how far above the surrounding air a voice coil settles at `power_w` watt: a
+    first order thermal model in steady state, where the same cooling that carries the heat
+    away at the rated power carries it away at any other power, so the rise is proportional to
+    the power and the coil is `rise_at_rated` kelvin hot at the rated power of the driver."""
+    power = _num(power_w, tr("Power"))
+    rated = _num(rated_w, tr("Rated power"))
+    if not rated > 0.0 or not power > 0.0:
+        return 0.0
+    return rise_at_rated * power / rated
+
+
 class Design:
     """What the user asks for: the driver, the box, the port and the panels.
 
@@ -338,7 +371,9 @@ class Design:
     every cone - a dust cap, a phase plug, a cone of one's own making; `distance` is the
     metre the curves of the sound are quoted at; and `r_source` the ohm the amplifier and
     its cable add to the voice-coil, which damps the cone without becoming part of the load
-    the amplifier measures at the terminals of the cabinet.
+    the amplifier measures at the terminals of the cabinet. `hot_coil` has the curves at the
+    full power of the design calculated with the coil as hot as it gets there; see
+    `coil_rise`, `hot_re` and `Design.re_hot`.
     """
 
     def __init__(self, driver: Driver, count: int = 1, wiring: str = "parallel",
@@ -354,7 +389,7 @@ class Design:
                  qp: float = QP, terminal: float = 70.0, tnuts: bool = False,
                  show_driver: bool = True, braces: bool = True, recess: float = 0.0,
                  air: sa.Air = None, added_mass: float = 0.0, distance: float = R_MIC,
-                 r_source: float = 0.0):
+                 r_source: float = 0.0, hot_coil: bool = False):
         self.driver = driver
         self.count = int(count)
         self.wiring = wiring if wiring in ("parallel", "series") else "parallel"
@@ -392,6 +427,7 @@ class Design:
         self.added_mass = max(0.0, _num(added_mass, tr("Extra cone mass")))
         self.distance = _num(distance, tr("Listening distance"))
         self.r_source = max(0.0, _num(r_source, tr("Cable resistance")))
+        self.hot_coil = bool(hot_coil)
 
     # ------------------------------------------------------------- the settings
 
@@ -440,6 +476,21 @@ class Design:
             return min(self.lowpass, LOWPASS_MAX)
         return float(KINDS[self.kind]["lowpass"])
 
+    @property
+    def coil_rise_k(self) -> float:
+        """kelvin, how far the coil of one driver stands above the air of the box at the full
+        power of the design: the wattage shared over the drivers, against the rating of one
+        driver. 0 when the option is off, or when the driver has no rating to go by."""
+        if not self.hot_coil:
+            return 0.0
+        return coil_rise(self.power_used / max(1, int(self.count)), self.driver.pe)
+
+    @property
+    def re_hot(self) -> float:
+        """ohm, the resistance of one coil at the temperature it reaches at the full power of
+        the design; the datasheet `Re` of the driver when the option is off."""
+        return hot_re(self.driver.re, self.coil_rise_k)
+
     def with_(self, **changes) -> "Design":
         """A copy with these attributes changed; the alignment fills in what is 0."""
         out = Design(self.driver, **{k: getattr(self, k) for k in _DESIGN_FIELDS})
@@ -454,7 +505,7 @@ _DESIGN_FIELDS = (
     "material", "shape", "lock_width", "lock_height", "extra", "power", "free_space",
     "filters",
     "hipass", "lowpass", "ql", "qp", "terminal", "tnuts", "show_driver", "braces", "recess",
-    "air", "added_mass", "distance", "r_source",
+    "air", "added_mass", "distance", "r_source", "hot_coil",
 )
 
 
@@ -491,6 +542,7 @@ def clamp(design: Design) -> Design:
     out.added_mass = max(0.0, float(getattr(design, "added_mass", 0.0) or 0.0))
     out.distance = min(DISTANCE_MAX, design.distance_used)
     out.r_source = max(0.0, float(getattr(design, "r_source", 0.0) or 0.0))
+    out.hot_coil = bool(getattr(design, "hot_coil", False))
     if not isinstance(getattr(design, "air", None), sa.Air):
         out.air = sa.DEFAULT
     return out
@@ -501,7 +553,7 @@ def clamp(design: Design) -> Design:
 # --------------------------------------------------------------------------
 
 def group(driver, count: int = 1, wiring: str = "parallel", air: sa.Air = None,
-          added_mass: float = 0.0, r_source: float = 0.0) -> dict:
+          added_mass: float = 0.0, r_source: float = 0.0, re_hot: float = 0.0) -> dict:
     """The lumped elements of `count` identical drivers in one cabinet, in SI units.
 
     One driver first: `Cms = Vas / (rho c^2 Sd^2)`, `Mms = 1 / ((2 pi fs)^2 Cms)`,
@@ -519,7 +571,9 @@ def group(driver, count: int = 1, wiring: str = "parallel", air: sa.Air = None,
     the Q's that come back are not those of the datasheet any more: extra mass lowers the
     resonance as `fs sqrt(Mms / (Mms + m))` - the spring of the suspension stays what it is -
     and the resistance of a cable takes damping away from the motor, as it does on the
-    damping factor of an amplifier.
+    damping factor of an amplifier. `re_hot` is the resistance of the wire of the coil warm:
+    the motor does not change with the temperature, so `Bl` keeps the cold number, but the
+    Q's and what the amplifier measures do follow it; see `Design.hot_coil`.
     """
     if not isinstance(driver, Driver) and hasattr(driver, "driver"):
         d = driver
@@ -530,6 +584,7 @@ def group(driver, count: int = 1, wiring: str = "parallel", air: sa.Air = None,
             air = getattr(d, "air", None)
         added_mass = added_mass or getattr(d, "added_mass", 0.0)
         r_source = r_source or getattr(d, "r_source", 0.0)
+        re_hot = re_hot or getattr(d, "re_hot", 0.0)
     if not isinstance(air, sa.Air):
         air = None
     rho = RHO if air is None else air.rho
@@ -560,16 +615,17 @@ def group(driver, count: int = 1, wiring: str = "parallel", air: sa.Air = None,
     # what the cable adds to the coil of one driver, and what is added to its cone
     rs = max(0.0, _num(r_source, tr("Cable resistance")))
     rs_one = rs * n if wiring == "parallel" else rs / n
+    re_work = max(re, _num(re_hot, tr("Coil resistance")))
     m_add = max(0.0, _num(added_mass, tr("Extra cone mass"))) * 1e-3
     if m_add > 0.0:
         mms = mms + m_add
         fs = 1.0 / (2.0 * math.pi * math.sqrt(cms * mms))
         w = 2.0 * math.pi * fs
         rms = w * mms / qms
-    if m_add > 0.0 or rs_one > 0.0:
+    if m_add > 0.0 or rs_one > 0.0 or re_work > re:
         # the motor damps the cone against the whole circuit of the coil, cable included, and
         # a heavier cone is harder for the same magnetic field to move
-        qes = w * mms * (re + rs_one) / bl ** 2
+        qes = w * mms * (re_work + rs_one) / bl ** 2
         qts = qes * qms / (qes + qms)
     amp = n if wiring == "series" else 1.0 / n
     return {
@@ -581,9 +637,11 @@ def group(driver, count: int = 1, wiring: str = "parallel", air: sa.Air = None,
         "cms": cms / n, "mms": n * mms, "rms": n * rms, "bl": bl,
         "mas": mms / sd ** 2 / n, "cas": cms * sd ** 2 * n,
         "ras": rms / sd ** 2 / n,
-        "rae": bl ** 2 / ((re + rs_one) * sd ** 2) / n,
+        "rae": bl ** 2 / ((re_work + rs_one) * sd ** 2) / n,
         "re": re, "le": float(driver.le) * 1e-3,
+        "re_hot": re_work,
         "re_amp": re * amp, "le_amp": float(driver.le) * 1e-3 * amp,
+        "re_amp_hot": re_work * amp,               # the load with the coil warm
         "weight": amp,                               # motional impedance times this
     }
 
@@ -689,7 +747,13 @@ def loop_currents(design: Design, freqs, power: float, filtered: bool = True) ->
     zb = 1.0 / box_admittance(e, design, jw)
     loop = e["ras"] + e["rae"] + jw * e["mas"] + 1.0 / (jw * e["cas"]) + zb
     p = _num(power, tr("Power"))
-    pg = e["bl"] * math.sqrt(max(p, 0.0) / (e["n"] * e["re"])) / e["sd_one"]
+    # `power` is the wattage the amplifier delivers to a coil that is cold, which is how the
+    # drive of a design is set; the same voltage over a hot coil drives it with Re / Re_hot
+    # times the current, and that is what power compression is
+    i = math.sqrt(max(p, 0.0) / (e["n"] * e["re"]))
+    if e["re_hot"] > e["re"]:
+        i = i * e["re"] / e["re_hot"]
+    pg = e["bl"] * i / e["sd_one"]
     if filtered:
         pg = pg * filter_response(f, design)
     ud = pg / loop
@@ -706,13 +770,15 @@ def impedance(e: dict, design: Design, freqs, zb) -> np.ndarray:
     The motor works on one cone, so the mechanical impedance of that cone is what counts:
     its own mass, resistance and compliance and `n` times the box, because the box sees the
     volume velocity of all `n` cones. `weight` is `n` for series and `1 / n` for parallel
-    wiring, exactly as many of these motional impedances the amplifier drives.
+    wiring, exactly as many of these motional impedances the amplifier drives. The wire of a
+    hot coil is more resistive, so what is measured at the terminals is the hot load.
     """
     f = np.asarray(freqs, dtype=float)
     w = 2.0 * math.pi * f
     zm = e["n"] * e["sd_one"] ** 2 * (e["ras"] + 1j * w * e["mas"]
                                       + 1.0 / (1j * w * e["cas"]) + zb)
-    return e["re_amp"] + 1j * w * e["le_amp"] + e["weight"] * e["bl"] ** 2 / zm
+    return (e.get("re_amp_hot", e["re_amp"]) + 1j * w * e["le_amp"]
+            + e["weight"] * e["bl"] ** 2 / zm)
 
 
 def pressure_spl(design: Design, u0, freqs) -> np.ndarray:
@@ -747,6 +813,10 @@ def response(driver: Driver, design: Design, freqs=None, power=None) -> dict:
     real power and `va` the apparent power it drives the box with over `impedance`; and what
     the cone does to the baffle: `force_n` the peak force all the cones push it with and
     `accel_ms2` the RMS acceleration of the cone.
+
+    When the coil of the design is hot the dict carries the same three curves of the cold
+    coil too, under `cold_spl`, `cold_max_spl` and `cold_excursion_mm`: the dialog draws them
+    next to each other, because what the heating costs is the room between the two.
 
     A design without a volume gets one from its alignment, so a dialog can call this with
     whatever the user has filled in so far.
@@ -785,6 +855,11 @@ def response(driver: Driver, design: Design, freqs=None, power=None) -> dict:
            "amp_v": v, "cone": ud, "port_flow": up}
     out.update(_max_spl(design, f, spl, excursion, port, p))
     out["phase_deg"], out["delay_ms"] = phase_delay(1j * w * u0, f)
+    if e["re_hot"] > e["re"]:
+        cold = response(design.driver, design.with_(hot_coil=False), f, p)
+        out["cold_spl"] = cold["spl"]
+        out["cold_max_spl"] = cold["max_spl"]
+        out["cold_excursion_mm"] = cold["excursion_mm"]
     return out
 
 
@@ -1035,6 +1110,39 @@ def bandwidth(design: Design, freqs=None) -> dict:
             "f3": edge(fb_, sb_, i0, plateau, 3.0),
             "f10": edge(fb_, sb_, i0, plateau, 10.0),
             "freqs": f, "spl": spl}
+
+
+def power_compression(design: Design) -> dict:
+    """What the coil of a design does at its full power: `db` the level it loses in the
+    passband, `rise_k` how far above the air of the room the coil comes, `temp_c` that
+    temperature, `over` whether it is more than the winding survives, and the `re` and
+    `re_hot` of one coil.
+
+    The dB are read over the same band in which `bandwidth` reads its plateau, with the
+    filters off and on the curve of one watt: the model is linear, so the difference between
+    a cold and a hot coil does not depend on the wattage. Only the temperature of the coil
+    does, and that is taken at the full power of the design, shared over the drivers that
+    have to carry it. A driver without a rating has nothing to heat and loses nothing; the
+    same is asked of a design that does not want the heating, which is why this does not
+    look at `hot_coil`.
+    """
+    rise = coil_rise(design.power_used / max(1, int(design.count)), design.driver.pe)
+    re = _num(design.driver.re, tr("Coil resistance"))
+    temp = design.air.temp_c + rise
+    out = {"db": 0.0, "rise_k": rise, "temp_c": temp, "over": temp > COIL_MAX,
+           "re": re, "re_hot": hot_re(re, rise)}
+    if out["re_hot"] <= re:
+        return out
+    hot = bandwidth(design.with_(hot_coil=True))
+    cold = bandwidth(design.with_(hot_coil=False))
+    f = np.asarray(hot["freqs"], dtype=float)
+    keep = (f >= BAND_LO) & (f <= BAND_TOP)
+    if not keep.any():
+        keep = np.ones(f.shape, dtype=bool)
+    band = f[keep] >= np.percentile(f[keep], 75)
+    lost = np.asarray(cold["spl"], dtype=float) - np.asarray(hot["spl"], dtype=float)
+    out["db"] = float(np.median(lost[keep][band])) if band.any() else 0.0
+    return out
 
 
 def _score_flat(design: Design, band: dict) -> float:
@@ -2752,7 +2860,13 @@ def built_design(design: Design) -> Design:
     and not the wish he started from.
     """
     cab = cabinet(design)
-    return cab["design"].with_(vb=round(cab["air"]["net"], 3))
+    built = cab["design"]
+    if built.driver is not design.driver:
+        # the cabinet is remembered for the numbers of a driver and not for the object,
+        # so this one may come from a design with another driver of the same data; the
+        # design that is really built is this one, with its own driver in it
+        built = built.with_(driver=design.driver)
+    return built.with_(vb=round(cab["air"]["net"], 3))
 
 
 def box_resonance(design: Design) -> float:
@@ -3185,9 +3299,12 @@ def model_sensitivity(design: Design) -> float:
     on the floor; a datasheet usually quotes free field and sometimes 2.83 V instead of
     1 W, which together is a few decibels. `warnings` only reports a gross difference.
     Always at one metre, whatever the listening distance of the design says: a sensitivity
-    of the driver at another distance is not the number a datasheet holds.
+    of the driver at another distance is not the number a datasheet holds. The coil is taken
+    cold, because a sensitivity is measured with so little power that the wire of the coil
+    has nothing to heat; the heating of the coil at full power is `Design.coil_rise_k`.
     """
-    return float(bandwidth(built_design(design).with_(distance=R_MIC))["plateau"])
+    return float(bandwidth(built_design(design).with_(distance=R_MIC,
+                                                      hot_coil=False))["plateau"])
 
 
 def min_impedance(design: Design) -> float:
@@ -3284,6 +3401,14 @@ def warnings(design: Design) -> list:
                           "driver give {got} dB for this box; the alignment is computed on "
                           "the model.").format(want=round(d.driver.spl, 1), got=round(got, 1)))
     lp = d.lowpass_used
+    if d.hot_coil:
+        comp = power_compression(d)
+        if comp["over"]:
+            out.append(tr("The voice coil of this driver comes to {t} °C at the power of this "
+                          "design, over the {max} °C its winding survives: a hot coil costs "
+                          "{db} dB and does not last; lower the power or take a driver that "
+                          "takes more.").format(t=round(comp["temp_c"]), max=round(COIL_MAX),
+                                                db=round(comp["db"], 1)))
     if d.box == "vented" and lp > 0.0:
         f0, axis = box_modes(cab["inner"], d.c)[0]
         if f0 < MODE_LOWPASS * lp:
@@ -3381,6 +3506,10 @@ def summary(design: Design) -> list:
         v=round(min_impedance(d), 1))))
     rows.append((tr("Amplifier (EPDR)"), tr("{v} ohm minimum").format(
         v=round(epdr(built), 1))))
+    if d.hot_coil and d.coil_rise_k > 0.0:
+        comp = power_compression(built)
+        rows.append((tr("Power compression"), tr("{db} dB, coil {t} °C").format(
+            db=round(comp["db"], 1), t=round(comp["temp_c"]))))
     force = cone_force(built)
     rows.append((tr("Cone force"), tr("{v} N peak").format(v=round(force["peak_force"]))))
     f0, axis = box_modes(cab["inner"], d.c)[0]

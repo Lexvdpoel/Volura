@@ -940,7 +940,10 @@ gets for free.
   on the *Room and cable* tab stands the air the cabinet is calculated in - the temperature, the
   humidity and the pressure, which move the speed of sound and the spring of every chamber -
   together with extra mass on the cone, the distance the listener sits and the cable between
-  the amplifier and the cabinet, whose ohm go off the damping
+  the amplifier and the cabinet, whose ohm go off the damping; the same tab can compute with the
+  coil of the driver hot at full power, which takes a few decibel off the maximum where the watts
+  run out and leaves nothing where the cone does, and the graph of the maximum then draws the cold
+  coil of the datasheet beside it as a dashed line
   (Draw > *Speaker Cabinet…*)
 - **Living hinges**: fill a selected rectangle with staggered slits, so plywood or MDF
   bends there when it is cut

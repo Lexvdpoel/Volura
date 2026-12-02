@@ -222,14 +222,14 @@ CHOICES = {"wiring": ("parallel", (("parallel", tr("parallel")), ("series", tr("
 
 #: the check boxes, with the state they start in
 FLAGS = {"printed_port": True, "free_space": False, "filters": True, "zobel": True,
-         "bsc": False}
+         "bsc": False, "hot_coil": False}
 
 #: the fields of speaker_box.Design this dialog asks for
 OPTION_FIELDS = ("count", "wiring", "kind", "box", "alignment", "qtc", "vb", "fb",
                  "port_kind", "port_count", "port_area", "port_side", "printed_port",
                  "thickness", "material", "joints", "shape", "lock_width", "lock_height",
                  "extra", "power", "free_space", "filters", "hipass", "lowpass", "terminal",
-                 "recess")
+                 "recess", "hot_coil")
 
 #: the fields of speaker_horn.Design the horn page asks for, beside the shared ones; the areas
 #: and the sizes come from the dialog as cm2 and as outer millimetres and are turned over below
@@ -828,10 +828,22 @@ class ResponseGraph(QWidget):
         self.unit = unit or ""
         self.limit = float(limit or 0.0)
         self.message = str(message or "")
-        self.series = GRAPH_CURVES.get(key, ())
+        self.series = self._series(key)
         self.extra = 46 if any(own for *_rest, own in self.series) else 0
         self.head = self.LEGEND_ROW if self.series else 0
         self.update()
+
+    def _series(self, key: str) -> tuple:
+        """The curves of this graph: several for the graphs that show more than one.
+
+        The maximum SPL of a box that takes the heating of its coil seriously shows both: the
+        hot curve is what the box does at the power of the design, the cold one is the coil it
+        is measured against, and the gap between them is what the coil costs.
+        """
+        if key == "max_spl" and self.curves is not None and "cold_max_spl" in self.curves:
+            return (("max_spl", tr("Hot coil"), "#1565c0", False),
+                    ("cold_max_spl", tr("Cold coil"), "#8d6e63", False))
+        return GRAPH_CURVES.get(key, ())
 
     def sizeHint(self):
         return QSize(520, 300)
@@ -2251,6 +2263,13 @@ class SpeakerCabinetDialog(QDialog):
         self.cable_mm2.setToolTip(tr("The copper of that cable; what an amplifier can deliver "
                                      "through it is what is left of the damping"))
         self.cable_note = note("")
+        self.hot_coil = QCheckBox(tr("Voice coil heating at full power"))
+        self.hot_coil.setToolTip(tr("At the power of this design the wire of the coil stands "
+                                    "some 180 K above the air of the room and is close to "
+                                    "twice as resistive as it is cold; that costs level where "
+                                    "the cone hangs on its own mass, and damping. Off, the "
+                                    "curves are those of the cold coil of the datasheet"))
+        self.hot_coil.toggled.connect(self._changed)
         lay.addRow(tr("Air temperature"), self.air_temp)
         lay.addRow(tr("Humidity"), self.air_hum)
         lay.addRow(tr("Air pressure"), self.air_press)
@@ -2260,6 +2279,7 @@ class SpeakerCabinetDialog(QDialog):
         lay.addRow(tr("Cable length"), self.cable_len)
         lay.addRow(tr("Cable cross-section"), self.cable_mm2)
         lay.addRow(self.cable_note)
+        lay.addRow(self.hot_coil)
         return page
 
     def _show_room(self):
@@ -3033,6 +3053,8 @@ class SpeakerCabinetDialog(QDialog):
         self.tabs.setTabVisible(self._hl_top_tab, hl_top)
         # the model of the horn-loaded top does not take the air and the cable yet
         self.tabs.setTabVisible(self._room_tab, not hl_top)
+        # only the model of the box takes the hot coil so far
+        self.hot_coil.setVisible(not horn and not top and not hl_top)
         self.alignment.setEnabled(not horn)
         self.shape.setEnabled(not horn)
         self.extra.setEnabled(not horn)
@@ -3113,7 +3135,12 @@ class SpeakerCabinetDialog(QDialog):
         text = str(self._curves["max_spl_text"])
         if not any(str(k) for k in self._curves.get("max_spl_limit", ())):
             return text     # of this driver nothing is known, so that is what there is to say
-        return tr("The maximum is held down by {what}.").format(what=text)
+        words = tr("The maximum is held down by {what}.").format(what=text)
+        if "cold_max_spl" in self._curves:
+            words += " " + tr("The dashed curve is the same box with a cold voice coil; how "
+                              "far it stands above this one is what the coil of this design "
+                              "costs at full power.")
+        return words
 
     # ------------------------------------------------------------------ recomputing
     def _recompute(self):

@@ -4506,6 +4506,10 @@ TRANSLATIONS = {
     'Group delay': 'Groepsvertraging',
     'The maximum is held down by {what}.':
         'Het maximum wordt teruggehouden door {what}.',
+    'The dashed curve is the same box with a cold voice coil; how far it stands above this one '
+    'is what the coil of this design costs at full power.':
+        'De stippellijn is dezelfde kast met een koude spreekspoel; wat die hoger ligt, is wat de '
+        'spreekspoel van deze kast op het volle vermogen kost.',
     'The dashed line is the maximum excursion Xmax of the driver.':
         'De stippellijn is de maximale uitwijking Xmax van de luidspreker.',
     'The dashed line is {v} m/s; above it the air of the port starts to chuff.':
@@ -5054,7 +5058,7 @@ TRANSLATIONS = {
         'de spoel van de woofer met een Zobel-netwerk compenseren',
     'A coil in the voice coil lifts the level at the top of the band; a resistor and a capacitor '
     'across the driver keep it flat':
-        'Een zelfinductie in de zwade tilt het niveau aan de bovenkant van het band op; een '
+        'Een zelfinductie in de spreekspoel tilt het niveau aan de bovenkant van het band op; een '
         'weerstand en een condensator over de luidspreker houden het vlak',
     'flush': 'op het vlak',
     'How far the mouth of the horn driver stands behind that of the woofer; the two branches '
@@ -5211,6 +5215,29 @@ TRANSLATIONS = {
     'Cable length': 'Lengte van de kabel',
     'Cable cross-section': 'Doorsnede van de kabel',
     'Cable resistance': 'Weerstand van de kabel',
+    'Coil resistance': 'Weerstand van de spreekspoel',
+    'Coil temperature rise': 'Temperatuurstijging van de spreekspoel',
+    'Rated power': 'Belastbaar vermogen',
+    'Power compression': 'Vermogenscompressie',
+    '{db} dB, coil {t} °C': '{db} dB, spreekspoel {t} °C',
+    'The voice coil of this driver comes to {t} °C at the power of this design, over the '
+    '{max} °C its winding survives: a hot coil costs {db} dB and does not last; lower the '
+    'power or take a driver that takes more.':
+        'De spreekspoel van deze driver komt op {t} °C bij het vermogen van deze kast, boven de '
+        '{max} °C die zijn wikkeling doorstaat: een hete spreekspoel kost {db} dB en gaat stuk; '
+        'zet het vermogen lager of kies een driver die meer aankan.',
+    'Voice coil heating at full power':
+        'Opwarming van de spreekspoel bij vol vermogen',
+    'At the power of this design the wire of the coil stands some 180 K above the air of the '
+    'room and is close to twice as resistive as it is cold; that costs level where the cone '
+    'hangs on its own mass, and damping. Off, the curves are those of the cold coil of the '
+    'datasheet':
+        'Op het vermogen van deze kast staat de draad van de spreekspoel ongeveer 180 K boven de '
+        'lucht in de kamer en heeft bijna twee keer zijn koude weerstand: dat kost niveau '
+        'waar de kegel aan zijn eigen massa hangt, en het kost demping. Uit zijn het de curves '
+        'van de koude spreekspoel uit het datasheet',
+    'Hot coil': 'Hete spreekspoel',
+    'Cold coil': 'Koude spreekspoel',
     'The temperature the cabinet is calculated in; a warm room makes the sound travel faster '
     'and a port longer':
         'De temperatuur waarin de kast wordt berekend; in een warme kamer gaat het geluid '

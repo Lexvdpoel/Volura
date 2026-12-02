@@ -6,6 +6,10 @@ What changed in each version of Volura. Downloads are on the
 ## Unreleased
 
 ### New
+- **Voice coil heating**: *Voice coil heating at full power* on the *Room and cable* tab
+  computes a box at its full power with the coil as hot as it gets there. The summary gives
+  the power compression and the coil temperature, the Maximum SPL graph draws the cold coil
+  dashed beside it, and a coil hotter than 250 °C is a warning.
 - **The room and the cable**: a *Room and cable* tab in Draw > Speaker Cabinet... sets the
   temperature, humidity and pressure of the air the cabinet is calculated in, extra mass on
   the cone, the listening distance and the cable to the amplifier (length and cross-section).

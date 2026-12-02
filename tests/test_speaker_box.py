@@ -1671,6 +1671,20 @@ def test_the_built_design_is_the_box_the_curves_are_plotted_on():
         assert built.driver is d.driver
 
 
+def test_the_built_design_stays_the_design_that_was_asked_for():
+    """The cabinet is remembered for the numbers of a driver and not for the object, so a
+    design with a copy of that driver meets the cabinet that was built for the first one; the
+    design that is really built stays the one that was asked for, with its own driver and with
+    what the alignment filled in for it."""
+    asked = VENTED.with_(driver=replace(DRV))
+    assert asked.driver is not DRV and asked.driver == DRV
+    assert sb.cabinet(VENTED) is sb.cabinet(asked), "the same numbers, the same cabinet"
+    built = sb.built_design(asked)
+    assert built.driver is asked.driver
+    assert built.fb == asked.fb
+    assert built.vb == pytest.approx(sb.cabinet(asked)["air"]["net"], rel=0.01)
+
+
 def test_a_sound_design_has_nothing_to_complain_about():
     assert sb.warnings(SEALED) == []
     assert sb.warnings(VENTED.with_(fb=44.0)) == []    # a duct the box is made deep enough
