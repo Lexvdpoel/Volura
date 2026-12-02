@@ -5077,4 +5077,14 @@ TRANSLATIONS = {
     # (volura/speaker_bandpass.py)
     'There is no driver named {name} in the library.':
         'Er is geen luidspreker genaamd {name} in de bibliotheek.',
+
+    # the boards of the bandpass box: its inner baffle and the ports in walls and baffle
+    # (volura/speaker_bandpass_cab.py)
+    'Inner baffle': 'Binnenschot',
+    'front chamber': 'voorkamer',
+    'rear chamber': 'achterkamer',
+    'The port of the {chamber} is {l} mm long, but that chamber is only {h} mm high: tune that '
+    'chamber higher or make the port narrower.':
+        'De poort van de {chamber} is {l} mm lang, maar die kamer is maar {h} mm hoog: stem die '
+        'kamer hoger af of maak de poort smaller.',
 }
