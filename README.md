@@ -932,7 +932,9 @@ gets for free.
   a sealed box has four Qtc to choose from; a cabinet can be kept as a reference:
   six of them stay behind every curve in a colour of their own, can be named, hidden,
   reloaded and removed, and their curves are computed again from the stored design
-  instead of a saved picture
+  instead of a saved picture; on the *Compare* tab the numbers of this cabinet and of every
+  reference that is drawn stand beside one another, from the low end and the sensitivity to
+  the net air, the wood of the cut list and the port velocity
   (Draw > *Speaker Cabinet…*)
 - **Living hinges**: fill a selected rectangle with staggered slits, so plywood or MDF
   bends there when it is cut

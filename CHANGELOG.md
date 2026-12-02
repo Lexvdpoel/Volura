@@ -10,6 +10,9 @@ What changed in each version of Volura. Downloads are on the
   keeps up to six designs, drawn in their own colour behind the current one in every graph.
   They are worked out again from their stored settings, can be hidden, renamed, loaded back
   into the fields or removed, and are still there after a restart.
+  A *Compare* tab puts the current cabinet and the visible references side by side: f3 and
+  f10, sensitivity, maximum SPL, outer size, net volume, the weight of the boards, peak
+  excursion and port velocity.
 - **The amplifier and the cone**: two more speaker graphs show the watts, volt-amperes and
   current the cabinet asks of the amplifier, with its EPDR (the load's hardest point, phase
   included), and the force with which the cone loads the baffle. The window braces now also

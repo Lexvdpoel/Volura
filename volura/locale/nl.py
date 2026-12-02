@@ -4650,6 +4650,20 @@ TRANSLATIONS = {
     'This design has no driver.': 'Dit ontwerp heeft geen luidspreker.',
     'The driver {name} of this design is gone.':
         'De luidspreker {name} van dit ontwerp bestaat niet meer.',
+    'Compare': 'Vergelijken',
+    'This cabinet': 'Deze kast',
+    'The kept design {name}': 'Het bewaarde ontwerp {name}',
+    'The cabinet of the fields on the screen': 'De kast die nu in de velden staat',
+    'This cabinet beside the designs you kept; hide a reference in the list and its column disappears.':
+        'Deze kast naast de ontwerpen die je bewaarde; verberg een referentie in de lijst, dan '
+        'verdwijnt zijn kolom',
+    'Boards': 'Planken',
+    'Peak excursion': 'Piekuitwijking',
+    '{v} dB SPL': '{v} dB SPL',
+    '{v} kg': '{v} kg',
+    '{v} m/s': '{v} m/s',
+    '{v} mm, Xmax {x} mm': '{v} mm, Xmax {x} mm',
+    'Nothing to compare.': 'Niets om mee te vergelijken.',
     'How many of this driver one cabinet holds': 'Hoeveel van deze luidspreker één kast bevat',
     'excursion': 'de uitwijking',
     'port velocity': 'de snelheid van de poort',

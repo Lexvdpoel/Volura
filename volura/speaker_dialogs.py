@@ -452,6 +452,112 @@ def reference_curves(options: dict) -> tuple:
         return {}, tr("The cabinet could not be computed: {error}").format(error=e)
 
 
+#: the lines of the "Compare" tab: the numbers a cabinet is judged by, in the order it shows them
+COMPARE_ROWS = (tr("Low end -3 dB"), tr("Low end -10 dB"), tr("Sensitivity"),
+                tr("Maximum SPL"), tr("Outer size"), tr("Net volume"), tr("Boards"),
+                tr("Peak excursion"), tr("Port velocity"))
+#: the word for a number a design does not have: a sealed box has no port, and the curves of a
+#: top say nothing about the cone or the duct of its woofer box
+NO_NUMBER = "-"
+
+
+def _band_edges(curves: dict) -> tuple:
+    """Hz, where the curve of a response falls 3 and 10 dB below the level of its band.
+
+    The same road as ``speaker_box.bandwidth``, but over the curves that are already there -
+    those of the box, of the horn or of the top - so comparing never computes a second response.
+    """
+    f = np.asarray(curves["freqs"], dtype=float)
+    s = np.asarray(curves["spl"], dtype=float)
+    if "filter_db" in curves:
+        # the low end of the cabinet itself, as speaker_box.bandwidth counts it: with the low-pass
+        # in the level, the plateau would be read in its stop band and f3 come out far too low
+        s = s - np.asarray(curves["filter_db"], dtype=float)
+    keep = (f >= sb.BAND_LO) & (f <= sb.BAND_TOP)
+    if not keep.any():
+        keep = np.ones(f.shape, dtype=bool)
+    fb, sv = f[keep], s[keep]
+    top = sv[fb >= np.percentile(fb, 75)]
+    plateau = float(np.median(top)) if top.size else float(np.max(sv))
+    i0 = int(np.argmax(sv))
+    return sb.edge(fb, sv, i0, plateau, 3.0), sb.edge(fb, sv, i0, plateau, 10.0)
+
+
+def _peak(curves: dict, key: str) -> float | None:
+    """The highest point of one curve of a response, or None when that curve is not there.
+
+    The curves are those of the full power of the design - ``power_used``, what the datasheet
+    says the driver handles or what the user filled in - so their peak is the peak at full power.
+    """
+    curve = curves.get(key)
+    if curve is None or not np.size(curve):
+        return None
+    peak = float(np.max(np.asarray(curve, dtype=float)))
+    return peak if math.isfinite(peak) else None
+
+
+def boards_mass(rows: list, material) -> float:
+    """kg, the board of a cut list: every panel times the density of the wood it is sawn from."""
+    rho = float(sb.MATERIALS.get(str(material), sb.MATERIALS[sb.BRACE_MATERIAL])["rho"])
+    return sum(float(row["width"]) * float(row["height"]) * float(row["thickness"])
+               * max(1, int(row.get("qty") or 1)) * 1e-9 * rho for row in rows)
+
+
+def compare_rows(options: dict, got: tuple = None) -> list:
+    """The numbers of one design for the "Compare" tab, as the (name, value) rows of the summary.
+
+    `got` is what ``reference_curves`` gave for this design; the job that draws the references
+    works out their numbers in the same run, so a design is never computed twice. A design that
+    cannot be computed carries its reason in every cell - a compare never has a half column - and
+    a number the design does not have is a dash.
+    """
+    try:
+        curves, why = reference_curves(options) if got is None else tuple(got)
+        if not curves:
+            return [(name, why or tr("Nothing to compare.")) for name in COMPARE_ROWS]
+        return _compare_values(options, curves)
+    except ValueError as e:                       # what was kept cannot be built any more
+        return [(name, str(e)) for name in COMPARE_ROWS]
+    except Exception as e:                        # the model must never crash the dialog
+        reason = tr("The cabinet could not be computed: {error}").format(error=e)
+        return [(name, reason) for name in COMPARE_ROWS]
+
+
+def _compare_values(options: dict, curves: dict) -> list:
+    """The rows of the "Compare" tab of a design that is there: the numbers, ready to show."""
+    design = design_from_options(options)
+    built = built_design(design)
+    mod = st if isinstance(design, st.Design) else (sh if isinstance(design, sh.Design) else sb)
+    cab, air = mod.cabinet(design), mod.air_volume(design)
+    f3, f10 = _band_edges(curves)
+    if isinstance(design, st.Design):
+        # a top is driven by volts and quotes its sensitivity at the volts of the datasheet
+        sens = tr("{v} dB SPL {volts} V / 1 m").format(
+            v=round(float(curves["sensitivity"]), 1), volts=f"{float(curves['volts']):g}")
+    else:
+        sens = tr("{v} dB SPL 1 W / 1 m").format(v=round(mod.model_sensitivity(built), 1))
+    xmax = float(getattr(getattr(built, "driver", None), "xmax", 0.0) or 0.0)
+    excursion = _peak(curves, "excursion_mm")
+    port = _peak(curves, "port_ms")
+    loudest = _peak(curves, "max_spl")
+    w, d, h = (float(v) for v in cab["outer"])
+    return [
+        (tr("Low end -3 dB"), tr("{f} Hz").format(f=round(f3, 1))),
+        (tr("Low end -10 dB"), tr("{f} Hz").format(f=round(f10, 1))),
+        (tr("Sensitivity"), sens),
+        (tr("Maximum SPL"), NO_NUMBER if loudest is None
+         else tr("{v} dB SPL").format(v=round(loudest, 1))),
+        (tr("Outer size"), "{0} x {1} x {2} mm".format(round(w), round(d), round(h))),
+        (tr("Net volume"), tr("{v} litre").format(v=round(float(air["net"]), 1))),
+        (tr("Boards"), tr("{v} kg").format(v=round(boards_mass(cut_list_rows(options),
+                                                              options.get("material")), 1))),
+        (tr("Peak excursion"), NO_NUMBER if not excursion
+         else tr("{v} mm, Xmax {x} mm").format(v=round(excursion, 1), x=round(xmax, 1))),
+        (tr("Port velocity"), NO_NUMBER if not port
+         else tr("{v} m/s").format(v=round(port, 1))),
+    ]
+
+
 def cut_list_rows(options: dict) -> list:
     """The panels to saw, as the rows of the cut list of the box, the horn or the top."""
     design = design_from_options(options)
@@ -1553,6 +1659,8 @@ class SpeakerCabinetDialog(QDialog):
         self._curves = None
         self._cuts = []
         self._parts = []
+        self._compare = []              # the numbers of the cabinet of the fields
+        self._ref_compare = []          # their numbers, in the same order as the list
         self._error = ""
         self._refs = []                 # the designs the user keeps beside this cabinet
         self._ref_curves = []           # their curves, as the background job gave them
@@ -2117,6 +2225,7 @@ class SpeakerCabinetDialog(QDialog):
         self._refs = list(refs)[-MAX_REFERENCES:]
         self._save_references()
         self._show_references()
+        self._show_compare()
         self._refresh_references()
         self._draw()
 
@@ -2219,6 +2328,7 @@ class SpeakerCabinetDialog(QDialog):
                 return
             ref.name = name
         self._save_references()
+        self._show_compare()
         self._draw()
 
     def _apply_options(self, options: dict):
@@ -2249,23 +2359,32 @@ class SpeakerCabinetDialog(QDialog):
 
         A reference costs as much to work out as the cabinet of the fields does, so six of them
         are far too much to do on the GUI thread; the model runs in the background and an answer
-        about a list that changed in the meantime is thrown away.
+        about a list that changed in the meantime is thrown away. The numbers of the "Compare"
+        tab come from the same run, so a design is never computed twice.
         """
         seq = self._refs_seq = self._refs_seq + 1
         wanted = [dict(ref.options) for ref in self._refs]
         if not wanted:
             self._ref_curves = []
+            self._ref_compare = []
             self._show_references()
+            self._show_compare()
             return
 
         def work(_report):
-            return [reference_curves(options) for options in wanted]
+            out = []
+            for options in wanted:
+                got = reference_curves(options)
+                out.append((got[0], got[1], compare_rows(options, got)))
+            return out
 
         def answer(found):
             if not background.alive(self) or seq != self._refs_seq:
                 return              # the dialog is gone, or the list already went on
-            self._ref_curves = list(found)
+            self._ref_curves = [(curves, why) for curves, why, _rows in found]
+            self._ref_compare = [rows for _curves, _why, rows in found]
             self._show_references()
+            self._show_compare()
             self._draw()
 
         self._refs_job = background.run(
@@ -2310,6 +2429,20 @@ class SpeakerCabinetDialog(QDialog):
         row.addWidget(self.copy_note, 1)
         lay.addLayout(row)
         tabs.addTab(page, tr("Cut list"))
+        self.compare = QTableWidget(0, 1)
+        self.compare.verticalHeader().setVisible(False)
+        self.compare.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.compare.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.compare.setColumnWidth(0, 150)
+        self.compare.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.compare.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(self.compare, 1)
+        lay.addWidget(note(tr("This cabinet beside the designs you kept; hide a reference in the "
+                              "list and its column disappears.")))
+        tabs.addTab(page, tr("Compare"))
         self.parts = QTableWidget(0, 6)
         self.parts.setHorizontalHeaderLabels((tr("Branch"), tr("Position"), tr("What"),
                                              tr("Design value"), tr("Order"), tr("Rating")))
@@ -2766,8 +2899,10 @@ class SpeakerCabinetDialog(QDialog):
         self._warnings = list(warns)
         self._cuts = list(cuts)
         self._error = ""
+        self._compare = compare_rows(options, (curves, ""))
         self._show_summary(rows)
         self._show_cuts(cuts)
+        self._show_compare()
         self._show_parts()
         self._show_advice(advice)
         self._show_warnings(warns)
@@ -2881,8 +3016,10 @@ class SpeakerCabinetDialog(QDialog):
         self._warnings = [message]
         self._cuts = []
         self._error = message
+        self._compare = [(line, message) for line in COMPARE_ROWS]
         self._show_summary([])
         self._show_cuts([])
+        self._show_compare()
         self._show_parts()
         self._show_advice([])
         self._show_warnings([message])
@@ -2915,6 +3052,40 @@ class SpeakerCabinetDialog(QDialog):
                 self.cuts.setItem(r, col, QTableWidgetItem(str(row[key])))
         self.b_copy.setEnabled(bool(rows))
         self.copy_note.setText("" if rows else tr("there is nothing to copy yet"))
+
+    def _show_compare(self):
+        """The numbers beside each other: this cabinet first, then every design that is drawn.
+
+        A column is a whole design or nothing, so a design that cannot be computed carries its
+        reason in every cell, muted where a number should stand. The first column says what the
+        row is about, the colour of a header is the colour of that design on every graph.
+        """
+        designs = [(tr("This cabinet"), self._compare, None)]
+        for i, (ref, rows) in enumerate(zip(self._refs, self._ref_compare)):
+            if ref.visible:
+                designs.append((ref.name, rows, reference_color(i)))
+        self.compare.clear()
+        self.compare.setColumnCount(len(designs) + 1)
+        self.compare.setRowCount(len(COMPARE_ROWS))
+        self.compare.setHorizontalHeaderItem(0, QTableWidgetItem(tr("Item")))
+        for r, line in enumerate(COMPARE_ROWS):
+            self.compare.setItem(r, 0, QTableWidgetItem(str(line)))
+        for col, (name, rows, colour) in enumerate(designs, start=1):
+            head = QTableWidgetItem(name)
+            if colour is None:
+                head.setToolTip(tr("The cabinet of the fields on the screen"))
+            else:
+                head.setIcon(swatch(colour, 12))
+                head.setToolTip(tr("The kept design {name}").format(name=name))
+            self.compare.setHorizontalHeaderItem(col, head)
+            broken = len(rows) > 1 and all(str(value) == str(rows[0][1]) for _n, value in rows)
+            for r in range(len(COMPARE_ROWS)):
+                value = rows[r][1] if r < len(rows) else NO_NUMBER
+                item = QTableWidgetItem(str(value))
+                item.setToolTip(str(value))
+                if broken:
+                    item.setForeground(QColor(theme.color("muted")))
+                self.compare.setItem(r, col, item)
 
     def _show_warnings(self, warns):
         """What is wrong with this cabinet, one sentence per line."""
