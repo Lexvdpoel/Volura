@@ -80,11 +80,15 @@ import manifold3d as mf
 import numpy as np
 
 from . import boxgen
+from . import speaker_air as sa
 from . import speaker_box as sb
 from .i18n import tr
 from .speaker_drivers import Driver, holes_note
 from .vector2d import Drawing, VPath, default_layer_names, polygon_area
 
+#: kg/m3 and m/s of the air of the models. Every formula below falls back on these, and
+#: they are the numbers of ``speaker_air.DEFAULT``, so a design that says nothing about its
+#: air is calculated with exactly what it always was
 RHO, C_AIR, P_REF = sb.RHO, sb.C_AIR, sb.P_REF
 
 #: Hz, the default low cutoff of the horn and the range the dialog allows
@@ -293,7 +297,7 @@ def struve_h1(x):
     return out
 
 
-def attenuation(s: float, perimeter: float, f):
+def attenuation(s: float, perimeter: float, f, rho: float = RHO, c: float = C_AIR):
     """1/m, the attenuation of the wave by the wall of a duct of this section.
 
     Kirchhoff's plane wave in a tube: the viscous boundary layer of thickness
@@ -305,23 +309,25 @@ def attenuation(s: float, perimeter: float, f):
     the viscous one, which is why the factor in the middle is a little over 1.
     """
     w = 2.0 * np.pi * np.maximum(np.asarray(f, dtype=float), 1e-6)
-    d = np.sqrt(2.0 * ETA_AIR / (RHO * w))
+    d = np.sqrt(2.0 * ETA_AIR / (rho * w))
     rh = max(1e-6, float(s) / max(1e-6, float(perimeter)))
-    return w * d * (1.0 + (GAMMA_AIR - 1.0) / math.sqrt(PR_AIR)) / (4.0 * C_AIR * rh)
+    return w * d * (1.0 + (GAMMA_AIR - 1.0) / math.sqrt(PR_AIR)) / (4.0 * c * rh)
 
 
-def wave_number(f, s: float = 0.0, perimeter: float = 0.0):
+def wave_number(f, s: float = 0.0, perimeter: float = 0.0,
+                c: float = C_AIR, rho: float = RHO):
     """1/m, the complex wave number of the duct: `k + j alpha` so that `e^-j k x` dies away.
 
-    Without a section there is no wall and the wave number is the real `w / c`.
+    Without a section there is no wall and the wave number is the real `w / c`. The air of
+    the design comes in through `c` and `rho`; the defaults are the room of the models.
     """
-    k = 2.0 * np.pi * np.asarray(f, dtype=float) / C_AIR
+    k = 2.0 * np.pi * np.asarray(f, dtype=float) / c
     if s <= 0.0 or perimeter <= 0.0:
         return k.astype(complex)
-    return k + 1j * attenuation(s, perimeter, f)
+    return k + 1j * attenuation(s, perimeter, f, rho, c)
 
 
-def segment(s1: float, s2: float, length: float, kc):
+def segment(s1: float, s2: float, length: float, kc, rc: float = RHO * C_AIR):
     """The exact ABCD of one conical segment of `length` millimetres, at `kc` 1/m.
 
     The section is that of a cone: `S(x) = S1 ((x + r) / r)^2` with the apex at `-r`, so
@@ -365,7 +371,7 @@ def segment(s1: float, s2: float, length: float, kc):
     t2[..., 1, 1] = -q_ * (1.0 + 1j * r2) / q
     m = np.linalg.inv(t2)
     out = np.empty(kc.shape + (2, 2), dtype=complex)
-    z1, z2 = RHO * C_AIR / s1, RHO * C_AIR / s2
+    z1, z2 = rc / s1, rc / s2
     a_ = t1[..., 0, 0] * m[..., 0, 0] + t1[..., 0, 1] * m[..., 1, 0]
     b_ = (t1[..., 0, 0] * m[..., 0, 1] + t1[..., 0, 1] * m[..., 1, 1]) * z2
     c_ = (t1[..., 1, 0] * m[..., 0, 0] + t1[..., 1, 1] * m[..., 1, 0]) / z1
@@ -375,7 +381,7 @@ def segment(s1: float, s2: float, length: float, kc):
     return out
 
 
-def chain(segs, kc):
+def chain(segs, kc, rc: float = RHO * C_AIR):
     """The ABCD of a chain of `(S1, S2, length)` segments, from the first to the last.
 
     `kc` is a complex wave number or an array of them; the answer is then `(..., 2, 2)`.
@@ -388,7 +394,7 @@ def chain(segs, kc):
     out = np.zeros(kc.shape + (2, 2), dtype=complex)
     out[..., 0, 0] = out[..., 1, 1] = 1.0
     for (a, b, length) in segs:
-        out = out @ segment(a, b, length, kc)
+        out = out @ segment(a, b, length, kc, rc)
     return out
 
 
@@ -449,7 +455,7 @@ def flare_area(u: float, st: float, sm: float, length: float, law: str,
     return st * g ** (2.0 * v)
 
 
-def flare_cutoff(st: float, sm: float, length: float) -> float:
+def flare_cutoff(st: float, sm: float, length: float, c: float = C_AIR) -> float:
     """Hz, the cutoff of an exponential horn of this throat, mouth and length.
 
     `f_c = c ln(Sm / St) / (4 pi L)`: the length a horn needs to still pass `f_c`, which is
@@ -461,11 +467,11 @@ def flare_cutoff(st: float, sm: float, length: float) -> float:
     length = max(1e-9, float(length))
     if sm <= st:
         return 0.0
-    return C_AIR * math.log(sm / st) / (4.0 * math.pi * length / 1000.0)
+    return c * math.log(sm / st) / (4.0 * math.pi * length / 1000.0)
 
 
 def segments_of(law_fn, length: float, st: float, sm: float, f_top: float = SEG_TOP,
-                count: int = 0) -> list:
+                count: int = 0, c: float = C_AIR) -> list:
     """The `(area, area, length mm)` list of the flare: at most `SEG_LAMBDA` per segment.
 
     The law is sampled into `count` segments, and `count` is the number the shortest
@@ -476,7 +482,7 @@ def segments_of(law_fn, length: float, st: float, sm: float, f_top: float = SEG_
     length = float(length)
     if length <= 0.0:
         return []
-    want = math.ceil(length * SEG_LAMBDA * f_top / (1000.0 * C_AIR))
+    want = math.ceil(length * SEG_LAMBDA * f_top / (1000.0 * c))
     n = int(count) if int(count) >= 2 else min(SEG_MAX, max(SEG_MIN, want))
     edges = [law_fn(length * i / n) for i in range(n + 1)]
     edges[0], edges[-1] = float(st), float(sm)
@@ -500,7 +506,8 @@ def table_area(table, x: float) -> float:
     return pts[-1][1]
 
 
-def segments_of_table(table, f_top: float = SEG_TOP, count: int = 0) -> tuple:
+def segments_of_table(table, f_top: float = SEG_TOP, count: int = 0,
+                      c: float = C_AIR) -> tuple:
     """The `(S1, S2, length mm)` segments of a table `[(x mm, S m2), ...]`.
 
     A table is what the fold layout of a cabinet gives back: the area at the middle of every
@@ -519,7 +526,7 @@ def segments_of_table(table, f_top: float = SEG_TOP, count: int = 0) -> tuple:
                for i in range(int(count))] + [pts[-1]]
     out = []
     for (x0, s0), (x1, s1) in zip(pts, pts[1:]):
-        n = max(1, math.ceil((x1 - x0) * SEG_LAMBDA * f_top / (1000.0 * C_AIR)))
+        n = max(1, math.ceil((x1 - x0) * SEG_LAMBDA * f_top / (1000.0 * c)))
         for i in range(n):
             out.append((s0 + (s1 - s0) * i / n, s0 + (s1 - s0) * (i + 1) / n,
                         (x1 - x0) / n))
@@ -530,7 +537,7 @@ def segments_of_table(table, f_top: float = SEG_TOP, count: int = 0) -> tuple:
 #  the mouth and the room around it
 # --------------------------------------------------------------------------
 
-def piston_impedance(s: float, f):
+def piston_impedance(s: float, f, rho: float = RHO, c: float = C_AIR):
     """Pa s / m5 of a circular piston of area `s` in an infinite baffle (2 pi steradian).
 
     The Rayleigh integral: with `z = 2 k a` and `a = sqrt(S / pi)`
@@ -545,13 +552,14 @@ def piston_impedance(s: float, f):
     scalar = np.ndim(f) == 0
     f = np.atleast_1d(np.asarray(f, dtype=float))
     a = math.sqrt(max(1e-9, float(s)) / math.pi)
-    z = np.maximum(4.0 * np.pi * f * a / C_AIR, 1e-9)     # z = 2 k a
-    out = (RHO * C_AIR / max(1e-9, float(s))) * (1.0 - 2.0 * bessel_j1(z) / z
-                                                 + 2.0j * struve_h1(z) / z)
+    z = np.maximum(4.0 * np.pi * f * a / c, 1e-9)     # z = 2 k a
+    out = (rho * c / max(1e-9, float(s))) * (1.0 - 2.0 * bessel_j1(z) / z
+                                             + 2.0j * struve_h1(z) / z)
     return out[0] if scalar else out
 
 
-def radiation_impedance(s: float, f, space: str = "half"):
+def radiation_impedance(s: float, f, space: str = "half",
+                        rho: float = RHO, c: float = C_AIR):
     """Pa s / m5 of the mouth of area `s` in the room the user picked.
 
     The image method: `space` replaces the mouth by a piston of `load` times its area, so
@@ -562,21 +570,22 @@ def radiation_impedance(s: float, f, space: str = "half"):
     """
     sp = SPACES.get(space, SPACES["half"])
     load = float(sp["load"])
-    return load * piston_impedance(load * float(s), f)
+    return load * piston_impedance(load * float(s), f, rho, c)
 
 
-def mouth_load(s: float, f, space: str = "half", matched: bool = False):
+def mouth_load(s: float, f, space: str = "half", matched: bool = False,
+               rho: float = RHO, c: float = C_AIR):
     """Pa s / m5 of what the horn sees at its mouth.
 
     The piston of `radiation_impedance`, or the matched load `rho c / S` of an infinite
     exponential horn (the test of Webster's cutoff formula hangs on this one).
     """
     if matched:
-        return np.full(np.shape(f), RHO * C_AIR / max(1e-9, float(s)), dtype=complex)
-    return radiation_impedance(s, f, space)
+        return np.full(np.shape(f), rho * c / max(1e-9, float(s)), dtype=complex)
+    return radiation_impedance(s, f, space, rho, c)
 
 
-def pressure_at(spl_space: str, u0, f, distance: float = 1.0):
+def pressure_at(spl_space: str, u0, f, distance: float = 1.0, rho: float = RHO):
     """dB SPL at `distance` metres of a mouth that carries the volume velocity `u0`.
 
     The same `images` of the image method as the load: the mouth of a cabinet on the floor
@@ -587,7 +596,7 @@ def pressure_at(spl_space: str, u0, f, distance: float = 1.0):
     f = np.asarray(f, dtype=float)
     w = 2.0 * np.pi * f
     area = 4.0 * math.pi * max(0.01, float(distance)) / float(sp["images"])
-    return 20.0 * np.log10(np.maximum(w * RHO * np.abs(u0) / area, 1e-30) / P_REF)
+    return 20.0 * np.log10(np.maximum(w * rho * np.abs(u0) / area, 1e-30) / P_REF)
 
 
 # --------------------------------------------------------------------------
@@ -606,6 +615,11 @@ class Design:
     tapped one at `tap` of the way. Volumes are litres and lengths millimetres as everywhere
     in Volura, and the areas of the duct are m2 because that is what the equations above
     want.
+
+    Of the air and the listening: `air` is the state the horn is calculated in and by default
+    the room of `speaker_air.DEFAULT`; `added_mass` grams of extra moving mass on every cone;
+    `distance` the metre the curves of the sound are quoted at; and `r_source` the ohm of the
+    amplifier and its cable. See `speaker_box.Design`, of which these are the same four.
     """
 
     def __init__(self, driver: Driver, count: int = 1, wiring: str = "parallel",
@@ -621,7 +635,8 @@ class Design:
                  hipass: float = 0.0, lowpass: float = 0.0, losses: bool = True,
                  ql: float = 0.0, service_panel: bool = True, show_driver: bool = True,
                  reflectors: bool = True,
-                 terminal: float = 70.0):
+                 terminal: float = 70.0, air: sa.Air = None, added_mass: float = 0.0,
+                 distance: float = sb.R_MIC, r_source: float = 0.0):
         self.driver = driver
         self.count = int(count)
         self.wiring = wiring if wiring in ("parallel", "series") else "parallel"
@@ -656,6 +671,10 @@ class Design:
         self.reflectors = bool(reflectors)
         self.show_driver = bool(show_driver)
         self.terminal = _num(terminal, tr("Terminal plate"))
+        self.air = air if isinstance(air, sa.Air) else sa.DEFAULT
+        self.added_mass = max(0.0, _num(added_mass, tr("Extra cone mass")))
+        self.distance = _num(distance, tr("Listening distance"))
+        self.r_source = max(0.0, _num(r_source, tr("Cable resistance")))
 
     # ------------------------------------------------------------- the settings
 
@@ -663,6 +682,21 @@ class Design:
     def power_used(self) -> float:
         """The wattage the curves are computed at."""
         return self.power if self.power > 0 else max(0.0, float(self.driver.pe))
+
+    @property
+    def c(self) -> float:
+        """m/s, the speed of sound of the air this horn is calculated in."""
+        return self.air.c
+
+    @property
+    def rho(self) -> float:
+        """kg/m3, the density of the air this horn is calculated in."""
+        return self.air.rho
+
+    @property
+    def distance_used(self) -> float:
+        """m, the distance the curves of the sound are quoted at; 0 falls back on R_MIC."""
+        return self.distance if self.distance > 0 else sb.R_MIC
 
     @property
     def ql_used(self) -> float:
@@ -683,7 +717,7 @@ class Design:
         that one is only a peak below the passband, not the corner.
         """
         ll = max(1.0, self.length) / 1000.0
-        return C_AIR / ((2.0 if self.horn == "tapped" else 4.0) * ll)
+        return self.c / ((2.0 if self.horn == "tapped" else 4.0) * ll)
 
     @property
     def hipass_used(self) -> float:
@@ -723,6 +757,7 @@ _DESIGN_FIELDS = (
     "length", "tap", "vtc", "vrc", "space", "thickness", "joints", "turn_gap", "mouth_edge",
     "width", "depth", "height", "table", "power", "filters", "hipass", "lowpass", "losses",
     "ql", "service_panel", "show_driver", "terminal", "reflectors",
+    "air", "added_mass", "distance", "r_source",
 )
 
 
@@ -752,6 +787,11 @@ def clamp(design: Design) -> Design:
     out.lowpass = min(sb.LOWPASS_MAX, max(0.0, design.lowpass))
     if design.lowpass and design.lowpass < sb.LOWPASS_MIN:
         out.lowpass = sb.LOWPASS_MIN
+    out.added_mass = max(0.0, float(getattr(design, "added_mass", 0.0) or 0.0))
+    out.distance = min(sb.DISTANCE_MAX, design.distance_used)
+    out.r_source = max(0.0, float(getattr(design, "r_source", 0.0) or 0.0))
+    if not isinstance(getattr(design, "air", None), sa.Air):
+        out.air = sa.DEFAULT
     return out
 
 
@@ -759,7 +799,7 @@ def clamp(design: Design) -> Design:
 #  the rules that pick the sizes
 # --------------------------------------------------------------------------
 
-def _mouth_ideal(fc: float, load: float) -> float:
+def _mouth_ideal(fc: float, load: float, c: float = C_AIR) -> float:
     """m2, the mouth that would really load the air down to `fc` in this room.
 
     A piston of radius `a` is matched to the air around `k a = 1`, so `a = c / (2 pi fc)` and
@@ -775,10 +815,10 @@ def _mouth_ideal(fc: float, load: float) -> float:
     the graph shows.
     """
     fc = max(1.0, float(fc))
-    return math.pi * (C_AIR / (2.0 * math.pi * fc)) ** 2 / max(1e-9, float(load))
+    return math.pi * (c / (2.0 * math.pi * fc)) ** 2 / max(1e-9, float(load))
 
 
-def rear_resonance(driver: Driver, vrc: float, count: int = 1,
+def rear_resonance(driver, vrc: float, count: int = 1,
                    wiring: str = "parallel") -> float:
     """Hz, the resonance of the cone on the air behind it in a front loaded horn.
 
@@ -786,14 +826,15 @@ def rear_resonance(driver: Driver, vrc: float, count: int = 1,
     the cone alone: `fs sqrt(1 + Vas / Vrc)`, the alignment of Keele (AES preprint 1250,
     1977), which Leach also writes for the sealed box because it is the same circuit. It is
     the floor under the low end of a front horn: no flare and no fold of boards pull the box
-    below it, so it is the number `fc_aim` and `warnings` stand on.
+    below it, so it is the number `fc_aim` and `warnings` stand on. Instead of a driver one
+    may pass a design, which gives the air and the cable of that design.
     """
     g = sb.group(driver, count, wiring)
     vas = max(0.0, float(g["vas"])) * 1e3
     return float(g["fs"]) * math.sqrt(1.0 + vas / max(VRC_MIN, float(vrc)))
 
 
-def rear_chamber(driver: Driver, fc: float, count: int = 1,
+def rear_chamber(driver, fc: float, count: int = 1,
                  wiring: str = "parallel") -> float:
     """litre, the chamber behind the cone of a front loaded horn for a cutoff of `fc`.
 
@@ -859,7 +900,7 @@ def rules(design: Design) -> dict:
     A design with a `table` takes its throat, its mouth and its length from the table.
     """
     d = clamp(design)
-    g = sb.group(d.driver, d.count, d.wiring)
+    g = sb.group(d)
     load = float(SPACES.get(d.space, SPACES["half"])["load"])
     fc = d.fc if d.fc > 0 else FC_DEFAULT
     manual = bool(d.flare == "manual" and d.table)
@@ -874,18 +915,18 @@ def rules(design: Design) -> dict:
         length = 0.0
         st = d.st
         sm = d.sm if d.sm > 0 else max(1e-4, MOUTH_IDEAL * d.size / 100.0
-                                       * _mouth_ideal(fc, load))
+                                       * _mouth_ideal(fc, load, d.c))
     sm = max(float(sm), 1.2 * max(1e-6, st))
     if d.horn == "tapped":
         if length <= 0:
-            length = min(LENGTH_MAX, max(LENGTH_MIN, C_AIR / (2.0 * fc) * 1000.0))
+            length = min(LENGTH_MAX, max(LENGTH_MIN, d.c / (2.0 * fc) * 1000.0))
         if st <= 0:
             st = _throat_at(g["sd"] / d.compression, sm, length, d.tap_used, d.flare, d.tau)
     else:
         if st <= 0:
             st = max(1e-5, g["sd"] / d.compression)
         if length <= 0 and sm > st:
-            length = C_AIR * math.log(sm / st) / (4.0 * math.pi * fc) * 1000.0
+            length = d.c * math.log(sm / st) / (4.0 * math.pi * fc) * 1000.0
         length = min(LENGTH_MAX, max(LENGTH_MIN, length))
     sm = max(sm, 1.2 * st)
     out = d.with_(st=st, sm=sm, length=length)
@@ -894,12 +935,12 @@ def rules(design: Design) -> dict:
     vtc = d.vtc if d.vtc > 0 else max(0.0, need - closed)
     vrc = 0.0
     if d.horn != "tapped":
-        vrc = d.vrc if d.vrc > 0 else rear_chamber(d.driver, fc, d.count, d.wiring)
+        vrc = d.vrc if d.vrc > 0 else rear_chamber(d, fc)
     return {"fc": fc, "st": st, "sm": sm, "length": length, "vtc": vtc, "vrc": vrc,
-            "tap": d.tap_used, "mouth_ideal": _mouth_ideal(fc, load),
-            "f_hc": C_AIR * st / (2.0 * math.pi * max(1e-6, vtc + closed) / 1000.0),
-            "f_pipe": C_AIR / ((2.0 if d.horn == "tapped" else 4.0)
-                               * max(1.0, length) / 1000.0),
+            "tap": d.tap_used, "mouth_ideal": _mouth_ideal(fc, load, d.c),
+            "f_hc": d.c * st / (2.0 * math.pi * max(1e-6, vtc + closed) / 1000.0),
+            "f_pipe": d.c / ((2.0 if d.horn == "tapped" else 4.0)
+                             * max(1.0, length) / 1000.0),
             "air": flare_volume(out, 0.0, length)}
 
 
@@ -967,7 +1008,7 @@ def _tapped_at(d: Design, tap: float, auto=("st", "vtc")) -> Design:
     out = d.with_(tap=float(tap))
     if not auto:
         return out
-    g = sb.group(d.driver, d.count, d.wiring)
+    g = sb.group(d)
     if "st" in auto:
         out = out.with_(st=_throat_at(g["sd"] / d.compression, d.sm, d.length, out.tap,
                                       d.flare, d.tau))
@@ -1081,10 +1122,11 @@ def horn_duct(design: Design, f_top: float = SEG_TOP) -> tuple:
         pts = sorted({x0, design.length} | {float(x) for x, _ in design.table
                                             if x0 < float(x) < design.length})
         return segments_of_table([(x, table_area(design.table, x)) for x in pts],
-                                 f_top=f_top)
+                                 f_top=f_top, c=design.c)
     law = lambda u: path_area(design, x0 + u)
     return tuple(segments_of(law, length, path_area(design, x0),
-                             path_area(design, design.length), f_top=f_top))
+                             path_area(design, design.length), f_top=f_top,
+                             c=design.c))
 
 
 # --------------------------------------------------------------------------
@@ -1119,10 +1161,11 @@ def path_segments(design: Design, x0: float, x1: float, f_top: float = SEG_TOP) 
     lo, hi = min(x0, x1), max(x0, x1)
     if design.flare == "manual" and design.table:
         pts = sorted({lo, hi} | {float(x) for x, _ in design.table if lo < float(x) < hi})
-        return segments_of_table([(x, table_area(design.table, x)) for x in pts], f_top=f_top)
+        return segments_of_table([(x, table_area(design.table, x)) for x in pts], f_top=f_top,
+                                 c=design.c)
     law = lambda u: path_area(design, lo + u)
     return tuple(segments_of(law, span, path_area(design, lo), path_area(design, hi),
-                             f_top=f_top))
+                             f_top=f_top, c=design.c))
 
 
 def _chain_of(design: Design, segs, s_mean: float, f) -> tuple:
@@ -1133,10 +1176,11 @@ def _chain_of(design: Design, segs, s_mean: float, f) -> tuple:
     """
     f = np.maximum(np.atleast_1d(np.asarray(f, dtype=float)), 0.1)
     if design.losses:
-        kc = wave_number(f, max(1e-9, float(s_mean)), perimeter_of(max(1e-9, float(s_mean))))
+        kc = wave_number(f, max(1e-9, float(s_mean)), perimeter_of(max(1e-9, float(s_mean))),
+                         design.c, design.rho)
     else:
-        kc = 2.0 * np.pi * f / C_AIR
-    return chain(segs, kc), kc
+        kc = 2.0 * np.pi * f / design.c
+    return chain(segs, kc, design.rho * design.c), kc
 
 
 def duct_chain(design: Design, f, f_top: float = SEG_TOP) -> tuple:
@@ -1171,7 +1215,8 @@ def duct_input(design: Design, f, mat=None, space: str = "", matched: bool = Fal
     f = np.maximum(np.atleast_1d(np.asarray(f, dtype=float)), 0.1)
     if mat is None:
         mat, _ = duct_chain(design, f)
-    zl = mouth_load(design.sm, f, space or design.space, matched=matched)
+    zl = mouth_load(design.sm, f, space or design.space, matched=matched,
+                    rho=design.rho, c=design.c)
     return (mat[..., 0, 0] * zl + mat[..., 0, 1]) / (mat[..., 1, 0] * zl + mat[..., 1, 1])
 
 
@@ -1205,7 +1250,7 @@ def cone_load(design: Design, f, mat=None):
     horn has no chamber in front of its cone (`chamber_volume`) and pushes on the duct alone.
     """
     f = np.maximum(np.atleast_1d(np.asarray(f, dtype=float)), 0.1)
-    ctc = chamber_volume(design) * 1e-3 / (RHO * C_AIR ** 2)
+    ctc = chamber_volume(design) * 1e-3 / (design.rho * design.c ** 2)
     z = duct_input(design, f, mat)
     y = np.divide(1.0, z, out=np.zeros_like(z), where=np.abs(z) > 1e-12) + 2j * np.pi * f * ctc
     return 1.0 / y
@@ -1223,22 +1268,23 @@ def rear_load(design: Design, f):
     """
     f = np.maximum(np.atleast_1d(np.asarray(f, dtype=float)), 0.1)
     w = 2.0 * np.pi * f
+    rc2 = design.rho * design.c ** 2
     if design.horn == "tapped":
-        crc = flare_volume(design, 0.0, design.tap_used * design.length) * 1e-3 \
-            / (RHO * C_AIR ** 2) + max(0.0, design.vtc) * 1e-3 / (RHO * C_AIR ** 2)
+        crc = flare_volume(design, 0.0, design.tap_used * design.length) * 1e-3 / rc2 \
+            + max(0.0, design.vtc) * 1e-3 / rc2
         z = closed_load(design, f)
-        extra = max(0.0, design.vtc) * 1e-3 / (RHO * C_AIR ** 2)
+        extra = max(0.0, design.vtc) * 1e-3 / rc2
         if extra > 0.0:
             y = np.divide(1.0, z, out=np.zeros_like(z), where=np.abs(z) > 1e-12) + 1j * w * extra
             z = 1.0 / y
     else:
         if design.vrc <= 0.0:
             return np.zeros(f.shape, dtype=complex)
-        crc = design.vrc * 1e-3 / (RHO * C_AIR ** 2)
+        crc = design.vrc * 1e-3 / rc2
         z = -1j / (w * crc)
     if crc <= 0.0:
         return z
-    g = sb.group(design.driver, design.count, design.wiring)
+    g = sb.group(design)
     ral = design.ql_used / (2.0 * math.pi * g["fs"] * crc)
     y = np.divide(1.0, z, out=np.zeros_like(z), where=np.abs(z) > 1e-12) + 1.0 / ral
     return 1.0 / y
@@ -1262,7 +1308,7 @@ def cone_flow(design: Design, f, power: float, filtered: bool = True, mat=None) 
     `speaker_box.impedance` wants. `mat` is the matrix of the duct, to keep from building it
     twice.
     """
-    e = sb.group(design.driver, design.count, design.wiring)
+    e = sb.group(design)
     f = np.maximum(np.atleast_1d(np.asarray(f, dtype=float)), 0.1)
     jw = 2j * np.pi * f
     if mat is None:
@@ -1300,8 +1346,9 @@ def response(driver: Driver, design: Design, freqs=None, power=None) -> dict:
     """The curves of a horn at `power` watts, as arrays over `freqs`.
 
     The same keys as `speaker_box.response`, so the dialog and the worksheet draw them
-    unchanged: `spl` is the dB SPL at one metre in the room the design names (a mouth on the
-    floor, against a wall or in a corner), `excursion_mm` the peak excursion of one cone,
+    unchanged: `spl` is the dB SPL at the listening distance of the design in the room it
+    names (a mouth on the floor, against a wall or in a corner), `excursion_mm` the peak
+    excursion of one cone,
     `impedance` the load of the amplifier and `filter_db` the filters. A horn has no port, so
     where part 1 gives the velocity in the port this gives the velocity at the `mouth_ms`,
     and `throat_ms` is the velocity in the throat, where the noise of the air starts first.
@@ -1309,7 +1356,8 @@ def response(driver: Driver, design: Design, freqs=None, power=None) -> dict:
     Along with these the dict carries how loud the horn gets, exactly as part 1 does it:
     `max_spl` is the dB SPL at which the first limit is reached, `max_spl_w` the wattage that
     does it, `max_spl_limit` which of the limits rules at every frequency and `max_spl_text`
-    the sentence of it; `phase_deg` is the phase of the pressure at one metre and `delay_ms`
+    the sentence of it; `phase_deg` is the phase of the pressure at the listening distance
+    and `delay_ms`
     the group delay.
 
     A design that is not filled in yet gets its sizes from `rules` first, so the dialog can
@@ -1321,7 +1369,7 @@ def response(driver: Driver, design: Design, freqs=None, power=None) -> dict:
     f = sb.frequencies() if freqs is None else np.atleast_1d(np.asarray(freqs, dtype=float))
     p = d.power_used if power is None else _num(power, tr("Power"))
     p = p if p > 0 else 1.0
-    e = sb.group(d.driver, d.count, d.wiring)
+    e = sb.group(d)
     mat, _ = duct_chain(d, f)
     ud, p_drive, zload = cone_flow(d, f, p, mat=mat)
     u_duct = duct_flow(d, p_drive, f, mat)
@@ -1329,7 +1377,7 @@ def response(driver: Driver, design: Design, freqs=None, power=None) -> dict:
     w = 2.0 * np.pi * f
     s_drive = horn_duct(d)[0][0]
     excursion = math.sqrt(2.0) * np.abs(ud) / (w * e["sd"]) * 1000.0       # mm, peak
-    out = {"freqs": f, "spl": pressure_at(d.space, u_mouth, f),
+    out = {"freqs": f, "spl": pressure_at(d.space, u_mouth, f, d.distance_used, d.rho),
            "excursion_mm": excursion,
            "mouth_ms": math.sqrt(2.0) * np.abs(u_mouth) / max(1e-9, d.sm),
            "throat_ms": math.sqrt(2.0) * np.abs(u_duct) / max(1e-9, s_drive),
@@ -1450,9 +1498,9 @@ def fc_aim(design: Design) -> float:
     d = clamp(design)
     fc = d.fc if d.fc > 0 else FC_DEFAULT
     if d.horn == "tapped":
-        return max(fc, C_AIR / (2.0 * LENGTH_MAX / 1000.0))
-    vrc = d.vrc if d.vrc > 0 else rear_chamber(d.driver, fc, d.count, d.wiring)
-    return max(fc, rear_resonance(d.driver, vrc, d.count, d.wiring))
+        return max(fc, d.c / (2.0 * LENGTH_MAX / 1000.0))
+    vrc = d.vrc if d.vrc > 0 else rear_chamber(d, fc)
+    return max(fc, rear_resonance(d, vrc))
 
 
 def droop_at(design: Design, band: dict) -> float:
@@ -1481,10 +1529,10 @@ def low_end_by(design: Design, band: dict = None) -> tuple:
     """
     d = resolved(design)
     if d.horn == "tapped":
-        f = C_AIR / (2.0 * max(1.0, d.length) / 1000.0)
+        f = d.c / (2.0 * max(1.0, d.length) / 1000.0)
         return f, tr("the pipe resonance of {f} Hz").format(f=round(f, 1))
-    rear = rear_resonance(d.driver, d.vrc, d.count, d.wiring)
-    flare = flare_cutoff(d.st, d.sm, d.length)
+    rear = rear_resonance(d, d.vrc)
+    flare = flare_cutoff(d.st, d.sm, d.length, d.c)
     top, text = max(
         (rear, tr("the rear chamber of {v} litre at {f} Hz").format(
             v=round(d.vrc, 1), f=round(rear, 1))),
@@ -1494,7 +1542,7 @@ def low_end_by(design: Design, band: dict = None) -> tuple:
     if band["f3"] > FC_TOL * top:
         load = float(SPACES.get(d.space, SPACES["half"])["load"])
         text = tr("the mouth of {a} cm2, {p} % of the matched one").format(
-            a=round(d.sm * 1e4, 1), p=round(100.0 * d.sm / _mouth_ideal(d.fc, load)))
+            a=round(d.sm * 1e4, 1), p=round(100.0 * d.sm / _mouth_ideal(d.fc, load, d.c)))
     return top, text
 
 
@@ -2413,9 +2461,10 @@ def model_sensitivity(design: Design) -> float:
     Not the curve of the flare law but the curve of the staircase of folds, which is what
     really plays. This is in the half space of a cabinet on the floor; a datasheet usually
     quotes free field and sometimes 2.83 V instead of 1 W, which together is a few decibels.
-    `warnings` only reports a gross difference.
+    `warnings` only reports a gross difference. The distance of the design plays no part: a
+    datasheet quotes one metre, so the curve is always taken at one metre.
     """
-    return float(bandwidth(built_design(design))["plateau"])
+    return float(bandwidth(built_design(design).with_(distance=sb.R_MIC))["plateau"])
 
 
 def min_impedance(design: Design) -> float:

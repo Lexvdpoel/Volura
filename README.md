@@ -936,7 +936,11 @@ gets for free.
   reloaded and removed, and their curves are computed again from the stored design
   instead of a saved picture; on the *Compare* tab the numbers of this cabinet and of every
   reference that is drawn stand beside one another, from the low end and the sensitivity to
-  the net air, the wood of the cut list and the port velocity
+  the net air, the wood of the cut list and the port velocity;
+  on the *Room and cable* tab stands the air the cabinet is calculated in - the temperature, the
+  humidity and the pressure, which move the speed of sound and the spring of every chamber -
+  together with extra mass on the cone, the distance the listener sits and the cable between
+  the amplifier and the cabinet, whose ohm go off the damping
   (Draw > *Speaker Cabinet…*)
 - **Living hinges**: fill a selected rectangle with staggered slits, so plywood or MDF
   bends there when it is cut

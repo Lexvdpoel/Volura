@@ -21,6 +21,7 @@ Run with:  python -m pytest tests/test_speaker_dialog.py
 """
 import contextlib
 import json
+import math
 import os
 import sys
 import time
@@ -37,8 +38,8 @@ from PySide6.QtGui import QImage  # noqa: E402
 from PySide6.QtWidgets import (QApplication, QDialog, QMessageBox)  # noqa: E402
 
 import volura.app as app_module  # noqa: E402
-from volura import (nesting, speaker_box, speaker_dialogs, speaker_hornload,  # noqa: E402
-                    window_sheet)
+from volura import (nesting, speaker_air as sa, speaker_box, speaker_dialogs,  # noqa: E402
+                    speaker_hornload, window_sheet)
 from volura.settings import qsettings  # noqa: E402
 from volura.speaker_dialogs import driver_named, user_drivers  # noqa: E402
 from volura.speaker_drivers import SETTING_DRIVERS, Driver, derived_parameters  # noqa: E402
@@ -167,6 +168,57 @@ def test_the_dialog_remembers_its_choices(no_speaker_settings):
         assert second.box.currentData() == "sealed"
         assert second.joints.currentData() == "fingers"
         assert second.thickness.value() == pytest.approx(18.0)
+
+
+def test_the_room_and_the_cable_are_asked_and_reach_the_cabinet(no_speaker_settings):
+    with speaker_dialog() as first:
+        assert first.air_temp.value() == pytest.approx(sa.DEFAULT.temp_c)
+        assert first.air_press.value() == pytest.approx(sa.DEFAULT.pressure_hpa)
+        assert first.added_mass.value() == 0.0 and first.cable_len.value() == 0.0
+        assert first.distance_m.value() == pytest.approx(speaker_box.R_MIC)
+        assert first.air_note.text() and first.cable_note.text()
+        plain = speaker_dialogs.design_from_options(first.options())
+        assert (plain.c, plain.rho) == (sa.DEFAULT.c, sa.DEFAULT.rho)
+        assert plain.distance_used == pytest.approx(speaker_box.R_MIC)
+        first.air_temp.setValue(35.0)
+        first.added_mass.setValue(12.0)
+        first.distance_m.setValue(3.0)
+        first.cable_len.setValue(10.0)
+        first.cable_mm2.setValue(1.5)
+        got = speaker_dialogs.design_from_options(first.options())
+        assert (got.c, got.rho) == (sa.c_of(35.0), sa.rho_of(35.0, 50.0, 1013.25))
+        assert (got.added_mass, got.distance_used) == (pytest.approx(12.0),
+                                                       pytest.approx(3.0))
+        # 0.0172 ohm mm2 per metre of copper, and the current goes there and back
+        assert got.r_source == pytest.approx(2.0 * 0.0172 * 10.0 / 1.5)
+        assert f"{got.r_source:.2f}" in first.cable_note.text()
+        first.remember()
+    with speaker_dialog() as second:
+        assert second.air_temp.value() == pytest.approx(35.0)
+        assert second.added_mass.value() == pytest.approx(12.0)
+        assert second.distance_m.value() == pytest.approx(3.0)
+        assert second.cable_len.value() == pytest.approx(10.0)
+        assert second.cable_mm2.value() == pytest.approx(1.5)
+
+
+def test_a_kept_design_without_a_room_stands_in_the_air_of_the_models():
+    o = sealed_options()
+    assert speaker_dialogs.design_from_options(o).air == sa.DEFAULT
+    for bad in (None, "", "warm", float("nan"), float("inf")):
+        got = speaker_dialogs.design_from_options(dict(o, air_temp=bad, air_hum=bad,
+                                                       added_mass=bad, distance_m=bad,
+                                                       cable_len=bad, cable_mm2=bad))
+        assert got.air == sa.DEFAULT
+        assert got.added_mass == 0.0 and got.r_source == 0.0
+        assert got.distance_used == pytest.approx(speaker_box.R_MIC)
+        assert math.isfinite(got.c) and got.c > 0.0
+    # the horn and the top are asked the same four and hand them to their own model
+    for box in ("front_horn", "tapped_horn", "top"):
+        got = speaker_dialogs.design_from_options(dict(o, box=box, air_temp=35.0,
+                                                       distance_m=4.0, cable_len=5.0))
+        assert got.c == pytest.approx(sa.c_of(35.0))
+        assert got.distance_used == pytest.approx(4.0)
+        assert got.r_source > 0.0
 
 
 def test_a_driver_that_is_gone_falls_back_to_the_default():

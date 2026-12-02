@@ -5198,4 +5198,49 @@ TRANSLATIONS = {
     'out of its seat through the lid, so make the front chamber higher.':
         'De voorkamer is maar {h} mm hoog, maar deze luidspreker is {d} mm diep: hij kan niet '
         'omhoog uit zijn zitting door het deksel, maak de voorkamer hoger.',
+
+    # the air the cabinet is calculated in, the mass on the cone and the cable to the
+    # amplifier (volura/speaker_air.py and the tabs of the speaker dialog)
+    'Room and cable': 'Ruimte en kabel',
+    'Air temperature': 'Luchttemperatuur',
+    'Humidity': 'Vochtigheid',
+    'Air pressure': 'Luchtdruk',
+    'Extra cone mass': 'Extra conusmassa',
+    'Listening distance': 'Afstand tot de luisteraar',
+    'Cable length': 'Lengte van de kabel',
+    'Cable cross-section': 'Doorsnede van de kabel',
+    'Cable resistance': 'Weerstand van de kabel',
+    'The temperature the cabinet is calculated in; a warm room makes the sound travel faster '
+    'and a port longer':
+        'De temperatuur waarin de kast wordt berekend; in een warme kamer gaat het geluid '
+        'sneller en wordt een poort langer',
+    'The relative humidity; it makes the air a little lighter and leaves the speed of sound '
+    'alone':
+        'De relatieve vochtigheid; die maakt de lucht een beetje lichter en laat de '
+        'geluidssnelheid met rust',
+    'The pressure of the air; high up a mountain it is lighter and every chamber is a softer '
+    'spring':
+        'De luchtdruk; hoog in de bergen is de lucht lichter en is elke kamer een zachtere veer',
+    'Extra mass on every cone: a dust cap, a reinforcement or a coating; it lowers the '
+    'resonance of the driver':
+        'Extra massa op elke conus: een stofkap, een versterking of een laagje; het verlaagt '
+        'de resonantie van de luidspreker',
+    'How far the listener sits from the cabinet; the curves are quoted there, the sensitivity '
+    'stays at one metre':
+        'Hoe ver de luisteraar van de kast zit; de krommen gelden daar, de gevoeligheid blijft '
+        'op één meter',
+    'The length of the cable between the amplifier and the cabinet, one way; the two wires '
+    'together carry the current':
+        'De lengte van de kabel tussen versterker en kast, enkele weg; de twee draden samen '
+        'voeren de stroom',
+    'The copper of that cable; what an amplifier can deliver through it is what is left of the '
+    'damping':
+        'Het koper van die kabel; wat de versterker erdoor levert is wat er van de demping '
+        'overblijft',
+    'The model calculates with {c} m/s and {rho} kg/m3 of air.':
+        'Het model rekent met {c} m/s en {rho} kg/m3 lucht.',
+    'That cable costs {ohm} Ω between the amplifier and the cabinet.':
+        'Die kabel kost {ohm} Ω tussen versterker en kast.',
+    'The cabinet hangs directly on the amplifier.':
+        'De kast hangt rechtstreeks aan de versterker.',
 }

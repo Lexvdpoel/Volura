@@ -96,7 +96,7 @@ import math
 import numpy as np
 import manifold3d as mf
 
-from . import boxgen
+from . import boxgen, speaker_air as sa
 from .i18n import tr
 from .speaker_drivers import Driver, holes_note
 from .vector2d import Drawing, default_layer_names, polygon_area, VPath
@@ -105,6 +105,18 @@ RHO = 1.204          # kg/m3, air at 20 degrees
 C_AIR = 343.0        # m/s
 P_REF = 20e-6        # Pa, the reference of the dB SPL scale
 R_MIC = 1.0          # m, the distance the sensitivity is quoted at
+
+#: kg/m3 and m/s of ``speaker_air.DEFAULT``, which is the air of a room at 20 degrees: the
+#: constants above are those numbers, so a design that says nothing about its air is
+#: calculated with exactly what the model always used. What the user fills in under Air and
+#: listening moves them; see `Design.air`.
+
+#: m, the furthest listening distance the dialog asks for
+DISTANCE_MAX = 200.0
+#: ohm mm2 / m, the resistance of a copper conductor of one square millimetre per metre
+COPPER = 0.0172
+#: mm2, the cross-section of the loudspeaker cable the dialog assumes
+CABLE_MM2 = 2.5
 
 #: m/s, the peak port velocity above which the chuffing becomes audible
 PORT_VMAX = 17.0
@@ -300,6 +312,18 @@ def _num(value, name: str) -> float:
         raise ValueError(tr("{name} must be a number.").format(name=name))
 
 
+def cable_resistance(length_m, mm2: float = CABLE_MM2) -> float:
+    """ohm, the resistance of a loudspeaker cable: copper of `COPPER` ohm mm2 per metre, and
+    the current has to go there and back, so twice the length of a conductor of `mm2` square
+    millimetre. A cable that is not filled in - no length, no cross-section, nothing sensible
+    - counts as 0 ohm, which is what a short thick lead of a decent amplifier is anyway."""
+    length = _num(length_m, tr("Cable length"))
+    area = _num(mm2, tr("Cable cross-section"))
+    if not length > 0.0 or not area > 0.0:
+        return 0.0
+    return 2.0 * COPPER * length / area
+
+
 class Design:
     """What the user asks for: the driver, the box, the port and the panels.
 
@@ -308,6 +332,13 @@ class Design:
     the tuning in Hz. A volume or tuning of 0 means: the alignment computes it. The same
     for `port_area` (the smallest that stays under `PORT_VMAX`) and `power` (the datasheet
     power of the driver).
+
+    Of the air and the listening: `air` is the state the box is calculated in, and by
+    default the room of `speaker_air.DEFAULT`; `added_mass` is grams of extra moving mass on
+    every cone - a dust cap, a phase plug, a cone of one's own making; `distance` is the
+    metre the curves of the sound are quoted at; and `r_source` the ohm the amplifier and
+    its cable add to the voice-coil, which damps the cone without becoming part of the load
+    the amplifier measures at the terminals of the cabinet.
     """
 
     def __init__(self, driver: Driver, count: int = 1, wiring: str = "parallel",
@@ -321,7 +352,9 @@ class Design:
                  power: float = 0.0, free_space: bool = False, filters: bool = True,
                  hipass: float = 0.0, lowpass: float = 0.0, ql: float = 0.0,
                  qp: float = QP, terminal: float = 70.0, tnuts: bool = False,
-                 show_driver: bool = True, braces: bool = True, recess: float = 0.0):
+                 show_driver: bool = True, braces: bool = True, recess: float = 0.0,
+                 air: sa.Air = None, added_mass: float = 0.0, distance: float = R_MIC,
+                 r_source: float = 0.0):
         self.driver = driver
         self.count = int(count)
         self.wiring = wiring if wiring in ("parallel", "series") else "parallel"
@@ -355,6 +388,10 @@ class Design:
         self.terminal = _num(terminal, tr("Terminal plate"))
         self.tnuts = bool(tnuts)
         self.show_driver = bool(show_driver)
+        self.air = air if isinstance(air, sa.Air) else sa.DEFAULT
+        self.added_mass = max(0.0, _num(added_mass, tr("Extra cone mass")))
+        self.distance = _num(distance, tr("Listening distance"))
+        self.r_source = max(0.0, _num(r_source, tr("Cable resistance")))
 
     # ------------------------------------------------------------- the settings
 
@@ -362,6 +399,21 @@ class Design:
     def power_used(self) -> float:
         """The wattage the curves are computed at."""
         return self.power if self.power > 0 else max(0.0, float(self.driver.pe))
+
+    @property
+    def c(self) -> float:
+        """m/s, the speed of sound of the air this design is calculated in."""
+        return self.air.c
+
+    @property
+    def rho(self) -> float:
+        """kg/m3, the density of the air this design is calculated in."""
+        return self.air.rho
+
+    @property
+    def distance_used(self) -> float:
+        """m, the distance the curves of the sound are quoted at; 0 falls back on R_MIC."""
+        return self.distance if self.distance > 0 else R_MIC
 
     @property
     def ql_used(self) -> float:
@@ -402,6 +454,7 @@ _DESIGN_FIELDS = (
     "material", "shape", "lock_width", "lock_height", "extra", "power", "free_space",
     "filters",
     "hipass", "lowpass", "ql", "qp", "terminal", "tnuts", "show_driver", "braces", "recess",
+    "air", "added_mass", "distance", "r_source",
 )
 
 
@@ -435,6 +488,11 @@ def clamp(design: Design) -> Design:
     out.recess = (0.0 if out.joints == "fingers"
                   else min(RECESS_MAX, max(0.0, float(getattr(design, "recess", 0.0)))))
     out.qp = max(1.0, design.qp)
+    out.added_mass = max(0.0, float(getattr(design, "added_mass", 0.0) or 0.0))
+    out.distance = min(DISTANCE_MAX, design.distance_used)
+    out.r_source = max(0.0, float(getattr(design, "r_source", 0.0) or 0.0))
+    if not isinstance(getattr(design, "air", None), sa.Air):
+        out.air = sa.DEFAULT
     return out
 
 
@@ -442,7 +500,8 @@ def clamp(design: Design) -> Design:
 #  the lumped circuit
 # --------------------------------------------------------------------------
 
-def group(driver: Driver, count: int = 1, wiring: str = "parallel") -> dict:
+def group(driver, count: int = 1, wiring: str = "parallel", air: sa.Air = None,
+          added_mass: float = 0.0, r_source: float = 0.0) -> dict:
     """The lumped elements of `count` identical drivers in one cabinet, in SI units.
 
     One driver first: `Cms = Vas / (rho c^2 Sd^2)`, `Mms = 1 / ((2 pi fs)^2 Cms)`,
@@ -452,7 +511,29 @@ def group(driver: Driver, count: int = 1, wiring: str = "parallel") -> dict:
     and the Q's stay what they are. The wiring only matters for what the amplifier sees:
     `Re` and `Le` times `count` in series, divided by it in parallel, and `weight` for the
     motional impedance.
+
+    Instead of a driver one may pass a design - of this module or of one of the other
+    speaker tools - which gives the elements of that design: its air, its extra cone mass
+    and the resistance of its cable. `added_mass` is grams per driver and `r_source` the ohm
+    of the amplifier and its cable; both change the driver as it works here, so the `fs` and
+    the Q's that come back are not those of the datasheet any more: extra mass lowers the
+    resonance as `fs sqrt(Mms / (Mms + m))` - the spring of the suspension stays what it is -
+    and the resistance of a cable takes damping away from the motor, as it does on the
+    damping factor of an amplifier.
     """
+    if not isinstance(driver, Driver) and hasattr(driver, "driver"):
+        d = driver
+        driver = d.driver
+        count = getattr(d, "count", count)
+        wiring = getattr(d, "wiring", wiring)
+        if air is None:
+            air = getattr(d, "air", None)
+        added_mass = added_mass or getattr(d, "added_mass", 0.0)
+        r_source = r_source or getattr(d, "r_source", 0.0)
+    if not isinstance(air, sa.Air):
+        air = None
+    rho = RHO if air is None else air.rho
+    c = C_AIR if air is None else air.c
     n = int(count)
     if not 1 <= n <= 4:
         raise ValueError(tr("A cabinet holds one to four drivers."))
@@ -470,22 +551,37 @@ def group(driver: Driver, count: int = 1, wiring: str = "parallel") -> dict:
     vas = float(driver.vas) * 1e-3                    # litre -> m3
     fs = float(driver.fs)
     re = float(driver.re)
+    qts = float(driver.qts)
     w = 2.0 * math.pi * fs
-    cms = vas / (RHO * C_AIR ** 2 * sd ** 2)
+    cms = vas / (rho * c ** 2 * sd ** 2)
     mms = 1.0 / (w ** 2 * cms)
     rms = w * mms / qms
     bl = math.sqrt(w * mms * re / qes)
+    # what the cable adds to the coil of one driver, and what is added to its cone
+    rs = max(0.0, _num(r_source, tr("Cable resistance")))
+    rs_one = rs * n if wiring == "parallel" else rs / n
+    m_add = max(0.0, _num(added_mass, tr("Extra cone mass"))) * 1e-3
+    if m_add > 0.0:
+        mms = mms + m_add
+        fs = 1.0 / (2.0 * math.pi * math.sqrt(cms * mms))
+        w = 2.0 * math.pi * fs
+        rms = w * mms / qms
+    if m_add > 0.0 or rs_one > 0.0:
+        # the motor damps the cone against the whole circuit of the coil, cable included, and
+        # a heavier cone is harder for the same magnetic field to move
+        qes = w * mms * (re + rs_one) / bl ** 2
+        qts = qes * qms / (qes + qms)
     amp = n if wiring == "series" else 1.0 / n
     return {
         "n": n,
         "fs": fs,
-        "qts": float(driver.qts), "qes": qes, "qms": qms,
+        "qts": qts, "qes": qes, "qms": qms,
         "sd": n * sd, "vas": n * vas,
         "sd_one": sd, "vas_one": vas,
         "cms": cms / n, "mms": n * mms, "rms": n * rms, "bl": bl,
         "mas": mms / sd ** 2 / n, "cas": cms * sd ** 2 * n,
         "ras": rms / sd ** 2 / n,
-        "rae": bl ** 2 / (re * sd ** 2) / n,
+        "rae": bl ** 2 / ((re + rs_one) * sd ** 2) / n,
         "re": re, "le": float(driver.le) * 1e-3,
         "re_amp": re * amp, "le_amp": float(driver.le) * 1e-3 * amp,
         "weight": amp,                               # motional impedance times this
@@ -497,22 +593,25 @@ def elements(design: Design) -> dict:
 
     `vb_m3` is the net air volume, `cab` its acoustic compliance and `ral` the leakage in
     parallel. For a vented box `ap` is the area of one port (m2), `leff` the Helmholtz
-    length and `map` and `rap` the mass and the resistance of the air in it.
+    length and `map` and `rap` the mass and the resistance of the air in it. The spring of
+    the box and the mass of the port are taken with the air of the design, as are the
+    elements of the driver; see `group`.
     """
-    g = group(design.driver, design.count, design.wiring)
+    g = group(design)
     vb = _num(design.vb, "Vb")
     if vb <= 0:
         raise ValueError(tr("The volume of the box is not filled in."))
+    rc2 = design.rho * design.c ** 2                # the spring of the air of this design
     out = dict(g)
     out["vb_m3"] = vb * 1e-3
-    out["cab"] = out["vb_m3"] / (RHO * C_AIR ** 2)
+    out["cab"] = out["vb_m3"] / rc2
     fb = design.fb if design.fb > 0 else FB_FALLBACK * g["fs"]
     out["fb"] = fb
     out["ral"] = design.ql_used / (2.0 * math.pi * fb * out["cab"])
     out["map"] = out["rap"] = out["ap"] = out["leff"] = 0.0
     if design.box == "vented":
         # Helmholtz: the mass of the plug only needs Leff / Ap, which fb and Vb fix.
-        out["map"] = RHO * C_AIR ** 2 / ((2.0 * math.pi * fb) ** 2 * out["vb_m3"])
+        out["map"] = rc2 / ((2.0 * math.pi * fb) ** 2 * out["vb_m3"])
         if design.qp > 0:
             out["rap"] = out["map"] * 2.0 * math.pi * fb / design.qp
     return out
@@ -617,30 +716,33 @@ def impedance(e: dict, design: Design, freqs, zb) -> np.ndarray:
 
 
 def pressure_spl(design: Design, u0, freqs) -> np.ndarray:
-    """The dB SPL at R_MIC metres of a net volume velocity `u0` (m3/s, complex).
+    """The dB SPL at `design.distance` metres of a net volume velocity `u0` (m3/s, complex).
 
     A cabinet on the floor radiates into a half space, `p = w rho U / (2 pi r)`; in free
-    space the same flow gives half the pressure, so `free_space` costs 6 dB.
+    space the same flow gives half the pressure, so `free_space` costs 6 dB. Every metre of
+    the listening distance costs 6 dB too, which is the `20 log10 r` of a point source; the
+    distance is what the dialog prints on the axis of the curve.
     """
     f = np.asarray(freqs, dtype=float)
     w = 2.0 * math.pi * f
-    area = 2.0 * math.pi * R_MIC if not design.free_space else 4.0 * math.pi * R_MIC
-    return 20.0 * np.log10(np.maximum(w * RHO * np.abs(u0) / area, 1e-30) / P_REF)
+    r = design.distance_used
+    area = 2.0 * math.pi * r if not design.free_space else 4.0 * math.pi * r
+    return 20.0 * np.log10(np.maximum(w * design.rho * np.abs(u0) / area, 1e-30) / P_REF)
 
 
 def response(driver: Driver, design: Design, freqs=None, power=None) -> dict:
     """The curves of a design at `power` watts, as arrays over `freqs`.
 
-    `spl` is the dB SPL at one metre (half space, so a cabinet on the floor; `free_space`
-    of the design gives the free field of `4 pi r`), `excursion_mm` the peak cone excursion
-    of one driver, `port_ms` the peak air velocity in the port and `impedance` the complex
-    ohmic load of the amplifier. `filter_db` is what the subsonic filter and the low-pass
-    do, so the dialog can draw them as dotted lines.
+    `spl` is the dB SPL at the listening distance of the design (half space, so a cabinet on
+    the floor; `free_space` of the design gives the free field of `4 pi r`),
+    `excursion_mm` the peak cone excursion of one driver, `port_ms` the peak air velocity in
+    the port and `impedance` the complex ohmic load of the amplifier. `filter_db` is what
+    the subsonic filter and the low-pass do, so the dialog can draw them as dotted lines.
 
     Along with these the dict carries how loud the design gets: `max_spl` is the dB SPL at
     which the first limit is reached, `max_spl_w` the wattage that does it, `max_spl_limit`
     which of the limits rules at every frequency and `max_spl_text` the sentence of it;
-    `phase_deg` is the phase of the pressure at one metre and `delay_ms` the group delay.
+    `phase_deg` is the phase of the pressure at the listener and `delay_ms` the group delay.
     What the amplifier has to give is there too: `current_a` the RMS current, `power_w` the
     real power and `va` the apparent power it drives the box with over `impedance`; and what
     the cone does to the baffle: `force_n` the peak force all the cones push it with and
@@ -866,13 +968,15 @@ def phase_delay(p, freqs) -> tuple:
 #  the alignments
 # --------------------------------------------------------------------------
 
-def sealed_volume(driver: Driver, count: int = 1, qtc: float = QTC_FLAT) -> float:
+def sealed_volume(driver, count: int = 1, qtc: float = QTC_FLAT) -> float:
     """litre, the sealed box of `driver` (times `count`) that ends up with that Qtc.
 
     The box spring is in series with the suspension, so the volumes add as compliances:
     `Vb = Vas / ((Qtc/Qts)^2 - 1)`. `Vas` is that of the group, so `count` drivers need
     `count` times the volume of one. Raises ValueError when Qtc is not above the free-air
-    Qts, because no box can damp the cone more than the suspension already does.
+    Qts, because no box can damp the cone more than the suspension already does. A whole
+    `Design` in place of the driver brings its air, its extra cone mass and its cable,
+    which is what the alignment of that design has to be built on.
     """
     g = group(driver, count)
     ratio = _num(qtc, tr("Qtc")) / g["qts"]
@@ -882,8 +986,9 @@ def sealed_volume(driver: Driver, count: int = 1, qtc: float = QTC_FLAT) -> floa
     return g["vas"] * 1e3 / (ratio * ratio - 1.0)
 
 
-def sealed_fc(driver: Driver, count: int = 1, qtc: float = QTC_FLAT) -> float:
-    """Hz, the resonance of that same sealed box."""
+def sealed_fc(driver, count: int = 1, qtc: float = QTC_FLAT) -> float:
+    """Hz, the resonance of that same sealed box; a `Design` as `driver` as in
+    `sealed_volume`."""
     g = group(driver, count)
     return g["fs"] * _num(qtc, tr("Qtc")) / g["qts"]
 
@@ -1068,9 +1173,9 @@ def _search_volume(design: Design) -> float:
     search starts one Vas wide, which is where a high Qts puts a low box anyway.
     """
     try:
-        return sealed_volume(design.driver, design.count, QTC_FLAT)
+        return sealed_volume(design, qtc=QTC_FLAT)
     except ValueError:
-        return max(group(design.driver, design.count)["vas"] * 1e3, 1.0)
+        return max(group(design)["vas"] * 1e3, 1.0)
 
 
 # The named alignments are conditions on the response of the box, which without leakage
@@ -1165,7 +1270,7 @@ def table_point(design: Design) -> tuple:
     is `FLAT_RIPPLE`. What a driver outside the published range of a table does to it:
     `table_note`.
     """
-    g = group(design.driver, design.count, design.wiring)
+    g = group(design)
     if design.alignment == "qc":
         # the point of the QC is looked for in a box as leaky as Riisbo assumed, and kept
         # there: with less leakage the same box has more ripple than he counted with
@@ -1201,8 +1306,8 @@ def align(design: Design) -> Design:
     d = clamp(design)
     if d.box == "sealed":
         qtc = d.qtc if d.qtc > 0 else QTC_FLAT
-        return d.with_(vb=sealed_volume(d.driver, d.count, qtc),
-                       fb=sealed_fc(d.driver, d.count, qtc))
+        return d.with_(vb=sealed_volume(d, qtc=qtc),
+                       fb=sealed_fc(d, qtc=qtc))
     if d.alignment == "manual" and d.vb > 0 and d.fb > 0:
         return d.with_(port_area=d.port_area or default_port_area(d))
     if d.alignment in VENTED_TABLES or d.alignment == "qc":
@@ -1213,7 +1318,7 @@ def align(design: Design) -> Design:
         filled = d.with_(vb=vb, fb=fb)
         return filled.with_(port_area=filled.port_area or default_port_area(filled))
     start = _search_volume(d)
-    fs = group(d.driver, d.count)["fs"]
+    fs = group(d)["fs"]
     if d.alignment == "compact":
         vb = d.vb if d.vb > 0 else start
         _, fb = _search(d.with_(vb=vb), np.array([vb]),
@@ -1257,7 +1362,7 @@ def _buildable_tuning(design: Design, keep_area: bool = False) -> Design:
 
     # no further than half again the tuning or 1.6 fs: a sub tuned far above its own
     # resonance is not this design any more, and the advice offers the ports that do fit
-    fs = group(design.driver, design.count)["fs"]
+    fs = group(design)["fs"]
     lo, hi = float(design.fb), min(TUNE_MAX, max(1.5 * float(design.fb), 1.6 * fs))
     if _refused(tuned(hi)):
         return design
@@ -1420,7 +1525,7 @@ def port_of(design: Design, freqs=None) -> dict:
     n = max(1, int(d.port_count))
     area = d.port_area * 1e-6                       # mm2 -> m2, one port
     total = max(area * n, 1e-9)
-    leff = e["map"] * total / RHO                   # m, Map = rho Leff / Ap
+    leff = e["map"] * total / d.rho                 # m, Map = rho Leff / Ap
     r_eq = math.sqrt(area / math.pi)
     lphys = leff - float(kind["k"]) * r_eq
     f = frequencies(121) if freqs is None else np.asarray(freqs, dtype=float)
@@ -1454,7 +1559,7 @@ def port_of(design: Design, freqs=None) -> dict:
         out["width"] = leg
         out["height"] = leg
         out["end"] = leg
-    out["pipe"] = C_AIR / (2.0 * max(lphys, 1e-3)) if lphys > 0 else float("inf")
+    out["pipe"] = d.c / (2.0 * max(lphys, 1e-3)) if lphys > 0 else float("inf")
     return out
 
 
@@ -2661,7 +2766,7 @@ def box_resonance(design: Design) -> float:
     d = built_design(design)
     if d.box == "vented":
         return max(0.0, d.fb)
-    g = group(d.driver, d.count, d.wiring)
+    g = group(d)
     return g["fs"] * math.sqrt(1.0 + g["vas"] / max(1e-6, d.vb * 1e-3))
 
 
@@ -3079,8 +3184,10 @@ def model_sensitivity(design: Design) -> float:
     This is what the Thiele-Small data of the driver make, in the half space of a cabinet
     on the floor; a datasheet usually quotes free field and sometimes 2.83 V instead of
     1 W, which together is a few decibels. `warnings` only reports a gross difference.
+    Always at one metre, whatever the listening distance of the design says: a sensitivity
+    of the driver at another distance is not the number a datasheet holds.
     """
-    return float(bandwidth(built_design(design))["plateau"])
+    return float(bandwidth(built_design(design).with_(distance=R_MIC))["plateau"])
 
 
 def min_impedance(design: Design) -> float:
@@ -3178,7 +3285,7 @@ def warnings(design: Design) -> list:
                           "the model.").format(want=round(d.driver.spl, 1), got=round(got, 1)))
     lp = d.lowpass_used
     if d.box == "vented" and lp > 0.0:
-        f0, axis = box_modes(cab["inner"])[0]
+        f0, axis = box_modes(cab["inner"], d.c)[0]
         if f0 < MODE_LOWPASS * lp:
             out.append(tr("The air inside rings at {f} Hz over the {axis}, where the low-pass "
                           "of {lp} Hz has only begun to cut, and the port lets it out: line "
@@ -3200,11 +3307,11 @@ LINING_MM = 25.0
 MODE_LOWPASS = 1.25
 
 
-def box_modes(inner) -> list:
+def box_modes(inner, c: float = C_AIR) -> list:
     """(Hz, axis) of the first standing wave between every pair of walls, lowest first: half a
     wavelength over the inside width, depth and height."""
     names = (tr("width"), tr("depth"), tr("height"))
-    out = [(C_AIR / (2.0 * max(1e-3, float(v)) * 1e-3), n) for v, n in zip(inner, names)]
+    out = [(c / (2.0 * max(1e-3, float(v)) * 1e-3), n) for v, n in zip(inner, names)]
     return sorted(out)
 
 
@@ -3276,7 +3383,7 @@ def summary(design: Design) -> list:
         v=round(epdr(built), 1))))
     force = cone_force(built)
     rows.append((tr("Cone force"), tr("{v} N peak").format(v=round(force["peak_force"]))))
-    f0, axis = box_modes(cab["inner"])[0]
+    f0, axis = box_modes(cab["inner"], d.c)[0]
     rows.append((tr("Lowest standing wave"), tr("{f} Hz over the {axis}").format(
         f=round(f0), axis=axis)))
     rows.append((tr("Bracing"), _brace_note(d, cab)))

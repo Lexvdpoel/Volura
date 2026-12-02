@@ -68,12 +68,16 @@ import manifold3d as mf
 
 from . import boxgen
 from . import joints
+from . import speaker_air as sa
 from . import speaker_box as sb
 from . import speaker_horn as sh
 from .i18n import tr
 from .speaker_drivers import Driver, _num as json_num, holes_note, known_drivers
 from .vector2d import Drawing, default_layer_names, polygon_area, VPath
 
+#: kg/m3 and m/s of the air of the models: every formula below falls back on these, and they
+#: are the numbers of ``speaker_air.DEFAULT``, so a design that says nothing about its air is
+#: calculated with exactly what it always was
 RHO, C_AIR, P_REF = sb.RHO, sb.C_AIR, sb.P_REF
 
 #: setting that holds the compression drivers the user added himself, as JSON; the plural keeps
@@ -396,7 +400,7 @@ def waveguide(design: Design) -> dict:
             "points": [(z, s) for z, _a, _b, _n, s in table]}
 
 
-def waveguide_load(wg: dict, f):
+def waveguide_load(wg: dict, f, c: float = C_AIR, rho: float = RHO):
     """Pa s / m5 the waveguide presents at its throat, at these frequencies.
 
     The area table is walked as the Webster chain of `speaker_horn`: the same exact conical
@@ -407,9 +411,9 @@ def waveguide_load(wg: dict, f):
     losses of `speaker_horn.attenuation` are not needed.
     """
     f = np.maximum(np.atleast_1d(np.asarray(f, dtype=float)), 1.0)
-    segs = sh.segments_of_table(wg["points"], f_top=FREQ_TOP)
-    mat = sh.chain(segs, 2.0 * np.pi * f / C_AIR)
-    zl = sh.mouth_load(wg["mouth_area"], f, wg.get("space", "half"))
+    segs = sh.segments_of_table(wg["points"], f_top=FREQ_TOP, c=c)
+    mat = sh.chain(segs, 2.0 * np.pi * f / c, rho * c)
+    zl = sh.mouth_load(wg["mouth_area"], f, wg.get("space", "half"), rho=rho, c=c)
     return (mat[..., 0, 0] * zl + mat[..., 0, 1]) / (mat[..., 1, 0] * zl + mat[..., 1, 1])
 
 
@@ -421,7 +425,7 @@ def waveguide_cutoff(design: Design) -> float:
     pattern frequency a good deal above it.
     """
     wg = waveguide(design)
-    return sh.flare_cutoff(wg["throat_area"], wg["mouth_area"], wg["L"])
+    return sh.flare_cutoff(wg["throat_area"], wg["mouth_area"], wg["L"], design.c)
 
 
 # --------------------------------------------------------------------------
@@ -1028,6 +1032,11 @@ class Design:
     is therefore a complete cabinet. Millimetres, litres, hertz, ohm, millihenry and watt as
     everywhere in Volura; the areas of the waveguide are m2 because that is what the Webster
     chain of part 2 wants.
+
+    Of the air and the listening: `air` is the state the top is calculated in and by default
+    the room of `speaker_air.DEFAULT`; `added_mass` grams of extra moving mass on every cone;
+    `distance` the metre the curves of the sound are quoted at; and `r_source` the ohm of the
+    amplifier and its cable. See `speaker_box.Design`, of which these are the same four.
     """
 
     def __init__(self, driver: Driver, cd: CompressionDriver, count: int = 1,
@@ -1043,7 +1052,8 @@ class Design:
                  length: float = 0.0, fx: float = 0.0, order: str = "LR4", pad: float = 0.0,
                  zobel: bool = True, cd_offset: float = 0.0, space: str = "half",
                  bsc: bool = False, edge: str = "square", edge_r: float = 18.0,
-                 recess: float = 0.0):
+                 recess: float = 0.0, air: sa.Air = None, added_mass: float = 0.0,
+                 distance: float = sb.R_MIC, r_source: float = 0.0):
         self.driver = driver
         self.cd = cd
         self.count = int(count)
@@ -1083,6 +1093,10 @@ class Design:
         self.zobel = bool(zobel)
         self.cd_offset = _num(cd_offset, tr("Driver offset"))
         self.space = space if space in sh.SPACES else "half"
+        self.air = air if isinstance(air, sa.Air) else sa.DEFAULT
+        self.added_mass = max(0.0, _num(added_mass, tr("Extra cone mass")))
+        self.distance = _num(distance, tr("Listening distance"))
+        self.r_source = max(0.0, _num(r_source, tr("Cable resistance")))
 
     # ------------------------------------------------------------- the settings
 
@@ -1090,6 +1104,21 @@ class Design:
     def power_used(self) -> float:
         """The wattage the woofer is computed at: the wattage of the datasheet otherwise."""
         return self.power if self.power > 0 else max(0.0, float(self.driver.pe))
+
+    @property
+    def c(self) -> float:
+        """m/s, the speed of sound of the air this top is calculated in."""
+        return self.air.c
+
+    @property
+    def rho(self) -> float:
+        """kg/m3, the density of the air this top is calculated in."""
+        return self.air.rho
+
+    @property
+    def distance_used(self) -> float:
+        """m, the distance the curves of the sound are quoted at; 0 falls back on R_MIC."""
+        return self.distance if self.distance > 0 else sb.R_MIC
 
     @property
     def fx_used(self) -> float:
@@ -1132,6 +1161,7 @@ _DESIGN_FIELDS = (
     "lock_height", "extra", "terminal", "free_space", "power", "filters", "hipass",
     "th_h", "th_v", "f_ctrl", "length", "fx", "order", "pad", "zobel", "cd_offset", "space",
     "bsc", "edge", "edge_r", "recess",
+    "air", "added_mass", "distance", "r_source",
 )
 
 
@@ -1173,6 +1203,11 @@ def clamp(design: Design) -> Design:
     for name in ("vb", "fb", "port_area", "extra", "terminal", "power", "hipass",
                  "lock_width", "lock_height"):
         setattr(out, name, max(0.0, getattr(design, name)))
+    out.added_mass = max(0.0, float(getattr(design, "added_mass", 0.0) or 0.0))
+    out.distance = min(sb.DISTANCE_MAX, design.distance_used)
+    out.r_source = max(0.0, float(getattr(design, "r_source", 0.0) or 0.0))
+    if not isinstance(getattr(design, "air", None), sa.Air):
+        out.air = sa.DEFAULT
     return out
 
 
@@ -1239,7 +1274,7 @@ def _compact_top_tuning(d: Design, out: sb.Design) -> float:
     lo = float(out.fb)
     if not refused(lo):
         return lo
-    fs = sb.group(out.driver, out.count)["fs"]
+    fs = sb.group(out)["fs"]
     hi = min(sb.TUNE_MAX, max(1.5 * lo, 1.6 * fs))
     if refused(hi):
         return lo
@@ -1272,7 +1307,8 @@ def box_design(design: Design, aligned: bool = True, fit: bool = True) -> sb.Des
                     thickness=d.thickness, joints=d.joints, shape=d.shape,
                     lock_width=d.lock_width, lock_height=d.lock_height, extra=d.extra,
                     power=d.power, free_space=d.free_space, filters=False, hipass=0.0,
-                    lowpass=0.0, terminal=d.terminal, recess=d.recess)
+                    lowpass=0.0, terminal=d.terminal, recess=d.recess, air=d.air,
+                    added_mass=d.added_mass, distance=d.distance, r_source=d.r_source)
     if aligned and (out.vb <= 0 or (out.box == "vented" and out.fb <= 0)):
         out = sb.align(out)
     if aligned and fit and out.box == "vented" and out.alignment == "compact":
@@ -1972,7 +2008,7 @@ def woofer_pressure(design: Design, freqs) -> np.ndarray:
     # on the floor the floor holds the sound in front at every frequency; standing free the
     # front only does so above the baffle step, and below it the woofer loses its 6 dB
     area = 2.0 * math.pi * sb.R_MIC
-    p = 2j * math.pi * f * sb.RHO * u / area
+    p = 2j * math.pi * f * d.rho * u / area
     return p * baffle_shelf(d, f) if d.free_space else p
 
 
@@ -2004,15 +2040,15 @@ def cd_pressure(design: Design, freqs) -> np.ndarray:
     out = (P_REF * 10.0 ** (max(d.cd.sens, 0.0) / 20.0) / math.sqrt(max(d.cd.re, 1.0))
            * qsec("hp", d.cd.fs, f, Q_CD) * qsec("lp", d.cd.f_top, f, Q_CD))
     wg = waveguide(d)
-    z = np.sqrt(np.maximum(np.real(waveguide_load(wg, f)), 1e-12) * wg["throat_area"]
-                / (RHO * C_AIR))
+    z = np.sqrt(np.maximum(np.real(waveguide_load(wg, f, d.c, d.rho)), 1e-12)
+                * wg["throat_area"] / (d.rho * d.c))
     lo, hi = d.fx_used, min(d.cd.f_top if d.cd.f_top > 0 else FREQ_TOP, FREQ_TOP)
     inside = (f >= lo) & (f <= hi)
     if np.any(inside):
         med = float(np.median(z[inside]))
         if med > 0:
             z = z / med
-    return out * z * np.exp(-2j * math.pi * f * d.cd_offset / (1000.0 * C_AIR))
+    return out * z * np.exp(-2j * math.pi * f * d.cd_offset / (1000.0 * d.c))
 
 
 def network(freqs, design: Design, real: bool = True) -> dict:
@@ -2046,9 +2082,13 @@ def network(freqs, design: Design, real: bool = True) -> dict:
             "impedance": 1.0 / (1.0 / z_lp + 1.0 / z_hp), "z_lp": z_lp, "z_hp": z_hp}
 
 
-def _spl(p):
-    """dB SPL of a complex pressure in pascal."""
-    return 20.0 * np.log10(np.maximum(np.abs(p), 1e-30) / P_REF)
+def _spl(p, distance: float = 1.0):
+    """dB SPL at `distance` metres of a complex pressure in pascal at one metre.
+
+    The two branches are worked out at one metre, where a datasheet quotes its sensitivity;
+    the listening distance of the design is applied here, once for both together.
+    """
+    return 20.0 * np.log10(np.maximum(np.abs(p) / max(0.01, float(distance)), 1e-30) / P_REF)
 
 
 def plateau(freqs, spl, design: Design) -> float:
@@ -2114,7 +2154,8 @@ def _max_spl(design: Design, freqs, spl, net, volts) -> dict:
 def response(design: Design, freqs=None, volts: float = SENS_VOLTS) -> dict:
     """The curves of the finished top, as arrays over `freqs`.
 
-    `spl` is the dB SPL at one metre of the two branches together, driven by `volts` volts, and
+    `spl` is the dB SPL at the listening distance of the design of the two branches together,
+    driven by `volts` volts, and
     `spl_ideal` the same with the components of the drawing instead of the ones of the shop;
     `woofer` and `cd` are the branches on their own, so the dialog can show where the sum comes
     from. `impedance` is the load of the amplifier and `dip` how much the level near the
@@ -2139,7 +2180,8 @@ def response(design: Design, freqs=None, volts: float = SENS_VOLTS) -> dict:
         hi = pc * net["h_hp"] * v
         if d.order == "LR2":
             hi = -hi
-        out[real] = {"woofer": _spl(lo), "cd": _spl(hi), "spl": _spl(lo + hi)}
+        out[real] = {"woofer": _spl(lo, d.distance_used), "cd": _spl(hi, d.distance_used),
+                     "spl": _spl(lo + hi, d.distance_used)}
     net = network(f, d, True)
     hi = pc * net["h_hp"] * v
     summed = pw * net["h_lp"] * v - hi if d.order == "LR2" else pw * net["h_lp"] * v + hi
@@ -2152,7 +2194,10 @@ def response(design: Design, freqs=None, volts: float = SENS_VOLTS) -> dict:
     r = {"freqs": f, "spl": out[True]["spl"], "spl_ideal": out[False]["spl"],
          "woofer": out[True]["woofer"], "cd": out[True]["cd"], "impedance": z,
          "z_min": z_min, "z_nominal": nominal(z_min), "volts": v, "dip": max(0.0, dip),
-         "sensitivity": plateau(f, out[True]["spl"], d), "pad_db": pad_db(d),
+         # the datasheet quotes one metre, so the sensitivity stays there whatever the
+         # distance of the curves is; the level of the top itself follows the distance
+         "sensitivity": plateau(f, out[True]["spl"], d)
+         + 20.0 * math.log10(max(0.01, d.distance_used)), "pad_db": pad_db(d),
          "pad_need": pad_need(d), "fx": d.fx_used, "order": d.order,
          "cutoff": waveguide_cutoff(d)}
     r.update(_max_spl(d, f, out[True]["spl"], net, v))
@@ -2246,7 +2291,7 @@ def summary(design: Design) -> list:
     # the woofer of a top plays up to the crossover, so the air between its walls rings in
     # its band: the back, the lid and one side are lined, the waveguide and the port are not
     cab = cabinet(d)
-    f0, axis = sb.box_modes(cab["inner"])[0]
+    f0, axis = sb.box_modes(cab["inner"], d.c)[0]
     rows.append((tr("Lowest standing wave"), tr("{f} Hz over the {axis}").format(
         f=round(f0), axis=axis)))
     rows.append((tr("Damping"), tr("line the back, the lid and one side with {mm} mm of felt "

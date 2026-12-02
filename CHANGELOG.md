@@ -6,6 +6,11 @@ What changed in each version of Volura. Downloads are on the
 ## Unreleased
 
 ### New
+- **The room and the cable**: a *Room and cable* tab in Draw > Speaker Cabinet... sets the
+  temperature, humidity and pressure of the air the cabinet is calculated in, extra mass on
+  the cone, the listening distance and the cable to the amplifier (length and cross-section).
+  A warm room makes a port longer, a heavy cone lowers the resonance, and the ohms of a thin
+  cable take damping off the cone. With the defaults every result stays exactly as it was.
 - **Compare speaker designs**: *Keep as reference* under the graphs of Draw > Speaker Cabinet…
   keeps up to six designs, drawn in their own colour behind the current one in every graph.
   They are worked out again from their stored settings, can be hidden, renamed, loaded back

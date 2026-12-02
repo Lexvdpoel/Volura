@@ -48,11 +48,15 @@ import math
 
 import numpy as np
 
+from . import speaker_air as sa
 from . import speaker_box as sb
 from . import speaker_horn as sh
 from .i18n import tr
 from .speaker_drivers import Driver, find_driver
 
+#: kg/m3 and m/s of the air of the models: every formula below falls back on these, and they
+#: are the numbers of ``speaker_air.DEFAULT``, so a design that says nothing about its air is
+#: calculated with exactly what it always was
 RHO, C_AIR, P_REF = sb.RHO, sb.C_AIR, sb.P_REF
 
 #: the three bandpass alignments; "4th" is a sealed rear chamber, "6th" a vented one
@@ -104,6 +108,11 @@ class Design:
     fills it in and that `align` may search it; the same for `af` and `ar`, which then come
     out of the port velocity the design has to carry, and for the length and the mouth of
     the horn.
+
+    Of the air and the listening: `air` is the state the box is calculated in and by default
+    the room of `speaker_air.DEFAULT`; `added_mass` grams of extra moving mass on every cone;
+    `distance` the metre the curves of the sound are quoted at; and `r_source` the ohm of the
+    amplifier and its cable. See `speaker_box.Design`, of which these are the same four.
     """
 
     def __init__(self, driver, kind: str = "4th", count: int = 1, wiring: str = "parallel",
@@ -111,7 +120,9 @@ class Design:
                  af: float = 0.0, ar: float = 0.0, nf: int = 1, nr: int = 1,
                  horn_length: float = HORN_LENGTH, horn_mouth: float = HORN_MOUTH,
                  power: float = 0.0,
-                 ql: float = sb.QL_VENTED, qp: float = sb.QP):
+                 ql: float = sb.QL_VENTED, qp: float = sb.QP, air: sa.Air = None,
+                 added_mass: float = 0.0, distance: float = sb.R_MIC,
+                 r_source: float = 0.0):
         self.driver = driver_of(driver)
         self.kind = kind if kind in KINDS else "4th"
         self.count = min(4, max(1, int(count)))
@@ -129,6 +140,25 @@ class Design:
         self.power = max(0.0, float(power))
         self.ql = max(1.0, float(ql))
         self.qp = max(0.0, float(qp))
+        self.air = air if isinstance(air, sa.Air) else sa.DEFAULT
+        self.added_mass = max(0.0, float(added_mass))
+        self.distance = min(sb.DISTANCE_MAX, float(distance))
+        self.r_source = max(0.0, float(r_source))
+
+    @property
+    def c(self) -> float:
+        """m/s, the speed of sound of the air this box is calculated in."""
+        return self.air.c
+
+    @property
+    def rho(self) -> float:
+        """kg/m3, the density of the air this box is calculated in."""
+        return self.air.rho
+
+    @property
+    def distance_used(self) -> float:
+        """m, the distance the curves of the sound are quoted at; 0 falls back on R_MIC."""
+        return self.distance if self.distance > 0 else sb.R_MIC
 
     @property
     def power_used(self) -> float:
@@ -144,14 +174,16 @@ class Design:
 
 
 _DESIGN_FIELDS = ("kind", "count", "wiring", "vr", "vf", "fb", "fr", "af", "ar", "nf",
-                  "nr", "horn_length", "horn_mouth", "power", "ql", "qp")
+                  "nr", "horn_length", "horn_mouth", "power", "ql", "qp",
+                  "air", "added_mass", "distance", "r_source")
 
 
 # --------------------------------------------------------------------------
 #  the two chambers and their ports
 # --------------------------------------------------------------------------
 
-def chamber(volume_l: float, tuning: float, ql: float) -> dict:
+def chamber(volume_l: float, tuning: float, ql: float,
+            rho: float = RHO, c: float = C_AIR) -> dict:
     """The compliance of one chamber and the leakage `Ral` in parallel with it.
 
     `tuning` is the note the leakage is counted at, as `Ral` is in `speaker_box`: the
@@ -159,7 +191,7 @@ def chamber(volume_l: float, tuning: float, ql: float) -> dict:
     sealed one, because that is where the air of that chamber works with the suspension.
     """
     v = max(1e-9, float(volume_l) * 1e-3)
-    cab = v / (RHO * C_AIR ** 2)
+    cab = v / (rho * c ** 2)
     fb = max(1.0, float(tuning))
     return {"volume": float(volume_l), "cab": cab, "ral": ql / (2.0 * math.pi * fb * cab)}
 
@@ -170,7 +202,7 @@ def chamber_resonance(g: dict, volume_l: float) -> float:
 
 
 def duct(volume_l: float, tuning: float, area: float, count: int = 1,
-         qp: float = sb.QP) -> dict:
+         qp: float = sb.QP, c: float = C_AIR, rho: float = RHO) -> dict:
     """The port of one chamber: its mass, its loss and the tube to build.
 
     Helmholtz: the tuning and the volume fix `Leff / Ap` and with it the mass
@@ -187,21 +219,21 @@ def duct(volume_l: float, tuning: float, area: float, count: int = 1,
     total = a_one * n
     v = max(1e-9, float(volume_l) * 1e-3)
     w = 2.0 * math.pi * max(1.0, float(tuning))
-    leff = C_AIR ** 2 * total / (w * w * v)
+    leff = c ** 2 * total / (w * w * v)
     r_eq = math.sqrt(a_one / math.pi)
     mass_length = max(1e-4, leff - sb.END_BAFFLE * r_eq)
     out = {"area": a_one, "count": n, "area_total": total, "leff": leff,
-           "r_eq": r_eq, "mass_length": mass_length, "map": RHO * mass_length / total,
+           "r_eq": r_eq, "mass_length": mass_length, "map": rho * mass_length / total,
            "lphys": max(0.0, leff - (sb.END_BAFFLE + sb.END_FREE) * r_eq)}
     out["rap"] = out["map"] * w / max(qp, 1e-9) if qp > 0 else 0.0
-    out["pipe"] = C_AIR / (4.0 * max(out["lphys"], 1e-3))
+    out["pipe"] = c / (4.0 * max(out["lphys"], 1e-3))
     return out
 
 
-def port_branch(d: dict, f) -> np.ndarray:
+def port_branch(d: dict, f, rho: float = RHO, c: float = C_AIR) -> np.ndarray:
     """Pa s / m5 of one port: its mass, the loss of the air and the room at its mouth."""
     f = np.atleast_1d(np.asarray(f, dtype=float))
-    zl = sh.mouth_load(d["area"], f) / d["count"]     # n mouths in parallel, each its own
+    zl = sh.mouth_load(d["area"], f, rho=rho, c=c) / d["count"]   # n mouths in parallel
     return 2j * math.pi * f * d["map"] + d["rap"] + zl
 
 
@@ -222,7 +254,7 @@ def horn_segments(d: "Design", throat: float) -> list:
     """The `(S1, S2, length mm)` list of the horn: at most `SEG_LAMBDA` per segment."""
     length = max(1e-6, float(d.horn_length))
     n = int(min(SEG_MAX, max(SEG_MIN, math.ceil(length * SEG_LAMBDA * FREQ_HI
-                                                 / (1000.0 * C_AIR)))))
+                                                 / (1000.0 * d.c)))))
     edges = [horn_area(length * i / n, d, throat) for i in range(n + 1)]
     return [(edges[i], edges[i + 1], length / n) for i in range(n)]
 
@@ -230,9 +262,9 @@ def horn_segments(d: "Design", throat: float) -> list:
 def horn_branch(d: "Design", f, throat: float) -> np.ndarray:
     """Pa s / m5 the front chamber sees looking into the horn: the duct with its mouth on."""
     f = np.atleast_1d(np.asarray(f, dtype=float))
-    kc = sh.wave_number(f)                            # the wall loss is left out: it is small
-    m = sh.chain(horn_segments(d, throat), kc)
-    zl = sh.mouth_load(max(float(d.horn_mouth), throat), f)
+    kc = sh.wave_number(f, c=d.c, rho=d.rho)          # the wall loss is left out: it is small
+    m = sh.chain(horn_segments(d, throat), kc, d.rho * d.c)
+    zl = sh.mouth_load(max(float(d.horn_mouth), throat), f, rho=d.rho, c=d.c)
     return (m[..., 0, 0] * zl + m[..., 0, 1]) / (m[..., 1, 0] * zl + m[..., 1, 1])
 
 
@@ -305,7 +337,7 @@ def rules(design: Design) -> Design:
     the air they have to carry. None of this is the alignment: `align` moves what is here.
     """
     out = design
-    g = sb.group(out.driver, out.count, out.wiring)
+    g = sb.group(out)
     if out.fb <= 0:      # for the horn kind the tuning only stands in the leakage Ql
         out = out.with_(fb=max(g["fs"], math.sqrt(BAND_LO * BAND_HI)))
     if out.vr <= 0:
@@ -350,19 +382,22 @@ def currents(design: Design, freqs, power=None) -> dict:
     d = rules(design)
     f = np.atleast_1d(np.asarray(freqs, dtype=float))
     jw = 2j * math.pi * f
-    g = sb.group(d.driver, d.count, d.wiring)
-    rear = chamber(d.vr, d.fr if d.kind == "6th" else chamber_resonance(g, d.vr), d.ql)
-    front = chamber(d.vf, d.fb, d.ql)
+    g = sb.group(d)
+    rear = chamber(d.vr, d.fr if d.kind == "6th" else chamber_resonance(g, d.vr), d.ql,
+                   rho=d.rho, c=d.c)
+    front = chamber(d.vf, d.fb, d.ql, rho=d.rho, c=d.c)
     yr = jw * rear["cab"] + 1.0 / rear["ral"]
     yf = jw * front["cab"] + 1.0 / front["ral"]
     if d.kind == "horn":
         pb = horn_branch(d, f, d.af)
     else:
-        pb = port_branch(duct(d.vf, d.fb, d.af, d.nf, d.qp), f)
+        pb = port_branch(duct(d.vf, d.fb, d.af, d.nf, d.qp, c=d.c, rho=d.rho), f,
+                         rho=d.rho, c=d.c)
     yf = yf + 1.0 / pb
     rb = None
     if d.kind == "6th":
-        rb = port_branch(duct(d.vr, d.fr, d.ar, d.nr, d.qp), f)
+        rb = port_branch(duct(d.vr, d.fr, d.ar, d.nr, d.qp, c=d.c, rho=d.rho), f,
+                         rho=d.rho, c=d.c)
         yr = yr + 1.0 / rb
     zf, zr = 1.0 / yf, 1.0 / yr
     loop = g["ras"] + g["rae"] + jw * g["mas"] + 1.0 / (jw * g["cas"]) + zf + zr
@@ -378,7 +413,8 @@ def currents(design: Design, freqs, power=None) -> dict:
 def response(design: Design, freqs=None, power=None) -> dict:
     """The curves of a bandpass design at `power` watts; the same keys as `speaker_box`.
 
-    `spl` is the dB SPL at one metre in the half space of a cabinet on the floor, of the
+    `spl` is the dB SPL at the listening distance of the design in the half space of a cabinet
+    on the floor, of the
     port flows only (the cone is inside the box and hears itself); `excursion_mm` the peak
     excursion of one driver, `port_ms` the peak air velocity in the front port or at the
     mouth of the horn and `rear_port_ms` that of the rear port of a 6th order. `u0` is what
@@ -391,7 +427,8 @@ def response(design: Design, freqs=None, power=None) -> dict:
     e = c["elements"]
     box = sb.Design(d.driver, count=d.count, wiring=d.wiring, box="sealed", vb=d.vr,
                     fb=d.fb, port_count=d.nf, ql=d.ql, qp=d.qp, filters=False,
-                    power=d.power_used)
+                    power=d.power_used, air=d.air, added_mass=d.added_mass,
+                    distance=d.distance, r_source=d.r_source)
     u0 = c["port"] - c["rear"]
     front = d.af * d.nf if d.kind != "horn" else max(float(d.horn_mouth), d.af)
     rear = d.ar * d.nr
@@ -526,7 +563,7 @@ def align(design: Design, f_lo: float = BAND_LO, f_hi: float = BAND_HI) -> Desig
     fields, so a grid with a few descents is enough.
     """
     d = rules(design)
-    g = sb.group(d.driver, d.count, d.wiring)
+    g = sb.group(d)
     vas = max(g["vas"] * 1e3, 1e-6)
     free = []
     if design.vr <= 0:

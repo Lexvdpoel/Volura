@@ -30,7 +30,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
                                QSizePolicy, QSpinBox, QTabBar, QTableWidget, QTableWidgetItem,
                                QTabWidget, QVBoxLayout, QWidget)
 
-from . import (background, speaker_box as sb, speaker_horn as sh, speaker_hornload as shl,
+from . import (background, speaker_air as sa, speaker_box as sb, speaker_horn as sh,
+               speaker_hornload as shl,
                speaker_sketch, speaker_top as st, theme)
 from .i18n import tr
 from .panels import note, swatch
@@ -181,7 +182,14 @@ FIELDS = {"count": (1, 1, 4, 1),
           "bed_d": (st.BED_DEFAULT[1], 10.0, 4000.0, 5.0),
           "bed_h": (st.BED_DEFAULT[2], 10.0, 4000.0, 5.0),
           "edge_r": (18.0, 3.0, 40.0, 1.0),
-          "recess": (0.0, 0.0, sb.RECESS_MAX, 1.0)}
+          "recess": (0.0, 0.0, sb.RECESS_MAX, 1.0),
+          "air_temp": (sa.DEFAULT.temp_c, -20.0, 50.0, 1.0),
+          "air_hum": (sa.DEFAULT.humidity, 0.0, 100.0, 5.0),
+          "air_press": (sa.DEFAULT.pressure_hpa, 500.0, 1100.0, 5.0),
+          "added_mass": (0.0, 0.0, 500.0, 1.0),
+          "distance_m": (sb.R_MIC, 0.1, sb.DISTANCE_MAX, 0.5),
+          "cable_len": (0.0, 0.0, 50.0, 0.5),
+          "cable_mm2": (sb.CABLE_MM2, 0.5, 16.0, 0.5)}
 
 #: the combo boxes: field, default and the table to choose from
 CHOICES = {"wiring": ("parallel", (("parallel", tr("parallel")), ("series", tr("in series")))),
@@ -235,7 +243,9 @@ NUMBER_BOXES = ("count", "qtc", "vb", "fb", "thickness", "lock_width", "lock_hei
                 "horn_width", "horn_depth", "horn_height",
                 "th_h", "th_v", "f_ctrl", "wg_length", "fx", "pad", "cd_offset",
                 "hl_fc", "hl_compression", "hl_length", "hl_vtc", "hl_vrc",
-                "bed_w", "bed_d", "bed_h", "edge_r", "recess")
+                "bed_w", "bed_d", "bed_h", "edge_r", "recess",
+                "air_temp", "air_hum", "air_press", "added_mass", "distance_m", "cable_len",
+                "cable_mm2")
 CHOICE_BOXES = ("wiring", "kind", "box", "alignment", "hl_alignment", "joints", "material",
                 "shape", "port_kind", "port_side", "flare", "hl_flare", "space", "top_box",
                 "order", "wg_joint", "edge")
@@ -300,6 +310,35 @@ def cd_named(name: str) -> CompressionDriver:
     return st.find_cd(str(name or ""), extra=user_cds()) or st.default_cd()
 
 
+def _value(value, fallback: float) -> float:
+    """The number an options dict holds: one that is no number, or no finite one, falls back
+    on `fallback`, because a design that was kept may hold anything."""
+    try:
+        out = float(value)
+    except (TypeError, ValueError):
+        return float(fallback)
+    return out if math.isfinite(out) else float(fallback)
+
+
+def _extras(o: dict) -> dict:
+    """The keywords of the room and the cable of an options dict, for all three models.
+
+    The air is the state the cabinet is calculated in and ``speaker_air`` keeps it, so a
+    temperature out of the range of a room is corrected there; the mass on the cone and the
+    distance are numbers as they stand. The cable is asked in metres and square millimetres,
+    because that is what one buys, and turned into the ohm the amplifier sees with
+    ``speaker_box.cable_resistance``.
+    """
+    ohm = sb.cable_resistance(_value(o.get("cable_len"), 0.0),
+                              _value(o.get("cable_mm2"), sb.CABLE_MM2))
+    return {"air": sa.Air(_value(o.get("air_temp"), sa.DEFAULT.temp_c),
+                          _value(o.get("air_hum"), sa.DEFAULT.humidity),
+                          _value(o.get("air_press"), sa.DEFAULT.pressure_hpa)),
+            "added_mass": max(0.0, _value(o.get("added_mass"), 0.0)),
+            "distance": _value(o.get("distance_m"), sb.R_MIC),
+            "r_source": ohm}
+
+
 def _top_design(o: dict, driver) -> st.Design:
     """The Design of a two-way top from the options dict.
 
@@ -345,7 +384,8 @@ def _top_design(o: dict, driver) -> st.Design:
                      bsc=bool(o.get("bsc", False)),
                      edge=o.get("edge", "square"),
                      edge_r=o.get("edge_r", 18.0),
-                     recess=o.get("recess", 0.0))
+                     recess=o.get("recess", 0.0),
+                     **_extras(o))
 
 
 def _hl_top_design(o: dict, driver) -> shl.Design:
@@ -426,7 +466,8 @@ def _horn_design(o: dict, driver) -> sh.Design:
                      space=o.get("space", "half"),
                      width=inner(o.get("horn_width", 0.0)),
                      depth=inner(o.get("horn_depth", 0.0)),
-                     height=inner(o.get("horn_height", 0.0)))
+                     height=inner(o.get("horn_height", 0.0)),
+                     **_extras(o))
 
 
 def design_from_options(options: dict):
@@ -441,6 +482,7 @@ def design_from_options(options: dict):
     if is_horn(o.get("box")):
         return _horn_design(o, driver)
     fields = {key: o[key] for key in OPTION_FIELDS if key in o}
+    fields.update(_extras(o))
     return sb.Design(driver.with_qts(), **fields)
 
 
@@ -1762,6 +1804,7 @@ class SpeakerCabinetDialog(QDialog):
         lay.addLayout(top, 1)
         lay.addLayout(self._buttons())
         self._restore()
+        self._show_room()
         self._enable_fields()
         self._refs = self._load_references()
         self._show_references()
@@ -1778,6 +1821,7 @@ class SpeakerCabinetDialog(QDialog):
         self._horn_tab = self.tabs.addTab(self._horn_page(), tr("Horn"))
         self._top_tab = self.tabs.addTab(self._top_page(), tr("Top cabinet"))
         self._hl_top_tab = self.tabs.addTab(self._hl_top_page(), tr("Horn"))
+        self._room_tab = self.tabs.addTab(self._room_page(), tr("Room and cable"))
         self.tabs.setMaximumWidth(430)
         return self.tabs
 
@@ -2171,6 +2215,63 @@ class SpeakerCabinetDialog(QDialog):
         lay.addRow(tr("Rear chamber"), self.hl_vrc)
         return page
 
+    def _room_page(self) -> QWidget:
+        """The room the cabinet is calculated in and the cable that feeds it.
+
+        Neither is a choice of the design: the air follows from where the cabinet stands and
+        the cable from how it is wired, but both move the numbers, so they are asked here
+        instead of being assumed.
+        """
+        page = QWidget()
+        lay = QFormLayout(page)
+        self.air_temp = self._spin("air_temp", decimals=1, suffix=" °C")
+        self.air_temp.setToolTip(tr("The temperature the cabinet is calculated in; a warm "
+                                    "room makes the sound travel faster and a port longer"))
+        self.air_hum = self._spin("air_hum", decimals=0, suffix=" %")
+        self.air_hum.setToolTip(tr("The relative humidity; it makes the air a little lighter "
+                                   "and leaves the speed of sound alone"))
+        self.air_press = self._spin("air_press", decimals=2, suffix=" hPa")
+        self.air_press.setToolTip(tr("The pressure of the air; high up a mountain it is "
+                                     "lighter and every chamber is a softer spring"))
+        self.air_note = note("")
+        self.added_mass = self._spin("added_mass", decimals=1, suffix=" g")
+        self.added_mass.setSpecialValueText(tr("none"))
+        self.added_mass.setToolTip(tr("Extra mass on every cone: a dust cap, a reinforcement "
+                                       "or a coating; it lowers the resonance of the driver"))
+        self.distance_m = self._spin("distance_m", decimals=2, suffix=" m")
+        self.distance_m.setToolTip(tr("How far the listener sits from the cabinet; the curves "
+                                      "are quoted there, the sensitivity stays at one metre"))
+        self.cable_len = self._spin("cable_len", decimals=1, suffix=" m")
+        self.cable_len.setSpecialValueText(tr("none"))
+        self.cable_len.setToolTip(tr("The length of the cable between the amplifier and the "
+                                      "cabinet, one way; the two wires together carry the "
+                                      "current"))
+        self.cable_mm2 = self._spin("cable_mm2", decimals=2, suffix=" mm²")
+        self.cable_mm2.setToolTip(tr("The copper of that cable; what an amplifier can deliver "
+                                     "through it is what is left of the damping"))
+        self.cable_note = note("")
+        lay.addRow(tr("Air temperature"), self.air_temp)
+        lay.addRow(tr("Humidity"), self.air_hum)
+        lay.addRow(tr("Air pressure"), self.air_press)
+        lay.addRow(self.air_note)
+        lay.addRow(tr("Extra cone mass"), self.added_mass)
+        lay.addRow(tr("Listening distance"), self.distance_m)
+        lay.addRow(tr("Cable length"), self.cable_len)
+        lay.addRow(tr("Cable cross-section"), self.cable_mm2)
+        lay.addRow(self.cable_note)
+        return page
+
+    def _show_room(self):
+        """What the air of the room and the cable of the fields do to the model."""
+        air = sa.Air(self.air_temp.value(), self.air_hum.value(), self.air_press.value())
+        self.air_note.setText(tr("The model calculates with {c} m/s and {rho} kg/m3 of "
+                                 "air.").format(c=f"{air.c:.1f}", rho=f"{air.rho:.3f}"))
+        ohm = sb.cable_resistance(self.cable_len.value(), self.cable_mm2.value())
+        self.cable_note.setText(tr("That cable costs {ohm} Ω between the amplifier and the "
+                                   "cabinet.").format(ohm=f"{ohm:.2f}")
+                                if ohm > 0 else tr("The cabinet hangs directly on the "
+                                                   "amplifier."))
+
     def _spin(self, field, decimals=2, suffix=" mm"):
         """A number box with the range and the default of its field."""
         default, lo, hi, step = FIELDS[field]
@@ -2480,6 +2581,7 @@ class SpeakerCabinetDialog(QDialog):
             self._port_kind_changed()
         finally:
             self._sync = False
+        self._show_room()
         self._timer.stop()          # the fields are filled: one recomputation is enough
 
     def _refresh_references(self):
@@ -2928,6 +3030,8 @@ class SpeakerCabinetDialog(QDialog):
         self.tabs.setTabVisible(self._horn_tab, horn)
         self.tabs.setTabVisible(self._top_tab, top or hl_top)
         self.tabs.setTabVisible(self._hl_top_tab, hl_top)
+        # the model of the horn-loaded top does not take the air and the cable yet
+        self.tabs.setTabVisible(self._room_tab, not hl_top)
         self.alignment.setEnabled(not horn)
         self.shape.setEnabled(not horn)
         self.extra.setEnabled(not horn)
@@ -2982,6 +3086,7 @@ class SpeakerCabinetDialog(QDialog):
                                                 self.port_area):
             self._touched_port = True
         self._enable_fields()
+        self._show_room()
         self._timer.start()
 
     def _show_graph(self, top: bool, key: str):
