@@ -9,6 +9,13 @@ What changed in each version of Volura. Downloads are on the
 - **Isobaric drivers**: the sealed and vented box can take its drivers in isobaric pairs, front
   to back or face to face: half the box for the same tuning, the coupling chamber and the
   mounting plate in the cut list and the 3D preview, and the reversed polarity in the summary.
+- **Passive radiator**: a speaker cabinet can trade its duct for a passive radiator. The
+  *Passive radiator* page asks the area of the diaphragm, its moving mass, the Vas of its
+  suspension, its Qms, its Xmax and how many of them the box carries, and the grams you stick
+  on top are what tune it - the page says to which frequency, and how many grams a tuning asks
+  for. The diaphragm travels beside the cone on the Excursion graph, each with its own dashed
+  Xmax, and it is that travel which holds the maximum SPL of the box down. With no radiator in
+  the fields nothing changes for a sealed or a vented box.
 - **Voice coil heating**: *Voice coil heating at full power* on the *Room and cable* tab
   computes a box at its full power with the coil as hot as it gets there. The summary gives
   the power compression and the coil temperature, the Maximum SPL graph draws the cold coil

@@ -153,6 +153,13 @@ FIELDS = {"count": (1, 1, 4, 1),
           "lowpass": (sb.LOWPASS_DEFAULT, 0.0, sb.LOWPASS_MAX, 5.0),
           "port_count": (1, 1, 4, 1),
           "port_area": (0.0, 0.0, 200000.0, 100.0),
+          "pr_sd_cm2": (0.0, 0.0, 50000.0, 10.0),
+          "pr_mms": (0.0, 0.0, 5000.0, 5.0),
+          "pr_vas": (0.0, 0.0, 2000.0, 5.0),
+          "pr_qms": (sb.PR_QMS_DEFAULT, 0.2, 50.0, 0.5),
+          "pr_xmax": (0.0, 0.0, 100.0, 0.5),
+          "pr_count": (1, 1, sb.PR_COUNT_MAX, 1),
+          "pr_added": (0.0, 0.0, 5000.0, 5.0),
           "fc": (sh.FC_DEFAULT, sh.FC_MIN, sh.FC_MAX, 1.0),
           "size": (sh.MOUTH_SIZE, sh.MOUTH_SIZE_MIN, sh.MOUTH_SIZE_MAX, 5.0),
           "compression": (sh.COMPRESSION, sh.COMPRESSION_MIN, sh.COMPRESSION_MAX, 0.1),
@@ -217,7 +224,10 @@ CHOICES = {"wiring": ("parallel", (("parallel", tr("parallel")), ("series", tr("
                                              for key in sh.FLARES)),
            "space": ("half", tuple((key, str(info["label"]))
                                    for key, info in sh.SPACES.items())),
-           "top_box": ("vented", tuple((key, str(sb.BOX_LABELS[key])) for key in sb.BOX_TYPES)),
+           # the woofer box of a two-way top stays sealed or vented: the fields of a radiator
+           # are those of the cabinet page, and a top has no page of its own for them yet
+           "top_box": ("vented", tuple((key, str(sb.BOX_LABELS[key]))
+                                       for key in sb.BOX_TYPES if key != "passive")),
            "edge": ("square", tuple((key, str(st.EDGE_LABELS[key])) for key in st.EDGES)),
            "order": ("LR4", tuple((key, str(st.ORDER_LABELS[key])) for key in st.ORDERS)),
            "wg_joint": ("pennen", PRINT_JOINTS)}
@@ -229,6 +239,7 @@ FLAGS = {"printed_port": True, "free_space": False, "filters": True, "zobel": Tr
 #: the fields of speaker_box.Design this dialog asks for
 OPTION_FIELDS = ("count", "wiring", "isobaric", "kind", "box", "alignment", "qtc", "vb", "fb",
                  "port_kind", "port_count", "port_area", "port_side", "printed_port",
+                 "pr_mms", "pr_vas", "pr_qms", "pr_xmax", "pr_count", "pr_added",
                  "thickness", "material", "joints", "shape", "lock_width", "lock_height",
                  "extra", "power", "free_space", "filters", "hipass", "lowpass", "terminal",
                  "recess", "hot_coil")
@@ -242,6 +253,7 @@ HORN_OPTION_FIELDS = ("count", "wiring", "power", "filters", "hipass", "lowpass"
 #: the boxes of the pages, in the order in which they are remembered
 NUMBER_BOXES = ("count", "qtc", "vb", "fb", "thickness", "lock_width", "lock_height", "extra",
                 "terminal", "power", "hipass", "lowpass", "port_count", "port_area",
+                "pr_sd_cm2", "pr_mms", "pr_vas", "pr_qms", "pr_xmax", "pr_count", "pr_added",
                 "fc", "size", "compression", "tap", "st_cm2", "sm_cm2", "length", "vrc", "vtc",
                 "horn_width", "horn_depth", "horn_height",
                 "th_h", "th_v", "f_ctrl", "wg_length", "fx", "pad", "cd_offset",
@@ -340,6 +352,16 @@ def _extras(o: dict) -> dict:
             "added_mass": max(0.0, _value(o.get("added_mass"), 0.0)),
             "distance": _value(o.get("distance_m"), sb.R_MIC),
             "r_source": ohm}
+
+
+def _passive(o: dict) -> dict:
+    """The keywords of the radiator page, with the area in the square metres of the model.
+
+    The page asks for the area in square centimetres, because that is what a datasheet of a
+    passive unit gives; 0 means the cone of the driver itself. The grams are those of one
+    radiator, also when the box has more than one of them.
+    """
+    return {"pr_sd": max(0.0, _value(o.get("pr_sd_cm2"), 0.0)) * 1e-4}
 
 
 def _top_design(o: dict, driver) -> st.Design:
@@ -486,6 +508,7 @@ def design_from_options(options: dict):
         return _horn_design(o, driver)
     fields = {key: o[key] for key in OPTION_FIELDS if key in o}
     fields.update(_extras(o))
+    fields.update(_passive(o))
     return sb.Design(driver.with_qts(), **fields)
 
 
@@ -774,6 +797,16 @@ def _nice_step(span: float, want: int = 5) -> float:
     return 10.0 * base
 
 
+def _radiator_travels(curves) -> bool:
+    """Whether a response carries the travel of a passive radiator.
+
+    The model gives every box the curve of the diaphragm, so it is the numbers in it that say
+    whether the cabinet has a radiator; a sealed or a vented one carries the curve empty.
+    """
+    travel = np.asarray((curves or {}).get("radiator_mm", ()), dtype=float)
+    return bool(travel.size) and bool(np.any(np.abs(travel) > 1e-12))
+
+
 # ---------------------------------------------------------------------- the graphs
 class ResponseGraph(QWidget):
     """One curve of the cabinet over the frequency, on the axis of a measurement.
@@ -814,15 +847,18 @@ class ResponseGraph(QWidget):
         self.limit = 0.0
         self.message = ""
         self.series = ()
+        self.limits = ()
         self.extra = 0
         self.head = 0
 
     def set_curve(self, curves, key: str, unit: str = "", limit: float = 0.0,
-                  message: str = "", references=()):
+                  message: str = "", references=(), limits=()):
         """Show `key` of a response dict; `message` says why there is nothing to show.
 
         `references` are the designs that were kept: the name, the colour and the response dict
         of every one of them, drawn thin behind this curve so that the two can be compared.
+        `limits` are the dashed lines that stand beside the limit of the graph, each a
+        `(value, colour, label)`: the Xmax of a radiator lives under that of the driver.
         """
         self.curves = curves
         self.refs = tuple(references or ())
@@ -830,6 +866,7 @@ class ResponseGraph(QWidget):
         self.unit = unit or ""
         self.limit = float(limit or 0.0)
         self.message = str(message or "")
+        self.limits = tuple(limits or ())
         self.series = self._series(key)
         self.extra = 46 if any(own for *_rest, own in self.series) else 0
         self.head = self.LEGEND_ROW if self.series else 0
@@ -841,10 +878,17 @@ class ResponseGraph(QWidget):
         The maximum SPL of a box that takes the heating of its coil seriously shows both: the
         hot curve is what the box does at the power of the design, the cold one is the coil it
         is measured against, and the gap between them is what the coil costs.
+
+        The excursion of a passive box shows the cone and the diaphragm together: they are both
+        in millimetres, and it is exactly the point of the cabinet that the one travels while
+        the other stands still.
         """
         if key == "max_spl" and self.curves is not None and "cold_max_spl" in self.curves:
             return (("max_spl", tr("Hot coil"), "#1565c0", False),
                     ("cold_max_spl", tr("Cold coil"), "#8d6e63", False))
+        if key == "excursion_mm" and _radiator_travels(self.curves):
+            return (("excursion_mm", tr("Driver"), "#1565c0", False),
+                    ("radiator_mm", tr("Radiator"), "#8d6e63", False))
         return GRAPH_CURVES.get(key, ())
 
     def sizeHint(self):
@@ -881,8 +925,7 @@ class ResponseGraph(QWidget):
         self._draw_filter(p, area, lo, hi, gray)
         for _name, colour, f, v in refs:
             self._draw_curve(p, area, lo, hi, f, v, colour, False, 1.0)
-        if self.limit > 0:
-            self._draw_limit(p, area, lo, hi)
+        self._draw_limits(p, area, lo, hi)
         self._draw_curve(p, area, lo, hi, data[0], data[1], QColor("#1565c0"), False)
         self._draw_axes(p, area, lo, hi)
 
@@ -951,6 +994,8 @@ class ResponseGraph(QWidget):
                 hi = max(hi, float(np.max(other[keep])))
         if self.limit > 0:
             lo, hi = min(lo, self.limit), max(hi, self.limit)
+        for value, *_rest in self.limits:
+            lo, hi = min(lo, float(value)), max(hi, float(value))
         if self.key not in ("spl", "max_spl"):
             lo = min(lo, 0.0)
         if hi <= lo:
@@ -999,15 +1044,30 @@ class ResponseGraph(QWidget):
                        Qt.AlignRight | Qt.AlignVCenter, f"{value:g}")
             value += step
 
-    def _draw_limit(self, p, area, lo, hi):
-        """The dashed line the cabinet should not go over, with what it is worth."""
-        y = round(self._y(self.limit, area, lo, hi))
+    def _draw_limit(self, p, area, lo, hi, value=None, colour=None, label: str = "",
+                    below: bool = False):
+        """The dashed line the cabinet should not go over, with what it is worth.
+
+        Without arguments it is the limit of the graph itself; `value`, `colour`, `label` and
+        `below` are for a line that stands beside it, like the Xmax of a radiator under that of
+        the driver, which has to keep its own word and may not hide behind the first one.
+        """
+        value = float(self.limit if value is None else value)
+        y = round(self._y(value, area, lo, hi))
         p.setFont(self._small(p))
-        p.setPen(QPen(QColor(theme.color("warn")), 1.4, Qt.DashLine))
+        p.setPen(QPen(colour or QColor(theme.color("warn")), 1.4, Qt.DashLine))
         p.drawLine(area.left(), int(y), area.right(), int(y))
-        p.drawText(QRect(area.left() + 5, int(y) - 17, area.width() - 10, 14),
+        p.drawText(QRect(area.left() + 5, int(y) + 3 if below else int(y) - 17,
+                         area.width() - 10, 14),
                    Qt.AlignLeft | Qt.AlignVCenter,
-                   f"{self.limit:g} {self.unit}".strip())
+                   label or f"{value:g} {self.unit}".strip())
+
+    def _draw_limits(self, p, area, lo, hi):
+        """The limit of the graph and the lines that stand beside it."""
+        if self.limit > 0:
+            self._draw_limit(p, area, lo, hi)
+        for value, colour, label in self.limits:
+            self._draw_limit(p, area, lo, hi, value, QColor(colour), label, below=True)
 
     def _draw_filter(self, p, area, lo, hi, gray):
         """The gray dashed line: the box of the blue curve, but without the filters."""
@@ -1077,6 +1137,7 @@ class ResponseGraph(QWidget):
         base = np.concatenate([c[3] for c in main]) if main else solo[0][3]
         lo, hi = self._limits(base, others=[r[3] for r in refs])
         self._draw_grid(p, area, lo, hi)
+        self._draw_limits(p, area, lo, hi)
         for _name, colour, f, v in refs:
             self._draw_curve(p, area, lo, hi, f, v, colour, False, 1.0)
         for _label, colour, f, v in solo:
@@ -1833,6 +1894,7 @@ class SpeakerCabinetDialog(QDialog):
         self.tabs.addTab(self._driver_page(), tr("Driver"))
         self.tabs.addTab(self._cabinet_page(), tr("Cabinet"))
         self._port_tab = self.tabs.addTab(self._port_page(), tr("Port"))
+        self._passive_tab = self.tabs.addTab(self._passive_page(), tr("Radiator"))
         self._horn_tab = self.tabs.addTab(self._horn_page(), tr("Horn"))
         self._top_tab = self.tabs.addTab(self._top_page(), tr("Top cabinet"))
         self._hl_top_tab = self.tabs.addTab(self._hl_top_page(), tr("Horn"))
@@ -2018,6 +2080,47 @@ class SpeakerCabinetDialog(QDialog):
         lay.addRow(tr("Port area"), self.port_area)
         lay.addRow(tr("Mouth at"), self.port_side)
         lay.addRow(self.printed_port)
+        return page
+
+    def _passive_page(self) -> QWidget:
+        page = QWidget()
+        lay = QFormLayout(page)
+        self.pr_sd_cm2 = self._spin("pr_sd_cm2", decimals=0, suffix=" cm2")
+        self.pr_sd_cm2.setSpecialValueText(tr("same as the cone"))
+        self.pr_sd_cm2.setToolTip(tr("The area of the diaphragm of one radiator; 0 takes the "
+                                     "area of the cone, as a radiator that came with the "
+                                     "driver has"))
+        self.pr_mms = self._spin("pr_mms", decimals=1, suffix=" g")
+        self.pr_mms.setToolTip(tr("The moving mass of one radiator, without the mass that is "
+                                  "added to it"))
+        self.pr_vas = self._spin("pr_vas", decimals=1, suffix=" l")
+        self.pr_vas.setToolTip(tr("The volume of air whose spring is that of the suspension of "
+                                  "the radiator; without this number there is nothing to tune"))
+        self.pr_qms = self._spin("pr_qms", decimals=1, suffix="")
+        self.pr_qms.setToolTip(tr("How damped the surround of the radiator is; a plain unit is "
+                                  "round 5 and a rubber surround is lower"))
+        self.pr_xmax = self._spin("pr_xmax", decimals=1, suffix=" mm")
+        self.pr_xmax.setSpecialValueText(tr("unknown"))
+        self.pr_xmax.setToolTip(tr("How far the diaphragm may travel in one direction; with it "
+                                    "Volura can say how loud the box gets before the radiator "
+                                    "bottoms"))
+        self.pr_count = self._spin("pr_count", decimals=0, suffix="")
+        self.pr_count.setToolTip(tr("Two radiators of the same area move the same air at half "
+                                    "the speed of one, so each of them travels half as far"))
+        self.pr_added = self._spin("pr_added", decimals=1, suffix=" g")
+        self.pr_added.setSpecialValueText(tr("none"))
+        self.pr_added.setToolTip(tr("The extra mass on every radiator: washers, or the plate "
+                                     "the maker glues in; this is what tunes the box"))
+        self.pr_note = note("")
+        self.pr_note.setWordWrap(True)
+        lay.addRow(tr("Radiator area"), self.pr_sd_cm2)
+        lay.addRow(tr("Moving mass"), self.pr_mms)
+        lay.addRow(tr("Vas"), self.pr_vas)
+        lay.addRow(tr("Qms"), self.pr_qms)
+        lay.addRow(tr("Xmax"), self.pr_xmax)
+        lay.addRow(tr("Number of radiators"), self.pr_count)
+        lay.addRow(tr("Added mass"), self.pr_added)
+        lay.addRow(self.pr_note)
         return page
 
     def _horn_page(self) -> QWidget:
@@ -3047,13 +3150,19 @@ class SpeakerCabinetDialog(QDialog):
         top = is_top(box)
         hl_top = is_horn_top(box)
         sealed = (str(self.top_box.currentData()) if top else box) == "sealed"
+        # a passive box is a box of part 1: the top and the two horns have no radiator of their
+        # own here, and the fields of the radiator are those of the cabinet page
+        passive = box == "passive"
         manual = str(self.alignment.currentData()) == "manual"
         lock = str(self.shape.currentData()) == "lock"
         kind = str(self.port_kind.currentData())
         lo, hi = _port_entry(kind)["count"]
-        # the port page only for a box that has a port: not for a sealed box, a horn or a top
-        # whose woofer box is sealed, and never for a top whose midbass stands on a horn
-        self.tabs.setTabVisible(self._port_tab, not horn and not hl_top and not sealed)
+        # the port page only for a box that has a port: not for a sealed box, a box with a
+        # radiator, a horn or a top whose woofer box is sealed, and never for a top whose
+        # midbass stands on a horn
+        self.tabs.setTabVisible(self._port_tab,
+                                not horn and not hl_top and not sealed and not passive)
+        self.tabs.setTabVisible(self._passive_tab, passive)
         self.tabs.setTabVisible(self._horn_tab, horn)
         self.tabs.setTabVisible(self._top_tab, top or hl_top)
         self.tabs.setTabVisible(self._hl_top_tab, hl_top)
@@ -3075,7 +3184,16 @@ class SpeakerCabinetDialog(QDialog):
         self.qtc_preset.setEnabled(sealed and not horn)
         self._sync_qtc_preset()
         self.vb.setEnabled(manual and not horn)
-        self.fb.setEnabled(manual and not sealed and not horn)
+        # the tuning of a radiator follows from the grams on it, so the field is not for the hand
+        self.fb.setEnabled(manual and not sealed and not horn and not passive)
+        self.pr_sd_cm2.setEnabled(passive)
+        self.pr_mms.setEnabled(passive)
+        self.pr_vas.setEnabled(passive)
+        self.pr_qms.setEnabled(passive)
+        self.pr_xmax.setEnabled(passive)
+        self.pr_count.setEnabled(passive)
+        # an alignment of Volura weighs the radiator out itself
+        self.pr_added.setEnabled(passive and manual)
         self.lock_width.setEnabled(lock and not horn)
         self.lock_height.setEnabled(lock and not horn)
         self.hipass.setEnabled(self.filters.isChecked())
@@ -3153,6 +3271,29 @@ class SpeakerCabinetDialog(QDialog):
                               "costs at full power.")
         return words
 
+    def _show_passive(self, design):
+        """The line under the fields of the radiator: the tuning its mass gives the box."""
+        if str(self.box.currentData()) != "passive" or not isinstance(design, sb.Design):
+            return
+        if not design.has_radiator:
+            self.pr_note.setText(tr("Without the mass and the Vas of a radiator this box is a "
+                                    "sealed one."))
+            return
+        if str(self.alignment.currentData()) == "manual":
+            self.pr_note.setText(tr("That radiator tunes this box to {f} Hz.").format(
+                f=round(design.pr_fb, 1)))
+        else:
+            self.pr_note.setText(tr("{what} puts {a} g extra on every radiator ({m} g in "
+                                    "all), which tunes this box to {f} Hz.").format(
+                                        what=str(sb.ALIGNMENT_LABELS[design.alignment]),
+                                        a=round(design.pr_added, 1),
+                                        m=round(design.pr_mms + design.pr_added, 1),
+                                        f=round(design.pr_fb, 1)))
+            # the greyed field shows the grams the alignment weighed out, not "none"
+            blocked = self.pr_added.blockSignals(True)
+            self.pr_added.setValue(round(design.pr_added, 1))
+            self.pr_added.blockSignals(blocked)
+
     # ------------------------------------------------------------------ recomputing
     def _recompute(self):
         """The cabinet of the fields: its curves, its warnings and its panels."""
@@ -3182,6 +3323,7 @@ class SpeakerCabinetDialog(QDialog):
             return
         self._design = built
         self.box_sketch.set_design(design)
+        self._show_passive(built)
         self._curves = curves
         self._parts = parts
         self._warnings = list(warns)
@@ -3439,10 +3581,21 @@ class SpeakerCabinetDialog(QDialog):
         horn = is_horn(box)
         sealed = box == "sealed"
         driver = self._chosen_driver()
-        limit, words = 0.0, ""
+        limit, words, limits = 0.0, "", ()
         if key == "excursion_mm":
             limit = driver.xmax if driver is not None else 0.0
             words = tr("The dashed line is the maximum excursion Xmax of the driver.")
+            if _radiator_travels(self._curves):
+                # the diaphragm of the radiator comes with the cone on the one millimetre axis,
+                # in the brown of the line that says where it bottoms
+                xmax = float(getattr(self._design, "pr_xmax", 0.0) or 0.0)
+                words = (tr("The dashed lines are the maximum excursion Xmax of the driver and "
+                            "of the radiator; the brown diaphragm travels where the cone of the "
+                            "driver stands still.") if xmax > 0 else
+                         tr("The brown curve is the travel of the radiator; fill in its Xmax to "
+                            "see where the diaphragm bottoms."))
+                if xmax > 0:
+                    limits = ((xmax, "#8d6e63", tr("Radiator {v} mm").format(v=f"{xmax:g}")),)
         elif key == "port_ms":
             if horn:
                 limit = sh.MOUTH_VMAX
@@ -3482,7 +3635,8 @@ class SpeakerCabinetDialog(QDialog):
             message = tr("This cabinet has no port.")
         self._set_graph_note(words)
         self.graph.set_curve(None if message and self._curves is not None else self._curves,
-                             key, unit, limit, message, self._reference_series())
+                             key, unit, limit, message, self._reference_series(),
+                             limits=limits)
 
     def _draw_top(self, key: str = "spl"):
         """The chosen curve of the top.

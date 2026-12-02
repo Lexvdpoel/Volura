@@ -23,7 +23,7 @@ from . import (speaker_box as sb, speaker_horn as sh, speaker_hornload as hl,
 from .speaker_drivers import known_drivers
 
 #: the kinds the dialog offers, as its combo box names them
-KINDS = ("sealed", "vented", "front_horn", "tapped_horn", "top", "hl_top")
+KINDS = ("sealed", "vented", "passive", "front_horn", "tapped_horn", "top", "hl_top")
 _DEFAULTS: dict = {}
 
 
@@ -50,6 +50,12 @@ def default_design(kind: str):
     drv = subs[0]
     if kind in ("sealed", "vented"):
         out = sb.align(sb.Design(drv, box=kind, alignment="flat", port_kind="slot"))
+    elif kind == "passive":
+        # the closed box with a plate in the front instead of a duct: the round numbers of a
+        # 15" unit, so that the picture of the type is the picture of a tuned radiator
+        pr = sb.Design(drv, box="passive", alignment="manual", vb=45.0,
+                       pr_mms=60.0, pr_vas=120.0, pr_qms=6.0, pr_xmax=8.0)
+        out = pr.with_(pr_added=sb.pr_added_for(pr, 40.0))
     elif kind in ("front_horn", "tapped_horn"):
         out = sh.align(sh.Design(drv, horn="front" if kind == "front_horn" else "tapped"))
     elif kind == "hl_top":
@@ -128,6 +134,18 @@ def _driver(p: QPainter, view: _View, u: float, v: float, dia: float, depth: flo
     p.drawRect(view.rect(a, v - m / 2, b, v + m / 2))
 
 
+def _radiator(p: QPainter, view: _View, c: dict, t: float, D: float, v0: float, v1: float):
+    """The radiator in the front wall, edge on: the plate in the cut, the flange over the wall
+    and the mass on the diaphragm; a cone has neither the flange nor the mass."""
+    flange = max(6.0, 0.10 * D)
+    p.setPen(QPen(c["edge"], 1.0))
+    p.setBrush(c["cone"])                                          # the diaphragm
+    p.drawRect(view.rect(-t - flange, v0, 0.0, v1))
+    p.setBrush(c["magnet"])                                        # the mass upon it
+    p.drawRect(view.rect(-t - flange, v0 + 0.2 * (v1 - v0), -t - 0.45 * flange,
+                         v1 - 0.2 * (v1 - v0)))
+
+
 def _walls(p: QPainter, view: _View, c: dict, D: float, H: float, t: float, recess: float,
            openings=()):
     """The bottom, the lid, the back and the front of a box of inside D x H, the front `recess`
@@ -199,7 +217,13 @@ def _box(p: QPainter, rect: QRectF, design, top: bool = False):
         cz = float(cab["cd_center"][1])
         mh, L = float(w["mouth_h"]), float(w["L"])
         openings.append((cz - mh / 2, cz + mh / 2))
+    # a radiator takes the place of the mouth of a duct: the cut meets the plate in the front
+    pr = (0.06 * H, 0.46 * H) if (not top and d.box == "passive" and d.has_radiator) else None
+    if pr is not None:
+        openings.append(pr)
     _walls(p, view, c, D, H, t, r, openings)
+    if pr is not None:
+        _radiator(p, view, c, t, D, pr[0], pr[1])
     rim = sb.brace_rim(cab["inner"], t)
     for z in cab.get("braces", []):                                 # window braces, end on
         _wood(p, c, view.rect(0.0, z, rim, z + t))

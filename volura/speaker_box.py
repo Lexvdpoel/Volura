@@ -201,8 +201,8 @@ KINDS = {
 }
 #: Hz, the band over which the flatness and the low end of an alignment are measured
 BAND_LO, BAND_TOP = 12.0, 500.0
-#: what the box of the cabinet is: a spring or a Helmoltz resonator
-BOX_TYPES = ("sealed", "vented")
+#: what the box of the cabinet is: a spring, a Helmoltz resonator or a passive radiator
+BOX_TYPES = ("sealed", "vented", "passive")
 #: how the drivers sit: none, or an isobaric pair with the second driver behind the first
 #: (`front_to_back`) or with its cone facing the cone of the first (`face_to_face`)
 ISOBARIC_KINDS = ("off", "face_to_face", "front_to_back")
@@ -290,6 +290,12 @@ PORT_KINDS = {
 }
 #: Hz, the fallback tuning when a design has none yet (a fraction of fs)
 FB_FALLBACK = 0.4
+#: the mechanical Q of a passive radiator the dialog starts from: the suspension of a
+#: radiator is a rubber or foam surround and its losses are low; Small measured Qms of some
+#: 3 to 10 on the units he describes ("Passive-radiator loudspeaker systems", JAES 22 (1974))
+PR_QMS_DEFAULT = 5.0
+#: the number of passive radiators a cabinet can hold
+PR_COUNT_MIN, PR_COUNT_MAX = 1, 4
 #: how the panels are joined: butt joints for a normal board, the joints of `boxgen` for a
 #: thin sheet
 JOINTS = ("butt", "fingers")
@@ -382,6 +388,14 @@ class Design:
 
     `isobaric` puts the drivers in isobaric pairs, so `count` counts the pairs and `cones`
     says how many drivers really sit in the cabinet; see `group`.
+
+    A `passive` box replaces the port with one or more passive radiators: a cone without a
+    motor. `pr_mms` is its moving mass in grams (with its air load), `pr_vas` the equivalent
+    volume of its suspension in litres, `pr_qms` its mechanical Q, `pr_sd` the area of its
+    diaphragm in square metres - 0 takes the `Sd` of the driver, which is what a radiator
+    bought for that driver usually has - `pr_xmax` its peak travel in millimetres,
+    `pr_count` how many of them the cabinet holds and `pr_added` the grams of extra mass on
+    every one of them, which is the usual way of tuning a radiator down.
     """
 
     def __init__(self, driver: Driver, count: int = 1, wiring: str = "parallel",
@@ -398,7 +412,10 @@ class Design:
                  show_driver: bool = True, braces: bool = True, recess: float = 0.0,
                  air: sa.Air = None, added_mass: float = 0.0, distance: float = R_MIC,
                  r_source: float = 0.0, hot_coil: bool = False,
-                 isobaric: str = "off"):
+                 isobaric: str = "off",
+                 pr_sd: float = 0.0, pr_mms: float = 0.0, pr_vas: float = 0.0,
+                 pr_qms: float = PR_QMS_DEFAULT, pr_xmax: float = 0.0,
+                 pr_count: int = 1, pr_added: float = 0.0):
         self.driver = driver
         self.count = int(count)
         self.wiring = wiring if wiring in ("parallel", "series") else "parallel"
@@ -438,6 +455,15 @@ class Design:
         self.distance = _num(distance, tr("Listening distance"))
         self.r_source = max(0.0, _num(r_source, tr("Cable resistance")))
         self.hot_coil = bool(hot_coil)
+        # the passive radiator; pr_sd 0 means: the area of the cone of the driver. Small,
+        # "Passive-radiator loudspeaker systems", JAES 22 (1974).
+        self.pr_sd = max(0.0, _num(pr_sd, tr("Radiator area")))
+        self.pr_mms = max(0.0, _num(pr_mms, tr("Radiator moving mass")))
+        self.pr_vas = max(0.0, _num(pr_vas, tr("Radiator compliance volume")))
+        self.pr_qms = max(0.0, _num(pr_qms, tr("Radiator Qms")))
+        self.pr_xmax = max(0.0, _num(pr_xmax, tr("Radiator excursion")))
+        self.pr_count = int(pr_count)
+        self.pr_added = max(0.0, _num(pr_added, tr("Added mass")))
 
     # ------------------------------------------------------------- the settings
 
@@ -464,7 +490,37 @@ class Design:
     @property
     def ql_used(self) -> float:
         """Ql of the box: the option, else the usual value of the box type."""
-        return self.ql if self.ql > 0 else (QL_SEALED if self.box == "sealed" else QL_VENTED)
+        if self.ql > 0:
+            return self.ql
+        if self.box == "passive":
+            return QL_VENTED if self.has_radiator else QL_SEALED
+        return QL_SEALED if self.box == "sealed" else QL_VENTED
+
+    @property
+    def pr_fb(self) -> float:
+        """Hz, the tuning of a passive box: `fb = sqrt((1 / Cab + 1 / Cmp) / Map) / (2 pi)`
+        of Small (JAES 22 (1974)). With an infinitely soft suspension that is the Helmholtz
+        tuning of a duct, which is what makes a radiator the port of a vented box; with a
+        real one it sits above the free-air resonance of the radiator itself. 0 when the box
+        has no radiator or no volume yet."""
+        if not self.has_radiator or self.vb <= 0:
+            return 0.0
+        pr = radiator(self)
+        cab = self.vb * 1e-3 / (self.rho * self.c ** 2)
+        return math.sqrt((1.0 / cab + 1.0 / pr["cap"]) / pr["map"]) / (2.0 * math.pi)
+
+    @property
+    def pr_sd_used(self) -> float:
+        """m2, the area of one passive radiator: the field, else the `Sd` of the driver
+        (which the drivers are quoted in, square centimetres)."""
+        return self.pr_sd if self.pr_sd > 0 else max(0.0, float(self.driver.sd)) * 1e-4
+
+    @property
+    def has_radiator(self) -> bool:
+        """Whether this design has a radiator the model can calculate: a passive box with a
+        moving mass and a suspension filled in. Without them the box is only a spring again."""
+        return (self.box == "passive" and self.pr_mms > 0.0 and self.pr_vas > 0.0
+                and self.pr_sd_used > 0.0)
 
     @property
     def hipass_used(self) -> float:
@@ -473,9 +529,10 @@ class Design:
             return 0.0
         if self.hipass > 0:
             return self.hipass
-        if self.box != "vented" or self.fb <= 0:
+        fb = self.pr_fb if self.box == "passive" else self.fb
+        if self.box == "sealed" or fb <= 0:
             return 0.0
-        return HIPASS_FACTOR * self.fb
+        return HIPASS_FACTOR * fb
 
     @property
     def lowpass_used(self) -> float:
@@ -522,6 +579,7 @@ _DESIGN_FIELDS = (
     "filters",
     "hipass", "lowpass", "ql", "qp", "terminal", "tnuts", "show_driver", "braces", "recess",
     "air", "added_mass", "distance", "r_source", "hot_coil", "isobaric",
+    "pr_sd", "pr_mms", "pr_vas", "pr_qms", "pr_xmax", "pr_count", "pr_added",
 )
 
 
@@ -561,6 +619,15 @@ def clamp(design: Design) -> Design:
     out.hot_coil = bool(getattr(design, "hot_coil", False))
     iso = str(getattr(design, "isobaric", "off"))
     out.isobaric = iso if iso in ISOBARIC_KINDS else "off"
+    out.pr_sd = max(0.0, float(getattr(design, "pr_sd", 0.0) or 0.0))
+    out.pr_mms = max(0.0, float(getattr(design, "pr_mms", 0.0) or 0.0))
+    out.pr_vas = max(0.0, float(getattr(design, "pr_vas", 0.0) or 0.0))
+    out.pr_qms = (PR_QMS_DEFAULT if float(getattr(design, "pr_qms", 0.0) or 0.0) <= 0.0
+                  else max(0.5, float(design.pr_qms)))
+    out.pr_xmax = max(0.0, float(getattr(design, "pr_xmax", 0.0) or 0.0))
+    out.pr_count = min(PR_COUNT_MAX, max(PR_COUNT_MIN, int(getattr(design, "pr_count", 1)
+                                                           or PR_COUNT_MIN)))
+    out.pr_added = max(0.0, float(getattr(design, "pr_added", 0.0) or 0.0))
     if not isinstance(getattr(design, "air", None), sa.Air):
         out.air = sa.DEFAULT
     return out
@@ -694,14 +761,152 @@ def group(driver, count: int = 1, wiring: str = "parallel", air: sa.Air = None,
     }
 
 
+def radiator(design: Design) -> dict:
+    """The lumped elements of the passive radiators of a design, in acoustic SI units.
+
+    Small, "Passive-radiator loudspeaker systems", JAES 22 (1974): a radiator is a cone
+    without a motor - a moving mass `Mmp` with the air it loads itself with, the compliance
+    `Cmp` of its suspension and the loss `Rmp` of that surround, all three in series and the
+    branch in parallel with the air of the box, exactly where the port of a vented box
+    stands. Its area `Sd` turns the mechanical numbers into acoustic ones as it does for a
+    cone, so `n` radiators of one type are one radiator of `n` times the mass and `n` times
+    the area, with the compliances in parallel. The compliance follows from `Vas_pr`, the
+    equivalent volume of the suspension, and is `Vas_pr / (rho c^2)` in acoustic units
+    whatever the area - the same thing a `Vas` is for a driver. `pr_added` grams go on every
+    radiator; that is how a radiator is tuned down, since its mass cannot be chosen freely
+    the way the length of a duct can.
+
+    The dict is the group of all of them together, as `group` gives that for drivers:
+    `map`, `cap` and `rap` for the branch, `sd` the total area, `fs` the free-air resonance
+    of one radiator with its own suspension - which is below the tuning of the box, as
+    `pr_fb` is always above it - and an empty dict when there is nothing to calculate.
+    """
+    if not design.has_radiator:
+        return {}
+    n = max(1, int(design.pr_count))
+    sd = design.pr_sd_used
+    rc2 = design.rho * design.c ** 2
+    mms = (design.pr_mms + design.pr_added) * 1e-3           # kg, of one radiator
+    cms = design.pr_vas * 1e-3 / (rc2 * sd ** 2)
+    w = 1.0 / math.sqrt(mms * cms)
+    return {"n": n, "sd": n * sd, "sd_one": sd,
+            "map": mms / sd ** 2 / n, "cap": cms * sd ** 2 * n,
+            "rap": w * mms / sd ** 2 / n / max(0.5, design.pr_qms),
+            "mms": n * mms, "cms": cms / n, "fs": w / (2.0 * math.pi),
+            "xmax": design.pr_xmax}
+
+
+def pr_added_for(design: Design, fb: float) -> float:
+    """grams of extra mass on every radiator that tune this box to `fb`.
+
+    The tuning is `Map = (1 / Cab + 1 / Cmp) / (2 pi fb)^2` (Small, JAES 22 (1974)), and the
+    mass of the branch is the mass of one radiator with what is added to it over `n Sd^2`.
+    A radiator that is already heavy enough to tune lower than `fb` needs nothing, so the
+    answer is 0 grams and the box tunes lower than asked.
+    """
+    if not design.has_radiator or design.vb <= 0:
+        return 0.0
+    f = _num(fb, tr("Tuning"))
+    if f <= 0:
+        return 0.0
+    rc2 = design.rho * design.c ** 2
+    cab = design.vb * 1e-3 / rc2
+    n = max(1, int(design.pr_count))
+    cap = n * design.pr_vas * 1e-3 / rc2                     # the suspensions in parallel
+    need = (1.0 / cab + 1.0 / cap) / (2.0 * math.pi * f) ** 2   # acoustic mass, the branch
+    one = need * n * design.pr_sd_used ** 2 * 1e3               # grams, of one radiator
+    return max(0.0, one - design.pr_mms)
+
+
+#: a passive radiator has to take the volume displacement of the cone more than once over
+#: about the tuning - the cone stands still there and the radiator does the work (Small) -
+#: and twice over is the rule of thumb designers ask for
+PR_VD_RULE = 2.0
+
+
+#: g, the total moving mass of one radiator above which the dialog starts to doubt the
+#: suspension: a few tens of grams of washers on a radiator is everyday practice, a
+#: kilogramme says that the spring of the unit is far too stiff for this box and this
+#: tuning, and that a unit with a softer suspension does the same job with a fraction of it
+PR_GRAMS_MANY = 1000.0
+
+
+def pr_vd_ratio(design: Design) -> float:
+    """the volume displacement of the radiators over that of the drivers of this design.
+
+    Both are `n Sd Xmax` in the same units, so the ratio needs no constants. It is what
+    `PR_VD_RULE` is counted on; 0.0 says nothing can be said, which is the case for a box
+    without a radiator, a radiator without an Xmax of its own or a driver without excursion.
+    """
+    if not design.has_radiator or design.pr_xmax <= 0.0:
+        return 0.0
+    drv = (max(0.0, float(design.driver.sd)) * max(0.0, float(design.driver.xmax))
+           * max(1, int(design.count)))
+    if drv <= 0.0:
+        return 0.0
+    pr = design.pr_sd_used * 1e4 * design.pr_xmax * max(1, int(design.pr_count))
+    return pr / drv
+
+
+def radiator_warnings(design: Design) -> list:
+    """What is wrong with the radiator of this design, as sentences for the dialog.
+
+    The two things worth saying are that there is no radiator to calculate with yet - in
+    which case the box is a sealed one and the curves say so - and that the rule of thumb of
+    `PR_VD_RULE` is not met, which means the radiator runs out of travel before the cone
+    does. A mass above `PR_GRAMS_MANY` is pointed out too: such a weight on one radiator is
+    not how these units are tuned. `design` is the design as it is built, so that the grams
+    the alignment weighed out are in it.
+    """
+    if design.box != "passive":
+        return []
+    if not design.has_radiator:
+        return [tr("This box has no passive radiator to calculate with: fill in the moving "
+                   "mass and the suspension of one, and until then the box is a sealed one.")]
+    out = []
+    ratio = pr_vd_ratio(design)
+    if 0.0 < ratio < PR_VD_RULE:
+        out.append(tr("The radiator takes {ratio} times the volume displacement of the driver; "
+                      "about the tuning it has to take it {rule} times over, so give it more "
+                      "area or more excursion.").format(ratio=round(ratio, 1),
+                                                        rule=round(PR_VD_RULE)))
+    grams = design.pr_mms + design.pr_added
+    if grams > PR_GRAMS_MANY:
+        out.append(tr("That is {m} g on one radiator: no radiator wants that much weight on "
+                      "it, so the suspension of this unit is too stiff for this box and this "
+                      "tuning - look for one with a softer suspension.").format(m=round(grams)))
+    return out
+
+
+def vent_branch(design: Design, e: dict) -> bool:
+    """Whether the box has a branch in parallel with its air: the duct of a vented box or
+    the radiator of a passive one. A passive box whose radiator is not filled in yet is
+    only a spring, so it has none."""
+    return (design.box == "vented"
+            or (design.box == "passive" and e.get("cap_pr", 0.0) > 0.0))
+
+
+def branch_impedance(e: dict, design: Design, jw):
+    """The impedance of that branch: the air of a duct, or the mass, the suspension and the
+    surround of a radiator, which is the same with a compliance in series."""
+    z = jw * e["map"] + e["rap"]
+    if e.get("cap_pr", 0.0) > 0.0:
+        z = z + 1.0 / (jw * e["cap_pr"])
+    return z
+
+
 def elements(design: Design) -> dict:
     """The elements of one design: the group, the box and the port, in SI units.
 
     `vb_m3` is the net air volume, `cab` its acoustic compliance and `ral` the leakage in
     parallel. For a vented box `ap` is the area of one port (m2), `leff` the Helmholtz
-    length and `map` and `rap` the mass and the resistance of the air in it. The spring of
-    the box and the mass of the port are taken with the air of the design, as are the
-    elements of the driver; see `group`.
+    length and `map` and `rap` the mass and the resistance of the air in it. A passive box
+    has the same two keys for its radiator - `map` its acoustic mass and `rap` the loss of
+    its surround - along with `cap_pr`, the compliance of that suspension; for a box with a
+    duct or a radiator the tuning is not an input but a number of the design, so `fb` is
+    what the branch and the air of the box make together. The spring of the box and the mass
+    of the port are taken with the air of the design, as are the elements of the driver; see
+    `group`.
     """
     g = group(design)
     vb = _num(design.vb, "Vb")
@@ -711,15 +916,19 @@ def elements(design: Design) -> dict:
     out = dict(g)
     out["vb_m3"] = vb * 1e-3
     out["cab"] = out["vb_m3"] / rc2
-    fb = design.fb if design.fb > 0 else FB_FALLBACK * g["fs"]
-    out["fb"] = fb
-    out["ral"] = design.ql_used / (2.0 * math.pi * fb * out["cab"])
+    out["fb"] = design.fb if design.fb > 0 else FB_FALLBACK * g["fs"]
     out["map"] = out["rap"] = out["ap"] = out["leff"] = 0.0
+    out["cap_pr"] = 0.0
     if design.box == "vented":
         # Helmholtz: the mass of the plug only needs Leff / Ap, which fb and Vb fix.
-        out["map"] = rc2 / ((2.0 * math.pi * fb) ** 2 * out["vb_m3"])
+        out["map"] = rc2 / ((2.0 * math.pi * out["fb"]) ** 2 * out["vb_m3"])
         if design.qp > 0:
-            out["rap"] = out["map"] * 2.0 * math.pi * fb / design.qp
+            out["rap"] = out["map"] * 2.0 * math.pi * out["fb"] / design.qp
+    elif design.has_radiator:
+        pr = radiator(design)
+        out["map"], out["cap_pr"], out["rap"] = pr["map"], pr["cap"], pr["rap"]
+        out["fb"] = design.pr_fb            # the tuning follows from the radiator and the box
+    out["ral"] = design.ql_used / (2.0 * math.pi * out["fb"] * out["cab"])
     return out
 
 
@@ -769,22 +978,24 @@ def frequencies(count: int = 241):
 
 
 def box_admittance(e: dict, design: Design, jw) -> np.ndarray:
-    """The acoustic admittance of the box: the compliance, the leakage and the port.
+    """The acoustic admittance of the box: the compliance, the leakage and the branch.
 
-    The port branch is only there for a vented box; `Zb`, the impedance of the box, is the
-    reciprocal of this and stands in series with the loop of the driver.
+    The branch is the duct of a vented box or the radiator of a passive one - a port is that
+    with its compliance gone; `Zb`, the impedance of the box, is the reciprocal of this and
+    stands in series with the loop of the driver.
     """
     y = jw * e["cab"] + 1.0 / e["ral"]
-    if design.box == "vented":
-        y = y + 1.0 / (jw * e["map"] + e["rap"])
+    if vent_branch(design, e):
+        y = y + 1.0 / branch_impedance(e, design, jw)
     return y
 
 
 def loop_currents(design: Design, freqs, power: float, filtered: bool = True) -> tuple:
-    """The volume velocities of one design at `power` watts: the cone, the port and both.
+    """The volume velocities of one design at `power` watts: the cone, the branch and both.
 
     Returns `(Ud, Up, U0, Zb)` as arrays in m3/s (and Pa s / m5 for `Zb`): `Ud` the cone
-    into the box, `Up` out of the port and `U0` what sounds, the two of them cancelling
+    into the box, `Up` out of the port - or the volume velocity of the radiators, which the
+    box pressure drives the same way - and `U0` what sounds, the two of them cancelling
     each other above fb. With `filtered` the source pressure is multiplied by the subsonic
     filter and the low-pass, so the excursion below fb is that of the signal that really
     reaches the amplifier.
@@ -805,8 +1016,8 @@ def loop_currents(design: Design, freqs, power: float, filtered: bool = True) ->
     if filtered:
         pg = pg * filter_response(f, design)
     ud = pg / loop
-    if design.box == "vented":
-        up = (ud * zb) / (jw * e["map"] + e["rap"])
+    if vent_branch(design, e):
+        up = (ud * zb) / branch_impedance(e, design, jw)
     else:
         up = np.zeros(f.shape, dtype=complex)
     return ud, up, ud - up, zb
@@ -850,8 +1061,9 @@ def response(driver: Driver, design: Design, freqs=None, power=None) -> dict:
     `spl` is the dB SPL at the listening distance of the design (half space, so a cabinet on
     the floor; `free_space` of the design gives the free field of `4 pi r`),
     `excursion_mm` the peak cone excursion of one driver, `port_ms` the peak air velocity in
-    the port and `impedance` the complex ohmic load of the amplifier. `filter_db` is what
-    the subsonic filter and the low-pass do, so the dialog can draw them as dotted lines.
+    the port, `radiator_mm` the peak travel of one passive radiator and `impedance` the
+    complex ohmic load of the amplifier. `filter_db` is what the subsonic filter and the
+    low-pass do, so the dialog can draw them as dotted lines.
 
     Along with these the dict carries how loud the design gets: `max_spl` is the dB SPL at
     which the first limit is reached, `max_spl_w` the wattage that does it, `max_spl_limit`
@@ -885,6 +1097,10 @@ def response(driver: Driver, design: Design, freqs=None, power=None) -> dict:
     if design.box == "vented" and design.port_area > 0:
         ap = design.port_area * design.port_count * 1e-6                   # mm2 -> m2
         port = math.sqrt(2.0) * np.abs(up) / max(ap, 1e-9)
+    travel = np.zeros(f.shape)
+    if design.has_radiator:
+        travel = math.sqrt(2.0) * np.abs(up) / (np.maximum(w, 1e-9)
+                                                * radiator(design)["sd"]) * 1000.0
     z = impedance(e, design, f, zb)
     # V rms at the amplifier's output: the filters sit in the processor before it, so the
     # voltage it swings follows them, as the cone does
@@ -894,6 +1110,7 @@ def response(driver: Driver, design: Design, freqs=None, power=None) -> dict:
     force = e["mms"] * xpeak * w ** 2                 # N, all the cones pushing the baffle
     accel = xpeak * w ** 2 / math.sqrt(2.0)           # m/s2, rms acceleration of the cone
     out = {"freqs": f, "spl": spl, "excursion_mm": excursion, "port_ms": port,
+           "radiator_mm": travel,
            "impedance": z,
            "current_a": v / np.abs(z),                                   # A rms
            "power_w": v ** 2 * np.real(1.0 / z),                         # W, real
@@ -901,7 +1118,7 @@ def response(driver: Driver, design: Design, freqs=None, power=None) -> dict:
            "force_n": force, "accel_ms2": accel,
            "filter_db": 20.0 * np.log10(np.abs(filter_response(f, design)) + 1e-30),
            "amp_v": v, "cone": ud, "port_flow": up}
-    out.update(_max_spl(design, f, spl, excursion, port, p))
+    out.update(_max_spl(design, f, spl, excursion, port, p, travel))
     out["phase_deg"], out["delay_ms"] = phase_delay(1j * w * u0, f)
     if e["re_hot"] > e["re"]:
         cold = response(design.driver, design.with_(hot_coil=False), f, p)
@@ -924,6 +1141,7 @@ def power_ceiling(design: Design) -> float:
 
 #: what holds the maximum SPL down, in the words of the summary
 SPL_LIMITS = {"excursion": tr("excursion"), "port": tr("port velocity"),
+              "radiator": tr("radiator excursion"),
               "throat": tr("throat velocity"), "mouth": tr("mouth velocity"),
               "woofer": tr("woofer power"), "cd": tr("horn driver power"),
               "power": tr("power")}
@@ -1035,14 +1253,16 @@ def spl_ceiling(freqs, spl, limits) -> dict:
             "max_spl_text": max_spl_text([keys[i] for i in who], f)}
 
 
-def _max_spl(design: Design, freqs, spl, excursion, port, power) -> dict:
+def _max_spl(design: Design, freqs, spl, excursion, port, power, radiator_mm=None) -> dict:
     """The ceiling of a box, out of the curves that `power` watts give.
 
     Three limits take turns: the cone that reaches Xmax, the air of the port that reaches
-    `port_vmax`, and the coil that reaches the rating of the drivers, or the wattage of the
-    design when the user set one that is lower. A vented box that has no port area yet has no
-    port limit; it gets one when the port is sized. Along with the keys of `spl_ceiling` this
-    gives `max_spl_w`, the wattage that reaches the ceiling.
+    `port_vmax` - or the travel of a passive radiator that reaches its own Xmax, which is
+    the same job done by a cone instead of by a duct - and the coil that reaches the rating
+    of the drivers, or the wattage of the design when the user set one that is lower. A
+    vented box that has no port area yet has no port limit; it gets one when the port is
+    sized. Along with the keys of `spl_ceiling` this gives `max_spl_w`, the wattage that
+    reaches the ceiling.
     """
     p = max(_num(power, tr("Power")), 1e-30)
     limits = []
@@ -1051,6 +1271,10 @@ def _max_spl(design: Design, freqs, spl, excursion, port, power) -> dict:
         limits.append(("excursion", excursion, xmax, 1.0))
     if design.box == "vented" and design.port_area > 0:
         limits.append(("port", port, port_vmax(design), 1.0))
+    elif (design.has_radiator and design.pr_xmax > 0 and radiator_mm is not None
+          and np.size(radiator_mm)):
+        limits.append(("radiator", np.asarray(radiator_mm, dtype=float),
+                       design.pr_xmax, 1.0))
     limits.append(("power", np.full(np.shape(spl), p), power_ceiling(design), 2.0))
     out = spl_ceiling(freqs, spl, limits)
     out["max_spl_w"] = out["max_spl_gain"] * max(_num(power, tr("Power")), 0.0)
@@ -1288,17 +1512,20 @@ def _score_qc(design: Design, band: dict) -> float:
     return out
 
 
-def _search(design: Design, vbs, fbs, score, keep_vb: bool = False) -> tuple:
+def _search(design: Design, vbs, fbs, score, keep_vb: bool = False, make=None) -> tuple:
     """The best `(vb, fb)` on the grid, refined twice around the winner.
 
     With `keep_vb` the volume stays what the caller gave (the compact alignment), and only
-    the tuning is refined.
+    the tuning is refined. `make` builds the candidate of a pair; a box that tunes itself by
+    something else than the two numbers - a passive radiator with its added mass - passes a
+    function that fills in that number too.
     """
+    make = make if make is not None else (lambda d, vb, fb: d.with_(vb=vb, fb=fb))
     best = (float(vbs[len(vbs) // 2]), float(fbs[len(fbs) // 2]), math.inf)
     for _ in range(3):
         for vb in vbs:
             for fb in fbs:
-                d = design.with_(vb=vb, fb=fb)
+                d = make(design, vb, fb)
                 try:
                     s = score(d, bandwidth(d))
                 except (ValueError, ZeroDivisionError, OverflowError):
@@ -1444,11 +1671,58 @@ def table_point(design: Design) -> tuple:
     return g["vas"] * 1e3 / alpha, g["fs"] * h
 
 
+def _tuned_passive(design: Design, vb: float, fb: float) -> Design:
+    """litre and Hz: the box of `vb` with the grams on the radiator that tune it to `fb`.
+
+    Mass is the only thing a designer can add to a radiator, so a tuning under the free
+    tuning of the radiator itself cannot be had and is left at what the radiator gives; see
+    `pr_added_for`. `fb` of the answer is the tuning that was really reached.
+    """
+    d = design.with_(vb=vb, pr_added=0.0)
+    d = d.with_(pr_added=pr_added_for(d, fb))
+    return d.with_(fb=d.pr_fb)
+
+
+def _align_passive(design: Design) -> Design:
+    """A copy of a passive `design` with its volume and its grams filled in.
+
+    The box of a radiator is aligned like a vented one - the same searches, the same tables -
+    because a radiator is a duct whose mass is weighed out instead of sawn: see `radiator`.
+    So the tuning the alignment asks for is reached with the grams of `pr_added` and the
+    volume stays the number the search picked. "manual" keeps the volume the user filled in
+    and only weighs out the mass; a passive box without the data of a radiator has nothing to
+    tune and is aligned as the sealed box it sounds like.
+    """
+    d = design
+    if not d.has_radiator:
+        # nothing to weigh out: without the data of a radiator the box is a sealed one, and
+        # it stays a passive box so that the dialog keeps the page the user chose
+        return align(d.with_(box="sealed")).with_(box="passive")
+    if d.alignment == "manual" and d.vb > 0:
+        return _tuned_passive(d, d.vb, d.fb if d.fb > 0 else group(d)["fs"])
+    if d.alignment in VENTED_TABLES or d.alignment == "qc":
+        return _tuned_passive(d, *table_point(d))
+    start = _search_volume(d)
+    fs = group(d)["fs"]
+    if d.alignment == "compact":
+        vb = d.vb if d.vb > 0 else start
+        _, fb = _search(d.with_(vb=vb), np.array([vb]),
+                        np.linspace(0.35 * fs, 1.3 * fs, 15), _score_compact,
+                        keep_vb=True, make=_tuned_passive)
+    else:
+        vb, fb = _search(d, np.geomspace(start / 12.0, start * 6.0, 15),
+                         np.linspace(0.35 * fs, 1.3 * fs, 15), _score_flat,
+                         make=_tuned_passive)
+    return _tuned_passive(d, vb, fb)
+
+
 def align(design: Design) -> Design:
     """A copy of `design` with the volume and the tuning filled in by its alignment.
 
     Sealed: the box of `qtc`. Vented and "flat": the smallest box whose passband stays
     within FLAT_RIPPLE dB down to about fs, which is the classical aligned alignment.
+    Passive: the same search and the same tables, with the tuning reached by the grams on
+    the radiator; see `_align_passive`.
     "qb3", "sbb4", "c4", "ebs" and "qc": the volume and the tuning of the table of that
     named design, see `VENTED_TABLES` and `table_point`. "compact": the volume the user
     filled in (or the flat one when that is still empty)
@@ -1464,6 +1738,8 @@ def align(design: Design) -> Design:
         qtc = d.qtc if d.qtc > 0 else QTC_FLAT
         return d.with_(vb=sealed_volume(d, qtc=qtc),
                        fb=sealed_fc(d, qtc=qtc))
+    if d.box == "passive":
+        return _align_passive(d)
     if d.alignment == "manual" and d.vb > 0 and d.fb > 0:
         return d.with_(port_area=d.port_area or default_port_area(d))
     if d.alignment in VENTED_TABLES or d.alignment == "qc":
@@ -2974,6 +3250,14 @@ def cabinet(design: Design) -> dict:
     if got is not None:
         return got
     d = clamp(design)
+    if d.box == "passive" and d.has_radiator:
+        if d.alignment == "manual":
+            if d.vb > 0.0:
+                d = d.with_(fb=d.pr_fb)       # the tuning follows from the mass on it
+        else:
+            # the grams are the work of the alignment, so a volume that still stands in the
+            # fields of an earlier manual design may not keep it from searching them
+            d = align(d)
     if d.vb <= 0.0 or (d.box == "vented" and d.fb <= 0.0):
         d = align(d)
     p = port_of(d) if d.box == "vented" else None
@@ -3515,7 +3799,8 @@ def cabinet_manifolds(design: Design) -> list:
 # --------------------------------------------------------------------------
 
 #: the names of the box types and the alignments
-BOX_LABELS = {"sealed": tr("Sealed"), "vented": tr("Vented")}
+BOX_LABELS = {"sealed": tr("Sealed"), "vented": tr("Vented"),
+              "passive": tr("Passive radiator")}
 ALIGNMENT_LABELS = {"flat": tr("Flat alignment"), "compact": tr("Compact alignment"),
                     "qb3": tr("QB3 quasi-Butterworth"),
                     "sbb4": tr("SBB4 super boom box"), "c4": tr("C4 Chebyshev"),
@@ -3610,7 +3895,7 @@ def warnings(design: Design) -> list:
     """What is wrong with this cabinet, as sentences for the dialog."""
     cab = cabinet(design)
     d, air = built_design(design), cab["air"]
-    out = list(port_warnings(design, cab))
+    out = list(port_warnings(design, cab)) + radiator_warnings(d)
     if d.box == "vented" and (design.alignment in VENTED_TABLES or design.alignment == "qc"):
         note = table_note(design)
         if note:
@@ -3702,15 +3987,21 @@ def lining_area(inner) -> float:
 
 def damping(design: Design, cab: dict = None) -> dict:
     """What damps this box and how much of it: a sealed box is filled loosely, a vented one is
-    lined on three walls with the duct and its end left free."""
+    lined on three walls with the duct and its end left free, and a passive one with the
+    diaphragm and the room around it left free."""
     cab = cab if cab is not None else cabinet(design)
     d, air = cab["design"], cab["air"]
-    if d.box == "sealed":
+    if d.box == "sealed" or (d.box == "passive" and not d.has_radiator):
         fill = FILL_PART * float(air["net"])
         return {"kind": "fill", "litres": fill, "area": 0.0,
                 "text": tr("fill loosely with polyester or wool, about {v} litre").format(
                     v=round(fill))}
     area = lining_area(cab["inner"])
+    if d.box == "passive" and d.has_radiator:
+        return {"kind": "line", "litres": 0.0, "area": area,
+                "text": tr("line the back, the lid and one side with {mm} mm of felt or foam, "
+                           "{a} m2; keep the radiator and the room around it free").format(
+                               mm=round(LINING_MM), a=f"{area:.2f}")}
     return {"kind": "line", "litres": 0.0, "area": area,
             "text": tr("line the back, the lid and one side with {mm} mm of felt or foam, "
                        "{a} m2; keep the port and the room at its end free").format(
@@ -3763,6 +4054,20 @@ def summary(design: Design) -> list:
             n=p["count"], label=p["label"], a=round(p["area"]), len=round(p["lphys"]))))
         rows.append((tr("Port layout"), str(PORT_LAYOUT_LABELS[cab["port_layout"]])))
     else:
+        if d.box == "passive" and d.has_radiator:
+            rows.append((tr("Tuning"), tr("{f} Hz").format(f=round(d.fb, 1))))
+            if d.pr_added > 0.0:
+                rows.append((tr("Passive radiator"), tr("{n} x {area} cm2, {m} g of which "
+                                                        "{add} g added").format(
+                                                            n=d.pr_count,
+                                                            area=round(d.pr_sd_used * 1e4),
+                                                            m=round(d.pr_mms + d.pr_added, 1),
+                                                            add=round(d.pr_added, 1))))
+            else:
+                rows.append((tr("Passive radiator"),
+                             tr("{n} x {area} cm2, {m} g moving mass").format(
+                                 n=d.pr_count, area=round(d.pr_sd_used * 1e4),
+                                 m=round(d.pr_mms, 1))))
         rows.append((tr("Resonance"), tr("{f} Hz").format(f=round(box_resonance(d), 1))))
     rows.append((tr("Low end -3 dB"), tr("{f} Hz").format(f=round(band["f3"], 1))))
     rows.append((tr("Low end -10 dB"), tr("{f} Hz").format(f=round(band["f10"], 1))))

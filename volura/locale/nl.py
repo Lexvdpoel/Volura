@@ -4426,6 +4426,78 @@ TRANSLATIONS = {
     'Tuning': 'Afstemming',
     '{f} Hz': '{f} Hz',
     '{n} x {label} {a} mm2, {len} mm long': '{n} x {label} {a} mm2, {len} mm lang',
+    # the passive radiator: its fields, its page and the lines it adds
+    'Passive radiator': 'Passieve radiator',
+    'Radiator': 'Radiator',
+    'Radiator area': 'Oppervlak van de radiator',
+    'Radiator moving mass': 'Bewegende massa van de radiator',
+    'Radiator compliance volume': 'Vas van de radiator',
+    'Radiator Qms': 'Qms van de radiator',
+    'Radiator excursion': 'Uitwijking van de radiator',
+    'radiator excursion': 'de uitwijking van de radiator',
+    'Added mass': 'Extra massa',
+    'Moving mass': 'Bewegende massa',
+    'Number of radiators': 'Aantal radiatoren',
+    'same as the cone': 'net als het membraan',
+    'The area of the diaphragm of one radiator; 0 takes the area of the cone, as a radiator '
+    'that came with the driver has':
+        'Het oppervlak van het membraan van één radiator; met 0 neem je dat van de '
+        'luidspreker zelf, zoals bij een radiator die erbij zit',
+    'The moving mass of one radiator, without the mass that is added to it':
+        'De bewegende massa van één radiator, zonder de massa die je eraan toevoegt',
+    'The volume of air whose spring is that of the suspension of the radiator; without this '
+    'number there is nothing to tune':
+        'Het luchtvolume dat zoveel veert als de ophanging van de radiator; zonder dit getal '
+        'is er niets af te stemmen',
+    'How damped the surround of the radiator is; a plain unit is round 5 and a rubber surround '
+    'is lower':
+        'Hoe gedempt de ophanging van de radiator is; een gewone unit is rond de 5 en een '
+        'rubberen ophanging zit lager',
+    'How far the diaphragm may travel in one direction; with it Volura can say how loud the '
+    'box gets before the radiator bottoms':
+        'Hoe ver het membraan in één richting mag; Volura kan dan zeggen hoe hard de kast kan '
+        'voordat de radiator aanslaat',
+    'Two radiators of the same area move the same air at half the speed of one, so each of '
+    'them travels half as far':
+        'Twee radiatoren van hetzelfde oppervlak verplaatsen dezelfde lucht op halve snelheid, '
+        'dus elk van hen hoeft maar half zo ver',
+    'The extra mass on every radiator: washers, or the plate the maker glues in; this is what '
+    'tunes the box':
+        'De extra massa op elke radiator: ringetjes of het plaatje dat de maker erop plakt; '
+        'dit is wat de kast afstemt',
+    'This box has no passive radiator to calculate with: fill in the moving mass and the '
+    'suspension of one, and until then the box is a sealed one.':
+        'Deze kast heeft geen passieve radiator om mee te rekenen: vul de bewegende massa en '
+        'de ophanging van er één in, en tot die tijd is het een gesloten kast.',
+    'The radiator takes {ratio} times the volume displacement of the driver; about the tuning '
+    'it has to take it {rule} times over, so give it more area or more excursion.':
+        'De radiator neemt {ratio} keer de volumeverschuiving van de luidspreker voor zijn '
+        'rekening; rond de afstemming moet dat ongeveer {rule} keer zijn, dus geef hem meer '
+        'oppervlak of meer uitwijking.',
+    'That is {m} g on one radiator: no radiator wants that much weight on it, so the '
+    'suspension of this unit is too stiff for this box and this tuning - look for one with a '
+    'softer suspension.':
+        'Dat is {m} g op één radiator: daar wil geen enkele radiator zoveel gewicht op, dus '
+        'de ophanging van dit element is te stijf voor deze kast en deze afstemming - zoek '
+        'er een met een zachtere ophanging.',
+    'Without the mass and the Vas of a radiator this box is a sealed one.':
+        'Zonder de massa en de Vas van een radiator is deze kast een gesloten kast.',
+    'That radiator tunes this box to {f} Hz.':
+        'Die radiator stemt deze kast af op {f} Hz.',
+    '{what} puts {a} g extra on every radiator ({m} g in all), which tunes this box to {f} Hz.':
+        '{what} legt {a} g extra op elke radiator ({m} g in totaal); daarmee stemt de kast af op {f} Hz.',
+    '{n} x {area} cm2, {m} g of which {add} g added':
+        '{n} x {area} cm2, {m} g waarvan {add} g extra',
+    '{n} x {area} cm2, {m} g moving mass': '{n} x {area} cm2, {m} g bewegende massa',
+    'The dashed lines are the maximum excursion Xmax of the driver and of the radiator; the '
+    'brown diaphragm travels where the cone of the driver stands still.':
+        'De stippellijnen zijn de maximale uitwijking Xmax van de luidspreker en van de '
+        'radiator; het bruine membraan beweegt waar de kegel van de luidspreker stilstaat.',
+    'The brown curve is the travel of the radiator; fill in its Xmax to see where the '
+    'diaphragm bottoms.':
+        'De bruine lijn is de uitwijking van de radiator; vul zijn Xmax in om te zien waar het '
+        'membraan aanslaat.',
+    'Radiator {v} mm': 'Radiator {v} mm',
     'Port layout': 'Ligging van de poort',
     'Resonance': 'Resonantie',
     'Low end -3 dB': 'Ondergrens -3 dB',
@@ -4800,6 +4872,8 @@ TRANSLATIONS = {
         'losjes vullen met polyester of wol, ongeveer {v} liter',
     'line the back, the lid and one side with {mm} mm of felt or foam, {a} m2; keep the port and the room at its end free':
         'bekleed de achterwand, het deksel en één zijwand met {mm} mm vilt of schuim, {a} m2; houd de poort en de ruimte aan zijn einde vrij',
+    'line the back, the lid and one side with {mm} mm of felt or foam, {a} m2; keep the radiator and the room around it free':
+        'bekleed de achterwand, het deksel en één zijwand met {mm} mm vilt of schuim, {a} m2; houd de radiator en de ruimte eromheen vrij',
     'The air inside rings at {f} Hz over the {axis}, where the low-pass of {lp} Hz has only begun to cut, and the port lets it out: line the walls ({a} m2) or lower the low-pass.':
         'De lucht binnenin resoneert op {f} Hz over de {axis}, waar het laagdoorlaatfilter van {lp} Hz pas net begint te snijden, en de poort laat het naar buiten: bekleed de wanden ({a} m2) of zet het laagdoorlaatfilter lager.',
     'line the first third of the path from the closed end, floor and ceiling, with {mm} mm of felt: {a} m2':

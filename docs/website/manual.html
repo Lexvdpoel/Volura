@@ -2335,8 +2335,8 @@ volura</code></pre>
       <li>Een 3D-voorbeeld toont de gemonteerde doos.</li>
     </ul>
     <h3><span lang="en">Speaker cabinet</span><span lang="nl">Luidsprekerkast</span></h3>
-    <p lang="en">A cabinet that follows from the Thiele-Small data of a driver - a sealed or vented box, a front loaded or tapped horn, a two-way top with a printed waveguide, or a horn-loaded top whose midbass drives its own flare - with the curves next to it and the panels ready to saw.</p>
-    <p lang="nl">Een kast die volgt uit de Thiele-Small gegevens van een luidspreker - een gesloten of basreflexkast, een frontgeladen of getapte hoorn, een top met een geprinte hoorn, of een hoorngeladen top waarvan de midbasser zijn eigen uitloping aandrijft - met de curves ernaast en de panelen klaar om te zagen.</p>
+    <p lang="en">A cabinet that follows from the Thiele-Small data of a driver - a sealed, vented or passive box, a front loaded or tapped horn, a two-way top with a printed waveguide, or a horn-loaded top whose midbass drives its own flare - with the curves next to it and the panels ready to saw.</p>
+    <p lang="nl">Een kast die volgt uit de Thiele-Small gegevens van een luidspreker - een gesloten kast, een basreflexkast of een kast met een passieve radiator, een frontgeladen of getapte hoorn, een top met een geprinte hoorn, of een hoorngeladen top waarvan de midbasser zijn eigen uitloping aandrijft - met de curves ernaast en de panelen klaar om te zagen.</p>
     <p class="where" lang="en">Where: <b>Draw &gt; Speaker Cabinet…</b>, also on the <b>Laser and Mill</b> toolbar</p>
     <p class="where" lang="nl">Waar: <b>Tekenen &gt; Luidsprekerkast…</b>, ook op de werkbalk <b>Laser en frees</b></p>
     <ul lang="en">
@@ -2346,6 +2346,17 @@ volura</code></pre>
       <li>The driver page adds what the EBP of the driver - its resonance divided by its Qes - asks for: under 50 a sealed box or a horn, round 100 both, and above it a vent. A sealed box has four <b>Qtc</b> to pick from, 0.5 with no overshoot, 0.577 Bessel, 0.707 Butterworth and 1.0 a little deeper with a small peak; the number you type yourself stays standing there too.</li>
       <li>Volura searches the volume and the tuning for a flat low end or the smallest box, or you fill the two in yourself; a sealed box is a closed air spring.</li>
       <li>A vented box can also follow one of the published alignments: the QB3 quasi-Butterworth, the SBB4 super boom box, the C4 Chebyshev with its little ripple, the EBS extended bass shelf that reaches deeper than the flat one in a bigger box, and the QC quasi-Chebyshev that goes deepest of all. Each gives the volume and the tuning that belong to the Qts of the driver, with a note when that Qts lies outside the range the alignment is published for; the QC is counted in a well-damped box, a Ql of about 15, and the dialog says so when the box of the design is damped less than that.</li>
+      <li>A box can also carry a <b>passive radiator</b> in place of a duct: you fill in the area,
+        the moving mass, the <b>Vas</b> of its suspension, its <b>Qms</b>, its <b>Xmax</b> and how
+        many of them the box has, and the grams you add on top are what tune it - the page says to
+        which frequency. The area may stay 0, which takes the cone area of the driver, as a
+        radiator that came with the driver has, and the grams are those of one radiator: two of
+        them move the same air at half the speed of one, so each travels half as far. The
+        radiator stands in the same branch as a duct, with the spring of its own suspension where
+        the mass of the air of a port stands, so the alignments of the vented box give its volume
+        and its grams too; without the mass and the <b>Vas</b> of a radiator the box is built
+        sealed, and the page says so. On the graph of the excursion the diaphragm comes beside
+        the cone of the driver, each with its own dashed Xmax.</li>
       <li>The response and the maximum SPL it can reach, the phase and the group delay of what it gives out, the excursion, the port velocity and the impedance follow while you type, with a line for Xmax and for where the port starts to chuff; on the response a gray dashed line shows the same cabinet without the filters of the crossover, and under the maximum stands which limit holds the level down, and between which frequencies.</li>
       <li>Keep a cabinet as a reference and it stays behind the curves of every
         graph in a colour of its own; six are remembered, can be shown or hidden,
@@ -2399,6 +2410,18 @@ volura</code></pre>
       <li>De pagina van de luidspreker zegt wat de EBP van de luidspreker - zijn resonantie gedeeld door zijn Qes - vraagt: onder 50 een gesloten kast of een hoorn, rond 100 allebei, en daarboven een basreflex. Voor een gesloten kast zijn er vier <b>Qtc</b> om uit te kiezen: 0,5 zonder overschot, 0,577 Bessel, 0,707 Butterworth en 1,0 iets dieper met een klein piekje; het getal dat je zelf typt blijft er gewoon staan.</li>
       <li>Volura zoekt het volume en de afstemming voor een vlakke weergave of de kleinste kast, of je vult ze zelf in; een gesloten kast is een luchtveer.</li>
       <li>Een basreflexkast kan ook een van de gepubliceerde afstemmingen volgen: de QB3 quasi-Butterworth, de SBB4 super boom box, de C4 Chebyshev met zijn beetje rimpel, de EBS extended bass shelf die dieper komt dan de vlakke in een grotere kast, en de QC quasi-Chebyshev die het diepst gaat. Elk geeft het volume en de afstemming die bij de Qts van de luidspreker horen, met een noot als die Qts buiten het gebied valt waar de afstemming voor is gepubliceerd; de QC wordt gerekend in een goed gedempte kast, een Ql van ongeveer 15, en het venster zegt het als de kast van dit ontwerp minder gedempt is dan dat.</li>
+      <li>Een kast kan ook een <b>passieve radiator</b> dragen in plaats van een buis: je vult het
+        oppervlak, de bewegende massa, de <b>Vas</b> van zijn ophanging, zijn <b>Qms</b>, zijn
+        <b>Xmax</b> en het aantal in, en de gram die je erbovenop plakt stemt hem af - de pagina
+        zegt op welke frequentie. Het oppervlak mag op 0 blijven, dan neemt het dat van het membraan
+        van de luidspreker, zoals een radiator die erbij zit, en de gram zijn die van één radiator:
+        twee van hen verplaatsen dezelfde lucht op halve snelheid, dus elk van hen hoeft maar half
+        zo ver. De radiator staat in dezelfde tak als een buis, met de veer van zijn eigen ophanging
+        waar bij een poort de massa van de lucht staat, dus de afstemmingen van de basreflexkast
+        geven ook zijn volume en zijn gram; zonder de massa en de <b>Vas</b> van een radiator wordt
+        de kast gesloten gebouwd, en dat zegt de pagina. Op de grafiek van de uitslag zie je het
+        membraan naast de kegel van de luidspreker bewegen, elk met zijn eigen stippellijn voor
+        Xmax.</li>
       <li>De respons en het maximum SPL dat hij kan halen, de fase en de groepsvertraging van wat hij uitstraalt, de uitslag, de portsnelheid en de impedantie volgen terwijl je typt, met een lijn voor Xmax en voor de snelheid waarop de lucht in de port begint te ruisen; op de respons laat een grijze stippellijn dezelfde kast zien zonder de filters van de crossover, en onder het maximum staat welke grens het niveau terughoudt, en tussen welke frequenties.</li>
       <li>Bewaar een kast als referentie en hij blijft achter de curves van elke
         grafiek staan in een kleur van zichzelf; er worden er zes onthouden, die je
