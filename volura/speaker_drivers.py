@@ -103,7 +103,7 @@ class Driver:
 
     name: str = ""
     brand: str = ""
-    kind: str = "sub"  # "sub" or "woofer"
+    kind: str = "sub"  # "sub", "woofer" or "midbass"
     size_inch: float = 18.0
     fs: float = 0.0  # Hz, free-air resonance
     qts: float = 0.0
@@ -213,7 +213,7 @@ class Driver:
             else:
                 fields[key] = _num(value, 0.0)
         driver = cls(**fields)
-        if driver.kind not in ("sub", "woofer"):
+        if driver.kind not in ("sub", "woofer", "midbass"):
             driver.kind = "sub"
         return driver
 
@@ -1248,5 +1248,37 @@ KNOWN: list[Driver] = [
         re=5, le=1.75, pe=600, spl=98,
         cutout=427, frame=464, depth=191, bolts=0, bolt_circle=441, bolt_d=0,
         source='JBL Professional 2241G/H datasheet, jblpro.com',
+    ),
+    # ---- midbass drivers for the horn-loaded top: high efficiency, low mass and a Qts well
+    # under 0.5, the figures a horn likes; the 2012H is a compression driver of the old school,
+    # a big cone for a horn mouth, and its sheet gives no bolt hole.
+    Driver(
+        name='8NT-65MB', brand='P.Audio', kind='midbass', size_inch=8,
+        fs=75, qts=0.46, qes=0.5, qms=5.25, vas=7.7, sd=213.8, xmax=3.75,
+        re=6.5, le=0.35, pe=300, spl=96,
+        cutout=185.3, frame=220, depth=102, bolts=8, bolt_circle=219, bolt_d=6.5,
+        source='P.Audio 8NT-65MB datasheet, paudiothailand.com',
+    ),
+    Driver(
+        name='MB8N251', brand='RCF', kind='midbass', size_inch=8,
+        fs=68, qts=0.25, qes=0.26, qms=4.6, vas=13, sd=200, xmax=5,
+        re=5.1, le=1.3, pe=300, spl=96,
+        cutout=185, frame=239, depth=102, bolts=4, bolt_circle=224, bolt_d=7,
+        source='RCF MB8N251 datasheet, rcf.it',
+    ),
+    Driver(
+        name='PD.103NR1', brand='Precision Devices', kind='midbass', size_inch=10,
+        fs=65, qts=0.212, qes=0.22, qms=5.95, vas=36, sd=362, xmax=7.5,
+        re=5.5, le=1.2, pe=700, spl=100,
+        cutout=228, frame=278.04, depth=131.7, bolts=4, bolt_circle=271, bolt_d=6.5,
+        source='Precision Devices PD.103NR1 datasheet, precision-devices.com'
+               ' (cutout: the chassis shoulder diameter; bolt: M6 clearance)',
+    ),
+    Driver(
+        name='2012H', brand='JBL', kind='midbass', size_inch=10,
+        fs=61, qts=0.21, qes=0.22, qms=4, vas=31, sd=310, xmax=5,
+        re=4.7, le=0, pe=300, spl=100,
+        cutout=229, frame=261, depth=117, bolts=0, bolt_circle=245, bolt_d=0,
+        source='JBL Professional 2012H datasheet, jblpro.com',
     ),
 ]

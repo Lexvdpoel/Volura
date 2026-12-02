@@ -1878,7 +1878,12 @@ def _flat_of(drv):
     return _FLAT[drv.name]
 
 
-@pytest.mark.parametrize("drv", KNOWN, ids=[d.name for d in KNOWN])
+#: the built-in drivers that are meant for a flat box: a midbass is built for a horn and
+#: humps in a box, which is what `speaker_box.warnings` tells the user about
+FLAT_DRIVERS = [d for d in KNOWN if d.kind != "midbass"]
+
+
+@pytest.mark.parametrize("drv", FLAT_DRIVERS, ids=[d.name for d in FLAT_DRIVERS])
 def test_the_flat_alignment_of_a_built_in_driver_stays_within_a_decibel(drv):
     """What the Flat alignment promises the user: of the band it is tuned for, and without
     the filters of the crossover, the box itself does not hump more than a decibel."""
@@ -1887,7 +1892,7 @@ def test_the_flat_alignment_of_a_built_in_driver_stays_within_a_decibel(drv):
     assert band["ripple"] <= 1.0
 
 
-@pytest.mark.parametrize("drv", KNOWN, ids=[d.name for d in KNOWN])
+@pytest.mark.parametrize("drv", FLAT_DRIVERS, ids=[d.name for d in FLAT_DRIVERS])
 def test_the_hump_of_a_sub_comes_from_the_low_pass_and_not_from_the_box(drv):
     """Above the passband the box on its own stays within a decibel of the level it climbed
     to, so the hump that people point at is the low-pass of the crossover pulling the curve
@@ -1901,6 +1906,19 @@ def test_the_hump_of_a_sub_comes_from_the_low_pass_and_not_from_the_box(drv):
     down = sb.response(drv, built, top)["spl"]
     assert float(up[0]) >= float(np.max(bare)) - 1.0      # the box does not come back down
     assert float(np.max(bare)) - float(down[0]) > 30.0    # the low-pass is what makes it fall
+
+
+MIDBASS_DRIVERS = [d for d in KNOWN if d.kind == "midbass"]
+
+
+@pytest.mark.parametrize("drv", MIDBASS_DRIVERS, ids=[d.name for d in MIDBASS_DRIVERS])
+def test_a_midbass_in_a_plain_box_is_called_out(drv):
+    """A midbass is built for the mouth of a horn; a box of its own leaves the resonance of the
+    cone undamped, and the dialog says so instead of drawing a curve that looks fine."""
+    built = sb.built_design(sb.Design(drv, box="vented", alignment="flat", power=100.0))
+    said = [s for s in sb.warnings(built) if "made for a horn" in s]
+    assert len(said) == 1, said
+    assert not any("made for a horn" in s for s in sb.warnings(sb.Design(DRV, box="sealed")))
 
 
 def test_a_compact_alignment_trades_low_end_for_room():

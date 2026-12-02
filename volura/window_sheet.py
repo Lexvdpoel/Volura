@@ -22,7 +22,7 @@ from PySide6.QtWidgets import QDialog
 
 from . import (background, boxgen, cam, collisions, dxf, errors, gcode, gcode_mill, gears,
                linking, nesting, ops, sheet3d, sheet_image, sheettools, speaker_box,
-               speaker_dialogs, speaker_horn, speaker_top, svg, vector_export)
+               speaker_dialogs, speaker_horn, speaker_hornload, speaker_top, svg, vector_export)
 from .brep import Entities
 from .i18n import tr, trn
 from .icons import icon
@@ -70,12 +70,16 @@ def _speaker_source(design):
     A cabinet is drawn from the box it is really built as - the port may have been refused -
     while a horn is folded straight out of what was asked for, so its panels follow the design
     itself and the search behind it is done only once. A top builds the same way: its box is
-    aligned by ``speaker_top`` itself, on every call, so the design is handed on as it is.
+    aligned by ``speaker_top`` itself, on every call, so the design is handed on as it is. A
+    horn-loaded top comes back with the alignment it settled on, so its panels, its flare and
+    its printed waveguide all follow the horn that is really built.
     """
     if isinstance(design, speaker_horn.Design):
         return speaker_horn, design
     if isinstance(design, speaker_top.Design):
         return speaker_top, design
+    if isinstance(design, speaker_hornload.Design):
+        return speaker_hornload, speaker_hornload.built_design(design)
     return speaker_box, speaker_box.built_design(design)
 
 
@@ -95,17 +99,18 @@ def _bed_of(options, bed) -> list:
     return out
 
 
-def _waveguide_model(design, options, outer, shift, bed):
+def _waveguide_model(mod, design, options, outer, shift, bed):
     """The printed waveguide of a top, laid flat on the bed next to the cabinet.
 
-    ``speaker_top.waveguide_pieces`` decides how many pieces the waveguide becomes and gives
-    every one of them already standing on the bed; here they only slide to a place next to the
-    cabinet, in a row that makes a new row when the bed runs out of width. A bed that is too
-    small for the pieces raises the sentence of ``speaker_top``, which says what it would need.
+    ``waveguide_pieces`` of the module of the design decides how many pieces the waveguide
+    becomes and gives every one of them already standing on the bed; here they only slide to a
+    place next to the cabinet, in a row that makes a new row when the bed runs out of width. A
+    bed that is too small for the pieces raises the sentence of that module, which says what it
+    would need.
     """
     sizes = _bed_of(options, bed)
     bx, by = sizes[0], sizes[1]
-    pieces = speaker_top.waveguide_pieces(design, sizes, str(options.get("wg_joint", "pennen")))
+    pieces = mod.waveguide_pieces(design, sizes, str(options.get("wg_joint", "pennen")))
     placed, x, y, row = [], shift[0] + float(outer[0]) + WAVEGUIDE_GAP_MM, shift[1], 0.0
     for name, piece in pieces:
         box = np.asarray(piece.bounding_box(), dtype=float)
@@ -132,6 +137,14 @@ def _speaker_front(panels, manifolds):
         if str(item.get("label", "")) == front:
             return man
     return None
+
+
+def _speaker_trim(panels, manifolds, names):
+    """The panels called `names` in the model, joined as one trim, or None when none is there."""
+    found = [man for item, man in zip(panels, manifolds) if str(item.get("name", "")) in names]
+    if not found:
+        return None
+    return mf.Manifold.batch_boolean(found, mf.OpType.Add)
 
 
 def _speaker_solids(solids, shift, trim=None):
@@ -475,23 +488,28 @@ class SheetMixin:
                 report(0.55, tr("Placing the drivers…"))
                 drivers = _speaker_group_names(
                     _speaker_solids(speaker_box.driver_solids(geom, cab), shift, trim=front))
-            elif mod is speaker_top:
+            elif mod in (speaker_top, speaker_hornload):
+                # the midbass of a horn-loaded top stands on the throat plate inside the cabinet
+                # instead of on the front, so that panel has to come off its dummy as well
+                trim = (front if mod is speaker_top
+                        else _speaker_trim(panels, moved, ("front", "plate")))
                 report(0.55, tr("Placing the drivers…"))
                 drivers = _speaker_group_names(
-                    _speaker_solids(speaker_top.driver_solids(geom, cab), shift, trim=front))
+                    _speaker_solids(mod.driver_solids(geom, cab), shift, trim=trim))
                 report(0.7, tr("Mounting the waveguide…"))
                 mounted = _speaker_group_names(
-                    _speaker_solids(speaker_top.mounted_solids(geom, cab), shift, trim=front))
+                    _speaker_solids(mod.mounted_solids(geom, cab), shift, trim=trim))
             waveguide, note = [], ""
-            if mod is speaker_top:
+            if mod in (speaker_top, speaker_hornload):
                 report(0.8, tr("Building the waveguide…"))
                 try:
-                    waveguide = _waveguide_model(geom, options, outer, shift, (bx, by, bz))
+                    waveguide = _waveguide_model(mod, geom, options, outer, shift, (bx, by, bz))
                 except ValueError as e:
                     note = str(e)
             report(0.95, tr("Checking the preview…"))
             ports = []
-            if drivers or mounted or waveguide or mod is speaker_top:
+            if mod in (speaker_box, speaker_top) and (drivers or mounted or waveguide
+                                                      or mod is speaker_top):
                 try:
                     for i, man in enumerate(speaker_box.port_solids(cab["design"], cab), 1):
                         man = man.translate(shift)

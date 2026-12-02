@@ -243,6 +243,9 @@ EBS_RIPPLE = 0.05
 #: systems", JAES 40 (1992)). The ripple he allows is the FLAT_RIPPLE of the flat
 #: alignment, so `align` searches QC with the same score, only at this leakage.
 QL_QC = 15.0
+#: the `kind` of a driver that is built to be driven by a horn and not by a box; a box gives it
+#: no damping and no mouth, and `warnings` says what that does to the midrange
+MIDBASS_KIND = "midbass"
 #: the port shapes a wooden cabinet can be built from, with k: the end correction of the
 #: mouths as a multiple of the equivalent radius r_eq = sqrt(Ap / pi) of one port.
 #: round tube in a flange (the baffle) and free at the other end: 0.85 + 0.61;
@@ -3140,6 +3143,10 @@ def warnings(design: Design) -> list:
             out.append(note)
     if holes_note(design.driver):
         out.append(holes_note(design.driver))
+    if d.driver.kind == MIDBASS_KIND:
+        out.append(tr("{name} is a midbass made for a horn: in this box it humps {db} dB; the "
+                      "horn-loaded top is what it is for.").format(
+                          name=d.driver.name, db=round(bandwidth(d)["ripple"], 1)))
     if (d.box == "vented" and cab["port"] is not None
             and cab["port_layout"] != "refused"
             and d.joints == "fingers" and d.port_kind in ("slot", "corners")):

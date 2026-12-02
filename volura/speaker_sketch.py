@@ -18,11 +18,12 @@ from PySide6.QtCore import QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
-from . import speaker_box as sb, speaker_horn as sh, speaker_top as st, theme
+from . import (speaker_box as sb, speaker_horn as sh, speaker_hornload as hl,
+               speaker_top as st, theme)
 from .speaker_drivers import known_drivers
 
 #: the kinds the dialog offers, as its combo box names them
-KINDS = ("sealed", "vented", "front_horn", "tapped_horn", "top")
+KINDS = ("sealed", "vented", "front_horn", "tapped_horn", "top", "hl_top")
 _DEFAULTS: dict = {}
 
 
@@ -45,11 +46,15 @@ def default_design(kind: str):
         return got
     subs = [d for d in known_drivers() if d.kind == "sub"] or known_drivers()
     woofers = [d for d in known_drivers() if d.kind == "woofer"] or subs
+    mids = [d for d in known_drivers() if d.kind == "midbass"] or woofers
     drv = subs[0]
     if kind in ("sealed", "vented"):
         out = sb.align(sb.Design(drv, box=kind, alignment="flat", port_kind="slot"))
     elif kind in ("front_horn", "tapped_horn"):
         out = sh.align(sh.Design(drv, horn="front" if kind == "front_horn" else "tapped"))
+    elif kind == "hl_top":
+        # a fixed flare: the picture of the type may not wait for the search of `align`
+        out = hl.Design(mids[0], st.default_cd(), alignment="manual", length=450.0)
     else:
         out = st.Design(woofers[-1], st.default_cd())
     _DEFAULTS[kind] = out
@@ -253,12 +258,49 @@ def _horn(p: QPainter, rect: QRectF, design):
     _arrow(p, view, [(0.25 * D, vm), (-t - 0.06 * D, vm)], c, lw)
 
 
+def _hl_top(p: QPainter, rect: QRectF, design):
+    c = _colours()
+    cab = hl.cabinet(design)
+    _bw, D, H = (float(v) for v in cab["inner"])
+    t = float(cab["thickness"])
+    view = _View(rect, -t, D + t, -t, H + t)
+    lw = max(1.0, 0.012 * min(rect.width(), rect.height()))
+    m, a = float(cab["mouth"]), float(cab["throat"])
+    cz, plate = float(cab["mouth_center"][1]), float(cab["plate_at"])
+    cw, ch = (float(v) for v in cab["waveguide_mouth"])
+    y_cd = float(cab["cd_center"][1])
+    p.setPen(Qt.NoPen)
+    p.setBrush(c["dead"])                         # the corners are air that does not breathe
+    p.drawRect(view.rect(0.0, 0.0, D, H))
+    p.setBrush(c["air"])                          # the flare: straight from mouth to throat
+    p.drawPolygon(view.poly([(0.0, cz - 0.5 * m), (0.0, cz + 0.5 * m),
+                             (plate, cz + 0.5 * a), (plate, cz - 0.5 * a)]))
+    _wood(p, c, view.rect(plate, cz + 0.5 * a, plate + t, H))       # the throat plate, either
+    _wood(p, c, view.rect(plate, 0.0, plate + t, cz - 0.5 * a))     # side of the throat hole
+    _walls(p, view, c, D, H, t, 0.0,
+           [(cz - 0.5 * m, cz + 0.5 * m), (y_cd - 0.5 * ch, y_cd + 0.5 * ch)])
+    # the printed waveguide hangs through the front into the flare, the horn driver behind it
+    back = min(max(0.0, float(st.waveguide(hl.top_design(design))["L"])), plate)
+    p.setPen(QPen(c["edge"], 1.0))
+    p.setBrush(c["guide"])
+    p.drawRect(view.rect(-t, y_cd - 0.5 * ch, back, y_cd + 0.5 * ch))
+    body = max(0.3 * ch, 0.05 * D)
+    p.setBrush(c["magnet"])
+    p.drawRect(view.rect(back, y_cd - 0.5 * body, min(float(D), back + body),
+                         y_cd + 0.5 * body))
+    drv = cab["design"].driver
+    _driver(p, view, plate, cz, float(drv.cutout) or 0.4 * m, float(drv.depth), c, facing=-1.0)
+    _arrow(p, view, [(0.3 * plate, cz), (-t - 0.06 * D, cz)], c, lw)
+
+
 def draw_design(p: QPainter, rect: QRectF, design):
     """Paint the cut through this design's cabinet into `rect`."""
     p.save()
     p.setRenderHint(QPainter.Antialiasing, True)
     try:
-        if isinstance(design, st.Design):
+        if isinstance(design, hl.Design):
+            _hl_top(p, rect, design)
+        elif isinstance(design, st.Design):
             _box(p, rect, design, top=True)
         elif isinstance(design, sh.Design):
             _horn(p, rect, design)
@@ -306,7 +348,9 @@ class CabinetSketch(QWidget):
     def set_design(self, design):
         """Show this design; the type follows from it."""
         self.design = design
-        if isinstance(design, st.Design):
+        if isinstance(design, hl.Design):
+            self.kind = "hl_top"
+        elif isinstance(design, st.Design):
             self.kind = "top"
         elif isinstance(design, sh.Design):
             self.kind = "tapped_horn" if design.horn == "tapped" else "front_horn"

@@ -29,6 +29,7 @@ from dataclasses import replace
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import manifold3d as mf  # noqa: E402
 import numpy as np  # noqa: E402
 import pytest  # noqa: E402
 from PySide6.QtCore import QCoreApplication  # noqa: E402
@@ -36,7 +37,8 @@ from PySide6.QtGui import QImage  # noqa: E402
 from PySide6.QtWidgets import (QApplication, QDialog, QMessageBox)  # noqa: E402
 
 import volura.app as app_module  # noqa: E402
-from volura import nesting, speaker_box, speaker_dialogs, window_sheet  # noqa: E402
+from volura import (nesting, speaker_box, speaker_dialogs, speaker_hornload,  # noqa: E402
+                    window_sheet)
 from volura.settings import qsettings  # noqa: E402
 from volura.speaker_dialogs import driver_named, user_drivers  # noqa: E402
 from volura.speaker_drivers import SETTING_DRIVERS, Driver, derived_parameters  # noqa: E402
@@ -115,6 +117,15 @@ def vented_options(**changes):
     o = speaker_dialogs.defaults()
     o.update({"driver": "18DS115", "box": "vented", "alignment": "flat",
               "port_kind": "slot", "mode": "sheet"})
+    o.update(changes)
+    return o
+
+
+def horn_top_options(**changes):
+    """A midbass on a straight horn with a horn driver on its waveguide above it: the defaults of
+    the model, with a driver of the kind the cabinet type is built round."""
+    o = speaker_dialogs.defaults()
+    o.update({"driver": "8NT-65MB", "box": speaker_dialogs.HORN_TOP_BOX, "mode": "sheet"})
     o.update(changes)
     return o
 
@@ -439,6 +450,43 @@ def test_a_bad_cabinet_leaves_the_model_untouched(win):
     assert len(win.doc.groups) == groups and len(win.doc.undo_stack) == steps
 
 
+def test_a_horn_loaded_top_comes_into_the_model_with_both_drivers(win):
+    """The midbass on the back of its throat plate and the horn driver on its waveguide stand where
+    they will be screwed. They are dummies inside the cabinet, so the panel they stand on comes off
+    them as the front panel does for the cabinets of part 1, and nothing of them clashes: the seat
+    of the midbass and the passage of the horn driver are cut in the plate, and the boards of the
+    flare are trimmed off flush with it."""
+    options = horn_top_options(mode="model")
+    seated = {name for name, _m in speaker_hornload.driver_solids(
+        speaker_dialogs.design_from_options(options))}
+    assert seated == {"Midbass", "Compression driver"}
+    groups, steps = len(win.doc.groups), len(win.doc.undo_stack)
+    made = win.make_speaker_model(options)
+    names = {f"Speaker cabinet - {name}" for name in seated}
+    assert made and names <= {g.name for g in made}, win.hint.text()
+    red = {g.name for g in made if g.color == "#c62828"}
+    assert not red, (red, win.hint.text())
+    assert len(win.doc.groups) == groups + len(made)
+    assert len(win.doc.undo_stack) == steps + 1
+    win.doc.undo()
+    assert len(win.doc.groups) == groups and len(win.doc.undo_stack) == steps
+
+
+def test_the_trim_of_the_dummies_only_covers_the_panels_it_names():
+    """A horn-loaded top takes its front panel and its throat plate away from the dummies; a
+    cabinet that has one of them, or neither, still gets a trim it can subtract rather than a
+    missing panel."""
+    panels = [{"name": "front"}, {"name": "plate"}]
+    front = mf.Manifold.cube([10.0, 10.0, 1.0])
+    plate = mf.Manifold.cube([10.0, 10.0, 1.0]).translate((0.0, 0.0, 5.0))
+    both = window_sheet._speaker_trim(panels, [front, plate], ("front", "plate"))
+    assert both.volume() == pytest.approx(200.0)
+    one = window_sheet._speaker_trim(panels, [front, plate], ("front", "lid"))
+    assert one.volume() == pytest.approx(100.0)
+    assert window_sheet._speaker_trim(panels, [front, plate], ("lid",)) is None
+    assert window_sheet._speaker_trim([], [], ("front", "plate")) is None
+
+
 # ------------------------------------------------------------------ the response graph
 
 def _pixels(widget):
@@ -673,6 +721,114 @@ def test_a_top_has_no_graph_of_the_amplifier_or_of_the_cone(no_speaker_settings)
         for key in ("force_n", "current_a"):
             assert not dlg.graph_tabs.isTabVisible(graph_tab(dlg, key))
         assert dlg.graph_tabs.isTabVisible(graph_tab(dlg, "impedance"))
+
+
+def test_a_horn_loaded_top_gets_a_horn_page_and_keeps_the_top_page(no_speaker_settings):
+    """The midbass of a horn-loaded top stands on a flare instead of in a box, so its horn comes
+    on a page of its own next to the page of the waveguide. What a flat box decides - the
+    alignment, the volume, the shape and the box of a woofer - has nothing to fill in here, and
+    the port page goes away with the port."""
+    with speaker_dialog() as dlg:
+        assert dlg.box.findData(speaker_dialogs.HORN_TOP_BOX) >= 0
+        dlg._set_data(dlg.box, speaker_dialogs.HORN_TOP_BOX)
+        assert dlg.tabs.isTabVisible(dlg._hl_top_tab) and dlg.tabs.isTabVisible(dlg._top_tab)
+        assert not dlg.tabs.isTabVisible(dlg._horn_tab)
+        assert not dlg.tabs.isTabVisible(dlg._port_tab)
+        assert dlg.result_tabs.isTabVisible(dlg._parts_tab)
+        assert not dlg.result_tabs.isTabVisible(dlg._section_tab)
+        assert not dlg.alignment.isEnabled() and not dlg.shape.isEnabled()
+        assert not dlg.vb.isEnabled() and not dlg.fb.isEnabled()
+        assert not dlg.top_box.isEnabled() and not dlg.lowpass.isEnabled()
+        assert dlg.hl_fc.isEnabled() and dlg.hl_length.isEnabled()
+        assert dlg.thickness.isEnabled() and dlg.wg_length.isEnabled()
+        assert dlg.hl_length.specialValueText() == "automatic"
+        assert not dlg.hl_length.minimum()           # 0 mm is the automatic length
+
+
+def test_a_horn_loaded_top_takes_a_midbass_without_jumping_over_a_choice(no_speaker_settings):
+    """A sub on a midbass horn is a cabinet that cannot work, so the type takes one of the
+    midbasses Volura knows as soon as the hand picks it. A driver the hand chose itself, and the
+    one of a remembered cabinet, stay where they are."""
+    with speaker_dialog() as dlg:
+        dlg._set_data(dlg.driver, "18LW2400")
+        dlg._set_data(dlg.box, speaker_dialogs.HORN_TOP_BOX)
+        assert driver_named(dlg.driver.currentData()).kind == "midbass"
+        dlg._set_data(dlg.driver, "18LW2400")
+        dlg.remember()
+    with speaker_dialog() as again:
+        assert again.box.currentData() == speaker_dialogs.HORN_TOP_BOX
+        assert again.driver.currentData() == "18LW2400", "a remembered choice is not a default"
+
+
+def test_a_horn_loaded_top_computes_its_curves_its_numbers_and_its_panels(no_speaker_settings):
+    """The whole route of a horn-loaded top through the dialog: two branches of curves, the
+    numbers of the model, the parts of the crossover between them and a panel for every wall of
+    the horn."""
+    with speaker_dialog() as dlg:
+        dlg._set_data(dlg.box, speaker_dialogs.HORN_TOP_BOX)
+        dlg._recompute()
+        curves = dlg.curves()
+        assert curves is not None and np.any(np.isfinite(curves["spl"]))
+        assert dlg.summary.rowCount() > 0
+        assert dlg.parts.rowCount() > 0, "a top has a crossover between its two drivers"
+        assert dlg._cuts and all(r["width"] > 0 and r["height"] > 0 for r in dlg._cuts)
+        assert not any(str(v).lower() == "nan" for r in dlg._cuts for v in r.values())
+        for key in ("spl", "max_spl", "phase_deg", "delay_ms", "impedance"):
+            assert dlg.graph_tabs.isTabVisible(graph_tab(dlg, key))
+        for key in ("force_n", "current_a", "port_ms"):
+            assert not dlg.graph_tabs.isTabVisible(graph_tab(dlg, key))
+        assert dlg.graph.isHidden(), "a top is drawn on the wide axis of its two branches"
+        assert not dlg.top_graph.isHidden()
+        for key in ("spl", "impedance"):
+            dlg.graph_tabs.setCurrentIndex(graph_tab(dlg, key))
+            dlg._draw()
+            widget = dlg.top_graph if key == "spl" else dlg.top_curve
+            widget.resize(520, 300)
+            assert not widget.grab().isNull()
+
+
+def test_the_horn_of_a_horn_loaded_top_comes_back_with_the_cabinet(no_speaker_settings):
+    """The flare of the midbass is as much a choice of the user as the waveguide: the cutoff, the
+    length, the chambers and the shape of the duct return with the rest of the cabinet."""
+    with speaker_dialog() as first:
+        first._set_data(first.box, speaker_dialogs.HORN_TOP_BOX)
+        first._set_data(first.hl_alignment, "manual")
+        first._set_data(first.hl_flare, "hyperbolic")
+        first.hl_fc.setValue(150.0)
+        first.hl_length.setValue(420.0)
+        first.hl_compression.setValue(2.2)
+        first.hl_vtc.setValue(2.5)
+        first.hl_vrc.setValue(14.0)
+        first.remember()
+    with speaker_dialog() as again:
+        assert again.hl_alignment.currentData() == "manual"
+        assert again.hl_flare.currentData() == "hyperbolic"
+        assert again.hl_fc.value() == pytest.approx(150.0)
+        assert again.hl_length.value() == pytest.approx(420.0)
+        assert again.hl_compression.value() == pytest.approx(2.2)
+        assert again.hl_vtc.value() == pytest.approx(2.5)
+        assert again.hl_vrc.value() == pytest.approx(14.0)
+        again._recompute()
+        design = speaker_dialogs.design_from_options(again.options())
+        assert design.alignment == "manual" and design.flare == "hyperbolic"
+        assert design.fc == pytest.approx(150.0) and design.length == pytest.approx(420.0)
+        assert design.compression == pytest.approx(2.2)
+        assert design.vtc == pytest.approx(2.5) and design.vrc == pytest.approx(14.0)
+
+
+def test_a_driver_that_is_not_a_midbass_gives_a_word_instead_of_a_crash(no_speaker_settings):
+    """Nothing stops the hand from putting a sub on the horn of a top. The model either still
+    builds it, or says in one line what it does not like - and the two way-out buttons follow
+    what it decided."""
+    with speaker_dialog() as dlg:
+        dlg._set_data(dlg.box, speaker_dialogs.HORN_TOP_BOX)
+        dlg._set_data(dlg.driver, "18LW2400")
+        dlg._recompute()
+        if dlg.curves() is None:
+            assert dlg.warnings(), "a cabinet that cannot be built has to say why"
+            assert not dlg.b_sheet.isEnabled() and not dlg.b_model.isEnabled()
+        else:
+            assert dlg.b_sheet.isEnabled() and dlg.b_model.isEnabled()
 
 
 def test_the_material_of_the_panel_is_the_material_of_the_cabinet(no_speaker_settings):

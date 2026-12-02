@@ -911,8 +911,10 @@ gets for free.
 - **Boxes with finger joints**, on the worksheet or as a 3D preview
 - **Speaker cabinet**: a box, a horn or a two-way top from the Thiele-Small data of a driver -
   over 120 pro drivers of eighteen brands to choose from, by brand, or one of your own -
-  sealed, vented, a front loaded horn, a tapped horn, or a box for the woofer with a printed
-  waveguide and a compression driver - a vented box can follow one of the published
+  sealed, vented, a front loaded horn, a tapped horn, a box for the woofer with a printed
+  waveguide and a compression driver, or a horn-loaded top whose midbass screws on the back of
+  the throat plate of a flare of its own and fires through it - a vented box can follow one of
+  the published
   alignments (QB3, SBB4, C4, EBS or QC), which gives the volume and the tuning that belong
   to the Qts of the driver - with the response (also as the cabinet stands without
   the crossover filters), the maximum SPL with the words that say which limit holds it down and

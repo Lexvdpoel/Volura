@@ -20,7 +20,8 @@ import numpy as np  # noqa: E402
 import pytest  # noqa: E402
 from PySide6.QtCore import Qt  # noqa: E402
 
-from test_speaker_dialog import (no_speaker_settings, sealed_options, speaker_dialog,  # noqa: E402
+from test_speaker_dialog import (horn_top_options, no_speaker_settings, sealed_options,  # noqa: E402
+                                 speaker_dialog,  # noqa: E402
                                  _ink, _pixels)
 from test_speaker_top_dialog import OWN as OWN_CD, top_options  # noqa: E402
 from volura import speaker_box as sb  # noqa: E402
@@ -281,6 +282,19 @@ def test_a_number_a_design_does_not_have_is_a_dash(no_speaker_settings):
     # a top is driven by volts and quotes its sensitivity at the volts of its datasheet
     assert top[ROW_SENS] == tr("{v} dB SPL {volts} V / 1 m").format(
         v=round(curves["sensitivity"], 1), volts=f"{float(curves['volts']):g}")
+
+
+
+def test_a_horn_loaded_top_has_a_full_compare_column(no_speaker_settings):
+    """A horn-loaded top is a top too: every line has a number, never the reason it failed,
+    and its sensitivity is quoted at the volts of its datasheet."""
+    rows = [value for _name, value in compare_rows(horn_top_options())]
+    curves = response_from_options(horn_top_options())
+    failed = tr("The cabinet could not be computed: {error}").split("{")[0]
+    assert not any(failed in str(v) for v in rows), rows
+    assert rows[ROW_SENS] == tr("{v} dB SPL {volts} V / 1 m").format(
+        v=round(curves["sensitivity"], 1), volts=f"{float(curves['volts']):g}")
+    assert rows[ROW_PORT] == NO_NUMBER
 
 
 def test_a_design_that_cannot_be_computed_fills_its_column_with_the_reason(no_speaker_settings):

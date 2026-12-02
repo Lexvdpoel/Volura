@@ -30,8 +30,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
                                QSizePolicy, QSpinBox, QTabBar, QTableWidget, QTableWidgetItem,
                                QTabWidget, QVBoxLayout, QWidget)
 
-from . import (background, speaker_box as sb, speaker_horn as sh, speaker_sketch,
-               speaker_top as st, theme)
+from . import (background, speaker_box as sb, speaker_horn as sh, speaker_hornload as shl,
+               speaker_sketch, speaker_top as st, theme)
 from .i18n import tr
 from .panels import note, swatch
 from .settings import flag, qsettings
@@ -110,6 +110,8 @@ HORN_BOXES = {"front_horn": "front", "tapped_horn": "tapped"}
 
 #: the cabinet type of a two-way top: a woofer in its box with a horn driver on a waveguide
 TOP_BOX = "top"
+#: the cabinet type of a horn-loaded top: a midbass on a straight horn, horn driver on top
+HORN_TOP_BOX = "hl_top"
 
 
 def is_horn(kind) -> bool:
@@ -122,11 +124,17 @@ def is_top(kind) -> bool:
     return str(kind) == TOP_BOX
 
 
+def is_horn_top(kind) -> bool:
+    """Is this cabinet type the horn-loaded top?"""
+    return str(kind) == HORN_TOP_BOX
+
+
 #: the choices of the cabinet type combo: the two boxes of part 1, the two horns and the top
 BOX_CHOICES = (tuple((key, str(sb.BOX_LABELS[key])) for key in sb.BOX_TYPES)
                + tuple((box, tr("{h} horn").format(h=str(sh.HORN_LABELS[kind])))
                        for box, kind in HORN_BOXES.items())
-               + ((TOP_BOX, tr("Top (two-way)")),))
+               + ((TOP_BOX, tr("Top (two-way)")),)
+               + ((HORN_TOP_BOX, tr("Top (horn-loaded)")),))
 
 #: the number boxes: field, default, lowest, highest and the step of the wheel
 FIELDS = {"count": (1, 1, 4, 1),
@@ -162,6 +170,13 @@ FIELDS = {"count": (1, 1, 4, 1),
           "fx": (0.0, 0.0, st.FX_MAX, 10.0),
           "pad": (0.0, 0.0, st.PAD_MAX, 0.5),
           "cd_offset": (0.0, 0.0, st.OFFSET_MAX, 5.0),
+          # the horn of the midbass of a horn-loaded top: its own ranges, a midbass horn is
+          # shorter than a bass horn and its chambers are smaller
+          "hl_fc": (shl.FC_DEFAULT, shl.FC_MIN, shl.FC_MAX, 1.0),
+          "hl_compression": (shl.COMPRESSION, shl.COMPRESSION_MIN, shl.COMPRESSION_MAX, 0.1),
+          "hl_length": (shl.LENGTH_DEFAULT, 0.0, shl.LENGTH_MAX, 10.0),
+          "hl_vtc": (0.0, 0.0, 500.0, 0.5),
+          "hl_vrc": (0.0, 0.0, 500.0, 0.5),
           "bed_w": (st.BED_DEFAULT[0], 10.0, 4000.0, 5.0),
           "bed_d": (st.BED_DEFAULT[1], 10.0, 4000.0, 5.0),
           "bed_h": (st.BED_DEFAULT[2], 10.0, 4000.0, 5.0),
@@ -174,6 +189,9 @@ CHOICES = {"wiring": ("parallel", (("parallel", tr("parallel")), ("series", tr("
            "box": ("vented", BOX_CHOICES),
            "alignment": ("flat", tuple((key, str(sb.ALIGNMENT_LABELS[key]))
                                        for key in sb.ALIGNMENTS)),
+           # the midbass horn of a horn-loaded top has alignments of its own
+           "hl_alignment": ("automatic", tuple((key, str(shl.ALIGN_LABELS[key]))
+                                               for key in shl.ALIGNS)),
            "joints": ("butt", JOINT_CHOICES),
            "material": ("birch", tuple((key, str(sb.MATERIAL_LABELS[key]))
                                        for key in sb.MATERIALS)),
@@ -183,6 +201,9 @@ CHOICES = {"wiring": ("parallel", (("parallel", tr("parallel")), ("series", tr("
            "port_side": ("bottom", PORT_SIDES),
            "flare": ("exponential", tuple((key, str(sh.FLARE_LABELS[key]))
                                           for key in sh.FLARES)),
+           # the flare of the midbass horn of a horn-loaded top, chosen apart from the bass horn
+           "hl_flare": ("exponential", tuple((key, str(sh.FLARE_LABELS[key]))
+                                             for key in sh.FLARES)),
            "space": ("half", tuple((key, str(info["label"]))
                                    for key, info in sh.SPACES.items())),
            "top_box": ("vented", tuple((key, str(sb.BOX_LABELS[key])) for key in sb.BOX_TYPES)),
@@ -213,10 +234,11 @@ NUMBER_BOXES = ("count", "qtc", "vb", "fb", "thickness", "lock_width", "lock_hei
                 "fc", "size", "compression", "tap", "st_cm2", "sm_cm2", "length", "vrc", "vtc",
                 "horn_width", "horn_depth", "horn_height",
                 "th_h", "th_v", "f_ctrl", "wg_length", "fx", "pad", "cd_offset",
+                "hl_fc", "hl_compression", "hl_length", "hl_vtc", "hl_vrc",
                 "bed_w", "bed_d", "bed_h", "edge_r", "recess")
-CHOICE_BOXES = ("wiring", "kind", "box", "alignment", "joints", "material", "shape",
-                "port_kind",
-                "port_side", "flare", "space", "top_box", "order", "wg_joint", "edge")
+CHOICE_BOXES = ("wiring", "kind", "box", "alignment", "hl_alignment", "joints", "material",
+                "shape", "port_kind", "port_side", "flare", "hl_flare", "space", "top_box",
+                "order", "wg_joint", "edge")
 
 
 def defaults() -> dict:
@@ -326,6 +348,47 @@ def _top_design(o: dict, driver) -> st.Design:
                      recess=o.get("recess", 0.0))
 
 
+def _hl_top_design(o: dict, driver) -> shl.Design:
+    """The Design of a horn-loaded top from the options dict.
+
+    The horn of its midbass has fields of its own, because its ranges are those of a midbass and
+    not of a bass horn; the horn driver, the waveguide and the crossover are those of the two-way
+    top and come from the Top page. A cutoff, a length, a chamber or an attenuation of 0 is left
+    for the rules of ``speaker_hornload``, and ``automatic`` lets ``align`` look for the pair.
+    """
+    return shl.Design(driver.with_qts(), cd_named(o.get("cd")),
+                      count=o.get("count", 1),
+                      wiring=o.get("wiring", "parallel"),
+                      alignment=o.get("hl_alignment", "automatic"),
+                      flare=o.get("hl_flare", "exponential"),
+                      compression=o.get("hl_compression", shl.COMPRESSION),
+                      fc=o.get("hl_fc", shl.FC_DEFAULT),
+                      length=o.get("hl_length", 0.0),
+                      vtc=o.get("hl_vtc", 0.0),
+                      vrc=o.get("hl_vrc", 0.0),
+                      thickness=float(o.get("thickness", defaults()["thickness"])),
+                      joints=o.get("joints", "butt"),
+                      extra=o.get("extra", 0.0),
+                      terminal=o.get("terminal", 70.0),
+                      free_space=bool(o.get("free_space", False)),
+                      power=o.get("power", 0.0),
+                      filters=bool(o.get("filters", True)),
+                      hipass=o.get("hipass", 0.0),
+                      th_h=o.get("th_h", st.TH_H),
+                      th_v=o.get("th_v", st.TH_V),
+                      f_ctrl=o.get("f_ctrl", 0.0),
+                      wg_length=o.get("wg_length", 0.0),
+                      fx=o.get("fx", 0.0),
+                      order=o.get("order", "LR4"),
+                      pad=o.get("pad", 0.0),
+                      zobel=bool(o.get("zobel", True)),
+                      cd_offset=o.get("cd_offset", 0.0),
+                      bsc=bool(o.get("bsc", False)),
+                      edge=o.get("edge", "square"),
+                      edge_r=o.get("edge_r", 18.0),
+                      recess=o.get("recess", 0.0))
+
+
 def _horn_design(o: dict, driver) -> sh.Design:
     """The Design of a horn from the options dict.
 
@@ -367,11 +430,14 @@ def _horn_design(o: dict, driver) -> sh.Design:
 
 
 def design_from_options(options: dict):
-    """The Design of an options dict: a horn box gives a horn, the top a top, the rest a box."""
+    """The Design of an options dict: a horn box gives a horn, either top its design, the rest
+    a box."""
     o = dict(options or {})
     driver = driver_named(o.get("driver"))
     if is_top(o.get("box")):
         return _top_design(o, driver)
+    if is_horn_top(o.get("box")):
+        return _hl_top_design(o, driver)
     if is_horn(o.get("box")):
         return _horn_design(o, driver)
     fields = {key: o[key] for key in OPTION_FIELDS if key in o}
@@ -402,7 +468,9 @@ def top_built(design) -> "st.Design":
 
 
 def built_design(design):
-    """The design as it is really built, be it a box, a horn or a top."""
+    """The design as it is really built, be it a box, a horn or one of the two tops."""
+    if isinstance(design, shl.Design):
+        return shl.built_design(design)
     if isinstance(design, st.Design):
         return top_built(design)
     mod = sh if isinstance(design, sh.Design) else sb
@@ -417,6 +485,9 @@ def design_and_response(options: dict) -> tuple:
     drawn with another model than the one the dialog would have made of it.
     """
     design = design_from_options(options)
+    if isinstance(design, shl.Design):
+        built = shl.built_design(design)
+        return design, built, shl.response(built)
     if isinstance(design, st.Design):
         built = top_built(design)
         return design, built, st.response(built)
@@ -527,10 +598,12 @@ def _compare_values(options: dict, curves: dict) -> list:
     """The rows of the "Compare" tab of a design that is there: the numbers, ready to show."""
     design = design_from_options(options)
     built = built_design(design)
-    mod = st if isinstance(design, st.Design) else (sh if isinstance(design, sh.Design) else sb)
+    top = isinstance(design, (st.Design, shl.Design))
+    mod = (shl if isinstance(design, shl.Design) else st if isinstance(design, st.Design)
+           else sh if isinstance(design, sh.Design) else sb)
     cab, air = mod.cabinet(design), mod.air_volume(design)
     f3, f10 = _band_edges(curves)
-    if isinstance(design, st.Design):
+    if top:
         # a top is driven by volts and quotes its sensitivity at the volts of the datasheet
         sens = tr("{v} dB SPL {volts} V / 1 m").format(
             v=round(float(curves["sensitivity"]), 1), volts=f"{float(curves['volts']):g}")
@@ -561,6 +634,8 @@ def _compare_values(options: dict, curves: dict) -> list:
 def cut_list_rows(options: dict) -> list:
     """The panels to saw, as the rows of the cut list of the box, the horn or the top."""
     design = design_from_options(options)
+    if isinstance(design, shl.Design):
+        return shl.cut_list(design)
     if isinstance(design, st.Design):
         return top_cut_list_rows(design)
     mod = sh if isinstance(design, sh.Design) else sb
@@ -1702,6 +1777,7 @@ class SpeakerCabinetDialog(QDialog):
         self._port_tab = self.tabs.addTab(self._port_page(), tr("Port"))
         self._horn_tab = self.tabs.addTab(self._horn_page(), tr("Horn"))
         self._top_tab = self.tabs.addTab(self._top_page(), tr("Top cabinet"))
+        self._hl_top_tab = self.tabs.addTab(self._hl_top_page(), tr("Horn"))
         self.tabs.setMaximumWidth(430)
         return self.tabs
 
@@ -1761,6 +1837,7 @@ class SpeakerCabinetDialog(QDialog):
         self.box_sketch.set_kind(str(self.box.currentData()))
         self.box.currentIndexChanged.connect(
             lambda _i: self.box_sketch.set_kind(str(self.box.currentData())))
+        self.box.currentIndexChanged.connect(self._box_changed)
         self.alignment = self._combo("alignment")
         self.alignment.setToolTip(tr("Volura searches the volume and the tuning that give a "
                                      "flat low end or the smallest box; you can also fill the "
@@ -2057,6 +2134,43 @@ class SpeakerCabinetDialog(QDialog):
         lay.addRow(self.wg_pieces_note)
         return page
 
+    def _hl_top_page(self) -> QWidget:
+        """The horn-loaded top: the flare of its midbass; the horn driver, the waveguide and the
+        crossover of this top stand on the Top page."""
+        page = QWidget()
+        lay = QFormLayout(page)
+        self.hl_alignment = self._combo("hl_alignment")
+        self.hl_alignment.setToolTip(tr("Volura searches the cutoff and the length of the flare "
+                                        "that fit the band of the top; you can also fill the two "
+                                        "in yourself"))
+        self.hl_fc = self._spin("hl_fc", decimals=1, suffix=" Hz")
+        self.hl_fc.setToolTip(tr("The frequency the horn is built to come down to"))
+        self.hl_flare = self._combo("hl_flare")
+        self.hl_flare.setToolTip(tr("How the air of the duct grows from the throat to the mouth"))
+        self.hl_compression = self._spin("hl_compression", decimals=2, suffix=" x")
+        self.hl_compression.setToolTip(tr("How much harder the throat drives the duct than the "
+                                          "mouth; only a front loaded horn uses it"))
+        self.hl_length = self._spin("hl_length", decimals=0, suffix=" mm")
+        self.hl_length.setSpecialValueText(tr("automatic"))
+        self.hl_length.setToolTip(tr("The length of the duct along its middle; the cutoff decides "
+                                      "it when you leave it"))
+        self.hl_vtc = self._spin("hl_vtc", decimals=1, suffix=" l")
+        self.hl_vtc.setSpecialValueText(tr("automatic"))
+        self.hl_vtc.setToolTip(tr("The room round the throat; it softens the step the air makes "
+                                   "as it leaves the cone"))
+        self.hl_vrc = self._spin("hl_vrc", decimals=1, suffix=" l")
+        self.hl_vrc.setSpecialValueText(tr("automatic"))
+        self.hl_vrc.setToolTip(tr("The room behind the cone of a front loaded horn; it loads the "
+                                   "cone where the duct alone would leave it free"))
+        lay.addRow(tr("Alignment"), self.hl_alignment)
+        lay.addRow(tr("Low cutoff"), self.hl_fc)
+        lay.addRow(tr("Flare"), self.hl_flare)
+        lay.addRow(tr("Throat compression"), self.hl_compression)
+        lay.addRow(tr("Horn length"), self.hl_length)
+        lay.addRow(tr("Throat chamber"), self.hl_vtc)
+        lay.addRow(tr("Rear chamber"), self.hl_vrc)
+        return page
+
     def _spin(self, field, decimals=2, suffix=" mm"):
         """A number box with the range and the default of its field."""
         default, lo, hi, step = FIELDS[field]
@@ -2093,6 +2207,20 @@ class SpeakerCabinetDialog(QDialog):
         """The quick choice shows the Qtc that stands in the field, or nothing at all."""
         index = self.qtc_preset.findData(round(self.qtc.value(), 3))
         self.qtc_preset.setCurrentIndex(max(0, index))
+
+    def _box_changed(self, *_args):
+        """A horn-loaded top is built round a driver that was made for a horn: when the hand
+        picks that cabinet type, take the first midbass Volura knows, unless one is already
+        standing in the field."""
+        if self._sync or not is_horn_top(str(self.box.currentData())):
+            return
+        driver = self._chosen_driver()
+        if driver is not None and driver.kind == "midbass":
+            return
+        want = next((d.name for d in all_drivers() if d.kind == "midbass"), "")
+        row = self.driver.findData(want) if want else -1
+        if row >= 0:
+            self.driver.setCurrentIndex(row)
 
     def _buttons(self) -> QHBoxLayout:
         """The two ways out, like the box dialog: the worksheet or the 3D model."""
@@ -2788,16 +2916,18 @@ class SpeakerCabinetDialog(QDialog):
         box = str(self.box.currentData())
         horn = is_horn(box)
         top = is_top(box)
+        hl_top = is_horn_top(box)
         sealed = (str(self.top_box.currentData()) if top else box) == "sealed"
         manual = str(self.alignment.currentData()) == "manual"
         lock = str(self.shape.currentData()) == "lock"
         kind = str(self.port_kind.currentData())
         lo, hi = _port_entry(kind)["count"]
         # the port page only for a box that has a port: not for a sealed box, a horn or a top
-        # whose woofer box is sealed
-        self.tabs.setTabVisible(self._port_tab, not horn and not sealed)
+        # whose woofer box is sealed, and never for a top whose midbass stands on a horn
+        self.tabs.setTabVisible(self._port_tab, not horn and not hl_top and not sealed)
         self.tabs.setTabVisible(self._horn_tab, horn)
-        self.tabs.setTabVisible(self._top_tab, top)
+        self.tabs.setTabVisible(self._top_tab, top or hl_top)
+        self.tabs.setTabVisible(self._hl_top_tab, hl_top)
         self.alignment.setEnabled(not horn)
         self.shape.setEnabled(not horn)
         self.extra.setEnabled(not horn)
@@ -2811,7 +2941,7 @@ class SpeakerCabinetDialog(QDialog):
         self.lock_width.setEnabled(lock and not horn)
         self.lock_height.setEnabled(lock and not horn)
         self.hipass.setEnabled(self.filters.isChecked())
-        self.lowpass.setEnabled(self.filters.isChecked() and not top)
+        self.lowpass.setEnabled(self.filters.isChecked() and not top and not hl_top)
         self.port_kind.setEnabled(not sealed and not horn)
         self.port_count.setEnabled(not sealed and not horn and hi > lo)
         self.port_area.setEnabled(not sealed and not horn)
@@ -2822,18 +2952,29 @@ class SpeakerCabinetDialog(QDialog):
             self.compression.setEnabled(front)
             self.tap.setEnabled(not front)
             self.vrc.setEnabled(front)
+        if hl_top:
+            # the midbass of a horn-loaded top stands on a flare and not in a box of its own, so
+            # the alignment, the volume and the shape of part 1 do not apply, and neither does
+            # the box the woofer of a two-way top lives in
+            self.alignment.setEnabled(False)
+            self.shape.setEnabled(False)
+            self.lock_width.setEnabled(False)
+            self.lock_height.setEnabled(False)
+            self.vb.setEnabled(False)
+            self.fb.setEnabled(False)
+            self.top_box.setEnabled(False)
         self.result_tabs.setTabVisible(self._section_tab, horn)
-        self.result_tabs.setTabVisible(self._parts_tab, top)
+        self.result_tabs.setTabVisible(self._parts_tab, top or hl_top)
         # a top has curves to show too, but only those its response carries: no cone and no
         # port; its sum comes on the graph that draws both branches, the rest as a single line
         key = self._graph_key()
-        only = TOP_GRAPHS if top else (HORN_GRAPHS if horn else None)
+        only = TOP_GRAPHS if (top or hl_top) else (HORN_GRAPHS if horn else None)
         for n, (name, _label, _unit) in enumerate(GRAPHS):
             self.graph_tabs.setTabVisible(n, only is None or name in only)
         if only is not None and key not in only:
             self.graph_tabs.setCurrentIndex(0)        # a top has no curve of part 1 to show
             key = GRAPHS[0][0]
-        self._show_graph(top, key)
+        self._show_graph(top or hl_top, key)
 
     def _changed(self, *_args):
         """A field is changed: the curves come back, but only when the hand stops moving."""
@@ -2874,7 +3015,10 @@ class SpeakerCabinetDialog(QDialog):
         options = self.options()
         try:
             design, built, curves = design_and_response(options)
-            if isinstance(design, st.Design):
+            if isinstance(design, shl.Design):
+                warns, rows = shl.warnings(built), shl.summary(built)
+                cuts, advice, parts = shl.cut_list(built), [], shl.elements(built)
+            elif isinstance(design, st.Design):
                 warns, rows = st.warnings(built), st.summary(built)
                 cuts, parts = top_cut_list_rows(built), st.elements(built)
                 advice = []
@@ -2915,25 +3059,35 @@ class SpeakerCabinetDialog(QDialog):
         """The bed the waveguide is printed on, as ``speaker_top.waveguide_pieces`` wants it."""
         return (float(self.bed_w.value()), float(self.bed_d.value()), float(self.bed_h.value()))
 
+    def _waveguide_design(self, design):
+        """The design the waveguide of a top is worked out from: a top itself, or the waveguide
+        and crossover that a horn-loaded top carries."""
+        if isinstance(design, shl.Design):
+            return shl.top_design(design)
+        if isinstance(design, st.Design):
+            return design
+        return None
+
     def _piece_key(self):
         """What the note about the bed depends on: the waveguide, the bed and the joint."""
-        design = self._design
-        if not isinstance(design, st.Design):
+        design = self._waveguide_design(self._design)
+        if design is None:
             return None
         return st.waveguide_key(design) + (self._bed(), str(self.wg_joint.currentData()))
 
     def _show_top(self, design):
         """The lines under the fields of the Top page: the waveguide and how it prints."""
         self._pieces_timer.stop()
-        if not isinstance(design, st.Design):
+        wg_design = self._waveguide_design(design)
+        if wg_design is None:
             self._pieces_key = None
             self.wg_note.setText("")
             self.wg_pieces_note.setText("")
             return
-        wg = st.waveguide(design)
+        wg = st.waveguide(wg_design)
         self.wg_note.setText(tr("mouth {w} x {h} mm, {l} mm deep, loading from {f} Hz").format(
             w=round(wg["mouth_w"]), h=round(wg["mouth_h"]), l=round(wg["L"]),
-            f=round(st.waveguide_cutoff(design))))
+            f=round(st.waveguide_cutoff(wg_design))))
         if self._pieces_key == self._piece_key():
             return                  # what stands on the screen still says this waveguide
         self._pieces_key = None
@@ -2956,7 +3110,9 @@ class SpeakerCabinetDialog(QDialog):
         key = self._piece_key()
         if key is None:
             return
-        design, bed = self._design, self._bed()
+        design, bed = self._waveguide_design(self._design), self._bed()
+        if design is None:
+            return
         joint = str(self.wg_joint.currentData())
         named = str(self.wg_joint.currentText())
 
@@ -3130,12 +3286,12 @@ class SpeakerCabinetDialog(QDialog):
     def _draw(self, *_args):
         """The chosen curve, with the limit line and the words that say what they mean."""
         key = self._graph_key()
-        if is_top(str(self.box.currentData())):
+        box = str(self.box.currentData())
+        if is_top(box) or is_horn_top(box):
             self._draw_top(key)
             return
         self._show_graph(False, key)
         unit = self._graph_unit(key)
-        box = str(self.box.currentData())
         horn = is_horn(box)
         sealed = box == "sealed"
         driver = self._chosen_driver()

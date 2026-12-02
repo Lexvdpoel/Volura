@@ -5101,6 +5101,72 @@ TRANSLATIONS = {
     '({w:g} × {d:g} × {h:g} mm), with {pieces}':
         '{n} panelen, {drivers} en de gemonteerde hoorn in het model geplaatst '
         '({w:g} × {d:g} × {h:g} mm), met {pieces}',
+    # the horn-loaded top (volura/speaker_hornload.py, volura/speaker_dialogs.py) and the
+    # midbass in a plain box
+    'Top (horn-loaded)': 'Top (hoorngeladen)',
+    'Manual': 'Handmatig',
+    'Maximum depth': 'Maximale diepte',
+    'Horn driver band': 'Ruimte voor de hoornluidspreker',
+    '{name} is a midbass made for a horn: in this box it humps {db} dB; the horn-loaded top '
+    'is what it is for.':
+        '{name} is een middenbas voor een hoorn: in deze kast bulgt hij {db} dB op; de '
+        'hoorngeladen top is waar hij voor gemaakt is.',
+    'Midbass': 'Middenbas',
+    'Throat plate': 'Keelplank',
+    'Horn side': 'Zijwand van de hoorn',
+    'Horn bottom': 'Bodem van de hoorn',
+    'Horn top': 'Bovenwand van de hoorn',
+    '{m} mm mouth, {l} mm long, {f} Hz cutoff': 'monding {m} mm, {l} mm lang, ondergrens {f} Hz',
+    '{a} cm2, {v} litres of chamber': '{a} cm2, {v} liter ruimte',
+    '{v} mm, the horn driver as far forward as the horn is deep':
+        '{v} mm, de hoornluidspreker zo ver naar voren als de hoorn diep is',
+    '{w} x {d} x {h} mm outside': '{w} x {d} x {h} mm uitwendig',
+    'Air': 'Lucht',
+    '{net} litres, {flare} litres of horn': '{net} liter, {flare} liter hoorn',
+    'throat': 'keel',
+    'mouth': 'monding',
+    'The motor of {name} is {f} mm across while the room behind the throat plate is only {b} '
+    'mm: a wider cabinet or a smaller midbass fixes that.':
+        'De motor van {name} is {f} mm breed terwijl de ruimte achter de keelplank maar {b} mm '
+        'is: een bredere kast of een kleinere middenbas lost het op.',
+    'The waveguide of {w} mm wide is wider than the mouth of the horn, so the front had to grow: '
+    '{v} litres beside the horn do not breathe with it.':
+        'De monding van de hoornluidspreker is {w} mm breed en breder dan die van de '
+        'middenbashoorn, dus is het front breder geworden: {v} liter ernaast ademt niet mee.',
+    'The room behind the throat plate is {v} litres while the horn is tuned for {t} litres: the '
+    'resonance of the chamber falls well below the cutoff, so block part of it off.':
+        'De ruimte achter de keelplank is {v} liter terwijl de hoorn afgestemd is op {t} liter: '
+        'de resonantie van die ruimte zakt ver onder de ondergrens, dus bouw er een deel weg.',
+    'The cabinet you asked for is too shallow for a horn of this cutoff: it is {l} mm instead of '
+    '{w} mm, so the ring of the flare falls in the band and the low end comes up.':
+        'De kast die je vroeg is te ondiep voor een hoorn met deze ondergrens: hij is {l} mm in '
+        'plaats van {w} mm, dus de ring van de trechter valt in het bandgebied en het laag komt '
+        'omhoog.',
+    'The horn driver is {v} dB above the midbass, more than the {max} dB an L-pad takes away: '
+    'choose a horn driver with a lower sensitivity.':
+        'De hoornluidspreker is {v} dB luider dan de middenbas, meer dan de {max} dB die een '
+        'L-pad eraf haalt: kies een hoornluidspreker met een lagere gevoeligheid.',
+    'The air in the {where} of the horn reaches {v} m/s, which is where a horn starts to add its '
+    'own noise to the sound.':
+        'De lucht in de {where} van de hoorn haalt {v} m/s, en dan gaat een hoorn zijn eigen '
+        'ruis bij het geluid optellen.',
+    'mouth {m} mm, waveguide {w} x {h} mm':
+        'monding {m} mm, hoorngeleider {w} x {h} mm',
+    'throat {s} mm, driver seat Ø {d} mm':
+        'keel {s} mm, uitsparing voor de luidspreker Ø {d} mm',
+    'horn driver passage Ø {d} mm':
+        'doorlaat voor de hoornluidspreker Ø {d} mm',
+    '{t} mm at the throat, {m} mm at the mouth, leaning {a} degrees':
+        '{t} mm bij de keel, {m} mm bij de monding, {a} graden achterover',
+    'Midbass {n}': 'Middenbas {n}',
+    'The holes of {panels} do not fit with {m} mm of margin: this cabinet is too small for this '
+    'driver.':
+        'De gaten van {panels} passen niet met {m} mm marge: deze kast is te klein voor deze '
+        'luidspreker.',
+    'Volura searches the cutoff and the length of the flare that fit the band of the top; you can '
+    'also fill the two in yourself':
+        'Volura zoekt de ondergrens en de lengte van de trechter die bij het bandgebied van de '
+        'top passen; je mag die twee ook zelf invullen',
     # the driver list by brand
     'My drivers': 'Mijn luidsprekers',
     # the bandpass box, its two chambers and the mouth it radiates through

@@ -13,6 +13,12 @@ What changed in each version of Volura. Downloads are on the
   A *Compare* tab puts the current cabinet and the visible references side by side: f3 and
   f10, sensitivity, maximum SPL, outer size, net volume, the weight of the boards, peak
   excursion and port velocity.
+- **Horn-loaded tops**: Draw > Speaker Cabinet... gets a top whose midbass fires into a short
+  front horn, on the back of a throat plate, with a compression driver on its waveguide above
+  it. Volura aligns the throat chamber, the flare and the chamber behind the driver from the
+  sheet, draws the boards with the seat, the bolt holes and the passage for the horn driver,
+  and places both drivers in the 3D preview. The midbass drivers it suits (8NT-65MB and others)
+  are in the driver list.
 - **The amplifier and the cone**: two more speaker graphs show the watts, volt-amperes and
   current the cabinet asks of the amplifier, with its EPDR (the load's hardest point, phase
   included), and the force with which the cone loads the baffle. The window braces now also

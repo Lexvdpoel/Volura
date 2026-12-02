@@ -44,6 +44,9 @@ SENSITIVITY_APART = {
     "Sovereign 8-225": 4.03, "Colossus 18XB": 3.25, "Colossus Prime 18XS": 4.40,
     "10NT-65MB": 3.89, "12FT-76MB": 3.58, "Kappa-15A": 3.06,
     "PAW 38": -4.68, "DL18MT": -4.12,
+    # a midbass sheet gives the level of its midrange, where a light cone climbs above the
+    # piston model the parameters describe
+    "8NT-65MB": 5.90,
 }
 
 
@@ -62,7 +65,7 @@ def test_every_built_in_driver_has_every_number_a_box_needs():
     for drv in KNOWN:
         for field in NEEDED:
             assert getattr(drv, field) > 0.0, f"{drv.name}: {field} is missing"
-        assert drv.kind in ("sub", "woofer"), f"{drv.name}: kind {drv.kind}"
+        assert drv.kind in ("sub", "woofer", "midbass"), f"{drv.name}: kind {drv.kind}"
         if drv.bolts == 0:          # the maker does not publish them: the builder is told
             assert holes_note(drv), f"{drv.name}: no bolt holes and nothing said about it"
         else:
