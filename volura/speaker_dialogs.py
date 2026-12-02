@@ -82,8 +82,9 @@ HORN_GRAPHS = ("spl", "max_spl", "excursion_mm", "port_ms", "phase_deg", "delay_
 GRAPH_CURVES = {"current_a": (("power_w", tr("Power (W)"), "#1565c0", False),
                               ("va", tr("Apparent power (VA)"), "#2e7d32", False),
                               ("current_a", tr("Current (A)"), "#c62828", True)),
-                "force_n": (("force_n", tr("Force (N)"), "#1565c0", False),
-                            ("accel_ms2", tr("Acceleration (m/s²)"), "#c62828", True))}
+                # the acceleration is the force over the moving mass: on an axis of its own it
+                # would lie exactly under the force, so it is said in the note instead
+                "force_n": (("force_n", tr("Force (N)"), "#1565c0", False),)}
 
 #: how the panels are joined, in the words of the shop
 JOINT_CHOICES = (("butt", tr("Butt joints (CNC router)")),
@@ -3423,8 +3424,12 @@ class SpeakerCabinetDialog(QDialog):
             words = tr("The gray line is the cabinet without the filters of the crossover.")
         elif key == "force_n" and self._curves is not None:
             words = tr("The force with which the cone pushes on the baffle; the peak of this "
-                       "line is what the bracing is worked out from. The red acceleration is "
-                       "read on the axis at the right.")
+                       "line is what the bracing is worked out from.")
+            accel = np.asarray(self._curves.get("accel_ms2", ()), dtype=float)
+            if accel.size:
+                a = float(np.max(accel))
+                words += " " + tr("The cone accelerates at most {a} m/s² ({g} g).").format(
+                    a=round(a), g=round(a / 9.81, 1))
         elif key == "current_a" and self._curves is not None:
             words = tr("The amplifier swings the voltage the filters in front of it leave, so "
                        "inside the band the red current and the watts peak where the impedance "

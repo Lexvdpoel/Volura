@@ -704,11 +704,12 @@ def test_the_cone_force_graph_shows_the_force_the_baffle_feels(no_speaker_settin
         accel = dlg.graph._values("accel_ms2")
         assert np.all(np.isfinite(force)) and np.all(np.isfinite(accel))
         assert float(np.max(force)) > 1.0 and float(np.max(accel)) > 1.0
-        assert dlg.graph.extra > 0, "the acceleration has an axis of its own"
-        assert dlg.graph_note.text()
+        # force = Mms x acceleration: a second curve would lie exactly under the first, so the
+        # acceleration is a number in the note and the graph has one curve
+        assert len(dlg.graph.series) == 1
+        assert f"{round(float(np.max(accel)))} m/s²" in dlg.graph_note.text()
         dlg.graph.resize(520, 300)
-        px = _pixels(dlg.graph)
-        assert _ink(px, "#1565c0") > 40 and _ink(px, "#c62828") > 40
+        assert _ink(_pixels(dlg.graph), "#1565c0") > 40
 
 
 def test_an_amplifier_that_gives_nothing_still_draws_its_axis(no_speaker_settings):

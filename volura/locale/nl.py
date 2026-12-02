@@ -4571,11 +4571,12 @@ TRANSLATIONS = {
     'Apparent power (VA)': 'Schijnlijk vermogen (VA)',
     'Current (A)': 'Stroom (A)',
     'Force (N)': 'Kracht (N)',
-    'Acceleration (m/s²)': 'Versnelling (m/s²)',
     'The force with which the cone pushes on the baffle; the peak of this line is what the '
-    'bracing is worked out from. The red acceleration is read on the axis at the right.':
+    'bracing is worked out from.':
         'De kracht waarmee de kegel tegen het voorblad duwt; de piek van deze lijn is waar de '
-        'versteviging op berekend is. De rode versnelling lees je op de as rechts.',
+        'versteviging op berekend is.',
+    'The cone accelerates at most {a} m/s² ({g} g).':
+        'De kegel versnelt hoogstens {a} m/s² ({g} g).',
     'The amplifier swings the voltage the filters in front of it leave, so inside the band the '
     'red current and the watts peak where the impedance dips. With its phase the load heats the '
     'amplifier at worst like a resistor of {v} ohm: the EPDR of the cabinet.':
