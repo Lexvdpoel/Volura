@@ -486,8 +486,9 @@ class SheetMixin:
             drivers, mounted = [], []
             if mod is speaker_box:
                 report(0.55, tr("Placing the drivers…"))
+                trim = _speaker_trim(panels, moved, ("front", "iso"))
                 drivers = _speaker_group_names(
-                    _speaker_solids(speaker_box.driver_solids(geom, cab), shift, trim=front))
+                    _speaker_solids(speaker_box.driver_solids(geom, cab), shift, trim=trim))
             elif mod in (speaker_top, speaker_hornload):
                 # the midbass of a horn-loaded top stands on the throat plate inside the cabinet
                 # instead of on the front, so that panel has to come off its dummy as well

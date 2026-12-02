@@ -194,6 +194,8 @@ FIELDS = {"count": (1, 1, 4, 1),
 
 #: the combo boxes: field, default and the table to choose from
 CHOICES = {"wiring": ("parallel", (("parallel", tr("parallel")), ("series", tr("in series")))),
+           "isobaric": ("off", tuple((key, str(sb.ISOBARIC_LABELS[key]))
+                                     for key in sb.ISOBARIC_KINDS)),
            "kind": ("sub", tuple((key, str(info["label"])) for key, info in sb.KINDS.items())),
            "box": ("vented", BOX_CHOICES),
            "alignment": ("flat", tuple((key, str(sb.ALIGNMENT_LABELS[key]))
@@ -225,7 +227,7 @@ FLAGS = {"printed_port": True, "free_space": False, "filters": True, "zobel": Tr
          "bsc": False, "hot_coil": False}
 
 #: the fields of speaker_box.Design this dialog asks for
-OPTION_FIELDS = ("count", "wiring", "kind", "box", "alignment", "qtc", "vb", "fb",
+OPTION_FIELDS = ("count", "wiring", "isobaric", "kind", "box", "alignment", "qtc", "vb", "fb",
                  "port_kind", "port_count", "port_area", "port_side", "printed_port",
                  "thickness", "material", "joints", "shape", "lock_width", "lock_height",
                  "extra", "power", "free_space", "filters", "hipass", "lowpass", "terminal",
@@ -247,7 +249,7 @@ NUMBER_BOXES = ("count", "qtc", "vb", "fb", "thickness", "lock_width", "lock_hei
                 "bed_w", "bed_d", "bed_h", "edge_r", "recess",
                 "air_temp", "air_hum", "air_press", "added_mass", "distance_m", "cable_len",
                 "cable_mm2")
-CHOICE_BOXES = ("wiring", "kind", "box", "alignment", "hl_alignment", "joints", "material",
+CHOICE_BOXES = ("wiring", "isobaric", "kind", "box", "alignment", "hl_alignment", "joints", "material",
                 "shape", "port_kind", "port_side", "flare", "hl_flare", "space", "top_box",
                 "order", "wg_joint", "edge")
 
@@ -1862,6 +1864,9 @@ class SpeakerCabinetDialog(QDialog):
         self.wiring = self._combo("wiring")
         self.wiring.setToolTip(tr("Parallel gives a lower impedance; in series keeps the "
                                   "impedance of a single driver"))
+        self.isobaric = self._combo("isobaric")
+        self.isobaric.setToolTip(tr("Two drivers as one pair: the cone of the second against "
+                                    "that of the first, or behind it"))
         self.kind = self._combo("kind")
         self.kind.setToolTip(tr("What the box is for; it decides the power and the band the "
                                 "curves are worked out over"))
@@ -1873,6 +1878,7 @@ class SpeakerCabinetDialog(QDialog):
         lay.addRow(self.ebp_note)
         lay.addRow(tr("Drivers"), self.count)
         lay.addRow(tr("Wiring"), self.wiring)
+        lay.addRow(tr("Isobaric"), self.isobaric)
         lay.addRow(tr("Cabinet for"), self.kind)
         return page
 
@@ -3055,6 +3061,11 @@ class SpeakerCabinetDialog(QDialog):
         self.tabs.setTabVisible(self._room_tab, not hl_top)
         # only the model of the box takes the hot coil so far
         self.hot_coil.setVisible(not horn and not top and not hl_top)
+        pair = str(self.isobaric.currentData()) != "off"
+        self.isobaric.setEnabled(not horn and not top and not hl_top)
+        self.count.setToolTip(tr("How many isobaric pairs one cabinet holds; a pair is two "
+                                 "drivers") if pair
+                              else tr("How many of this driver one cabinet holds"))
         self.alignment.setEnabled(not horn)
         self.shape.setEnabled(not horn)
         self.extra.setEnabled(not horn)

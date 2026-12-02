@@ -6,6 +6,9 @@ What changed in each version of Volura. Downloads are on the
 ## Unreleased
 
 ### New
+- **Isobaric drivers**: the sealed and vented box can take its drivers in isobaric pairs, front
+  to back or face to face: half the box for the same tuning, the coupling chamber and the
+  mounting plate in the cut list and the 3D preview, and the reversed polarity in the summary.
 - **Voice coil heating**: *Voice coil heating at full power* on the *Room and cable* tab
   computes a box at its full power with the coil as hot as it gets there. The summary gives
   the power compression and the coil temperature, the Maximum SPL graph draws the cold coil

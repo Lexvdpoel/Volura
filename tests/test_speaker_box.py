@@ -73,6 +73,11 @@ def test_a_name_volura_does_not_know_falls_back_to_the_default_of_that_choice():
     assert d.shape == "golden"
 
 
+def test_an_isobaric_name_that_is_no_choice_is_off():
+    assert sb.Design(DRV, isobaric="face_to_side").isobaric == "off"
+    assert sb.clamp(sb.Design(DRV, isobaric="side_by_side")).isobaric == "off"
+
+
 def test_a_number_that_is_no_number_is_refused():
     with pytest.raises(ValueError):
         sb.Design(DRV, vb="veertig")
@@ -143,6 +148,39 @@ def test_drivers_in_one_box_add_as_they_do_in_a_real_box():
     assert 2.0 * two["weight"] == pytest.approx(1.0)          # the power is divided
     assert sb.group(DRV, 3, "series")["re_amp"] == pytest.approx(3.0 * DRV.re)
     assert sb.group(DRV, 3, "parallel")["re_amp"] == pytest.approx(DRV.re / 3.0)
+
+
+@pytest.mark.parametrize("wiring", ("parallel", "series"))
+def test_an_isobaric_pair_moves_as_one_cone_with_two_drivers(wiring):
+    one, pair = sb.group(DRV), sb.group(DRV, 1, wiring, isobaric="face_to_face")
+    assert pair["drivers"] == 2
+    assert pair["sd"] == pytest.approx(one["sd"])
+    assert pair["vas"] == pytest.approx(0.5 * one["vas"])
+    assert pair["mms"] == pytest.approx(2.0 * one["mms"])
+    assert pair["cms"] == pytest.approx(0.5 * one["cms"])
+    assert pair["rms"] == pytest.approx(2.0 * one["rms"])
+    assert pair["qes"] == pytest.approx(one["qes"])
+    assert pair["qts"] == pytest.approx(one["qts"])
+    if wiring == "series":
+        assert pair["bl"] == pytest.approx(2.0 * one["bl"])
+        assert pair["re"] == pytest.approx(2.0 * one["re"])
+        assert pair["le"] == pytest.approx(2.0 * one["le"])
+    else:
+        assert pair["bl"] == pytest.approx(one["bl"])
+        assert pair["re"] == pytest.approx(0.5 * one["re"])
+        assert pair["le"] == pytest.approx(0.5 * one["le"])
+
+
+def test_the_number_of_a_design_counts_isobaric_pairs():
+    assert sb.group(DRV, 4, isobaric="front_to_back")["drivers"] == 8
+    with pytest.raises(ValueError):
+        sb.group(DRV, 5, isobaric="front_to_back")
+
+
+@pytest.mark.parametrize("kind", ("", "side_to_side", None))
+def test_a_driver_pair_that_is_not_one_of_the_two_kinds_is_refused(kind):
+    with pytest.raises(ValueError):
+        sb.group(DRV, 1, isobaric=kind)
 
 
 def test_the_sealed_box_that_follows_from_the_qtc():
@@ -438,9 +476,10 @@ def test_the_cabinet_holds_at_least_the_air_the_alignment_asked_for():
     for d in (SEALED, VENTED, VENTED.with_(count=4), VENTED.with_(port_kind="corners")):
         air = sb.air_volume(d)
         assert air["net"] >= air["target"] - 0.5
-        assert air["net"] == pytest.approx(air["gross"] - air["driver"] - air["port"]
-                                           - air["bracing"] - air["braces"])
-        assert air["driver"] == pytest.approx(d.count * sb.driver_displacement(DRV))
+        assert air["net"] == pytest.approx(air["gross"] - air["driver"] - air["coupling"]
+                                           - air["plate"] - air["port"] - air["bracing"]
+                                           - air["braces"])
+        assert air["driver"] == pytest.approx(d.cones * sb.driver_displacement(DRV))
         assert air["gross"] > air["net"] > 0.0
 
 
@@ -1315,6 +1354,7 @@ FOLDED = VENTED.with_(fb=30.0, port_kind="slot")
     pytest.param(TIGHT.with_(port_kind="corners"), id="corners"),
     pytest.param(FOLDED, id="slot-folded"),
     pytest.param(VENTED.with_(port_kind="corners", fb=46.0), id="deeper"),
+    pytest.param(SEALED.with_(isobaric="face_to_face"), id="isobaric"),
 ))
 def test_the_model_leaves_exactly_the_air_the_physics_works_on(d):
     cab = sb.cabinet(d)
@@ -1325,9 +1365,199 @@ def test_the_model_leaves_exactly_the_air_the_physics_works_on(d):
     assert sum(s.volume() for s in solids) * 1e-6 == pytest.approx(cab["air"]["port"],
                                                                    rel=0.01)
     left = (box_solid(cab) - mf.Manifold.batch_boolean(solids, mf.OpType.Add)).volume()
-    want = (cab["air"]["net"] + cab["air"]["driver"] + cab["air"]["bracing"]
+    want = (cab["air"]["net"] + cab["air"]["driver"] + cab["air"]["coupling"]
+            + cab["air"]["plate"] + cab["air"]["bracing"]
             + cab["air"]["braces"])                      # the braces are not port solids
     assert left * 1e-6 == pytest.approx(want, rel=0.01)
+
+
+@pytest.mark.parametrize("iso", ("face_to_face", "front_to_back"))
+def test_the_cabinet_counts_the_chamber_and_the_plate_of_a_pair(iso):
+    d = SEALED.with_(isobaric=iso, braces=False)
+    air = sb.air_volume(d)
+    assert air["coupling"] > 0.0 and air["plate"] > 0.0
+    assert air["driver"] == pytest.approx(2.0 * sb.driver_displacement(DRV))
+    assert air["net"] == pytest.approx(air["gross"] - air["driver"] - air["coupling"]
+                                       - air["plate"] - air["port"] - air["bracing"]
+                                       - air["braces"])
+
+
+def test_the_coupling_chamber_holds_the_pair_it_buries():
+    off = sb.chamber_depth(SEALED.with_(isobaric="off"))
+    ftf = sb.chamber_depth(SEALED.with_(isobaric="face_to_face"))
+    ftb = sb.chamber_depth(SEALED.with_(isobaric="front_to_back"))
+    assert off == 0.0
+    assert ftf == pytest.approx(2.0 * sb.CONE_PART * DRV.depth + sb.ISOBARIC_CLEAR)
+    assert ftb == pytest.approx(DRV.depth + sb.ISOBARIC_CLEAR)
+
+
+def test_the_plate_is_big_enough_for_the_seat_and_its_bolts():
+    d = SEALED.with_(isobaric="face_to_face", braces=False)
+    size = sb.isobaric_plate_size(d)
+    assert size > DRV.frame
+    area = max(0.0, size * size - math.pi * (DRV.cutout + sb.CUT_CLEAR) ** 2 / 4.0)
+    assert sb.isobaric_plate_volume(d) == pytest.approx(area * d.thickness * 1e-6)
+
+
+def test_the_coupling_volume_is_the_chamber_without_the_drivers_in_it():
+    d = SEALED.with_(isobaric="front_to_back", braces=False)
+    size = sb.isobaric_plate_size(d)
+    chamber = size * size * sb.chamber_depth(d) * 1e-6
+    assert sb.isobaric_volume(d) == pytest.approx(
+        max(0.0, chamber - 2.0 * sb.driver_displacement(DRV)))
+
+
+@pytest.mark.parametrize("iso", ("front_to_back", "face_to_face"))
+@pytest.mark.parametrize("name", ("12PS100", "18DS115"))
+def test_an_isobaric_vented_box_is_built_to_its_aligned_volume(name, iso):
+    drv = find_driver(name)
+    asked = sb.align(sb.Design(drv, box="vented", isobaric=iso))
+    assert asked.vb == pytest.approx(sb.align(sb.Design(drv, box="vented")).vb / 2.0,
+                                     rel=.02)   # a pair halves the alignment
+    air = sb.air_volume(asked)
+    reason = [str(w) for w in sb.warnings(asked) if "isobaric pair" in str(w).lower()]
+    if air["net"] > asked.vb * 1.03:
+        assert reason, "a box bigger than its alignment has to say why"
+        assert "depth" in reason[0].lower()
+    else:
+        assert not reason
+    assert abs(air["net"] - asked.vb) / asked.vb < 0.03 or reason
+
+
+def test_the_pair_depth_is_the_chamber_and_the_second_driver_on_its_plate():
+    d = SEALED.with_(isobaric="front_to_back")
+    assert sb.pair_depth(d) == pytest.approx(sb.chamber_depth(d) + DRV.depth
+                                             + sb.DRIVER_CLEAR)
+    assert sb.pair_depth(SEALED) == 0.0
+
+
+@pytest.mark.parametrize("iso", ("front_to_back", "face_to_face"))
+def test_a_pair_that_forces_the_depth_of_the_box_says_so(iso):
+    drv = next(x for x in KNOWN if x.name == "18DS115")
+    asked = sb.align(sb.Design(drv, box="sealed", isobaric=iso))
+    air = sb.air_volume(asked)
+    assert air["net"] > air["target"] * 1.03      # the sealed alignment is far too small
+    said = [str(w) for w in sb.warnings(asked) if "isobaric pair" in str(w).lower()]
+    assert len(said) == 1 and "depth" in said[0].lower()
+    assert f"{round(sb.pair_depth(asked))} mm" in said[0]
+    assert sb.cabinet(asked)["inner"][1] <= sb.pair_depth(asked) + 1.0
+    off = sb.align(sb.Design(drv, box="sealed"))
+    assert not [w for w in sb.warnings(off) if "isobaric pair" in str(w).lower()]
+
+
+def test_a_pair_never_blames_its_depth_on_a_box_that_has_room_to_spare():
+    drv = next(x for x in KNOWN if x.name == "12PS100")
+    asked = sb.Design(drv, box="sealed", alignment="manual", vb=200.0).with_(
+        isobaric="front_to_back")
+    cab = sb.cabinet(asked)
+    assert cab["inner"][1] > sb.pair_depth(asked) + 1.0
+    assert not [w for w in sb.warnings(asked) if "isobaric pair" in str(w).lower()]
+
+
+def test_a_pair_with_no_room_for_the_mouth_is_told_about_its_baffle():
+    drv = next(x for x in KNOWN if x.name == "18DS115")
+    asked = sb.align(sb.Design(drv, box="vented", isobaric="front_to_back"))
+    cab = sb.cabinet(asked)
+    assert cab["port_layout"] == "refused" and cab["mouth_port"] is None
+    assert cab["air"]["port"] == 0.0
+    assert all(v["fits"] for v in sb.panel_holes(asked, cab).values())
+    assert all(it["fits"] for it in sb.design_panels(asked))
+    said = [str(w) for w in sb.warnings(asked) if "no room on the baffle" in str(w).lower()]
+    assert len(said) == 1 and "nothing of it is built" in said[0].lower()
+    assert not [w for w in sb.warnings(asked) if "mm long" in str(w)]
+
+
+def test_the_baffle_of_a_pair_without_a_duct_is_no_bigger_than_the_drivers():
+    drv = next(x for x in KNOWN if x.name == "18DS115")
+    asked = sb.align(sb.Design(drv, box="vented", isobaric="front_to_back"))
+    cab = sb.cabinet(asked)
+    bare = sb.driver_layout(asked, mouth_room=False)["need"]
+    assert cab["inner"][0] == pytest.approx(math.ceil(bare[0]), abs=1.0)
+    assert cab["inner"][2] == pytest.approx(math.ceil(bare[1]), abs=1.0)
+    with_mouth = sb.driver_layout(asked)["need"]
+    assert with_mouth[1] > cab["inner"][2]        # the mouth is what does not fit
+
+
+@pytest.mark.parametrize("iso,want", (
+    pytest.param("off", False, id="off"),
+    pytest.param("face_to_face", True, id="face-to-face"),
+    pytest.param("front_to_back", True, id="front-to-back"),
+))
+def test_the_second_drivers_get_a_plate_of_their_own(iso, want):
+    d = SEALED.with_(isobaric=iso, braces=False)
+    cab = sb.cabinet(d)
+    items = sb.design_panels(d)
+    names = [it["name"] for it in items]
+    assert ("iso" in names) is want
+    if not want:
+        return
+    plate = items[names.index("iso")]
+    size = sb.isobaric_plate_size(d)
+    pts = np.asarray(plate["panel"].points, dtype=float)
+    placed = plate["panel"].placed()
+    surface = cab["thickness"] + sb.chamber_depth(d)
+    assert pts[:, 0].max() == pytest.approx(size)
+    assert pts[:, 1].max() == pytest.approx(size)
+    assert placed[:, 1] == pytest.approx(surface)
+    assert all(it["fits"] for it in items)
+    assert len(plate["holes"]) == 1 + DRV.bolts
+
+
+@pytest.mark.parametrize("iso,expect", (
+    pytest.param("off", [sb.tr("Woofer")], id="off"),
+    pytest.param("face_to_face", [sb.tr("Woofer 1"), sb.tr("Isobaric driver")],
+                 id="face-to-face"),
+    pytest.param("front_to_back", [sb.tr("Woofer 1"), sb.tr("Isobaric driver")],
+                 id="front-to-back"),
+))
+def test_the_dummies_name_the_pair_without_counting_two_drivers_twice(iso, expect):
+    d = SEALED.with_(isobaric=iso, braces=False)
+    got = [name for name, _m in sb.driver_solids(d, sb.cabinet(d))]
+    assert got == expect
+
+
+def _dummy_y(solid):
+    v = np.array([[p[0], p[1], p[2]] for p in solid.to_mesh().vert_properties], dtype=float)
+    return float(v[:, 1].min()), float(v[:, 1].max())
+
+
+def test_a_face_to_face_pair_leaves_clearance_between_the_cones():
+    d = SEALED.with_(isobaric="face_to_face", braces=False)
+    cab = sb.cabinet(d)
+    first, second = (m for _n, m in sb.driver_solids(d, cab))
+    _front_low, front_high = _dummy_y(first)
+    rear_low, _rear_high = _dummy_y(second)
+    assert front_high == pytest.approx(cab["thickness"] + sb.CONE_PART * DRV.depth)
+    assert rear_low == pytest.approx(cab["thickness"] + sb.chamber_depth(d)
+                                     - sb.CONE_PART * DRV.depth)
+    assert rear_low - front_high == pytest.approx(sb.ISOBARIC_CLEAR)
+
+
+def test_a_front_to_back_pair_puts_the_second_driver_behind_its_plate():
+    d = SEALED.with_(isobaric="front_to_back", braces=False)
+    cab = sb.cabinet(d)
+    _first, second = (m for _n, m in sb.driver_solids(d, cab))
+    rear_low, rear_high = _dummy_y(second)
+    plate = cab["thickness"] + sb.chamber_depth(d)
+    assert rear_low == pytest.approx(plate - sb.PREVIEW_FRAME)
+    assert rear_high == pytest.approx(plate + DRV.depth)
+
+
+def test_the_plate_is_a_solid_with_its_holes_in_the_model():
+    d = SEALED.with_(isobaric="face_to_face", braces=False)
+    items = sb.design_panels(d)
+    index = [it["name"] for it in items].index("iso")
+    solids = sb.cabinet_manifolds(d)
+    assert len(solids) == len(items)
+    assert solids[index].volume() * 1e-6 == pytest.approx(sb.isobaric_plate_volume(d), rel=.01)
+
+
+def test_a_face_to_face_note_says_which_driver_has_to_be_wired_backwards():
+    note = str(sb._isobaric_note(SEALED.with_(isobaric="face_to_face")))
+    assert str(sb.ISOBARIC_LABELS["face_to_face"]) in note
+    assert sb.tr("one driver of every pair has its terminals swapped") in note
+    back = str(sb._isobaric_note(SEALED.with_(isobaric="front_to_back")))
+    assert sb.tr("one driver of every pair has its terminals swapped") not in back
 
 
 def test_a_folded_duct_keeps_its_length_and_stays_inside_the_box():
@@ -1780,8 +2010,9 @@ def test_every_built_in_driver_gives_a_cabinet_that_can_be_cut(box):
         d = sb.Design(drv, box=box, alignment="manual", vb=80.0, fb=40.0, power=150.0)
         air = sb.air_volume(d)
         assert air["net"] >= air["target"] - 0.5, drv.name
-        assert air["net"] == pytest.approx(air["gross"] - air["driver"] - air["port"]
-                                           - air["bracing"] - air["braces"])
+        assert air["net"] == pytest.approx(air["gross"] - air["driver"] - air["coupling"]
+                                           - air["plate"] - air["port"] - air["bracing"]
+                                           - air["braces"])
         items = sb.design_panels(d)
         braces = len(sb.cabinet(d)["braces"])          # after the walls, and nothing else
         assert [it["name"] for it in items][:6] == list(sb.PANELS)
@@ -2238,3 +2469,11 @@ def test_the_filters_have_the_phase_of_their_analog_prototypes():
     below = f < d.fb
     assert np.all(r["delay_ms"][below] > 0.0)
 
+
+
+def test_the_summary_counts_the_drivers_of_an_isobaric_pair():
+    driver = find_driver("12PS100")
+    rows = dict(sb.summary(sb.Design(driver, count=2, isobaric="front_to_back")))
+    assert rows["Drivers"].startswith("4 x ")
+    assert "2" in rows["Drivers"]
+    assert dict(sb.summary(sb.Design(driver)))["Drivers"] == "1"

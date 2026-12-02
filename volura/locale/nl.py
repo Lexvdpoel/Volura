@@ -4286,6 +4286,10 @@ TRANSLATIONS = {
     'A cabinet holds one to four drivers.': 'Een kast houdt één tot vier luidsprekers.',
     'The drivers are wired "parallel" or "series".':
         'De luidsprekers staan "parallel" of "in serie".',
+    'A cabinet holds one to four isobaric pairs.':
+        'Een kast houdt één tot vier isobarische paren.',
+    'The drivers are not isobaric, face to face or front to back.':
+        'De luidsprekers zijn niet isobarisch: kegels tegen elkaar of achter elkaar.',
     'A sealed box cannot reach Qtc {qtc}: this driver already has Qts {qts}.':
         'Een gesloten box kan Qtc {qtc} niet halen: deze luidspreker heeft zelf al Qts {qts}.',
     'The volume of the box is not filled in.': 'Het volume van de box is niet ingevuld.',
@@ -4332,6 +4336,12 @@ TRANSLATIONS = {
     'is built. What fits in its place: {what}.':
         'De poort is {len} mm lang en de kast heeft op zijn meest {room} mm{fold}; er wordt '
         'niets van gebouwd. Wat er wél op past: {what}.',
+    'There is no room on the baffle for the mouth of this port: it needs {w} x {h} mm and the '
+    'front of this cabinet is {fw} x {fh} mm. Nothing of it is built. What fits in its place: '
+    '{what}.':
+        'Op het front is geen plek voor de monding van deze poort: die heeft {w} x {h} mm nodig '
+        'en het front van deze kast is {fw} x {fh} mm. Er wordt niets van gebouwd. Wat er wél '
+        'op past: {what}.',
     '(it folds up the inside of the back wall)':
         '(die vouwt zich langs de binnenkant van de achterwand op)',
     ', even when the tube folds back': ', ook als de buis terugvouwt',
@@ -4364,6 +4374,12 @@ TRANSLATIONS = {
         'De kast houdt {net} liter in plaats van de {want} liter van de afstemming: de '
         'luidspreker en zijn poort hebben een front van {wide} x {high} mm nodig, dus kleiner '
         'kan niet. De curves tonen deze kast.',
+    'The depth of the box is what an isobaric pair asks for: {deep} mm of coupling chamber and '
+    'second driver behind the plate. The box cannot be smaller and holds {net} litre instead of '
+    'the {want} litre of the alignment; the curves show this cabinet.':
+        'De diepte van de kast is wat een isobarisch paar vraagt: {deep} mm aan koppelkamer en '
+        'tweede luidspreker achter de plaat. Kleiner kan de kast niet worden en hij houdt {net} '
+        'liter in plaats van de {want} liter van de afstemming; de curves tonen deze kast.',
     '{table} is published for a Qts between {lo} and {hi}; this driver has Qts {qts}, so the '
     'nearest point of the table is used.':
         '{table} is gepubliceerd voor een Qts tussen {lo} en {hi}; deze luidspreker heeft '
@@ -4445,6 +4461,17 @@ TRANSLATIONS = {
     'Wiring': 'Bedrading',
     'Parallel gives a lower impedance; in series keeps the impedance of a single driver':
         'Parallel geeft een lagere impedantie; in serie houd je de impedantie van één luidspreker over',
+    'Isobaric': 'Isobarisch',
+    'Two drivers as one pair: the cone of the second against that of the first, or behind it':
+        'Twee luidsprekers als één paar: de kegel van de tweede tegen die van de eerste, of erachter',
+    'Face to face': 'Kegels tegen elkaar',
+    'Front to back': 'Achter elkaar',
+    'How many isobaric pairs one cabinet holds; a pair is two drivers':
+        'Hoeveel isobarische paren één kast houdt; een paar zijn twee luidsprekers',
+    '{c} x {name}, one isobaric pair': '{c} x {name}, één isobarisch paar',
+    '{c} x {name}, {p} isobaric pairs': '{c} x {name}, {p} isobarische paren',
+    'one driver of every pair has its terminals swapped':
+        'van elk paar is één luidspreker omgekeerd aangesloten',
     'in series': 'in serie',
     'parallel': 'parallel',
     'automatic': 'automatisch',
@@ -4910,6 +4937,10 @@ TRANSLATIONS = {
     # The two-way top on the horn driver (volura/speaker_top.py)
     'Woofer': 'Woofer',
     'Woofer {n}': 'Woofer {n}',
+    'Isobaric driver': 'Isobarische luidspreker',
+    'Isobaric driver {n}': 'Isobarische luidspreker {n}',
+    'Isobaric plate {n}': 'Isobarische plaat {n}',
+    'isobaric plate {d} mm behind the front': 'isobarische plaat {d} mm achter het front',
     'Compression driver': 'Compressiedriver',
     'Horn driver': 'Hoornluidspreker',
     'Coverage': 'Spreidingshoek',

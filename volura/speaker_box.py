@@ -203,6 +203,11 @@ KINDS = {
 BAND_LO, BAND_TOP = 12.0, 500.0
 #: what the box of the cabinet is: a spring or a Helmoltz resonator
 BOX_TYPES = ("sealed", "vented")
+#: how the drivers sit: none, or an isobaric pair with the second driver behind the first
+#: (`front_to_back`) or with its cone facing the cone of the first (`face_to_face`)
+ISOBARIC_KINDS = ("off", "face_to_face", "front_to_back")
+ISOBARIC_LABELS = {"off": tr("Off"), "face_to_face": tr("Face to face"),
+                   "front_to_back": tr("Front to back")}
 #: how the volume and the tuning of a vented box are chosen
 ALIGNMENTS = ("flat", "compact", "qb3", "sbb4", "c4", "ebs", "qc", "manual")
 #: Qts of the fourth-order Butterworth alignment of Small, where the named designs of
@@ -374,6 +379,9 @@ class Design:
     the amplifier measures at the terminals of the cabinet. `hot_coil` has the curves at the
     full power of the design calculated with the coil as hot as it gets there; see
     `coil_rise`, `hot_re` and `Design.re_hot`.
+
+    `isobaric` puts the drivers in isobaric pairs, so `count` counts the pairs and `cones`
+    says how many drivers really sit in the cabinet; see `group`.
     """
 
     def __init__(self, driver: Driver, count: int = 1, wiring: str = "parallel",
@@ -389,10 +397,12 @@ class Design:
                  qp: float = QP, terminal: float = 70.0, tnuts: bool = False,
                  show_driver: bool = True, braces: bool = True, recess: float = 0.0,
                  air: sa.Air = None, added_mass: float = 0.0, distance: float = R_MIC,
-                 r_source: float = 0.0, hot_coil: bool = False):
+                 r_source: float = 0.0, hot_coil: bool = False,
+                 isobaric: str = "off"):
         self.driver = driver
         self.count = int(count)
         self.wiring = wiring if wiring in ("parallel", "series") else "parallel"
+        self.isobaric = isobaric if isobaric in ISOBARIC_KINDS else "off"
         self.braces = bool(braces)
         self.recess = _num(recess, tr("Front recess"))
         self.kind = kind if kind in KINDS else "sub"
@@ -477,13 +487,19 @@ class Design:
         return float(KINDS[self.kind]["lowpass"])
 
     @property
+    def cones(self) -> int:
+        """the drivers that really sit in the cabinet: an isobaric pair has two of them to
+        every pair of the count."""
+        return max(1, int(self.count)) * (2 if self.isobaric != "off" else 1)
+
+    @property
     def coil_rise_k(self) -> float:
         """kelvin, how far the coil of one driver stands above the air of the box at the full
-        power of the design: the wattage shared over the drivers, against the rating of one
+        power of the design: the wattage shared over the coils, against the rating of one
         driver. 0 when the option is off, or when the driver has no rating to go by."""
         if not self.hot_coil:
             return 0.0
-        return coil_rise(self.power_used / max(1, int(self.count)), self.driver.pe)
+        return coil_rise(self.power_used / self.cones, self.driver.pe)
 
     @property
     def re_hot(self) -> float:
@@ -505,7 +521,7 @@ _DESIGN_FIELDS = (
     "material", "shape", "lock_width", "lock_height", "extra", "power", "free_space",
     "filters",
     "hipass", "lowpass", "ql", "qp", "terminal", "tnuts", "show_driver", "braces", "recess",
-    "air", "added_mass", "distance", "r_source", "hot_coil",
+    "air", "added_mass", "distance", "r_source", "hot_coil", "isobaric",
 )
 
 
@@ -543,6 +559,8 @@ def clamp(design: Design) -> Design:
     out.distance = min(DISTANCE_MAX, design.distance_used)
     out.r_source = max(0.0, float(getattr(design, "r_source", 0.0) or 0.0))
     out.hot_coil = bool(getattr(design, "hot_coil", False))
+    iso = str(getattr(design, "isobaric", "off"))
+    out.isobaric = iso if iso in ISOBARIC_KINDS else "off"
     if not isinstance(getattr(design, "air", None), sa.Air):
         out.air = sa.DEFAULT
     return out
@@ -553,7 +571,8 @@ def clamp(design: Design) -> Design:
 # --------------------------------------------------------------------------
 
 def group(driver, count: int = 1, wiring: str = "parallel", air: sa.Air = None,
-          added_mass: float = 0.0, r_source: float = 0.0, re_hot: float = 0.0) -> dict:
+          added_mass: float = 0.0, r_source: float = 0.0, re_hot: float = 0.0,
+          isobaric: str = "off") -> dict:
     """The lumped elements of `count` identical drivers in one cabinet, in SI units.
 
     One driver first: `Cms = Vas / (rho c^2 Sd^2)`, `Mms = 1 / ((2 pi fs)^2 Cms)`,
@@ -574,6 +593,14 @@ def group(driver, count: int = 1, wiring: str = "parallel", air: sa.Air = None,
     damping factor of an amplifier. `re_hot` is the resistance of the wire of the coil warm:
     the motor does not change with the temperature, so `Bl` keeps the cold number, but the
     Q's and what the amplifier measures do follow it; see `Design.hot_coil`.
+
+    With `isobaric` the drivers sit in isobaric pairs and `count` counts the pairs: two cones
+    that work as one piston, so twice the moving mass and the suspension of the two in series,
+    which is half the compliance of one cone. That leaves `fs`, the Q's and the area of what
+    sounds as they are and halves `Vas`, so a pair likes half the box of one driver; the two
+    coils work as one coil, so `Re` follows the wiring - half of one coil in parallel, twice
+    in series, where `Bl` doubles with it - and the pair is as easy to damp as the driver was
+    (isobaric pairs: R. E. Dickason, "The Loudspeaker Design Cookbook").
     """
     if not isinstance(driver, Driver) and hasattr(driver, "driver"):
         d = driver
@@ -585,15 +612,21 @@ def group(driver, count: int = 1, wiring: str = "parallel", air: sa.Air = None,
         added_mass = added_mass or getattr(d, "added_mass", 0.0)
         r_source = r_source or getattr(d, "r_source", 0.0)
         re_hot = re_hot or getattr(d, "re_hot", 0.0)
+        if isobaric == "off":
+            isobaric = getattr(d, "isobaric", "off")
     if not isinstance(air, sa.Air):
         air = None
     rho = RHO if air is None else air.rho
     c = C_AIR if air is None else air.c
     n = int(count)
     if not 1 <= n <= 4:
-        raise ValueError(tr("A cabinet holds one to four drivers."))
+        if isobaric == "off":
+            raise ValueError(tr("A cabinet holds one to four drivers."))
+        raise ValueError(tr("A cabinet holds one to four isobaric pairs."))
     if wiring not in ("parallel", "series"):
         raise ValueError(tr('The drivers are wired "parallel" or "series".'))
+    if isobaric not in ISOBARIC_KINDS:
+        raise ValueError(tr("The drivers are not isobaric, face to face or front to back."))
     for name, value in ((tr("Fs"), driver.fs), (tr("Qts"), driver.qts),
                         (tr("Vas"), driver.vas), (tr("Sd"), driver.sd),
                         (tr("Re"), driver.re)):
@@ -606,6 +639,7 @@ def group(driver, count: int = 1, wiring: str = "parallel", air: sa.Air = None,
     vas = float(driver.vas) * 1e-3                    # litre -> m3
     fs = float(driver.fs)
     re = float(driver.re)
+    le = float(driver.le) * 1e-3
     qts = float(driver.qts)
     w = 2.0 * math.pi * fs
     cms = vas / (rho * c ** 2 * sd ** 2)
@@ -622,6 +656,18 @@ def group(driver, count: int = 1, wiring: str = "parallel", air: sa.Air = None,
         fs = 1.0 / (2.0 * math.pi * math.sqrt(cms * mms))
         w = 2.0 * math.pi * fs
         rms = w * mms / qms
+    pair = 2 if isobaric != "off" else 1
+    if pair > 1:
+        # one piston of two cones: twice the mass and half the compliance, so the resonance,
+        # the Q's and the area of what sounds stay what they are and only Vas halves
+        mms, cms, rms, vas = pair * mms, cms / pair, pair * rms, vas / pair
+        # the two coils as one coil, so the amplifier sees one coil of this wiring; in series
+        # the force of the pair is that of both motors, which is what keeps Qes as it is
+        if wiring == "series":
+            re, le, bl = pair * re, pair * le, pair * bl
+        else:
+            re, le = re / pair, le / pair
+        re_work = pair * re_work if wiring == "series" else re_work / pair
     if m_add > 0.0 or rs_one > 0.0 or re_work > re:
         # the motor damps the cone against the whole circuit of the coil, cable included, and
         # a heavier cone is harder for the same magnetic field to move
@@ -638,11 +684,13 @@ def group(driver, count: int = 1, wiring: str = "parallel", air: sa.Air = None,
         "mas": mms / sd ** 2 / n, "cas": cms * sd ** 2 * n,
         "ras": rms / sd ** 2 / n,
         "rae": bl ** 2 / ((re_work + rs_one) * sd ** 2) / n,
-        "re": re, "le": float(driver.le) * 1e-3,
+        "re": re, "le": le,
         "re_hot": re_work,
-        "re_amp": re * amp, "le_amp": float(driver.le) * 1e-3 * amp,
+        "re_amp": re * amp, "le_amp": le * amp,
         "re_amp_hot": re_work * amp,               # the load with the coil warm
         "weight": amp,                               # motional impedance times this
+        "drivers": n * pair,                         # the cones that sit in the cabinet
+        "isobaric": isobaric,
     }
 
 
@@ -1989,6 +2037,13 @@ def _port_advice(design: Design, port: dict, cab: dict) -> str:
         what = tr("nothing fits here, so the only way is a bigger cabinet or no port at all")
     fold = (tr(", even when the tube folds back")
             if port["kind"] == "slot" and design.port_side == "bottom" else "")
+    if not _mouth_fits(design, port, cab["inner"]):
+        need = _baffle_need(design, port, cab["inner"])   # the baffle this mouth is cut in
+        return tr("There is no room on the baffle for the mouth of this port: it needs {w} x "
+                  "{h} mm and the front of this cabinet is {fw} x {fh} mm. Nothing of it is "
+                  "built. What fits in its place: {what}.").format(
+                      w=round(need[0]), h=round(need[1]), fw=round(cab["inner"][0]),
+                      fh=round(cab["inner"][2]), what=what)
     return tr("The port is {len} mm long and the cabinet can hold at most {room} mm{fold}; "
               "nothing of it is built. What fits in its place: {what}.").format(
                   len=round(port["lphys"]), room=round(cab["port_room"]), fold=fold,
@@ -2011,6 +2066,12 @@ SLOT_MAX = 80.0
 SENS_TOL = 10.0
 #: the panels of the cabinet, in the order in which `boxgen.box_panels` gives them
 PANELS = ("bottom", "front", "back", "left", "right", "lid")
+#: mm, the room the coupling chamber leaves between the front driver and the plate of the
+#: second one, and the smallest chamber that can still be built
+ISOBARIC_CLEAR, ISOBARIC_MIN = 12.0, 20.0
+#: the part of the depth of a driver that is its cone: in a face-to-face pair the cones face
+#: each other, so this is the room the two of them need between them
+CONE_PART = 0.4
 
 
 def driver_displacement(driver: Driver) -> float:
@@ -2020,6 +2081,55 @@ def driver_displacement(driver: Driver) -> float:
     the seat and the mounting depth when it does not - see `Driver.volume_displaced`.
     """
     return max(0.0, float(driver.volume_displaced))
+
+
+def isobaric_plate_size(design: Design) -> float:
+    """mm, the square plate one driver of an isobaric pair sits on."""
+    return _driver_od(clamp(design).driver) + 2.0 * BAFFLE_MARGIN
+
+
+def chamber_depth(design: Design) -> float:
+    """mm, the room from the inside of the baffle to the plate of the second driver."""
+    d = clamp(design)
+    if d.isobaric == "off":
+        return 0.0
+    depth = max(0.0, _num(d.driver.depth, tr("Depth")))
+    if d.isobaric == "face_to_face":
+        need = 2.0 * CONE_PART * depth + ISOBARIC_CLEAR
+    else:
+        need = depth + ISOBARIC_CLEAR
+    return max(ISOBARIC_MIN, need)
+
+
+def pair_depth(design: Design) -> float:
+    """mm, the room an isobaric pair needs behind the baffle: the coupling chamber, the plate
+    and the second driver on it, with `DRIVER_CLEAR` around it."""
+    d = clamp(design)
+    if d.isobaric == "off":
+        return 0.0
+    depth = max(0.0, _num(d.driver.depth, tr("Depth")))
+    return chamber_depth(d) + max(depth, d.thickness) + DRIVER_CLEAR
+
+
+def isobaric_volume(design: Design) -> float:
+    """litre, the coupling chamber of an isobaric pair that is not the air of the box."""
+    d = clamp(design)
+    if d.isobaric == "off":
+        return 0.0
+    size = isobaric_plate_size(d)
+    chamber = size * size * chamber_depth(d) * 1e-6 * max(1, d.count)
+    return max(0.0, chamber - driver_displacement(d.driver) * d.cones)
+
+
+def isobaric_plate_volume(design: Design) -> float:
+    """litre, the wood of the plates on which the second drivers sit."""
+    d = clamp(design)
+    if d.isobaric == "off":
+        return 0.0
+    size = isobaric_plate_size(d)
+    seat = max(1.0, _num(d.driver.cutout, tr("Cutout")) + CUT_CLEAR)
+    area = max(0.0, size * size - math.pi * seat * seat / 4.0)
+    return area * d.thickness * 1e-6 * max(1, d.count)
 
 
 def port_mouth(design: Design, port: dict = None, inner=None) -> dict:
@@ -2122,14 +2232,15 @@ def driver_solids(design: Design, cab: dict = None, trim: mf.Manifold = None) ->
     These are dummies for the 3D preview, not parts to cut: a frame disc in front of the
     baffle and a barrel of the seat through the hole and back to the mounting depth. With
     `trim` the panel they sit in is taken away again, so a part that lies flush against it
-    does not report itself as a collision.
+    does not report itself as a collision. An isobaric pair gets a second driver on the
+    plate behind the baffle, facing the first.
     """
     cab = cabinet(design) if cab is None else cab
     d = cab["design"]
     lay = cab.get("layout") or {}
     if not lay.get("drivers"):
         bw, _bd, bh = (float(v) for v in cab["inner"])
-        lay = driver_layout(d, width=bw, height=bh, port=cab["port"], inner=cab["inner"])
+        lay = _baffle_layout(cab, bw, bh)
     drivers = lay.get("drivers") or []
     if not drivers:
         return []
@@ -2138,17 +2249,46 @@ def driver_solids(design: Design, cab: dict = None, trim: mf.Manifold = None) ->
     frame = max(1.0, _driver_od(d.driver))
     depth = max(0.0, _num(d.driver.depth, tr("Depth")))
     seg = _preview_segments(max(frame, seat))
+    disc = mf.Manifold.cylinder(PREVIEW_FRAME, 0.5 * frame, 0.5 * frame, seg)
+
+    def dummy(length: float) -> mf.Manifold:
+        if length <= 0.0:
+            return disc
+        barrel = mf.Manifold.cylinder(length, 0.5 * seat, 0.5 * seat, seg)
+        return mf.Manifold.batch_boolean([disc, barrel.translate((0.0, 0.0, -length))],
+                                         mf.OpType.Add)
+
+    def place(axes, off, solid):
+        return solid.transform(np.ascontiguousarray(np.concatenate([axes, off.reshape(3, 1)],
+                                                                   axis=1), dtype=np.float64))
+
     out = []
+    t = float(cab["thickness"])
+    iso = d.isobaric != "off"
+    face = d.isobaric == "face_to_face"
+    plate_y = t + chamber_depth(d)
+    cone = CONE_PART * depth
+    seat = t + cone if face else depth
+    front = dummy(seat)
+    rear = dummy(seat) if iso else None
+    rear_R = np.column_stack([boxgen.X, boxgen.Z, boxgen.Y]) if face else R
+    rear_o = np.array([t, plate_y + t, t], dtype=float) if face else origin
     for i, (cx, cy) in enumerate(drivers, 1):
-        name = tr("Woofer") if len(drivers) == 1 else tr("Woofer {n}").format(n=i)
-        disc = mf.Manifold.cylinder(PREVIEW_FRAME, 0.5 * frame, 0.5 * frame, seg)
-        if depth > 0.0:
-            barrel = mf.Manifold.cylinder(depth, 0.5 * seat, 0.5 * seat, seg)
-            disc = mf.Manifold.batch_boolean([disc, barrel.translate((0.0, 0.0, -depth))],
-                                             mf.OpType.Add)
+        if iso:
+            name = tr("Woofer {n}").format(n=i)
+        else:
+            name = tr("Woofer") if len(drivers) == 1 else tr("Woofer {n}").format(n=i)
         off = origin + R @ np.array([float(cx), float(cy), 0.0], dtype=float)
-        m = disc.transform(np.ascontiguousarray(np.concatenate([R, off.reshape(3, 1)], axis=1),
-                                                dtype=np.float64))
+        m = place(R, off, front)
+        if trim is not None:
+            m = m - trim
+        out.append((name, m))
+        if not iso:
+            continue
+        name = (tr("Isobaric driver") if len(drivers) == 1
+                else tr("Isobaric driver {n}").format(n=i))
+        local = np.array([float(cx), float(cy), 0.0 if face else -plate_y], dtype=float)
+        m = place(rear_R, rear_o + rear_R @ local, rear)
         if trim is not None:
             m = m - trim
         out.append((name, m))
@@ -2322,7 +2462,7 @@ def _grid(n: int) -> tuple:
 
 
 def driver_layout(design: Design, width: float = 0.0, height: float = 0.0,
-                  port: dict = None, inner=None) -> dict:
+                  port: dict = None, inner=None, mouth_room: bool = True) -> dict:
     """The drivers and the port mouths on the baffle, in millimetres of baffle.
 
     Without `width` and `height` the answer is only what the baffle has to be: `need` is
@@ -2332,7 +2472,9 @@ def driver_layout(design: Design, width: float = 0.0, height: float = 0.0,
     mouth is as wide as the wall the duct runs on - and a corner port a band of its leg at
     the bottom and at the top, because its triangles lie in all four corners. With `width`
     and `height` the places are worked out in that baffle: the drivers in a grid as square
-    as they fit (see `_grid`), clear of those bands and in the middle of what is left.
+    as they fit (see `_grid`), clear of those bands and in the middle of what is left. With
+    `mouth_room` False the `need` asks only for the drivers: a cabinet whose duct was
+    refused cuts no mouth, and its baffle is no wider than the frames on it.
     """
     d = clamp(design)
     od = _driver_od(d.driver)
@@ -2341,7 +2483,7 @@ def driver_layout(design: Design, width: float = 0.0, height: float = 0.0,
     grid_w = cols * od + (cols - 1) * gap
     grid_h = rows * od + (rows - 1) * gap
     box = (width, 0.0, height) if (width > 0.0 and height > 0.0) else inner
-    m = port_mouth(d, port, box) if d.box == "vented" else None
+    m = port_mouth(d, port, box) if d.box == "vented" and mouth_room else None
     need_w, need_h = grid_w, grid_h
     if m is not None and m["corners"]:
         need_h = grid_h + 2.0 * m["width"]
@@ -2387,6 +2529,16 @@ def driver_layout(design: Design, width: float = 0.0, height: float = 0.0,
             "od": od, "grid": (cols, rows), "drivers": places, "port": mouths,
             "mouth": (m["width"], m["height"]) if m is not None else (0.0, 0.0),
             "corners": bool(m is not None and m["corners"])}
+
+
+def _baffle_layout(cab: dict, width: float, height: float) -> dict:
+    """The drivers and the mouths on the baffle of this cabinet, placed in `width` x `height`.
+
+    What is placed is the mouth of `cab["mouth_port"]`, the port whose mouth is really cut:
+    a duct that is refused cuts nothing, and its room does not belong on the baffle.
+    """
+    p = cab["mouth_port"]
+    return driver_layout(cab["design"], width, height, p, cab["inner"], p is not None)
 
 
 #: the cabinets worked out so far: the alignment behind them is not cheap and the dialog
@@ -2511,26 +2663,30 @@ def _port_fit(design: Design, port: dict, lay: dict, driver: float, brace: float
     if port is None:
         bw, bd, bh = (math.ceil(v) for v in _box_size(d, gross0, lay["need"], depth_min))
         return bw, bd, bh, "straight", (0.0, 0.0), 0.0
+    # an isobaric pair stands behind the baffle, so it is the depth that has to hold it and
+    # the front is only sized on the drivers: the room its mouth asks for is paid for once the
+    # duct really stands in this box - see the mouth check at the end of this function
+    bare = d.isobaric != "off"
+    need = lay["need"] if not bare else driver_layout(d, mouth_room=False)["need"]
     gross = gross0 + port_volume(d, port) * 1e6      # a head start, refined in the loop
     depth_port = taken = 0.0
     layout, legs = "", ()
     for _ in range(4):
-        bw, bd, bh = (math.ceil(v) for v in _box_size(d, gross, lay["need"], depth_min,
+        bw, bd, bh = (math.ceil(v) for v in _box_size(d, gross, need, depth_min,
                                                       depth_port))
         m = port_mouth(d, port, (bw, bd, bh))
         layout, legs = _port_plan(port, m, (bw, bd, bh), d.thickness,
                                   m["kind"] == "slot" and m["side"] == "bottom")
         if layout == "deeper":
             depth_port = port["lphys"] + port_clear(port, m)   # the same air, deep enough
-            dw, dd, dh = _box_size(d, gross, lay["need"], depth_min, depth_port)
+            dw, dd, dh = _box_size(d, gross, need, depth_min, depth_port)
             left = (dd * dw * dh * (1.0 - brace) * 1e-6 - driver
                     - port_volume(d, port, inner=(dw, dd, dh)))       # the air it leaves
             if lock or dd > dh or left > d.vb * (1.0 + VOLUME_DEEP) + 0.5:
                 # the front cannot shrink any further, and a cabinet deeper than it is high
                 # or bigger than the alignment is not this design any more: nothing of the
                 # duct is built and `port_warnings` says what fits in its place
-                bw, bd, bh = (math.ceil(v) for v in _box_size(d, gross0, lay["need"],
-                                                              depth_min))
+                bw, bd, bh = (math.ceil(v) for v in _box_size(d, gross0, need, depth_min))
                 return bw, bd, bh, "refused", (0.0, 0.0), 0.0
             continue
         taken = port_volume(d, port, inner=(bw, bd, bh))
@@ -2538,9 +2694,29 @@ def _port_fit(design: Design, port: dict, lay: dict, driver: float, brace: float
         if want <= gross:
             break
         gross = want
+    if bare and layout != "refused" and not _mouth_fits(d, port, (bw, bd, bh)):
+        # that front is as small as the drivers allow and still has no room for the mouth:
+        # nothing of the duct is built, and the room the mouth asked for goes back to the air
+        bw, bd, bh = (math.ceil(v) for v in _box_size(d, gross0, need, depth_min))
+        return bw, bd, bh, "refused", (0.0, 0.0), 0.0
     if depth_port > 0.0 and layout in ("straight", "deeper"):
         layout = "deeper"            # the duct runs straight, but in a deeper cabinet
     return bw, bd, bh, layout, legs, taken
+
+
+def _baffle_need(design: Design, port: dict, inner) -> tuple:
+    """(w, h) of the baffle that holds the drivers and the mouth of `port` in this box.
+
+    `inner` is the inside of the box the duct was planned in: the mouth of a slot is as wide
+    as the wall it lies against, so its band only follows once the size is known.
+    """
+    return driver_layout(design, inner[0], inner[2], port, inner)["need"]
+
+
+def _mouth_fits(design: Design, port: dict, inner) -> bool:
+    """True when the baffle of a box of this inside size has room for the mouth of `port`."""
+    need = _baffle_need(design, port, inner)
+    return need[0] <= inner[0] + 1e-6 and need[1] <= inner[2] + 1e-6
 
 
 #: mm, the longest span of a panel of 18 mm plywood that is left unbraced. A panel rings at a
@@ -2803,29 +2979,42 @@ def cabinet(design: Design) -> dict:
     p = port_of(d) if d.box == "vented" else None
     t = d.thickness
     lay = driver_layout(d, port=p)
-    driver = driver_displacement(d.driver) * d.count
+    driver = driver_displacement(d.driver) * d.cones
+    coupling = isobaric_volume(d)
+    plate = isobaric_plate_volume(d)
+    occupied = driver + coupling + plate
     brace = min(BRACE_MAX, max(0.0, d.extra)) / 100.0
-    depth_min = _num(d.driver.depth, tr("Depth")) + DRIVER_CLEAR
-    bw, bd, bh, layout, legs, port = _port_fit(d, p, lay, driver, brace, depth_min)
+    driver_depth = _num(d.driver.depth, tr("Depth"))
+    depth_min = driver_depth + DRIVER_CLEAR
+    if d.isobaric != "off":
+        depth_min = max(depth_min, pair_depth(d))
+    bw, bd, bh, layout, legs, port = _port_fit(d, p, lay, occupied, brace, depth_min)
+    # the mouth of a refused duct is not cut, and a cabinet that gave its front back to the
+    # air of an isobaric pair has no room left for it: `mouth_port` is the port whose mouth
+    # the baffle really carries, and everything that places holes on it works on that
+    mouth_port = p if p is None or layout != "refused" or d.isobaric == "off" else None
     # the window braces are wood in the box like the driver is: the box grows round them, so
     # the net air stays what the alignment asked for (twice, so their number settles)
     braces, wood = [], 0.0
     for _ in range(2):
-        lay_in = driver_layout(d, bw, bh, p, (bw, bd, bh))
-        braces = brace_plan(d, p, lay_in, (bw, bd, bh), t, legs)
+        lay_in = driver_layout(d, bw, bh, mouth_port, (bw, bd, bh),
+                               mouth_room=mouth_port is not None)
+        braces = brace_plan(d, mouth_port, lay_in, (bw, bd, bh), t, legs)
         wood_now = brace_volume((bw, bd, bh), t, len(braces))
         if abs(wood_now - wood) < 1e-9:
             break
         wood = wood_now
-        bw, bd, bh, layout, legs, port = _port_fit(d, p, lay, driver + wood, brace, depth_min)
-    lay_in = driver_layout(d, bw, bh, p, (bw, bd, bh))
-    braces = brace_plan(d, p, lay_in, (bw, bd, bh), t, legs)
+        bw, bd, bh, layout, legs, port = _port_fit(d, p, lay, occupied + wood, brace,
+                                                   depth_min)
+    lay_in = driver_layout(d, bw, bh, mouth_port, (bw, bd, bh),
+                           mouth_room=mouth_port is not None)
+    braces = brace_plan(d, mouth_port, lay_in, (bw, bd, bh), t, legs)
     wood = brace_volume((bw, bd, bh), t, len(braces))
     inner = bw * bd * bh * 1e-6                                        # mm3 -> litre
     bracing = brace * inner
-    air = {"target": d.vb, "gross": inner, "driver": driver, "port": port,
-           "bracing": bracing, "braces": wood,
-           "net": max(0.0, inner - driver - port - bracing - wood)}
+    air = {"target": d.vb, "gross": inner, "driver": driver, "coupling": coupling,
+           "plate": plate, "port": port, "bracing": bracing, "braces": wood,
+           "net": max(0.0, inner - occupied - port - bracing - wood)}
     m = port_mouth(d, p, (bw, bd, bh)) if p is not None else None
     clear = port_clear(p, m)
     room = bd - clear
@@ -2835,7 +3024,7 @@ def cabinet(design: Design) -> dict:
     out = {"design": d, "port": p, "thickness": t, "inner": (bw, bd, bh),
            "outer": _outer(boxgen.box_size(bw, bd, bh, t, inner=True, lid="closed"),
                            d.recess),
-           "air": air, "layout": lay,
+           "air": air, "layout": lay, "mouth_port": mouth_port,
            "port_room": room, "port_layout": layout, "port_legs": legs, "braces": braces}
     if len(_CABINETS) > 64:
         _CABINETS.clear()
@@ -2844,7 +3033,8 @@ def cabinet(design: Design) -> dict:
 
 
 def air_volume(design: Design) -> dict:
-    """The litres of the cabinet: `target`, `gross`, `driver`, `port`, `bracing`, `net`.
+    """The litres: `target`, `gross`, `driver`, `coupling`, `plate`, `port`, `bracing`,
+    `net`.
 
     The physics works on the net volume, the saw works on the walls, and this is where the
     two meet. When the cabinet is smaller than the alignment asked for - a "lock" shape
@@ -3091,7 +3281,7 @@ def panel_holes(design: Design, cab: dict = None) -> dict:
     d, p = cab["design"], cab["port"]
     bw, bd, bh = cab["inner"]
     t = cab["thickness"]
-    lay = driver_layout(d, bw, bh, p, cab["inner"])
+    lay = _baffle_layout(cab, bw, bh)
     out = {key: {"loops": [], "note": "", "fits": True} for key in PANELS}
     notes = {key: [] for key in PANELS}
     edge = []                     # the loops that by design lie against the edge
@@ -3145,6 +3335,46 @@ def panel_holes(design: Design, cab: dict = None) -> dict:
     return out
 
 
+def isobaric_panels(design: Design, cab: dict = None) -> list:
+    """The plates behind the baffle on which the second drivers of an isobaric pair sit."""
+    cab = cab if cab is not None else cabinet(design)
+    d = cab["design"]
+    if d.isobaric == "off":
+        return []
+    lay = cab.get("layout") or {}
+    drivers = lay.get("drivers") or []
+    if not drivers:
+        bw, _bd, bh = (float(v) for v in cab["inner"])
+        lay = _baffle_layout(cab, bw, bh)
+        drivers = lay.get("drivers") or []
+    if not drivers:
+        return []
+    t = cab["thickness"]
+    chamber = chamber_depth(d)
+    size = isobaric_plate_size(d)
+    seat = max(1.0, _num(d.driver.cutout, tr("Cutout")) + CUT_CLEAR)
+    holes = [_circle(0.5 * size, 0.5 * size, seat)]
+    bc = _num(d.driver.bolt_circle, tr("Bolt circle"))
+    nb = max(0, int(d.driver.bolts))
+    if bc > 0.0 and nb > 0:
+        bolt = max(1.0, _num(d.driver.bolt_d, tr("Bolt")) + BOLT_CLEAR)
+        for i in range(nb):
+            a = 2.0 * math.pi * (i + 0.5) / nb
+            holes.append(_circle(0.5 * size + 0.5 * bc * math.cos(a),
+                                 0.5 * size + 0.5 * bc * math.sin(a), bolt))
+    fits = _fits(holes, BAFFLE_MARGIN, BAFFLE_MARGIN, size - BAFFLE_MARGIN,
+                 size - BAFFLE_MARGIN)
+    note = tr("isobaric plate {d} mm behind the front").format(d=round(chamber))
+    out = []
+    for n, (cx, cy) in enumerate(drivers, 1):
+        panel = _rect_panel(tr("Isobaric plate {n}").format(n=n), size, size,
+                            boxgen.X, boxgen.Z, boxgen.Y,
+                            (t + cx - 0.5 * size, t + chamber, t + cy - 0.5 * size), t)
+        out.append({"panel": panel, "holes": holes, "name": "iso",
+                    "label": str(panel.name), "note": note, "fits": bool(fits)})
+    return out
+
+
 def design_panels(design: Design) -> list:
     """The panels of the cabinet, with the holes that are cut in them.
 
@@ -3183,6 +3413,8 @@ def design_panels(design: Design) -> list:
                       "note": tr("window brace at {z} mm from the bottom, rim {r} mm").format(
                           z=round(z), r=round(brace_rim(cab["inner"], t))),
                       "fits": True})
+    for item in isobaric_panels(cab["design"], cab):
+        items.append(item)
     for panel in port_panels(cab["design"], cab):
         note = tr("port duct {l} mm").format(l=round(cab["port"]["lphys"]))
         if str(panel.name) == str(tr("Corner panel")):
@@ -3356,6 +3588,24 @@ def epdr(z) -> float:
     return float(np.min(epdr_curve(z))) if z.size else 0.0
 
 
+def _pair_depth_note(design: Design) -> str:
+    """why an isobaric cabinet that comes out bigger than its alignment is bigger: the depth
+    of the pair - the coupling chamber and the second driver on its plate - is what the box
+    cannot get under, so the litres it holds are more than the alignment asked for."""
+    cab = cabinet(design)
+    d, air = cab["design"], cab["air"]
+    if d.isobaric == "off" or air["net"] <= air["target"] * (1.0 + VOLUME_DEEP) + 0.5:
+        return ""
+    deep = pair_depth(d)
+    if cab["inner"][1] > deep + 1.0:              # here the air sets the depth, not the pair
+        return ""
+    return tr("The depth of the box is what an isobaric pair asks for: {deep} mm of coupling "
+              "chamber and second driver behind the plate. The box cannot be smaller and holds "
+              "{net} litre instead of the {want} litre of the alignment; the curves show this "
+              "cabinet.").format(deep=round(deep), net=round(air["net"], 1),
+                                 want=round(air["target"], 1))
+
+
 def warnings(design: Design) -> list:
     """What is wrong with this cabinet, as sentences for the dialog."""
     cab = cabinet(design)
@@ -3394,6 +3644,9 @@ def warnings(design: Design) -> list:
                       "so it cannot be smaller. The curves show this cabinet.").format(
                           net=round(air["net"], 1), want=round(air["target"], 1),
                           wide=round(cab["inner"][0]), high=round(cab["inner"][2])))
+    pair = _pair_depth_note(design)
+    if pair:
+        out.append(pair)
     if d.driver.spl > 0.0:
         got = model_sensitivity(d)
         if abs(got - d.driver.spl) > SENS_TOL:
@@ -3477,6 +3730,14 @@ def _brace_note(d: Design, cab: dict) -> str:
         .format(n=len(braces), f=round(f11))
 
 
+def _isobaric_note(d: Design) -> str:
+    """one line for the summary on how the drivers are paired."""
+    text = str(ISOBARIC_LABELS[d.isobaric])
+    if d.isobaric == "face_to_face":
+        text += ", " + tr("one driver of every pair has its terminals swapped")
+    return text
+
+
 def summary(design: Design) -> list:
     """The design as rows for the dialog: (name, value), both ready to show."""
     cab = cabinet(design)
@@ -3485,11 +3746,16 @@ def summary(design: Design) -> list:
     band = bandwidth(built)
     bw, bd, bh = cab["inner"]
     rows = [(tr("Driver"), f"{d.driver.brand} {d.driver.name}".strip() or tr("unknown")),
-            (tr("Drivers"), str(d.count)),
+            (tr("Drivers"), str(d.count) if d.isobaric == "off" else
+             (tr("{c} x {name}, one isobaric pair") if d.count == 1 else
+              tr("{c} x {name}, {p} isobaric pairs")).format(
+                 c=d.cones, name=d.driver.name, p=d.count)),
             (tr("Cabinet type"), str(BOX_LABELS[d.box])),
             (tr("Alignment"), str(ALIGNMENT_LABELS[d.alignment])),
             (tr("Net volume"), tr("{v} litre").format(v=round(air["net"], 1))),
             (tr("Cabinet size"), ("{0:g} x {1:g} x {2:g} mm").format(bw, bd, bh))]
+    if d.isobaric != "off":
+        rows.insert(2, (tr("Isobaric"), _isobaric_note(d)))
     if d.box == "vented" and cab["port"] is not None:
         p = cab["port"]
         rows.append((tr("Tuning"), tr("{f} Hz").format(f=round(d.fb, 1))))

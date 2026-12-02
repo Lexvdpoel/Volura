@@ -170,6 +170,42 @@ def test_the_dialog_remembers_its_choices(no_speaker_settings):
         assert second.thickness.value() == pytest.approx(18.0)
 
 
+@pytest.mark.parametrize("kind", ("face_to_face", "front_to_back"))
+def test_the_dialog_asks_and_remembers_an_isobaric_pair(no_speaker_settings, kind):
+    with speaker_dialog() as first:
+        assert first.isobaric.currentData() == "off"
+        assert first.options()["isobaric"] == "off"
+        first._set_data(first.isobaric, kind)
+        assert first.options()["isobaric"] == kind
+        assert speaker_dialogs.design_from_options(first.options()).isobaric == kind
+        first.remember()
+    with speaker_dialog() as second:
+        assert second.isobaric.currentData() == kind
+        assert second.options()["isobaric"] == kind
+
+
+def test_the_cut_list_cuts_the_plate_of_the_second_driver(no_speaker_settings):
+    rows = speaker_dialogs.cut_list_rows(sealed_options(isobaric="face_to_face"))
+    assert any(row["name"] == str(speaker_box.tr("Isobaric plate 1")) for row in rows)
+
+
+@pytest.mark.parametrize("box", ("front_horn", "tapped_horn", "top",
+                                 speaker_dialogs.HORN_TOP_BOX))
+def test_the_isobaric_pair_is_only_asked_for_a_plain_cabinet(no_speaker_settings, box):
+    with speaker_dialog() as dlg:
+        dlg._set_data(dlg.box, box)
+        assert not dlg.isobaric.isEnabled()
+
+
+def test_the_count_field_explains_what_it_counts(no_speaker_settings):
+    with speaker_dialog() as dlg:
+        plain = speaker_box.tr("How many of this driver one cabinet holds")
+        assert dlg.count.toolTip() == plain
+        dlg._set_data(dlg.isobaric, "face_to_face")
+        pair = speaker_box.tr("How many isobaric pairs one cabinet holds; a pair is two drivers")
+        assert dlg.count.toolTip() == pair
+
+
 def test_the_room_and_the_cable_are_asked_and_reach_the_cabinet(no_speaker_settings):
     with speaker_dialog() as first:
         assert first.air_temp.value() == pytest.approx(sa.DEFAULT.temp_c)
@@ -518,6 +554,23 @@ def test_a_horn_loaded_top_comes_into_the_model_with_both_drivers(win):
     assert made and names <= {g.name for g in made}, win.hint.text()
     red = {g.name for g in made if g.color == "#c62828"}
     assert not red, (red, win.hint.text())
+    assert len(win.doc.groups) == groups + len(made)
+    assert len(win.doc.undo_stack) == steps + 1
+    win.doc.undo()
+    assert len(win.doc.groups) == groups and len(win.doc.undo_stack) == steps
+
+
+def test_an_isobaric_pair_comes_into_the_model_with_its_plate(win):
+    options = sealed_options(mode="model", isobaric="face_to_face")
+    dummies = {f"Speaker cabinet - {name}" for name, _m in speaker_box.driver_solids(
+        speaker_dialogs.design_from_options(options))}
+    assert dummies
+    groups, steps = len(win.doc.groups), len(win.doc.undo_stack)
+    made = win.make_speaker_model(options)
+    assert made and dummies <= {g.name for g in made}, win.hint.text()
+    plate = str(speaker_box.tr("Isobaric plate 1"))
+    assert any(g.name.endswith(plate) for g in made), win.hint.text()
+    assert not any(g.color == "#c62828" for g in made), win.hint.text()
     assert len(win.doc.groups) == groups + len(made)
     assert len(win.doc.undo_stack) == steps + 1
     win.doc.undo()

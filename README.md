@@ -916,7 +916,9 @@ gets for free.
   the throat plate of a flare of its own and fires through it - a vented box can follow one of
   the published
   alignments (QB3, SBB4, C4, EBS or QC), which gives the volume and the tuning that belong
-  to the Qts of the driver - with the response (also as the cabinet stands without
+  to the Qts of the driver - drivers can also stand in isobaric pairs, face to face or front to
+  back, with the second driver on a plate of its own behind the first, and with the least
+  depth of the box set by the pair - with the response (also as the cabinet stands without
   the crossover filters), the maximum SPL with the words that say which limit holds it down and
   where, the phase and the group delay, excursion, port or mouth velocity and impedance, the
   watts, volt-amperes and current that one amplifier voltage asks of the box together with the
