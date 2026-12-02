@@ -4416,6 +4416,69 @@ TRANSLATIONS = {
     'Bessel': 'Bessel',
     'Butterworth': 'Butterworth',
     'a little deeper, with a small peak': 'iets dieper, met een klein piekje',
+    # de DSP-keten: de blokken, hun velden, de export en de waarschuwing
+    'DSP': 'DSP',
+    'Peaking EQ': 'Peaking filter',
+    'Gain': 'Versterking',
+    'High shelf': 'Hoogafvlakking',
+    'Low shelf': 'Laagafvlakking',
+    'Notch': 'Notch',
+    'All-pass': 'All-pass',
+    'Delay': 'Vertraging',
+    'Linkwitz transform': 'Linkwitz-transform',
+    'Polarity': 'Polariteit',
+    'Frequency': 'Frequentie',
+    'Level': 'Niveau',
+    'Box frequency': 'Kastfrequentie',
+    'Box Q': 'Q van de kast',
+    'Q': 'Q',
+    'Type': 'Type',
+    'Linkwitz-Riley': 'Linkwitz-Riley',
+    'Q of your own': 'Eigen Q',
+    'a plain list of biquads': 'een eenvoudige lijst biquads',
+    'a file for a miniDSP': 'een bestand voor een miniDSP',
+    'a configuration for Equalizer APO': 'een instellingbestand voor Equalizer APO',
+    'Biquad list': 'Lijst biquads',
+    'miniDSP': 'miniDSP',
+    'Equalizer APO': 'Equalizer APO',
+    'The chain the signal goes through, the first block on top; the tick says that block is on':
+        'De keten waar het signaal doorheen gaat; het blok bovenaan komt eerst. Het vinkje zegt '
+        'dat dat blok aan staat',
+    'The kind of block to put behind the chain': 'Het soort blok dat achter de keten komt',
+    'From the box': 'Uit de kast',
+    'Sample rate': 'Samplefrequentie',
+    'The resonance and the Q of the sealed box of the fields, which is the pole pair a Linkwitz '
+    'transform takes out':
+        'De resonantie en de Q van de gesloten kast van de velden; dat zijn de twee polen die een '
+        'Linkwitz-transform wegdeelt',
+    'The blocks are worked out as analog prototypes; the exports write the biquads they become '
+    'at the rate below.':
+        'De blokken zijn als analoge voorbeelden uitgerekend; de export schrijft ze als de '
+        'biquads die ze op de frequentie hieronder worden.',
+    '{rate} kHz': '{rate} kHz',
+    'The sample rate the biquads of the exports are worked out for; the file says which rate it '
+    'was':
+        'De monsterfrequentie waar de biquads van de export voor zijn uitgerekend; in het bestand '
+        'zelf staat op welke frequentie het is gegaan',
+    'Write the blocks that are on as {what}': 'Schrijf de blokken die aan staan als {what}',
+    'Switch this block off to hear the chain without it':
+        'Zet dit blok uit om de keten zonder dit blok te horen',
+    'Save the DSP chain': 'De DSP-keten opslaan',
+    'Text files (*.txt)': 'Tekstbestanden (*.txt)',
+    '{n} blocks are written to {file}, at {rate}.':
+        '{n} blokken zijn naar {file} geschreven, op {rate}.',
+    'the peaking filter at {f} Hz': 'het peaking-filter op {f} Hz',
+    'the gain of the chain': 'de versterking van de keten',
+    'the high shelf at {f} Hz': 'de hoogafvlakking op {f} Hz',
+    'the low shelf at {f} Hz': 'de laagafvlakking op {f} Hz',
+    'the Linkwitz transform at {f} Hz': 'de Linkwitz-transform op {f} Hz',
+    'the response at {f} Hz': 'de respons op {f} Hz',
+    'The DSP chain lifts {what} by {db} dB, and there it is the {limit} of the cabinet that '
+    'gives way: that boost costs headroom instead of level.':
+        'De DSP-keten tilt {what} met {db} dB op, en daar geeft {limit} van de kast toe: die '
+        'opkrikking kost reserve in plaats van volume.',
+    'The thin line is that chain as the biquads of a DSP play it, at {rate}.':
+        'De dunne lijn is die keten zoals de biquads van een DSP hem spelen, op {rate}.',
     'Port area': 'Poortoppervlak',
     'unknown': 'onbekend',
     '{brand}{name} ({size}, {fs} Hz)': '{brand}{name} ({size}, {fs} Hz)',

@@ -3352,7 +3352,13 @@ def built_design(design: Design) -> Design:
         # so this one may come from a design with another driver of the same data; the
         # design that is really built is this one, with its own driver in it
         built = built.with_(driver=design.driver)
-    return built.with_(vb=round(cab["air"]["net"], 3))
+    built = built.with_(vb=round(cab["air"]["net"], 3))
+    # the cabinet is remembered for the numbers of the box alone, and the chain of blocks
+    # is not one of them: it changes the curves and never the shape of the box. The
+    # curves are worked out on the design that is really built, so the chain comes along
+    # here - and only the blocks that can be worked out, as everywhere else
+    built.dsp = tuple(b for b in design.dsp if sdsp.usable(b))
+    return built
 
 
 def box_resonance(design: Design) -> float:

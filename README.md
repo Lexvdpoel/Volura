@@ -950,7 +950,13 @@ gets for free.
   the amplifier and the cabinet, whose ohm go off the damping; the same tab can compute with the
   coil of the driver hot at full power, which takes a few decibel off the maximum where the watts
   run out and leaves nothing where the cone does, and the graph of the maximum then draws the cold
-  coil of the datasheet beside it as a dashed line
+  coil of the datasheet beside it as a dashed line;
+  on the *DSP* tab stands the chain that runs before the amplifier - a peaking filter, a
+  gain, a high or low shelf, a notch, an all-pass, a delay, a polarity flip, a Linkwitz transform
+  that takes its two numbers from the sealed box of the fields, and the high- and low-pass of a
+  Butterworth, Linkwitz-Riley or Bessel filter - and the response, the maximum SPL and the watts
+  follow it, with the chain also drawn as the biquads of a DSP play it at 44.1, 48 or 96 kHz and
+  written out as a biquad list, a file for a miniDSP or a configuration for Equalizer APO
   (Draw > *Speaker Cabinet…*)
 - **Living hinges**: fill a selected rectangle with staggered slits, so plywood or MDF
   bends there when it is cut

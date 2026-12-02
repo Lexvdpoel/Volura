@@ -6,6 +6,12 @@ What changed in each version of Volura. Downloads are on the
 ## Unreleased
 
 ### New
+- **DSP chain**: a *DSP* page for the sealed, vented and passive-radiator box holds a chain of
+  blocks (parametric EQ, shelves, high and low pass, notch, all-pass, Linkwitz transform with
+  *From the box*, gain, delay and polarity). The Response graph shows the chain as the digital
+  biquads play it, the dialog warns when a boost costs excursion or amplifier headroom, and the
+  chain exports as miniDSP biquads, an Equalizer APO config or a plain biquad list at 44.1, 48
+  or 96 kHz.
 - **Isobaric drivers**: the sealed and vented box can take its drivers in isobaric pairs, front
   to back or face to face: half the box for the same tuning, the coupling chamber and the
   mounting plate in the cut list and the 3D preview, and the reversed polarity in the summary.

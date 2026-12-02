@@ -19,19 +19,23 @@ the drivers the user added himself live as JSON under ``speaker_drivers``.
 """
 from __future__ import annotations
 
+import json
+import json
 import math
+from pathlib import Path
 
 import numpy as np
 from PySide6.QtCore import QPointF, QRect, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog,
-                               QDialogButtonBox, QDoubleSpinBox, QFormLayout, QHBoxLayout,
-                               QHeaderView, QLineEdit, QMessageBox, QPushButton, QScrollArea,
+                               QDialogButtonBox, QDoubleSpinBox, QFileDialog, QFormLayout,
+                               QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget,
+                               QListWidgetItem, QMessageBox, QPushButton, QScrollArea,
                                QSizePolicy, QSpinBox, QTabBar, QTableWidget, QTableWidgetItem,
                                QTabWidget, QVBoxLayout, QWidget)
 
-from . import (background, speaker_air as sa, speaker_box as sb, speaker_horn as sh,
-               speaker_hornload as shl,
+from . import (background, speaker_air as sa, speaker_box as sb, speaker_dsp as sdsp,
+               speaker_horn as sh, speaker_hornload as shl,
                speaker_sketch, speaker_top as st, theme)
 from .i18n import tr
 from .panels import note, swatch
@@ -264,6 +268,157 @@ NUMBER_BOXES = ("count", "qtc", "vb", "fb", "thickness", "lock_width", "lock_hei
 CHOICE_BOXES = ("wiring", "isobaric", "kind", "box", "alignment", "hl_alignment", "joints", "material",
                 "shape", "port_kind", "port_side", "flare", "hl_flare", "space", "top_box",
                 "order", "wg_joint", "edge")
+
+
+#: the blocks of the chain, in the words of the page; the kinds themselves are those of
+#: ``speaker_dsp``
+DSP_LABELS = {"peq": tr("Peaking EQ"), "gain": tr("Gain"),
+              "highpass": tr("High-pass"), "lowpass": tr("Low-pass"),
+              "highshelf": tr("High shelf"), "lowshelf": tr("Low shelf"),
+              "notch": tr("Notch"), "allpass": tr("All-pass"),
+              "lt": tr("Linkwitz transform"), "delay": tr("Delay"),
+              "polarity": tr("Polarity")}
+
+#: the fields every kind of block uses, and the word for every field: a polarity flip needs no
+#: number at all and a filter needs the family and the order it is wound in
+DSP_FIELDS = {"peq": ("f", "gain", "q"), "gain": ("gain",),
+              "highpass": ("f", "type", "order"), "lowpass": ("f", "type", "order"),
+              "highshelf": ("f", "gain", "q"), "lowshelf": ("f", "gain", "q"),
+              "notch": ("f", "q"), "allpass": ("f", "q"),
+              "lt": ("f0", "q0", "f", "q"), "delay": ("ms",), "polarity": ()}
+
+#: every field the page has a widget for, in the order in which they come
+DSP_FIELD_ORDER = ("f", "f0", "gain", "q", "q0", "ms", "type", "order")
+DSP_FIELD_LABELS = {"f": tr("Frequency"), "f0": tr("Box frequency"), "gain": tr("Level"),
+                    "q": tr("Q"), "q0": tr("Box Q"), "ms": tr("Time"), "type": tr("Type"),
+                    "order": tr("Order")}
+
+#: the number boxes of the page: default, lowest, highest, decimals, suffix
+DSP_SPINS = {"f": (100.0, 10.0, 20000.0, 1, " Hz"),
+             "f0": (60.0, 5.0, 20000.0, 1, " Hz"),
+             "gain": (0.0, -60.0, 60.0, 1, " dB"),
+             "q": (sdsp.PEQ_Q, 0.1, 30.0, 3, ""),
+             "q0": (1.0, 0.1, 30.0, 3, ""),
+             "ms": (0.0, 0.0, 1000.0, 2, " ms")}
+
+#: the block a kind starts with, before the hand has changed anything: the Q of a shelf and of
+#: the target of a transform is the flat one and that of a peaking filter the one of the
+#: cookbook, and a transform starts on a box of 60 Hz that is meant to come down flat at 35 Hz
+DSP_BLOCKS = {"peq": {"f": 100.0, "gain": 0.0, "q": sdsp.PEQ_Q},
+              "gain": {"gain": 0.0},
+              "highpass": {"f": 200.0, "type": "butter", "order": 4},
+              "lowpass": {"f": 200.0, "type": "butter", "order": 4},
+              "highshelf": {"f": 2000.0, "gain": 0.0, "q": sdsp.FLAT_Q},
+              "lowshelf": {"f": 60.0, "gain": 0.0, "q": sdsp.FLAT_Q},
+              "notch": {"f": 100.0, "q": sdsp.PEQ_Q},
+              "allpass": {"f": 100.0, "q": sdsp.FLAT_Q},
+              "lt": {"f0": 60.0, "q0": 1.0, "f": 35.0, "q": sdsp.FLAT_Q},
+              "delay": {"ms": 0.0},
+              "polarity": {}}
+
+#: the families of a high- or low-pass block, in the words of the combo
+DSP_TYPES = {"butter": tr("Butterworth"), "lr": tr("Linkwitz-Riley"),
+             "bessel": tr("Bessel"), "q": tr("Q of your own")}
+
+#: the three ways out of the page, in the words of their tooltips
+DSP_EXPORTS = {"generic": tr("a plain list of biquads"),
+               "minidsp": tr("a file for a miniDSP"),
+               "apo": tr("a configuration for Equalizer APO")}
+
+#: the word on the three buttons of the page
+DSP_EXPORT_NAMES = {"generic": tr("Biquad list"), "minidsp": tr("miniDSP"),
+                    "apo": tr("Equalizer APO")}
+
+#: how much above what the chain does at 1 kHz a boost has to come to be worth a warning
+DSP_BOOST_DB = 3.0
+
+#: what a block that lifts the level is called in that sentence; a gain block has no frequency
+#: of its own, so it is the chain as a whole that lifts
+DSP_BOOST_WORDS = {"peq": tr("the peaking filter at {f} Hz"),
+                   "gain": tr("the gain of the chain"),
+                   "highshelf": tr("the high shelf at {f} Hz"),
+                   "lowshelf": tr("the low shelf at {f} Hz"),
+                   "lt": tr("the Linkwitz transform at {f} Hz")}
+
+
+def dsp_chain(options: dict) -> tuple:
+    """The blocks of an options dict that really do something: the ones that are switched on
+    and that ``speaker_dsp`` can work out.
+
+    The page only ever hands out blocks of the first kind, but a project file of somebody else
+    can miss a frequency or carry a word where a number belongs, and a cabinet may not fall
+    over on that. A block that is switched off keeps everything it holds and stays out here.
+    """
+    out = []
+    for block in (options or {}).get("dsp") or ():
+        if isinstance(block, dict) and block.get("enabled", True) and sdsp.usable(block):
+            out.append(dict(block))
+    return tuple(out)
+
+
+def dsp_blocks(text: str) -> list:
+    """The chain as the setting keeps it: JSON of the block dicts.
+
+    Somebody who edits that file by hand gets a page without the blocks that make no sense - no
+    JSON at all, no list, a block that is no dict, a kind Volura does not know - and never a
+    dialog that cannot start. A block of a kind that is known gets the numbers it does not name,
+    so that what stands in the fields is what the design works with.
+    """
+    try:
+        data = json.loads(str(text or ""))
+    except (TypeError, ValueError):
+        return []
+    out = []
+    for block in data if isinstance(data, list) else []:
+        kind = str(block.get("kind", "")) if isinstance(block, dict) else ""
+        if kind not in sdsp.BLOCK_KINDS:
+            continue
+        filled = dict(DSP_BLOCKS.get(kind, {}))
+        filled.update({key: block[key] for key in DSP_FIELD_ORDER if key in block})
+        filled["kind"] = kind
+        filled["enabled"] = bool(block.get("enabled", True))
+        out.append(filled)
+    return out
+
+
+def sealed_pair(design) -> tuple | None:
+    """The resonance and the Q of a sealed box: the pole pair its air spring makes, which is
+    exactly what a Linkwitz transform divides out of the cabinet again.
+
+    None for everything that is not a sealed box of its own: a vented box owes its pair to the
+    port, a horn and a top to their own air.
+    """
+    if not isinstance(design, sb.Design) or design.box != "sealed" or not design.vb > 0.0:
+        return None
+    f0 = sb.box_resonance(design)
+    g = sb.group(design)
+    return f0, float(g["qts"]) * f0 / float(g["fs"])
+
+
+def boost_block(chain) -> dict | None:
+    """The block of a chain that lifts the level the most, or None when the chain only cuts.
+
+    The block and its own numbers are what is worth naming in a warning: the chain as a whole
+    says what happens, the block says who does it.
+    """
+    up = [block for block in chain
+          if str(block.get("kind", "")) in DSP_BOOST_WORDS
+          and float(block.get("gain", 0.0)) > DSP_BOOST_DB]
+    return max(up, key=lambda block: float(block.get("gain", 0.0))) if up else None
+
+
+def block_text(block: dict) -> str:
+    """The line of one block in the list: the word for its kind and the numbers it stands on."""
+    kind = str(block.get("kind", ""))
+    bits = [DSP_LABELS.get(kind, kind)]
+    for name in DSP_FIELDS.get(kind, ()):
+        value = block.get(name)
+        if name == "type":
+            bits.append(str(DSP_TYPES.get(str(value), value)))
+        elif isinstance(value, (int, float)):
+            bits.append(f"{float(value):g}")
+    return "  ".join(bits)
+
 
 
 def defaults() -> dict:
@@ -509,6 +664,7 @@ def design_from_options(options: dict):
     fields = {key: o[key] for key in OPTION_FIELDS if key in o}
     fields.update(_extras(o))
     fields.update(_passive(o))
+    fields["dsp"] = dsp_chain(o)
     return sb.Design(driver.with_qts(), **fields)
 
 
@@ -819,8 +975,11 @@ class ResponseGraph(QWidget):
 
     On the response graph a second, gray dashed curve shows the cabinet without the filters
     of the crossover - the same SPL with `filter_db` subtracted again - so the gap between
-    the two lines is what the subsonic filter and the low-pass do to the box. The vertical
-    range covers both curves, otherwise that line would fall outside the plot.
+    the two lines is what the subsonic filter and the low-pass do to the box. A third, thin
+    dashed line shows the DSP chain as the biquads of one sample rate play it: the blocks are
+    worked out as analog prototypes, and at the rate a DSP runs at they are not quite those
+    prototypes any more, the less so the further to the top of the band. The vertical range
+    covers every curve that is drawn, otherwise a line would fall outside the plot.
 
     A graph of `GRAPH_CURVES` shows several curves at once, with their legend in a band of its
     own above the plot so that no line hides behind it; the current of an amplifier is drawn on a
@@ -848,17 +1007,20 @@ class ResponseGraph(QWidget):
         self.message = ""
         self.series = ()
         self.limits = ()
+        self.digital = None             # the chain of DSP blocks as biquads at one rate
         self.extra = 0
         self.head = 0
 
     def set_curve(self, curves, key: str, unit: str = "", limit: float = 0.0,
-                  message: str = "", references=(), limits=()):
+                  message: str = "", references=(), limits=(), digital=None):
         """Show `key` of a response dict; `message` says why there is nothing to show.
 
         `references` are the designs that were kept: the name, the colour and the response dict
         of every one of them, drawn thin behind this curve so that the two can be compared.
         `limits` are the dashed lines that stand beside the limit of the graph, each a
         `(value, colour, label)`: the Xmax of a radiator lives under that of the driver.
+        `digital` is the same curve as the biquads of a DSP chain play it; None when there is
+        no chain to compare.
         """
         self.curves = curves
         self.refs = tuple(references or ())
@@ -867,6 +1029,7 @@ class ResponseGraph(QWidget):
         self.limit = float(limit or 0.0)
         self.message = str(message or "")
         self.limits = tuple(limits or ())
+        self.digital = None if digital is None else np.asarray(digital, dtype=float)
         self.series = self._series(key)
         self.extra = 46 if any(own for *_rest, own in self.series) else 0
         self.head = self.LEGEND_ROW if self.series else 0
@@ -920,9 +1083,11 @@ class ResponseGraph(QWidget):
             return
         gray = self._no_filter()
         refs = self._ref_curves()
-        lo, hi = self._limits(data[1], gray, [r[3] for r in refs])
+        others = [r[3] for r in refs] + ([] if self.digital is None else [self.digital])
+        lo, hi = self._limits(data[1], gray, others)
         self._draw_grid(p, area, lo, hi)
         self._draw_filter(p, area, lo, hi, gray)
+        self._draw_digital(p, area, lo, hi)
         for _name, colour, f, v in refs:
             self._draw_curve(p, area, lo, hi, f, v, colour, False, 1.0)
         self._draw_limits(p, area, lo, hi)
@@ -1074,6 +1239,17 @@ class ResponseGraph(QWidget):
         if gray is None:
             return
         self._draw_curve(p, area, lo, hi, self.curves["freqs"], gray, QColor("#9aa0a6"), True)
+
+    def _draw_digital(self, p, area, lo, hi):
+        """The thin dashed line: the chain of DSP blocks as one sample rate plays it.
+
+        Nothing is drawn without a chain: a cabinet of coils, capacitors and wood has no
+        biquads to compare its response with.
+        """
+        if self.digital is None or self.curves is None:
+            return
+        self._draw_curve(p, area, lo, hi, self.curves["freqs"], self.digital,
+                         QColor("#00897b"), True, 1.0)
 
     def _draw_curve(self, p, area, lo, hi, freqs, values, colour, dashed: bool,
                     width: float = 0.0):
@@ -1830,6 +2006,373 @@ QTC_PRESETS = ((0.5, tr("no overshoot")),
 
 
 # ---------------------------------------------------------------------- the dialog
+
+class DspPage(QWidget):
+    """The chain of blocks between the signal and the amplifier of a box.
+
+    A cabinet of part 1 takes one signal, and more and more often what shapes it is not a
+    crossover of coils and capacitors but the DSP in front of the amplifier: a chain of blocks
+    that ``speaker_dsp`` knows as an analog prototype and as the biquads that prototype becomes.
+    The list at the left is that chain, the block on top the first the signal goes through; the
+    fields at the right are those of the block that is picked, and only those, because a
+    polarity flip needs no number at all and a filter needs the family and the order it is
+    wound in.
+
+    The tick before a block is its on/off: a block that is off keeps its place in the chain and
+    every number it holds and only stays out of what is computed, which is how one setting is
+    tried against another without typing it again. The three buttons write the chain that is on
+    out as a text file, at the rate that stands next to them: for a miniDSP, for Equalizer APO,
+    or plain biquads for everything else.
+    """
+
+    def __init__(self, dlg):
+        super().__init__()
+        self.dlg = dlg
+        self._blocks = []
+        self._shown = ()
+        self._sync = False
+        # the chain above its fields: the page is as narrow as the other pages of the dialog,
+        # and side by side the export buttons were cut off
+        lay = QVBoxLayout(self)
+        lay.addLayout(self._chain_side(), 1)
+        lay.addLayout(self._field_side())
+
+    # ------------------------------------------------------------------ the chain
+    def _chain_side(self) -> QVBoxLayout:
+        col = QVBoxLayout()
+        self.block_list = QListWidget()
+        self.block_list.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.block_list.setToolTip(tr("The chain the signal goes through, the first block on "
+                                      "top; the tick says that block is on"))
+        self.block_list.currentRowChanged.connect(self._picked)
+        self.block_list.itemChanged.connect(self._ticked)
+        self.block_list.setMinimumHeight(110)
+        col.addWidget(self.block_list, 1)
+        self.kind = QComboBox()
+        for kind in sdsp.BLOCK_KINDS:
+            self.kind.addItem(DSP_LABELS[kind], kind)
+        self.kind.setToolTip(tr("The kind of block to put behind the chain"))
+        self.b_add = QPushButton(tr("Add"))
+        self.b_add.clicked.connect(lambda checked=False: self.add_block(
+            str(self.kind.currentData())))
+        self.b_remove = QPushButton(tr("Remove"))
+        self.b_remove.clicked.connect(lambda checked=False: self.remove(self.row()))
+        self.b_up = QPushButton(tr("Up"))
+        self.b_up.clicked.connect(lambda checked=False: self.move(self.row(), -1))
+        self.b_down = QPushButton(tr("Down"))
+        self.b_down.clicked.connect(lambda checked=False: self.move(self.row(), 1))
+        row = QHBoxLayout()
+        row.addWidget(self.kind, 1)
+        row.addWidget(self.b_add)
+        col.addLayout(row)
+        row = QHBoxLayout()
+        row.addWidget(self.b_remove)
+        row.addStretch(1)
+        row.addWidget(self.b_up)
+        row.addWidget(self.b_down)
+        col.addLayout(row)
+        return col
+
+    def _field_side(self) -> QVBoxLayout:
+        col = QVBoxLayout()
+        form = QFormLayout()
+        self.fields, self.labels = {}, {}
+        for name in DSP_FIELD_ORDER:
+            self.labels[name] = QLabel(DSP_FIELD_LABELS[name])
+            self.fields[name] = self._field(name)
+            form.addRow(self.labels[name], self.fields[name])
+        self.b_from_box = QPushButton(tr("From the box"))
+        self.b_from_box.setToolTip(tr("The resonance and the Q of the sealed box of the fields, "
+                                      "which is the pole pair a Linkwitz transform takes out"))
+        self.b_from_box.clicked.connect(self._from_box)
+        form.addRow(QLabel(""), self.b_from_box)
+        col.addLayout(form)
+        col.addWidget(note(tr("The blocks are worked out as analog prototypes; the exports "
+                              "write the biquads they become at the rate below.")))
+        row = QHBoxLayout()
+        self.fs = QComboBox()
+        for rate in sdsp.SAMPLE_RATES:
+            self.fs.addItem(tr("{rate} kHz").format(rate=f"{rate / 1000.0:g}"), rate)
+        self.fs.setCurrentIndex(max(0, self.fs.findData(sdsp.DEFAULT_FS)))
+        self.fs.setToolTip(tr("The sample rate the biquads of the exports are worked out for; "
+                              "the file says which rate it was"))
+        self.fs.currentIndexChanged.connect(self._rate_changed)
+        row.addWidget(QLabel(tr("Sample rate")))
+        row.addWidget(self.fs, 1)
+        col.addLayout(row)
+        row = QHBoxLayout()
+        for name in sdsp.EXPORTS:
+            button = QPushButton(DSP_EXPORT_NAMES[name])
+            button.setToolTip(tr("Write the blocks that are on as {what}").format(
+                what=DSP_EXPORTS[name]))
+            button.clicked.connect(lambda checked=False, what=name: self._export(what))
+            setattr(self, f"b_export_{name}", button)
+            row.addWidget(button)
+        col.addLayout(row)
+        self.export_note = note("")
+        col.addWidget(self.export_note)
+        return col
+
+    def _field(self, name: str):
+        """One number box or one combo, with the range that belongs to the field."""
+        if name in DSP_SPINS:
+            value, lo, hi, decimals, suffix = DSP_SPINS[name]
+            box = QDoubleSpinBox()
+            box.setDecimals(decimals)
+            box.setRange(lo, hi)
+            box.setSingleStep(0.1 if name in ("q", "q0") else 1.0)
+            box.setSuffix(suffix)
+            box.setValue(float(value))
+            box.valueChanged.connect(self._typed)
+        else:
+            box = QComboBox()
+            if name == "type":
+                for family in sdsp.FILTER_TYPES:
+                    box.addItem(DSP_TYPES[family], family)
+            else:
+                for order in sdsp.FILTER_ORDERS:
+                    box.addItem(f"{order} ({6 * order} dB/oct)", order)
+            box.currentIndexChanged.connect(self._typed)
+        return box
+
+    # ------------------------------------------------------------------ what stands where
+    def blocks(self) -> list:
+        """The blocks of the page as the design wants them, the ones that are switched off
+        included: plain dicts of the kind ``speaker_dsp`` works with, copied so that nobody
+        changes the page behind its back."""
+        return [dict(block) for block in self._blocks]
+
+    def chain(self) -> tuple:
+        """The blocks the cabinet really works with: those that are on and can be worked out."""
+        return tuple(dict(block) for block in self._blocks
+                     if block.get("enabled", True) and sdsp.usable(block))
+
+    def shown(self) -> tuple:
+        """The fields that stand in the page now, in the order in which they come."""
+        return self._shown
+
+    def field(self, name: str):
+        """The widget of one field, also when it is hidden: a test and a tooltip both want it."""
+        return self.fields[name]
+
+    def row(self) -> int:
+        """The block the fields are about; -1 when there is no block at all."""
+        return int(self.block_list.currentRow())
+
+    def select(self, row: int):
+        self.block_list.setCurrentRow(row)
+
+    def sample_rate(self) -> float:
+        """The rate the biquads of the exports are worked out for."""
+        return float(self.fs.currentData() or sdsp.DEFAULT_FS)
+
+    def set_sample_rate(self, fs: float):
+        row = self.fs.findData(float(fs))
+        if row >= 0:
+            self.fs.setCurrentIndex(row)
+
+    def set_blocks(self, blocks):
+        """The chain of another time, back in the page: what the setting kept."""
+        self._sync = True
+        try:
+            self._blocks = [dict(block) for block in (blocks or ()) if isinstance(block, dict)]
+            self._rebuild()
+        finally:
+            self._sync = False
+        if self._blocks:
+            self.select(0)
+        self.refresh()        # the fields and the buttons of a chain that came in whole
+
+    def add_block(self, kind: str, values: dict = None):
+        """One block behind the chain, with the numbers its kind starts with and the ones the
+        hand brought along."""
+        if kind not in sdsp.BLOCK_KINDS:
+            return
+        block = dict(DSP_BLOCKS.get(kind, {}))
+        block.update({key: value for key, value in (values or {}).items()
+                      if key in DSP_FIELD_ORDER})
+        block["kind"], block["enabled"] = kind, True
+        self._blocks.append(block)
+        self._sync = True
+        try:
+            self._rebuild()
+        finally:
+            self._sync = False
+        self.select(len(self._blocks) - 1)
+        self.dlg._changed()
+
+    def remove(self, row: int):
+        """One block away; the hand may press Remove on a list that is already empty."""
+        if not 0 <= row < len(self._blocks):
+            return
+        del self._blocks[row]
+        self._sync = True
+        try:
+            self._rebuild()
+        finally:
+            self._sync = False
+        if self._blocks:
+            self.select(min(row, len(self._blocks) - 1))
+        self._load(self.row())
+        self.dlg._changed()
+
+    def move(self, row: int, delta: int):
+        """One block nearer the top or the bottom of the chain. The order is what the signal
+        goes through, and the first block cannot go up."""
+        if not 0 <= row < len(self._blocks):
+            return
+        where = max(0, min(len(self._blocks) - 1, row + delta))
+        if where == row:
+            return
+        self._blocks[row], self._blocks[where] = self._blocks[where], self._blocks[row]
+        self._sync = True
+        try:
+            self._rebuild()
+        finally:
+            self._sync = False
+        self.select(where)
+        self.dlg._changed()
+
+    def set_enabled(self, row: int, on: bool):
+        """The tick of one block: off means out of the chain, with place and numbers kept."""
+        if not 0 <= row < len(self._blocks):
+            return
+        self._blocks[row]["enabled"] = bool(on)
+        item = self.block_list.item(row)
+        if item is not None:
+            self._sync = True
+            try:
+                item.setCheckState(Qt.Checked if on else Qt.Unchecked)
+            finally:
+                self._sync = False
+        self.dlg._changed()
+
+    def refresh(self):
+        """What the cabinet of the fields allows this page: the button of the transform wants a
+        sealed box of its own, and there is nothing to export from a chain without blocks."""
+        row = self.row()
+        self._show_fields(str(self._blocks[row].get("kind", ""))
+                          if 0 <= row < len(self._blocks) else "")
+        on = bool(self.chain())
+        for name in sdsp.EXPORTS:
+            getattr(self, f"b_export_{name}").setEnabled(on)
+
+    # ------------------------------------------------------------------ the page itself
+    def _rebuild(self):
+        """The list, as the blocks stand now: the line of every block and its tick."""
+        row = self.row()
+        self.block_list.clear()
+        for block in self._blocks:
+            item = QListWidgetItem(block_text(block))
+            item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
+            item.setCheckState(Qt.Checked if block.get("enabled", True) else Qt.Unchecked)
+            item.setToolTip(tr("Switch this block off to hear the chain without it"))
+            self.block_list.addItem(item)
+        self.select(min(max(0, row), len(self._blocks) - 1))
+
+    def _show_fields(self, kind: str):
+        """Only the fields the kind of this block uses, and the button of the transform only
+        for a transform that stands next to a sealed box."""
+        self._shown = tuple(DSP_FIELDS.get(kind, ()))
+        for name in DSP_FIELD_ORDER:
+            open_for = name in self._shown
+            self.labels[name].setVisible(open_for)
+            self.fields[name].setVisible(open_for)
+            self.fields[name].setEnabled(open_for)
+        pair = self.dlg.dsp_box_pair() if kind == "lt" else None
+        self.b_from_box.setVisible(pair is not None)
+        self.b_from_box.setEnabled(pair is not None)
+
+    def _load(self, row: int):
+        """The numbers of one block in the fields."""
+        block = self._blocks[row] if 0 <= row < len(self._blocks) else None
+        self._show_fields(str(block.get("kind", "")) if block else "")
+        self._sync = True
+        try:
+            for name in DSP_FIELD_ORDER:
+                box = self.fields[name]
+                if name in DSP_SPINS:
+                    box.setValue(float((block or {}).get(name, DSP_SPINS[name][0])))
+                else:
+                    box.setCurrentIndex(max(0, box.findData((block or {}).get(name))))
+        finally:
+            self._sync = False
+
+    def _commit(self):
+        """What stands in the fields back into the block they are about."""
+        row = self.row()
+        if not 0 <= row < len(self._blocks):
+            return
+        block = self._blocks[row]
+        for name in DSP_FIELDS.get(str(block.get("kind", "")), ()):
+            box = self.fields[name]
+            block[name] = box.value() if name in DSP_SPINS else box.currentData()
+        item = self.block_list.item(row)
+        if item is not None:
+            item.setText(block_text(block))
+
+    def _picked(self, row: int):
+        self._load(row)
+
+    def _typed(self, *_args):
+        if self._sync:
+            return
+        self._commit()
+        self.dlg._changed()
+
+    def _ticked(self, item):
+        row = self.block_list.row(item)
+        if self._sync or not 0 <= row < len(self._blocks):
+            return
+        self._blocks[row]["enabled"] = item.checkState() == Qt.Checked
+        self.dlg._changed()
+
+    def _rate_changed(self, *_args):
+        if not self._sync:
+            self.dlg._changed()
+
+    def _from_box(self):
+        """The pole pair of the sealed box into the transform: those two numbers are exactly
+        what a Linkwitz transform divides out, so the hand does not have to look them up."""
+        row = self.row()
+        if not 0 <= row < len(self._blocks) or self._blocks[row]["kind"] != "lt":
+            return
+        pair = self.dlg.dsp_box_pair()
+        if pair is None:
+            return
+        self._sync = True
+        try:
+            for name, value in (("f0", pair[0]), ("q0", pair[1])):
+                self.fields[name].setValue(value)
+                self._blocks[row][name] = float(self.fields[name].value())
+            item = self.block_list.item(row)
+            if item is not None:
+                item.setText(block_text(self._blocks[row]))
+        finally:
+            self._sync = False
+        self.dlg._changed()
+
+    def _export(self, fmt: str):
+        """The chain as a text file for a DSP: the hand picks where it goes, and the file says
+        at which rate the biquads were worked out."""
+        chain = self.chain()
+        if not chain:
+            return
+        path, _chosen = QFileDialog.getSaveFileName(
+            self, tr("Save the DSP chain"), f"volura-dsp-{fmt}.txt",
+            tr("Text files (*.txt)"))
+        if not path:
+            return
+        try:
+            text = sdsp.export(chain, fmt, self.sample_rate())
+            Path(path).write_text(text, encoding="utf-8")
+        except (OSError, ValueError) as e:            # a block over the Nyquist frequency, a
+            self.export_note.setText(str(e))         # disk that is not there: a note, no crash
+            return
+        self.export_note.setText(tr("{n} blocks are written to {file}, at {rate}.").format(
+            n=len(chain), file=Path(path).name, rate=f"{self.sample_rate():g} Hz"))
+
+
 class SpeakerCabinetDialog(QDialog):
     """The "Speaker Cabinet…" dialog: the driver, the box, the port, and what that makes.
 
@@ -1850,6 +2393,7 @@ class SpeakerCabinetDialog(QDialog):
         self._touched_port = False
         self._design = None
         self._curves = None
+        self._box_pair = None           # the fc and the Qtc of the sealed box of the fields
         self._cuts = []
         self._parts = []
         self._compare = []              # the numbers of the cabinet of the fields
@@ -1895,6 +2439,8 @@ class SpeakerCabinetDialog(QDialog):
         self.tabs.addTab(self._cabinet_page(), tr("Cabinet"))
         self._port_tab = self.tabs.addTab(self._port_page(), tr("Port"))
         self._passive_tab = self.tabs.addTab(self._passive_page(), tr("Radiator"))
+        self.dsp_page = DspPage(self)
+        self._dsp_tab = self.tabs.addTab(self.dsp_page, tr("DSP"))
         self._horn_tab = self.tabs.addTab(self._horn_page(), tr("Horn"))
         self._top_tab = self.tabs.addTab(self._top_page(), tr("Top cabinet"))
         self._hl_top_tab = self.tabs.addTab(self._hl_top_page(), tr("Horn"))
@@ -2858,6 +3404,13 @@ class SpeakerCabinetDialog(QDialog):
             if self.win is not None:
                 self._default_bed()
             self._port_kind_changed()
+            self.dsp_page.set_blocks(dsp_blocks(
+                str(qsettings().value(SETTING + "dsp", "") or "")))
+            try:
+                rate = float(qsettings().value(SETTING + "dsp_fs", sdsp.DEFAULT_FS))
+            except (TypeError, ValueError):
+                rate = sdsp.DEFAULT_FS       # "geen" in the file of somebody else
+            self.dsp_page.set_sample_rate(rate)
         finally:
             self._sync = False
 
@@ -2912,6 +3465,8 @@ class SpeakerCabinetDialog(QDialog):
         q.setValue(SETTING + "driver", str(o["driver"]))
         q.setValue(SETTING + "cd", str(o["cd"]))
         q.setValue(SETTING + "port_touched", bool(self._touched_port))
+        q.setValue(SETTING + "dsp", json.dumps(self.dsp_page.blocks()))
+        q.setValue(SETTING + "dsp_fs", float(self.dsp_page.sample_rate()))
         q.sync()
 
     # ------------------------------------------------------------------ what is asked
@@ -2925,6 +3480,8 @@ class SpeakerCabinetDialog(QDialog):
         o["driver"] = str(self.driver.currentData() or "")
         o["cd"] = str(self.cd.currentData() or "")
         o["mode"] = self.mode
+        o["dsp"] = self.dsp_page.blocks()
+        o["dsp_fs"] = self.dsp_page.sample_rate()
         return o
 
     def design(self):
@@ -3163,6 +3720,12 @@ class SpeakerCabinetDialog(QDialog):
         self.tabs.setTabVisible(self._port_tab,
                                 not horn and not hl_top and not sealed and not passive)
         self.tabs.setTabVisible(self._passive_tab, passive)
+        # a box takes one signal to the amplifier, so the chain of blocks belongs there; a horn
+        # and a top filter their two branches their own way and have no room for a third chain
+        self.tabs.setTabVisible(self._dsp_tab, not horn and not top and not hl_top)
+        if not sealed:
+            self._box_pair = None     # the transform of the page has no box to divide out
+        self.dsp_page.refresh()
         self.tabs.setTabVisible(self._horn_tab, horn)
         self.tabs.setTabVisible(self._top_tab, top or hl_top)
         self.tabs.setTabVisible(self._hl_top_tab, hl_top)
@@ -3231,6 +3794,81 @@ class SpeakerCabinetDialog(QDialog):
             self.graph_tabs.setCurrentIndex(0)        # a top has no curve of part 1 to show
             key = GRAPHS[0][0]
         self._show_graph(top or hl_top, key)
+
+    def dsp_box_pair(self) -> tuple | None:
+        """The resonance and the Q of the sealed box the fields ask for, or None when the
+        fields do not give a sealed box of its own.
+
+        A Linkwitz transform divides exactly that pole pair out of the box and puts another one
+        in its place, so the page can fill the two numbers in from the cabinet it stands next
+        to. It is the box that is really built, so what the button fills in is what the curves
+        do - and it comes from the last recomputation, never from a search of its own.
+        """
+        return self._box_pair
+
+    def _dsp_warnings(self, curves) -> list:
+        """The one sentence about a chain that asks for more than the box has to give.
+
+        A boost of more than 3 dB above what the chain leaves at 1 kHz is a wish for level the
+        cabinet was not worked out for. Where the curves say that it is the travel of the cone
+        or the wattage of the amplifier that gives way, that wish does not bring level: it takes
+        the headroom of the box away, and the maximum stays where it was. What the chain does
+        is not in the curves of ``speaker_box``, because those already carry the chain.
+        """
+        chain = tuple(getattr(self._design, "dsp", ()) or ())
+        if not chain or curves is None or "max_spl_limit" not in curves:
+            return []
+        freqs = np.asarray(curves["freqs"], dtype=float)
+        keys = np.asarray(curves["max_spl_limit"], dtype=object)
+        if keys.shape != freqs.shape or not freqs.size:
+            return []
+        try:
+            h = sdsp.responses(chain, freqs)
+        except ValueError:                            # a block that cannot be worked out
+            return []
+        with np.errstate(divide="ignore", invalid="ignore"):
+            over = 20.0 * np.log10(np.abs(h))
+        over = over - float(over[int(np.argmin(np.abs(freqs - 1000.0)))])
+        cost = (np.isfinite(over) & (over > DSP_BOOST_DB)
+                & np.isin(keys.astype(str), ("excursion", "power")))
+        if not int(cost.sum()):
+            return []                                 # cuts cost nothing, and a boost that the
+        n = int(np.argmax(np.where(cost, over, -np.inf)))
+        block = boost_block(chain)                    # air of a port holds is none of the box
+        if block is None:
+            what = tr("the response at {f} Hz").format(f=round(float(freqs[n]), 1))
+            db = float(over[n])
+        else:
+            what = DSP_BOOST_WORDS[str(block["kind"])].format(
+                f=round(float(block.get('f', 0.0)), 1))
+            db = float(block["gain"])
+        return [tr("The DSP chain lifts {what} by {db} dB, and there it is the {limit} of the "
+                   "cabinet that gives way: that boost costs headroom instead of level.").format(
+            what=what, db=round(db, 1), limit=sb.SPL_LIMITS[str(keys[n])])]
+
+    def _digital_curve(self, key: str):
+        """The curve of the graph as the biquads of the chain play it at the rate of the page,
+        or None when there is nothing to compare.
+
+        ``speaker_box`` works the blocks out as analog prototypes, which is what the thick line
+        of the graph shows; a DSP runs them at one sample rate, and at that rate the same
+        blocks are not quite those prototypes any more. The difference is the thin line, and it
+        grows towards the top of the band.
+        """
+        if key != "spl" or self._curves is None:
+            return None
+        chain = tuple(getattr(self._design, "dsp", ()) or ())
+        if not chain:
+            return None
+        freqs = np.asarray(self._curves["freqs"], dtype=float)
+        try:
+            dig = sdsp.digital(chain, freqs, self.dsp_page.sample_rate())
+            ana = sdsp.responses(chain, freqs)
+        except ValueError:                            # a block over the Nyquist frequency
+            return None
+        with np.errstate(divide="ignore", invalid="ignore"):
+            return (np.asarray(self._curves["spl"], dtype=float)
+                    + 20.0 * np.log10(np.abs(dig)) - 20.0 * np.log10(np.abs(ana)))
 
     def _changed(self, *_args):
         """A field is changed: the curves come back, but only when the hand stops moving."""
@@ -3322,11 +3960,12 @@ class SpeakerCabinetDialog(QDialog):
             self._fail(tr("The cabinet could not be computed: {error}").format(error=e))
             return
         self._design = built
+        self._box_pair = sealed_pair(built)
         self.box_sketch.set_design(design)
         self._show_passive(built)
         self._curves = curves
         self._parts = parts
-        self._warnings = list(warns)
+        self._warnings = list(warns) + self._dsp_warnings(curves)
         self._cuts = list(cuts)
         self._error = ""
         self._compare = compare_rows(options, (curves, ""))
@@ -3335,7 +3974,7 @@ class SpeakerCabinetDialog(QDialog):
         self._show_compare()
         self._show_parts()
         self._show_advice(advice)
-        self._show_warnings(warns)
+        self._show_warnings(self._warnings)
         self._show_section(design)
         self._show_top(design)
         self._enable_buttons(True)
@@ -3454,6 +4093,7 @@ class SpeakerCabinetDialog(QDialog):
         """What the fields ask is no cabinet: say it under the graph and draw nothing."""
         self._design = None
         self._curves = None
+        self._box_pair = None
         self._parts = []
         self._warnings = [message]
         self._cuts = []
@@ -3613,6 +4253,10 @@ class SpeakerCabinetDialog(QDialog):
             words = self._max_spl_words()
         elif key == "spl":
             words = tr("The gray line is the cabinet without the filters of the crossover.")
+            if self._curves is not None and getattr(self._design, "dsp", ()):
+                words += " " + tr("The thin line is that chain as the biquads of a DSP play it, "
+                                  "at {rate}.").format(
+                    rate=f"{self.dsp_page.sample_rate():g} Hz")
         elif key == "force_n" and self._curves is not None:
             words = tr("The force with which the cone pushes on the baffle; the peak of this "
                        "line is what the bracing is worked out from.")
@@ -3636,7 +4280,7 @@ class SpeakerCabinetDialog(QDialog):
         self._set_graph_note(words)
         self.graph.set_curve(None if message and self._curves is not None else self._curves,
                              key, unit, limit, message, self._reference_series(),
-                             limits=limits)
+                             limits=limits, digital=self._digital_curve(key))
 
     def _draw_top(self, key: str = "spl"):
         """The chosen curve of the top.

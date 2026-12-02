@@ -2358,6 +2358,20 @@ volura</code></pre>
         sealed, and the page says so. On the graph of the excursion the diaphragm comes beside
         the cone of the driver, each with its own dashed Xmax.</li>
       <li>The response and the maximum SPL it can reach, the phase and the group delay of what it gives out, the excursion, the port velocity and the impedance follow while you type, with a line for Xmax and for where the port starts to chuff; on the response a gray dashed line shows the same cabinet without the filters of the crossover, and under the maximum stands which limit holds the level down, and between which frequencies.</li>
+      <li>On the tab <b>DSP</b> stands the chain the signal goes through before it reaches the
+        amplifier: a peaking filter, a gain, a high or low shelf, a notch, an all-pass, a delay, a
+        polarity flip, a Linkwitz transform, and the high- and low-pass of a Butterworth,
+        Linkwitz-Riley or Bessel filter of the order you choose. The list runs in the order of the
+        chain and a tick switches one block off without losing its numbers, and what is left is
+        what the curves are worked out with, so the response, the maximum SPL and the watts follow
+        the chain. <b>From the box</b> fills the two numbers of a Linkwitz transform from the
+        sealed box of the fields, which is the pole pair that transform takes out of the cabinet.
+        On the response a thin dashed line shows that chain as the biquads of a DSP play it at
+        44.1, 48 or 96 kHz, beside the analog line of the cabinet, and a boost of more than 3 dB
+        where it is the excursion or the watts of the box that give way is warned about, because
+        such a boost costs headroom instead of level. Three buttons write the chain as a plain list
+        of biquads, as a file for a miniDSP, or as a configuration for Equalizer APO, and the
+        sample rate you pick with them is the rate that stands in the file.</li>
       <li>Keep a cabinet as a reference and it stays behind the curves of every
         graph in a colour of its own; six are remembered, can be shown or hidden,
         renamed, reloaded and removed, and are computed again from the stored design
@@ -2423,6 +2437,21 @@ volura</code></pre>
         membraan naast de kegel van de luidspreker bewegen, elk met zijn eigen stippellijn voor
         Xmax.</li>
       <li>De respons en het maximum SPL dat hij kan halen, de fase en de groepsvertraging van wat hij uitstraalt, de uitslag, de portsnelheid en de impedantie volgen terwijl je typt, met een lijn voor Xmax en voor de snelheid waarop de lucht in de port begint te ruisen; op de respons laat een grijze stippellijn dezelfde kast zien zonder de filters van de crossover, en onder het maximum staat welke grens het niveau terughoudt, en tussen welke frequenties.</li>
+      <li>Op het tabblad <b>DSP</b> staat de keten waardoor het signaal gaat voordat het de
+        versterker bereikt: een peaking filter, een versterking, een hoog- of laagafvlakking, een
+        notch, een all-pass, een vertraging, een polariteit, een Linkwitz-transform en het hoog- en
+        laagdoorlaat van een Butterworth-, Linkwitz-Riley- of Besselfilter in de orde die je kiest.
+        De lijst loopt in de volgorde van de keten en een vink zet één blok uit zonder zijn getallen
+        te verliezen; wat overblijft wordt in de curves verrekend, dus de respons, het maximum SPL
+        en de wattages volgen de keten. <b>Uit de kast</b> vult de twee getallen van een
+        Linkwitz-transform in vanaf de gesloten kast van de velden; dat zijn de polen die de
+        transform uit de kast deelt. Op de respons laat een dunne stippellijn die keten zien zoals
+        de biquads van een DSP hem spelen op 44,1, 48 of 96 kHz, naast de analoge lijn van de kast,
+        en een opkrikking van meer dan 3 dB waar de uitwijking of de wattages van de kast toegeven
+        wordt gemeld, want zo'n opkrikking kost reserve in plaats van volume. Drie knoppen schrijven
+        de keten uit als een eenvoudige lijst biquads, als een bestand voor een miniDSP of als een
+        instellingbestand voor Equalizer APO, en de monsterfrequentie die je erbij kiest staat in
+        het bestand zelf.</li>
       <li>Bewaar een kast als referentie en hij blijft achter de curves van elke
         grafiek staan in een kleur van zichzelf; er worden er zes onthouden, die je
         toont of verbergt, een andere naam geeft, opnieuw in de velden laadt en
