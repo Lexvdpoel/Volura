@@ -5484,6 +5484,13 @@ TRANSLATIONS = {
     '{v} litres behind the midbass': '{v} liter achter de middenbas',
     'Dead air': 'Dode lucht',
     '{v} litres beside the horn': '{v} liter naast de hoorn',
+    '{t} degrees only from {f} Hz on: the waveguide stops at the mouth of the horn.':
+        'De {t} graden houd je pas vanaf {f} Hz: de hoorngeleider stopt bij de monding van de '
+        'hoorn.',
+    'The chamber around the motor needs more wood than the mouth of the horn gives: the front is '
+    '{w} mm wide instead of {f} mm.':
+        'De kamer rond de motor heeft meer hout nodig dan de monding van de hoorn geeft: het front '
+        'is {w} mm breed in plaats van {f} mm.',
     'Volura searches the cutoff and the length of the flare that fit the band of the top; you can '
     'also fill the two in yourself':
         'Volura zoekt de ondergrens en de lengte van de trechter die bij het bandgebied van de '

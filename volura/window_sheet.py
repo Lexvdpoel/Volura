@@ -108,18 +108,23 @@ def _waveguide_model(mod, design, options, outer, shift, bed):
     place next to the cabinet, in a row that makes a new row when the bed runs out of width. A
     bed that is too small for the pieces raises the sentence of that module, which says what it
     would need.
+
+    Nothing is ever slid back towards the cabinet: a cabinet wider than the bed leaves no width
+    beside it, and a piece that is then pushed onto the bed stands in the cabinet or in the piece
+    before it. Such a piece hangs over the side of the bed, beside its cabinet, in a new row.
     """
     sizes = _bed_of(options, bed)
-    bx, by = sizes[0], sizes[1]
+    bx = sizes[0]
     pieces = mod.waveguide_pieces(design, sizes, str(options.get("wg_joint", "pennen")))
-    placed, x, y, row = [], shift[0] + float(outer[0]) + WAVEGUIDE_GAP_MM, shift[1], 0.0
+    right = shift[0] + float(outer[0])              # the side of the cabinet, nothing stands in it
+    limit = max(bx, right)                          # the width the row may use
+    x0, y = max(right + WAVEGUIDE_GAP_MM, 0.0), max(shift[1], 0.0)
+    placed, x, row = [], x0, 0.0
     for name, piece in pieces:
         box = np.asarray(piece.bounding_box(), dtype=float)
         w, d = float(box[3] - box[0]), float(box[4] - box[1])
-        if x + w > bx and x > shift[0]:
-            x, y, row = shift[0], y + row + WAVEGUIDE_GAP_MM, 0.0
-        x = min(max(x, 0.0), max(0.0, bx - w))
-        y = min(max(y, 0.0), max(0.0, by - d))
+        if x + w > limit:
+            x, y, row = x0, y + row + WAVEGUIDE_GAP_MM, 0.0
         placed.append((str(name), piece.translate((x - float(box[0]), y - float(box[1]),
                                                    -float(box[2])))))
         x, row = x + w + WAVEGUIDE_GAP_MM, max(row, d)

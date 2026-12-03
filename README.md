@@ -918,9 +918,12 @@ gets for free.
   of its own that is really built - four boards around the motor, back in the cut list, the
   drawing and the 3D model - never smaller than the litres the horn is tuned for and never smaller
   than the motor needs, with its horn driver as far
-  forward as its printed waveguide reaches and the last of the alignment a delay you set in the
-  DSP, on whichever of the two branches the modelled waves say is ahead - the midbass as often as
-  the horn driver - and an attenuation measured off those two branches in the band they share
+  forward as its printed waveguide reaches - that waveguide is as long as the mouth of the horn
+  carries it, so a top of one eight inch midbass stays the size of its horn and the table says
+  from which frequency the narrow spread is really held - and the last of the alignment a delay
+  you set in the DSP, on whichever of the two branches the modelled waves say is ahead - the
+  midbass as often as the horn driver - and an attenuation measured off those two branches in the
+  band they share
   instead of off two catalogue figures - a vented box can follow one of the published
   alignments (QB3, SBB4, C4, EBS or QC), which gives the volume and the tuning that belong
   to the Qts of the driver; instead of a duct the box can carry a passive radiator, of which

@@ -340,14 +340,21 @@ def test_the_centre_of_the_midbass_is_the_mouth_of_its_horn():
 
 def test_the_waveguide_of_the_top_stands_as_far_forward_as_it_fits():
     """`time_align` does not hand the waveguide the length of the horn: a waveguide of half a metre
-    opens into a mouth of eight hundred millimetres and a wardrobe of a cabinet. The waveguide stays
-    the one of `speaker_top` and stands as far forward as it reaches; what the two branches still
-    ask for is a delay. A typed length of the waveguide wins, and without alignment the typed
-    stand-off of the horn driver stands."""
+    opens into a mouth of eight hundred millimetres and a wardrobe of a cabinet. The waveguide is
+    the one of `speaker_top`, cut to the length at which its mouth becomes the mouth of the horn it
+    stands in, and stands as far forward as it reaches; what the two branches still ask for is a
+    delay. A typed length of the waveguide wins, and without alignment the typed stand-off of the
+    horn driver stands."""
     d = hl.resolved(BASE.with_(depth_max=1200.0))
     assert d.wg_length_used == 0.0
     top = hl.top_design(d)
-    assert top.length == 0.0 and top.cd_offset == pytest.approx(d.cd_depth_used)
+    assert top.length > 0.0 and top.cd_offset == pytest.approx(d.cd_depth_used)
+    # never longer than the rule of `speaker_top`, never wider than the horn it stands in, and so
+    # never the reason the front of the cabinet has to grow
+    wg, rule = st.waveguide(top), st.waveguide(top.with_(length=0.0))
+    assert wg["L"] <= rule["L"] + 1e-6
+    assert wg["mouth_w"] <= hl._section(d)["mouth"] + 1e-6
+    assert hl.cabinet(d)["grown"] == pytest.approx(0.0)
     assert d.cd_depth_used <= d.offset_used
     # the depth of the waveguide is what the drawing makes of it; the delay is what the two
     # branches ask for at the crossover and has nothing left to do with the drawing
@@ -355,6 +362,8 @@ def test_the_waveguide_of_the_top_stands_as_far_forward_as_it_fits():
     assert d.cd_delay_mm != pytest.approx(d.offset_used - d.cd_depth_used, abs=1.0)
     for typed, want in ((140.0, 140.0), (1.0, st.LENGTH_MIN), (1e6, st.LENGTH_MAX)):
         assert BASE.with_(wg_length=typed).wg_length_used == pytest.approx(want)
+        assert hl.top_design(BASE.with_(wg_length=typed)).length == pytest.approx(want)
+    assert hl.cabinet(BASE.with_(wg_length=1e6))["grown"] > 0.0
     assert BASE.with_(time_align=False).wg_length_used == 0.0
     off = hl.resolved(BASE.with_(time_align=False, cd_offset=120.0))
     assert hl.top_design(off).cd_offset == pytest.approx(120.0)
@@ -369,10 +378,11 @@ def test_the_waveguide_of_the_top_stands_as_far_forward_as_it_fits():
 def test_the_delay_of_the_alignment_is_the_one_the_branches_ask_for():
     """The alignment does not read the drawing anymore: it puts both branches through the network
     and compares the two waves there. What comes out is the delay that makes them arrive together
-    at the crossover, and it rides on the branch that is early - the midbass here, which stands
-    nearer the front than the acoustic centre of the horn driver. It is a delay and nothing else:
-    the level of the branch that carries it is untouched."""
-    d = hl.resolved(BASE.with_(f_ctrl=2000.0))
+    at the crossover, and it rides on the branch that is early - the midbass here, whose horn
+    driver stands behind a waveguide of the longest length the model knows and so nearer the front
+    than the acoustic centre of the horn driver. It is a delay and nothing else: the level of the
+    branch that carries it is untouched."""
+    d = hl.resolved(BASE.with_(f_ctrl=2000.0, wg_length=st.LENGTH_MAX))
     assert d.cd_delay_mm < -1.0
     f = np.geomspace(200.0, 8000.0, 60)
     bare = hl._mid_bare(d, f)
@@ -386,7 +396,8 @@ def test_the_delay_of_the_alignment_is_the_one_the_branches_ask_for():
     assert np.allclose(hl.cd_pressure(d, f), hl._cd_bare(d, f), atol=1e-12)
     # and the branch that is delayed is the one that was ahead: with the alignment off the two
     # keep a phase of more than twenty degrees between them at the crossover
-    plain = hl.resolved(BASE.with_(f_ctrl=2000.0, time_align=False, cd_offset=d.cd_depth_used))
+    plain = hl.resolved(BASE.with_(f_ctrl=2000.0, wg_length=st.LENGTH_MAX, time_align=False,
+                                   cd_offset=d.cd_depth_used))
     assert _phase(plain) > 20.0
     assert abs(_phase(d)) < 5.0
     # the same rule the other way round, on a driver of the library: there the horn driver behind
@@ -418,12 +429,69 @@ def test_a_built_in_midbass_keeps_the_waveguide_a_top_would_have(drv):
     d = hl.resolved(hl.Design(drv, cd))
     mine = st.waveguide(hl.top_design(d))
     ref = st.waveguide(st.Design(drv, cd, fx=d.fx, th_h=d.th_h, th_v=d.th_v, f_ctrl=d.f_ctrl))
-    assert mine["mouth_w"] <= 1.5 * ref["mouth_w"]
+    assert mine["mouth_w"] <= ref["mouth_w"] + 1e-6
     litres = float(np.prod(hl.cabinet(d)["outer"])) * 1e-6
-    assert litres < 300.0
+    assert litres < 220.0
     if drv.size_inch == 8.0:
         stretched = float(np.prod(hl.cabinet(hl.Design(drv, cd, wg_length=d.length))["outer"]))
         assert litres < 0.6 * stretched * 1e-6
+
+
+@pytest.mark.parametrize("drv", MIDS, ids=[d.name for d in MIDS])
+def test_the_waveguide_is_never_the_reason_the_front_of_a_top_grows(drv):
+    """The promise of `waveguide_reach`: for every midbass of the library the mouth of the
+    waveguide stands inside the mouth of the horn it opens into, so the front of the cabinet is
+    the size of the horn and none of the litres beside the horn come from the waveguide. The
+    plane of the narrow spread pays for that with a mouth smaller than its rule asks, which the
+    summary says instead of hiding it in the width of a wardrobe."""
+    cd = st.KNOWN_CD[0]
+    des = hl.Design(drv, cd)
+    s, cab = hl._section(des), hl.cabinet(des)
+    wg = st.waveguide(hl.top_design(des))
+    assert wg["L"] <= hl.waveguide_reach(des) + 1e-6
+    assert wg["mouth_w"] <= s["mouth"] + 1e-6
+    assert cab["grown"] == pytest.approx(0.0)
+    assert not [w for w in hl.warnings(des) if "wider than the mouth of the horn" in w]
+    assert str(tr("Coverage")) in dict(hl.summary(hl.resolved(des)))
+
+
+def test_a_typed_waveguide_wider_than_the_horn_says_what_the_front_costs():
+    """The reach is what the horn carries and not what the user may type: a typed length wins
+    over it, the front grows with the mouth of the waveguide as it always did, and the litres
+    that breathe with neither branch are named out loud."""
+    des = hl.Design(MID, CD, wg_length=st.LENGTH_MAX)
+    cab = hl.cabinet(des)
+    assert cab["grown"] > 1.0
+    assert cab["air"]["dead"] > 0.5 * cab["air"]["net"]
+    assert any("wider than the mouth of the horn" in w
+               and str(round(cab["air"]["dead"], 1)) in w for w in hl.warnings(des))
+
+
+def test_the_summary_says_from_where_the_waveguide_holds_its_angle():
+    """What the shortened waveguide gives up is said in numbers: the plane of the narrow spread
+    ends on the mouth of the horn, short of the width Keele's rule asks, so it holds its angle
+    only from the frequency that turned rule gives. A spread whose rule mouth is smaller than the
+    mouth of the horn reaches its rule anyway, holds its angle from the pattern frequency, and has
+    nothing to say."""
+    d = hl.resolved(BASE)
+    wg = st.waveguide(hl.top_design(d))
+    assert wg["mouth_h"] < st.mouth_width(wg["th_v"], wg["f_ctrl"]) * 1e3 - 1.0
+    row = dict(hl.summary(d))[str(tr("Coverage"))]
+    assert str(round(wg["th_v"])) in row and str(round(hl.coverage_held(d))) in row
+    square = hl.resolved(BASE.with_(th_v=90.0, f_ctrl=8000.0))
+    assert hl.coverage_held(square) <= square.f_ctrl_used + 1.0
+    assert str(tr("Coverage")) not in dict(hl.summary(square))
+
+
+def test_a_chamber_wider_than_the_mouth_is_said_and_built():
+    """The other way the front grows is the midbass itself: the walls around its motor want more
+    than the margin of the mouth gives, so the cabinet is wider than the horn asks. That is said,
+    and the growth is really what the chamber needs, so no part of the motor stands in a wall."""
+    s, cab = hl._section(BASE), hl.cabinet(BASE)
+    assert cab["chamber_wide"] > 1.0
+    assert s["bw"] >= s["part_w"] + 4.0 * cab["thickness"] - 1e-6
+    assert any("chamber around the motor" in w for w in hl.warnings(BASE))
+    assert not [p["label"] for p in hl.design_panels(BASE) if not p["fits"]]
 
 
 # ---------------------------------------------------------------------------
@@ -589,14 +657,17 @@ def test_the_baffle_shelf_is_only_there_when_the_box_stands_free():
 def test_the_box_of_a_straight_horn_adds_up():
     """The horn of a top is not folded: the flare runs straight to the front and its four boards
     close the box. So the inner width is the mouth with its edges of wood (or the waveguide when
-    that is wider), the inner height is the mouth with the band of the waveguide above it - wide
-    enough that the waveguide keeps the same edge of wood as the mouth - and the throat plate
-    stands at the length of the horn."""
+    that is wider, or the chamber of the motors when even those leave too little wood beside the
+    magnets), the inner height is the mouth with the band of the waveguide above it - wide enough
+    that the waveguide keeps the same edge of wood as the mouth - and the throat plate stands at
+    the length of the horn."""
     cab = hl.cabinet(BASE)
     d = hl.resolved(BASE)
+    s = hl._section(BASE)
     bw, bd, bh = cab["inner"]
     mouth, cw, ch = cab["mouth"], cab["cd_cutout"][0], cab["cd_cutout"][1]
-    assert bw == pytest.approx(max(mouth, cw) + 2.0 * d.mouth_edge)
+    assert bw == pytest.approx(max(max(mouth, cw) + 2.0 * d.mouth_edge,
+                                  s["part_w"] + 4.0 * d.thickness))
     assert bh == pytest.approx(mouth + d.mouth_edge + max(d.wg_band, ch + 2.0 * d.mouth_edge))
     assert cab["band"] >= ch + 2.0 * d.mouth_edge - 1e-9
     assert all(o == pytest.approx(i + 2.0 * d.thickness)
@@ -920,14 +991,20 @@ def test_the_boards_of_the_top_are_valid_volumes_of_the_right_size():
 
 
 def test_a_hole_that_does_not_fit_its_panel_is_said_out_loud():
-    """A driver whose seat is wider than the cabinet is not quietly cut off the edge: the panel
-    says it does not fit and the warnings name it."""
-    fat = dataclasses.replace(MID, cutout=1200.0, frame=1260.0)
-    d = BASE.with_(driver=fat, f_ctrl=4000.0)      # a small waveguide, so the front is the horn
+    """A hole that is wider than its panel is not quietly cut off the edge: the panel says it does
+    not fit and the warnings name it. The seat of the midbass is never such a hole - the front
+    grows until the motor has wood beside it - so this is the horn driver whose body is fatter
+    than the throat plate it hangs through."""
+    fat = dataclasses.replace(CD, body_d=900.0)
+    d = BASE.with_(cd=fat)
     bad = [it["name"] for it in hl.design_panels(d) if not it["fits"]]
     assert "plate" in bad
     assert any("do not fit" in w for w in hl.warnings(d))
     assert len(hl.cut_list(d)) == len(hl.design_panels(d))
+    wide = BASE.with_(driver=dataclasses.replace(MID, cutout=1200.0, frame=1260.0),
+                      f_ctrl=4000.0)
+    assert not [it["name"] for it in hl.design_panels(wide) if not it["fits"]]
+    assert hl.cabinet(wide)["chamber_wide"] > 1.0
 
 
 def test_an_extreme_top_still_comes_out_as_boards_and_volumes():

@@ -926,6 +926,32 @@ def test_a_long_waveguide_in_the_model_clashes_with_nothing(win):
     win.doc.undo()
 
 
+def test_the_pieces_of_the_waveguide_stay_clear_of_a_cabinet_wider_than_the_bed(win):
+    """A cabinet that is wider than the bed leaves no width beside it. The pieces of the waveguide
+    are then laid beside it, over the side of the bed, instead of slid back onto the bed: there
+    they stood in the cabinet and in one another."""
+    own_cd()
+    bed = (220.0, 220.0, 250.0)
+    options = top_options(mode="model", driver="PA460-8", count=2.0, vb=80.0, th_h=100.0,
+                          th_v=40.0, f_ctrl=700.0, bed_w=bed[0], bed_d=bed[1], bed_h=bed[2])
+    design = speaker_dialogs.design_from_options(options)
+    assert speaker_top.cabinet(design)["outer"][0] > bed[0]     # too wide for this bed
+    was_bed = win.settings.bed_size
+    win.settings.bed_size = bed
+    try:
+        made = win.make_speaker_model(options)
+    finally:
+        win.settings.bed_size = was_bed
+    assert made
+    assert not any(g.color == "#c62828" for g in made), win.hint.text()
+    assert "clash" not in win.hint.text()
+    boxes = {g.name: tuple(g.ents.to_manifold().bounding_box()) for g in made}
+    right = max(b[3] for n, b in boxes.items() if n.startswith("Speaker cabinet -"))
+    laid = [b for n, b in boxes.items() if not n.startswith("Speaker cabinet -")]
+    assert laid and all(b[0] >= right for b in laid)
+    win.doc.undo()
+
+
 def test_the_waveguide_and_the_drivers_stand_where_the_cabinet_says(win):
     own_cd()
     options = top_options(mode="model")

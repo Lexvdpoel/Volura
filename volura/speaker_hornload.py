@@ -33,8 +33,13 @@ driver is measured from the mouth plane as well.
 
 **The time alignment** does not make the waveguide as long as the horn: a waveguide of half a
 metre opens into a mouth as big as the front, and a horn-loaded top of one eight inch midbass
-becomes a wardrobe of dead air. The waveguide stays the normal one of ``speaker_top`` and stands
-as far forward as it fits, its mouth in the front plane, and the rest is a delay: `cd_delay_mm`
+becomes a wardrobe of dead air. The waveguide is the normal one of ``speaker_top``, cut to
+`waveguide_reach`: the length at which its mouth becomes the mouth of the horn it stands in, so
+that it is never the reason the front of the cabinet has to grow. The plane of the narrow spread
+then ends smaller than the rule asks and holds its angle from a higher frequency on
+(`coverage_held`, which the summary says); a length the user typed wins over the reach and
+`warnings` says what the front costs. The waveguide stands as far forward as it fits, its mouth
+in the front plane, and the rest is a delay: `cd_delay_mm`
 and `cd_delay_ms`, shown in the summary to set in the DSP and folded into the branch that lags,
 so that the sum of the two branches is what the top plays once that delay is set. How big that
 delay is does not come from the distance that is left between the two stands but from what the
@@ -123,6 +128,10 @@ REACH_GAIN, RIPPLE_PENALTY, CORNER_PENALTY = 0.6, 1.2, 8.0
 SEG_TOP_MID = 2000.0
 #: millimetres of free air between the midbass and the boards of the rear chamber it stands in
 PARTITION_CLEAR = 8.0
+#: millimetres of board that also has to stand beside the motor of the midbass: the seat of the
+#: driver lies against the throat plate, so this is the smallest chamber that can be built around
+#: a motor, however small the tuning of the horn would like it
+PART_MIN = 12.0
 
 
 def _num(value, name: str) -> float:
@@ -422,14 +431,55 @@ def _top_design(design: Design, cd_offset: float) -> st.Design:
     is never asked about: the branch of the midbass is the horn below.
     """
     d = resolved(design)
-    return st.Design(d.driver, d.cd, count=d.count, wiring=d.wiring, box="sealed",
-                     alignment="manual", qtc=sb.QTC_FLAT, vb=max(1.0, d.vrc), fb=0.0,
-                     thickness=d.thickness, joints=d.joints, extra=d.extra,
-                     terminal=d.terminal, free_space=d.free_space, power=d.power,
-                     filters=d.filters, hipass=d.hipass, th_h=d.th_h, th_v=d.th_v,
-                     f_ctrl=d.f_ctrl, length=d.wg_length_used, fx=d.fx, order=d.order,
-                     pad=d.pad, zobel=d.zobel, cd_offset=cd_offset, space=d.space,
-                     bsc=d.bsc, edge=d.edge, edge_r=d.edge_r, recess=d.recess)
+    out = st.Design(d.driver, d.cd, count=d.count, wiring=d.wiring, box="sealed",
+                    alignment="manual", qtc=sb.QTC_FLAT, vb=max(1.0, d.vrc), fb=0.0,
+                    thickness=d.thickness, joints=d.joints, extra=d.extra,
+                    terminal=d.terminal, free_space=d.free_space, power=d.power,
+                    filters=d.filters, hipass=d.hipass, th_h=d.th_h, th_v=d.th_v,
+                    f_ctrl=d.f_ctrl, length=d.wg_length_used, fx=d.fx, order=d.order,
+                    pad=d.pad, zobel=d.zobel, cd_offset=cd_offset, space=d.space,
+                    bsc=d.bsc, edge=d.edge, edge_r=d.edge_r, recess=d.recess)
+    if d.wg_length_used <= 0.0:
+        # the waveguide a top would have, as long as the horn carries it and no further
+        out.length = min(float(st.waveguide(out)["L"]), waveguide_reach(d))
+    return out
+
+
+def waveguide_reach(design: Design) -> float:
+    """mm, the longest waveguide that still stands in the mouth of the midbass horn.
+
+    `speaker_top` gives both planes of a waveguide one length and lets every plane open to its
+    own angle over all of it, so the plane of the wide spread ends as much wider than its rule
+    as the other plane needed length: a 90 x 60 spread at a crossover of 1600 Hz ends on a mouth
+    of 457 mm, and in a horn-loaded top the front grows with it while the horn of an eight inch
+    midbass is 300 mm wide - a wardrobe of air beside the horn that breathes with neither branch.
+    So the waveguide of a top here stands in the mouth of the horn: it is as long as the plane of
+    the wide spread needs to reach that mouth, and the plane of the narrow spread ends smaller
+    than its rule asks and holds its angle from a higher frequency on (`coverage_held`). A
+    length the user typed is never argued with; `warnings` then says what the front cost.
+    """
+    d = resolved(design)
+    return st.rule_length(0.5 * max(1.0, d.cd.exit_mm), d.th_h, math.sqrt(max(1e-6, d.sm)))
+
+
+def _held(wg: dict) -> tuple:
+    """(Hz, degrees) of the plane that is the last to hold its angle."""
+    fh = st.KEELE / (max(1e-3, wg["mouth_w"] * 1e-3) * wg["th_h"])
+    fv = st.KEELE / (max(1e-3, wg["mouth_h"] * 1e-3) * wg["th_v"])
+    return (fh, wg["th_h"]) if fh >= fv else (fv, wg["th_v"])
+
+
+def coverage_held(design: Design) -> float:
+    """Hz, the frequency from which both planes of the waveguide really hold their angle.
+
+    The Keele rule of `speaker_top.mouth_width` turned back: a mouth of `w` metres holds `t`
+    degrees from `KEELE / (w t)` Hz on. A waveguide that ends on its rule in both planes holds
+    both angles from the frequency the pattern was asked for; one that was shortened to stand in
+    the mouth of the horn holds the angle of the wide spread from lower still and the other one
+    from higher, and that is the price of staying the size of the horn.
+    """
+    wg = st.waveguide(top_design(design))
+    return _held(wg)[0]
 
 
 def top_design(design: Design) -> st.Design:
@@ -463,23 +513,24 @@ def _section(design: Design) -> dict:
     pitch = max(1.0, od) + 2.0 * sb.BAFFLE_MARGIN
     across = 0.0 if n == 1 else (n - 1) * pitch + od + 2.0 * sb.BAFFLE_MARGIN
     t = float(d.thickness)
-    part_w = od + 2.0 * PARTITION_CLEAR if n == 1 else (n - 1) * pitch + od + 2.0 * PARTITION_CLEAR
+    # the chamber is as wide as the row of motors plus the free air beside them and the board of
+    # its own walls outside that; `PART_MIN` is the least wood that can stand beside a motor
+    part_w = (n - 1) * pitch + od + 2.0 * (PARTITION_CLEAR + PART_MIN)
     # the rear chamber has to stand between the side walls with a board of its own on each side,
     # and its top board under the lid, so it asks for a little more room than the drivers alone.
-    # That extra is asked of the cabinet only when the drivers are what makes the front big; when
-    # the horn or the waveguide is, the chamber fits in what is already there, and a driver too
-    # big for that front stays the error it is instead of quietly making the cabinet bigger.
+    # That room is asked of the cabinet always, also when the horn or the waveguide is what makes
+    # the front big: a motor that does not fit the box the horn gives it makes the cabinet grow
+    # instead of eating a wall, and `warnings` says what the growth costs.
     base = max(mouth, cw, across)
     below = max(d.mouth_edge, 0.5 * od + sb.BAFFLE_MARGIN - 0.5 * mouth)
     y_mouth = below + 0.5 * mouth
-    fills = across >= max(mouth, cw) - 1e-9
     bw = base + 2.0 * d.mouth_edge
     bh = below + mouth + band
-    if fills:
-        bw = max(bw, part_w + 4.0 * t)
-        bh = max(bh, y_mouth + 0.5 * od + PARTITION_CLEAR)
+    bw = max(bw, part_w + 4.0 * t)
+    bh = max(bh, y_mouth + 0.5 * od + PARTITION_CLEAR)
     return {"mouth": mouth, "throat": throat, "cw": cw, "ch": ch, "band": band, "n": n,
             "od": od, "pitch": pitch, "across": across, "part_w": part_w, "bw": bw,
+            "front": base + 2.0 * d.mouth_edge,
             "below": below, "bh": bh,
             "y_mouth": y_mouth, "y_cd": below + mouth + 0.5 * band}
 
@@ -490,11 +541,16 @@ def _partition(design: Design) -> dict:
 
     The horn wants the chamber of the rules, but a chamber that small cannot hold the motor: the
     magnet is `speaker_box.DRIVER_CLEAR` from any board and the frame disc is `PARTITION_CLEAR`
-    from the side walls. So the chamber is a box against the back of the throat plate that is at
-    least that deep and that wide, with the bottom panel of the cabinet as its floor and the throat
-    plate as its front. When the rules ask for more air than that box holds, the box is simply
-    made deeper, and the curves are the curves of the air that is really there - never less than
-    the rules, never less than the motor needs.
+    from the side walls, and `PART_MIN` of board has to stand beside the disc for those walls to
+    be wood at all. So the chamber is a box against the back of the throat plate that is at least
+    that deep and that wide, with the bottom panel of the cabinet as its floor and the throat plate
+    as its front. When the rules ask for more air than that box holds, the box is simply made
+    deeper, and the curves are the curves of the air that is really there - never less than the
+    rules, never less than the motor needs.
+
+    A cabinet that is too narrow to close around that box gets no box at all: `cabinet` then leaves
+    the drivers in the free air of the horn and the volume of the rules stands in `air_volume`,
+    because a driver that eats a wall is not a cabinet and the litres beside it are not dead air.
     """
     d = resolved(design)
     s = _section(d)
@@ -1312,7 +1368,8 @@ def cabinet(design: Design) -> dict:
            "cd_center": (0.5 * bw, y_cd), "cd_cutout": (cw, ch),
            "mouth_center": (0.5 * bw, y_mouth), "band": band, "plate_at": length,
            "driver_centers": centres, "cd_hole": cd_hole,
-           "grown": max(0.0, cw - mouth), "service_panel": bool(d.service_panel)}
+           "grown": max(0.0, cw - mouth), "chamber_wide": max(0.0, bw - s["front"]),
+           "service_panel": bool(d.service_panel)}
     if len(_CABINETS) > 64:
         _CABINETS.clear()
     _CABINETS[key] = out
@@ -1346,6 +1403,11 @@ def warnings(design: Design) -> list:
                       "front had to grow: {v} litres beside the horn do not breathe with "
                       "it.").format(w=round(cab["cd_cutout"][0]),
                                     v=round(cab["air"]["dead"], 1)))
+    elif cab["chamber_wide"] > 1.0:
+        out.append(tr("The chamber around the motor needs more wood than the mouth of the horn "
+                      "gives: the front is {w} mm wide instead of {f} mm.").format(
+                          w=round(cab["inner"][0]),
+                          f=round(cab["inner"][0] - cab["chamber_wide"])))
     rc = cab["partition"]
     if rc["forced"]:
         out.append(tr("The rear chamber is as small as the motor allows, {v} litres instead of "
@@ -1415,8 +1477,13 @@ def summary(design: Design) -> list:
             (tr("Throat"), tr("{a} cm2, {v} litres of chamber").format(
                 a=round(1e4 * d.st), v=round(d.vtc + d.vrc, 1))),
             (tr("Waveguide"), tr("{w} x {h} mm mouth, {l} mm long").format(
-                w=round(wg["mouth_w"]), h=round(wg["mouth_h"]), l=round(wg["L"]))),
-            (tr("Offset"), tr("{v} mm behind the front").format(v=round(d.cd_depth_used)))]
+                w=round(wg["mouth_w"]), h=round(wg["mouth_h"]), l=round(wg["L"])))]
+    held, held_th = _held(wg)
+    if held > wg["f_ctrl"] + 1.0:
+        rows.append((tr("Coverage"), tr("{t} degrees only from {f} Hz on: the waveguide stops at "
+                                        "the mouth of the horn.").format(
+                                            t=round(held_th), f=round(held))))
+    rows.append((tr("Offset"), tr("{v} mm behind the front").format(v=round(d.cd_depth_used))))
     if abs(d.cd_delay_mm) > 1.0:
         late = d.cd_delay_mm > 0.0
         rows.append((tr("Delay for the horn driver") if late
