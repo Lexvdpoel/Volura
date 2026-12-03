@@ -331,3 +331,55 @@ def test_the_floor_bounce_of_odd_geometry_stays_easy():
             bs.floor_bounce_db(hs, hl, dist, 3.0, [100.0])
     with pytest.raises(ValueError):
         bs.floor_bounce_db(1.0, 1.0, 4.0, -1.0, [100.0])
+
+
+def test_behind_the_front_only_the_ring_of_edges_arrives():
+    """What a listener behind the box hears is the ring without the direct wave: the same
+    half pressure as the front far below its step, and almost nothing where the front is
+    many wavelengths across."""
+    w, h = 300.0, 400.0
+    f = [50.0, 5000.0]
+    front = bs.diffraction(w, h, 0.0, 0.0, A, f, 2.0, 0.0)
+    back = bs.rear(w, h, 0.0, 0.0, A, f, 2.0, 180.0)
+    assert back.shape == (2,) and np.all(np.isfinite(back))
+    db = 20.0 * np.log10(np.abs(back) / np.abs(front))
+    assert abs(db[0]) < 2.0
+    assert db[1] < -15.0
+
+
+def test_behind_the_front_the_ring_is_omnidirectional_under_its_step():
+    """Far below the step the size of the box and the angle behind it do not matter."""
+    for w, h, ang in ((300.0, 400.0, 180.0), (300.0, 400.0, 120.0), (900.0, 1200.0, 180.0),
+                      (900.0, 1200.0, 95.0)):
+        got = bs.rear(w, h, 0.0, 0.0, A, [40.0], 2.0, ang)
+        assert abs(got)[0] == pytest.approx(0.5, abs=0.05)
+
+
+def test_behind_the_front_the_ring_keeps_its_limits_and_its_guards():
+    assert bs.rear(W, H, 0.0, 0.0, A, [0.0]) == pytest.approx(-0.5 + 0.0j)
+    assert bs.rear(W, H, 0.0, 0.0, A, []).size == 0
+    # a and 180 - a are the same point seen from the other side of the box
+    got = bs.rear(W, H, 0.0, 0.0, A, [800.0], 2.0, [110.0, 160.0])
+    want = bs.rear(W, H, 0.0, 0.0, A, [800.0], 2.0, [70.0, 20.0])
+    assert got.shape == (2, 1)
+    assert np.allclose(got, want)
+    # an off-centre driver sounds different behind the box than one in the middle
+    off = bs.rear(W, H, 90.0, 120.0, A, [800.0], 2.0, 180.0)
+    mid = bs.rear(W, H, 0.0, 0.0, A, [800.0], 2.0, 180.0)
+    assert abs(off[0] - mid[0]) > 1e-4
+    # a column of angles, as a mesh of directions hands them over, is one row per angle
+    assert bs.rear(W, H, 0.0, 0.0, A, [800.0], 2.0, np.array([[0.0], [180.0]])).shape == (2, 1)
+    # a roundover cannot eat the front: more than half of it is that half
+    wide = bs.rear(W, H, 0.0, 0.0, A, [800.0], 2.0, 180.0, edge_radius_mm=900.0)
+    half = bs.rear(W, H, 0.0, 0.0, A, [800.0], 2.0, 180.0, edge_radius_mm=0.5 * H)
+    assert wide == pytest.approx(half)
+    with pytest.raises(ValueError):
+        bs.rear(0.0, H, 0.0, 0.0, A, [100.0])
+    with pytest.raises(ValueError):
+        bs.rear(W, H, 1000.0, 0.0, A, [100.0])
+    with pytest.raises(ValueError):
+        bs.rear(W, H, 0.0, 0.0, -A, [100.0])
+    with pytest.raises(ValueError):
+        bs.rear(W, H, 0.0, 0.0, A, [-1.0])
+    with pytest.raises(ValueError):
+        bs.rear(W, H, 0.0, 0.0, A, [100.0], distance=0.0)

@@ -13,6 +13,10 @@ edge_radius_mm is the roundover the router cuts: it spreads the edge sources
 over a range of extra ways about the radius wide, which softens that ripple
 above c / (2 * pi * r).
 
+rear() answers the same ring without the direct wave: behind the front of the
+cabinet that wave is blocked and only the diffracted ring arrives, half the
+on-axis pressure far below the baffle step and little left far above it.
+
 No Qt here: the cabinet geometry comes in as plain numbers, or is read from the cabinet of a
 design by for_box() and for_top().
 """
@@ -188,7 +192,7 @@ def diffraction(width_mm, height_mm, x_mm, y_mm, radius_mm, freqs, distance=2.0,
         return np.full(freqs.shape, 0.5 + 0.0j)
     lam = C / fmax
     # an edge source every few mm, coarser only when the wavelengths are long
-    pos, tan, ds = _outline(width, height, min(max(lam / 6.0, 0.002), 0.004))
+    pos, tan, ds = _front_outline(width, height, lam)
     sx, sy = pos[:, 0] - x0, pos[:, 1] - y0
     s = np.sqrt(sx * sx + sy * sy)
     np.maximum(s, 1e-4, out=s)  # the driver sitting right on the edge
@@ -225,6 +229,139 @@ def diffraction(width_mm, height_mm, x_mm, y_mm, radius_mm, freqs, distance=2.0,
             phase = np.where(np.abs(response) > 1e-12, response / np.abs(response), 1.0 + 0.0j)
         return mag * phase
     return response
+
+
+#: the outlines walked before, keyed on the front and on the sampling its wavelength asks for
+_OUTLINES: dict = {}
+
+
+def _front_outline(width, height, lam):
+    """Points and unit tangents of the front, kept for the next caller with the same size.
+
+    A cabinet curve asks for the same outline thousands of times and walking it is the
+    expensive part of one direction.
+    """
+    ds = min(max(lam / 6.0, 0.002), 0.004)
+    key = (round(width, 6), round(height, 6), round(ds, 6))
+    got = _OUTLINES.get(key)
+    if got is None:
+        got = _outline(width, height, ds)
+        if len(_OUTLINES) > 64:
+            _OUTLINES.clear()
+        _OUTLINES[key] = got
+    return got
+
+
+def _delay_grid(path, g, lam):
+    """The rings of a set of directions on one delay grid, as [direction, bin].
+
+    The same delay bins as _delay_bins, only with their low end and their span taken over
+    all directions at once, so that every direction shares one grid and one matrix product
+    answers them all.
+    """
+    lo = float(path.min())
+    span = float(path.max()) - lo
+    width = max(lam / 3.0, span / 768.0)
+    nb = int(np.ceil(span / width)) + 1
+    rows = np.repeat(np.arange(path.shape[0], dtype=np.int64), path.shape[1])
+    bins = np.minimum(((path - lo) / width).astype(np.int64), nb - 1).ravel()
+    weights = np.bincount(rows * nb + bins, weights=g.ravel(),
+                          minlength=path.shape[0] * nb)
+    ways = lo + (np.arange(nb) + 0.5) * width
+    return weights.reshape(path.shape[0], nb), ways, width
+
+
+def _smooth_grid(weights, bin_width, edge):
+    """_smooth_delays for a whole stack of directions: the same Gaussian along the delays.
+
+    The Gaussian is cut after 25 taps; the taps are renormalised after that, so a roundover
+    that is wide against the wavelength - which is the low end, where the delays of the ring
+    do not matter anyway - keeps its level instead of losing its tails.
+    """
+    sigma = edge / bin_width
+    if sigma < 0.25:
+        return weights
+    radius = int(min(math.ceil(3.0 * sigma), 12, max(weights.shape[1] - 1, 1)))
+    if radius < 1:
+        return weights
+    x = np.arange(-radius, radius + 1, dtype=float)
+    taps = np.exp(-0.5 * (x / sigma) ** 2)
+    taps = taps / taps.sum()
+    pad = np.pad(weights, ((0, 0), (radius, radius)))
+    out = np.zeros_like(weights)
+    for i, tap in enumerate(taps):
+        out += tap * pad[:, i:i + weights.shape[1]]
+    return out
+
+
+def rear(width_mm, height_mm, x_mm, y_mm, radius_mm, freqs, distance=2.0,
+         angle_deg=180.0, edge_radius_mm=0.0):
+    """The ring of edge sources alone, for a listener behind the front, complex.
+
+    In front of the front the driver's own wave arrives too, which is what diffraction()
+    answers as 1 - ring; behind the front that direct wave is blocked by the cabinet and
+    what is left is the ring on its own, here with the sign of the model and the same
+    normalisation: half the on-axis pressure (-6 dB) far below the baffle step - there the
+    whole box sounds the same way in every direction - and little left far above it.  The
+    piston factor is the on-axis one, because behind the front there is no direct ray of the
+    driver whose own directivity could be divided out of the ring.
+
+    width_mm, height_mm  the outer size of the flat front, in mm
+    x_mm, y_mm           the driver centre on that front, from its centre, in mm
+    radius_mm            the piston radius a in mm (from Sd), 0 for a point source
+    freqs                the frequencies in Hz; an empty list gives an empty answer
+    distance             the listening distance in m
+    angle_deg            degrees on the scale of diffraction(), so 180 is straight back;
+                         behind the front the ring at a degrees is the same as at 180 - a
+    edge_radius_mm       the roundover of the front edge, in mm
+
+    One angle gives one value per frequency, a list of angles one row per angle.
+    """
+    freqs = np.atleast_1d(np.asarray(freqs, dtype=float))
+    width, height = float(width_mm) / 1000.0, float(height_mm) / 1000.0
+    radius = float(radius_mm) / 1000.0
+    edge = float(edge_radius_mm) / 1000.0
+    dist = float(distance)
+    if width <= 0.0 or height <= 0.0:
+        raise ValueError("the front of the cabinet has to have a size")
+    if dist <= 0.0:
+        raise ValueError("the listening distance has to be positive")
+    if radius < 0.0 or edge < 0.0:
+        raise ValueError("a radius cannot be negative")
+    if np.any(~np.isfinite(freqs)) or np.any(freqs < 0.0):
+        raise ValueError("the frequencies have to be zero or positive")
+    edge = min(edge, 0.5 * min(width, height))  # a roundover cannot eat the front
+    x0, y0 = float(x_mm) / 1000.0, float(y_mm) / 1000.0
+    if abs(x0) > 0.5 * width or abs(y0) > 0.5 * height:
+        raise ValueError("the driver has to be on the front of the cabinet")
+    single = np.ndim(angle_deg) == 0
+    ang = np.radians(np.atleast_1d(np.asarray(angle_deg, dtype=float))).reshape(-1)
+    if freqs.size == 0:
+        out = np.empty((ang.size, 0), dtype=complex)
+    elif float(np.max(freqs)) <= 0.0:
+        out = np.full((ang.size, freqs.size), -0.5 + 0.0j)  # far below the step: half
+    else:
+        lam = C / float(np.max(freqs))
+        pos, tan, ds = _front_outline(width, height, lam)
+        sx, sy = pos[:, 0] - x0, pos[:, 1] - y0
+        s = np.sqrt(sx * sx + sy * sy)
+        np.maximum(s, 1e-4, out=s)  # the driver sitting right on the edge
+        nx, ny = tan[:, 1], -tan[:, 0]  # outward normal: the sine of the ray on the edge
+        share = np.abs(sx * nx + sy * ny) * ds / (s * s)
+        # behind the front only the way to the edge and the depth of the listener matter
+        sine = np.abs(np.sin(ang))[:, None]
+        cosine = np.abs(np.cos(ang))[:, None]
+        rl = np.sqrt((pos[None, :, 0] - (x0 + dist * sine)) ** 2
+                     + (pos[None, :, 1] - y0) ** 2 + (dist * cosine) ** 2)
+        g = share[None, :] * (dist / rl)
+        path = s[None, :] + rl - dist  # the extra way of the diffracted wave
+        weights, ways, bin_width = _delay_grid(path, g, lam)
+        if edge > 0.0:
+            weights = _smooth_grid(weights, bin_width, edge)
+        k = 2.0 * np.pi * freqs / C
+        ring = weights @ np.exp(-1j * np.outer(ways, k))
+        out = -ring * _piston_ratio(k, radius, 0.0)[None, :]
+    return out[0] if single else out
 
 
 def step_frequency(width_mm, height_mm):
