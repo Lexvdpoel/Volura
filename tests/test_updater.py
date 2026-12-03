@@ -57,6 +57,13 @@ def test_release_from_the_api(monkeypatch):
     assert updater.release_from_json(release_json(prerelease=True)) is None
 
 
+@pytest.fixture(autouse=True)
+def own_temp(tmp_path, monkeypatch):
+    """Downloads go to the temporary folder of the test, never to the one of the system."""
+    monkeypatch.setattr(updater.tempfile, "tempdir", str(tmp_path))
+    return tmp_path
+
+
 def test_download_checks_size_and_checksum(monkeypatch):
     rel = updater.release_from_json(release_json())
     monkeypatch.setattr(updater.urllib.request, "urlopen",
@@ -71,6 +78,26 @@ def test_download_checks_size_and_checksum(monkeypatch):
         updater.download(rel)
     with pytest.raises(InterruptedError):
         updater.download(rel, cancelled=lambda: True)
+
+
+def test_a_failed_download_leaves_no_folder_and_old_ones_are_cleared(monkeypatch, own_temp):
+    rel = updater.release_from_json(release_json())
+    monkeypatch.setattr(updater.urllib.request, "urlopen",
+                        lambda req, timeout=None, context=None: FakeResponse(PAYLOAD[:-1]))
+    with pytest.raises(ValueError):
+        updater.download(rel)
+    with pytest.raises(InterruptedError):
+        updater.download(rel, cancelled=lambda: True)
+    assert not list(own_temp.glob(updater.FOLDER_PREFIX + "*"))
+    old, young = own_temp / (updater.FOLDER_PREFIX + "old"), own_temp / (updater.FOLDER_PREFIX + "new")
+    for folder in (old, young):
+        folder.mkdir()
+        (folder / "Volura-setup.exe").write_bytes(b"MZ")
+    stamp = old.stat().st_mtime - updater.STALE_AFTER - 60.0
+    os.utime(old, (stamp, stamp))
+    (own_temp / "something-else").mkdir()
+    assert updater.tidy() == 1
+    assert not old.exists() and young.exists() and (own_temp / "something-else").exists()
 
 
 def test_only_an_installed_version_updates_itself(tmp_path, monkeypatch):

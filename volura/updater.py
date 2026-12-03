@@ -13,10 +13,12 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import ssl
 import tempfile
+import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -137,6 +139,36 @@ def can_self_install(exe=None) -> bool:
     return any(folder.glob("unins*.exe"))
 
 
+#: the prefix of the folder a download goes into, in the temporary folder of the system
+FOLDER_PREFIX = "volura-update-"
+#: seconds after which the folder of an earlier download is cleared away: its installer has run
+#: or never will, and one that is younger may still be running from it
+STALE_AFTER = 24 * 3600.0
+
+
+def tidy(root=None, now=None) -> int:
+    """Remove the folders of downloads older than `STALE_AFTER`; returns how many went.
+
+    The installer runs from its folder after Volura has closed, so nothing can remove that folder
+    the moment it is done; the next download clears the old ones instead.
+    """
+    root = Path(root or tempfile.gettempdir())
+    now = time.time() if now is None else now
+    gone = 0
+    try:
+        folders = [p for p in root.iterdir() if p.is_dir() and p.name.startswith(FOLDER_PREFIX)]
+    except OSError:
+        return 0
+    for folder in folders:
+        try:
+            if now - folder.stat().st_mtime > STALE_AFTER:
+                shutil.rmtree(folder)
+                gone += 1
+        except OSError:
+            pass
+    return gone
+
+
 def download(release: Release, progress=None, cancelled=None) -> Path:
     """Download the installer to a temporary folder and check its size and SHA-256.
 
@@ -145,7 +177,17 @@ def download(release: Release, progress=None, cancelled=None) -> Path:
     """
     if not release.setup_url:
         raise ValueError(tr("This release has no Windows installer."))
-    folder = Path(tempfile.mkdtemp(prefix="volura-update-"))
+    tidy()
+    folder = Path(tempfile.mkdtemp(prefix=FOLDER_PREFIX))
+    try:
+        return _fetch(release, folder, progress, cancelled)
+    except BaseException:
+        # a download that failed or was cancelled leaves nothing behind
+        shutil.rmtree(folder, ignore_errors=True)
+        raise
+
+
+def _fetch(release: Release, folder: Path, progress, cancelled) -> Path:
     path = folder / f"Volura-{release.version}-setup.exe"
     sha = hashlib.sha256()
     done = 0

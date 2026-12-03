@@ -23,6 +23,11 @@ What changed in each version of Volura. Downloads are on the
   room than the horn gives now grows the cabinet instead of eating a wall. The loose pieces of the
   waveguide are no longer pushed into a cabinet that is wider than the print bed.
 
+### Fixed
+- **Old update downloads are cleared**: an update leaves its installer in the temporary folder,
+  because it runs from there after Volura has closed. The next update now clears the downloads
+  that are older than a day, and a download that fails or is cancelled leaves nothing behind.
+
 ## 0.2.89 — 2026-12-03
 
 ### New
