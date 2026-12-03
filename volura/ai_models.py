@@ -15,6 +15,11 @@ An entry with ``"size": 0`` or an empty ``sha256`` in the manifest is **not publ
 yet**: such an option is shown as unavailable and never downloaded. ``choice.json`` is
 written last, so a broken or cancelled download never looks installed. The folder lies in
 the user's own data (never in the program folder, so an update never removes it).
+
+``choice.json`` also keeps the sha256 of every file it was installed from. A new version of
+Volura can ship a manifest with another model or another llama.cpp build: then the install
+no longer matches (`installed` says None), `pending_update` names what to fetch again, and
+`download` brings it up to date and `prune` clears the files the new manifest no longer uses.
 """
 from __future__ import annotations
 
@@ -139,16 +144,28 @@ def read_choice(path) -> dict | None:
     except ValueError:
         return None
     if isinstance(data, dict) and data.get("option") and data.get("runtime"):
-        return {"option": str(data["option"]), "runtime": str(data["runtime"])}
+        out = {"option": str(data["option"]), "runtime": str(data["runtime"])}
+        if isinstance(data.get("files"), dict):
+            out["files"] = {str(k): str(v) for k, v in data["files"].items()}
+        return out
     return None
 
 
-def write_choice(root, option: str, runtime: str) -> None:
-    """choice.json, written last of everything so a half download never looks installed."""
+def expected_files(data: dict, option: str, runtime: str) -> dict:
+    """{file name: sha256} of everything an install of option + runtime is made from."""
+    return {f["name"]: str(f.get("sha256") or "")
+            for f in files_of(data, "options", option) + files_of(data, "runtimes", runtime)}
+
+
+def write_choice(root, option: str, runtime: str, files=None) -> None:
+    """choice.json, written last of everything so a half download never looks installed;
+    `files` is the {name: sha256} it was installed from (`expected_files`)."""
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
-    choice_path(root).write_text(
-        json.dumps({"option": option, "runtime": runtime}, indent=2) + "\n", encoding="utf-8")
+    data = {"option": option, "runtime": runtime}
+    if files is not None:
+        data["files"] = dict(files)
+    choice_path(root).write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
 
 # ---------------------------------------------------------------- hardware check
@@ -393,6 +410,8 @@ def installed(root=None, data=None) -> dict | None:
     option, runtime = choice["option"], choice["runtime"]
     if not published(data, option=option, runtime=runtime):
         return None
+    if "files" in choice and choice["files"] != expected_files(data, option, runtime):
+        return None                     # installed from another manifest: an older model
     for entry in files_of(data, "options", option):
         path = models_dir(root) / entry["name"]
         try:
@@ -402,7 +421,63 @@ def installed(root=None, data=None) -> dict | None:
             return None
     if server_binary(root, runtime) is None:
         return None
-    return choice
+    return {"option": option, "runtime": runtime}
+
+
+def pending_update(root=None, data=None) -> dict | None:
+    """The {"option", "runtime"} to download again so that the AI that was installed here
+    matches this version's manifest; None when nothing was installed, when it is up to date,
+    or when the manifest does not publish that option (yet).
+
+    An install without the record of its files (made by an older Volura or by the
+    installer) that is complete under this manifest is taken as it is, and gets that
+    record now, so that the next manifest with another file is noticed."""
+    root = Path(root or ai_dir())
+    choice = read_choice(choice_path(root))
+    if choice is None:
+        return None
+    data = data or load_manifest()
+    option, runtime = choice["option"], choice["runtime"]
+    if option not in (data.get("options") or {}):
+        return None
+    if runtime not in (data.get("runtimes") or {}):
+        runtime = default_runtime(option)
+    if runtime is None or not published(data, option=option, runtime=runtime):
+        return None
+    now = installed(root, data)
+    if now is not None and now["runtime"] == runtime:
+        if "files" not in choice:
+            write_choice(root, option, runtime, expected_files(data, option, runtime))
+        return None
+    return {"option": option, "runtime": runtime}
+
+
+def prune(root=None, data=None) -> list:
+    """Remove what the installed choice no longer uses: model files of an earlier model and
+    the folders of other runtimes. Returns the names that went; nothing goes when nothing
+    is installed."""
+    root = Path(root or ai_dir())
+    data = data or load_manifest()
+    choice = installed(root, data)
+    if choice is None:
+        return []
+    gone = []
+    keep = {f["name"] for f in files_of(data, "options", choice["option"])}
+    folder = models_dir(root)
+    for path in (sorted(folder.iterdir()) if folder.is_dir() else []):
+        if path.is_file() and path.name not in keep:
+            path.unlink(missing_ok=True)
+            gone.append(path.name)
+    folder = runtimes_dir(root)
+    for path in (sorted(folder.iterdir()) if folder.is_dir() else []):
+        if path.name == choice["runtime"]:
+            continue
+        if path.is_dir():
+            shutil.rmtree(path, ignore_errors=True)
+        else:
+            path.unlink(missing_ok=True)
+        gone.append(path.name)
+    return gone
 
 
 def server_binary(root=None, runtime=None):
@@ -531,6 +606,10 @@ def download(option: str, progress=None, cancelled=None, runtime=None, root=None
     done = 0
     for url, path, size, sha in model_files + runtime_files:
         done = _fetch(url, path, size, sha, progress, cancelled, done, total)
+    old = read_choice(choice_path(root))
+    if old is not None and old.get("files") != expected_files(data, option, runtime):
+        # another llama.cpp build: unpack it into an empty folder, not over the old one
+        shutil.rmtree(runtimes_dir(root) / runtime, ignore_errors=True)
     for entry, path in zip(files_of(data, "runtimes", runtime),
                            [item[1] for item in runtime_files]):
         name = entry["name"].lower()
@@ -550,7 +629,8 @@ def download(option: str, progress=None, cancelled=None, runtime=None, root=None
             raise ValueError(tr("The runtime archive holds no llama-server."))
         if sys.platform != "win32":
             binary.chmod(binary.stat().st_mode | 0o755)
-    write_choice(root, option, runtime)
+    write_choice(root, option, runtime, expected_files(data, option, runtime))
+    prune(root, data)
     return root
 
 

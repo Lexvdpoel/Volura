@@ -6,6 +6,11 @@ What changed in each version of Volura. Downloads are on the
 ## 0.2.88 — 2026-12-03
 
 ### New
+- **The AI assistant with the update**: when Volura updates itself and no AI model is installed,
+  the update window offers to add the one that suits this computer; the new version downloads it
+  in the background. An installed model now stays up to date by itself: when a new version comes
+  with another model or another llama.cpp build, Volura fetches the new files after it starts and
+  removes the old ones.
 - **Print Check, one spot at a time**: every hole, chain of loose edges and patch of reversed
   faces is now a spot of its own. *Previous* and *Next* (Shift+F3 / F3) walk through them, mark
   each in red and zoom to it, and *Repair* tries to close just that spot - a flat hole gets a

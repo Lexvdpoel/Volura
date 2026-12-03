@@ -2456,6 +2456,9 @@ POOL_PREWARM_MS = 2000             # boot the worker processes shortly after the
 UPDATE_INTERVAL = 24 * 3600        # automatically at most once a day
 UPDATE_LAST_KEY = "update/last_check"
 UPDATE_SKIP_KEY = "update/skip"
+#: the AI option the user asked for together with an update; the new version fetches it
+AI_AFTER_UPDATE_KEY = "update/ai_after_update"
+AI_DELAY_MS = 8000                 # the AI models after the update check, not with it
 
 
 class _Bridge(QObject):
@@ -2636,6 +2639,7 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
         QTimer.singleShot(0, self, self.show_welcome_on_startup)
         QTimer.singleShot(0, self, self.offer_autosave_restore)
         QTimer.singleShot(UPDATE_DELAY_MS, self, self.check_for_updates_on_startup)
+        QTimer.singleShot(AI_DELAY_MS, self, self.update_ai_on_startup)
         QTimer.singleShot(POOL_PREWARM_MS, workers.prewarm)
         self.spacemouse = spacemouse.SpaceMouse(self)
         self.spacemouse.motion.connect(self.on_spacemouse_motion)
@@ -6433,9 +6437,17 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
         from . import updater       # network code: only here, not at startup
         if not automatic:
             self.hint.setText(tr("Looking for a newer version…"))
+        def fetch(progress):
+            release = updater.latest_release()
+            try:
+                from . import ai_models
+                ai_models.detect()          # cached: the offer of the AI then costs nothing
+            except Exception:  # noqa: BLE001 - the hardware check never stops an update
+                pass
+            return release
+
         self._update_bridge = run_in_background(
-            lambda progress: updater.latest_release(),
-            lambda rel, err: self.on_update_result(rel, err, automatic))
+            fetch, lambda rel, err: self.on_update_result(rel, err, automatic))
         return self._update_bridge
 
     def on_update_result(self, release, error, automatic=False):
@@ -6481,15 +6493,113 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
             go = box.addButton(tr("Open Download Page"), QMessageBox.AcceptRole)
         box.addButton(tr("Later"), QMessageBox.RejectRole)
         skip = box.addButton(tr("Skip This Version"), QMessageBox.DestructiveRole)
+        ai = self.ai_update_offer() if self_install else None
+        if ai is not None:
+            box.setCheckBox(QCheckBox(tr("Also install the AI assistant: {label}, {size} "
+                                         "({reason})").format(**ai)))
         box.exec()
         clicked = box.clickedButton()
         if clicked is skip:
             qsettings().setValue(UPDATE_SKIP_KEY, release.version)
         elif clicked is go:
+            if ai is not None and box.checkBox() is not None and box.checkBox().isChecked():
+                qsettings().setValue(AI_AFTER_UPDATE_KEY, ai["option"])
             if self_install:
                 return self.install_update(release)
             QDesktopServices.openUrl(QUrl(release.page))
         return None
+
+    def ai_update_offer(self):
+        """What the update window may offer of the AI assistant: the option that suits this
+        computer as {"option", "runtime", "label", "size", "reason"}, or None when one is
+        installed already, the computer cannot run one or it is not published."""
+        from . import ai_models
+        try:
+            if ai_models.read_choice(ai_models.choice_path()) is not None:
+                return None             # installed: the new version keeps it up to date
+            data = ai_models.load_manifest()
+            rec = ai_models.recommend(ai_models.detect())
+        except Exception:  # noqa: BLE001 - no offer is better than a broken update window
+            return None
+        if not rec or not ai_models.published(data, option=rec["option"],
+                                              runtime=rec["runtime"]):
+            return None
+        entry = (data.get("options") or {}).get(rec["option"]) or {}
+        size = ai_models.total_size(data, rec["option"], rec["runtime"])
+        return dict(rec, label=str(entry.get("label") or rec["option"]),
+                    size=ai_models.size_text(size))
+
+    def update_ai_on_startup(self):
+        """A while after the start: bring the AI assistant up to date with the models of
+        this version, or install the one asked for with the update. Only in the standalone
+        version with update checks on, never in a test."""
+        if is_offscreen() or not self.settings.check_updates or not getattr(sys, "frozen",
+                                                                            False):
+            return None
+        return self.update_ai_models()
+
+    def update_ai_models(self, root=None):
+        """Download, in the background, what the AI assistant needs: the newer files of the
+        option that is installed (`ai_models.pending_update`), or the option the update
+        window was asked to add. The status bar shows how far it is; a download that is
+        stopped (by closing Volura) goes on at the next start."""
+        from . import ai_models
+        q = qsettings()
+        wanted = str(q.value(AI_AFTER_UPDATE_KEY, "") or "")
+        state = {"permille": 0, "label": ""}
+
+        def task(report):
+            data = ai_models.load_manifest()
+            todo = ai_models.pending_update(root, data)
+            fresh = False
+            if todo is None and wanted and ai_models.read_choice(
+                    ai_models.choice_path(root)) is None:
+                runtime = ai_models.default_runtime(wanted)
+                if runtime and ai_models.published(data, option=wanted, runtime=runtime):
+                    todo, fresh = {"option": wanted, "runtime": runtime}, True
+            if todo is None:
+                return None
+            entry = (data.get("options") or {}).get(todo["option"]) or {}
+            state["label"] = str(entry.get("label") or todo["option"])
+            total = ai_models.total_size(data, todo["option"], todo["runtime"])
+
+            def progress(done, _total):
+                state["permille"] = round(1000 * done / total) if total else 0
+            ai_models.download(todo["option"], progress=progress, cancelled=report,
+                               runtime=todo["runtime"], root=root, data=data)
+            return {"label": state["label"], "fresh": fresh}
+
+        timer = QTimer(self)
+        timer.setInterval(1000)
+
+        def tick():
+            if state["label"]:
+                self.hint.setText(tr("AI assistant: downloading {label}… {percent} %").format(
+                    label=state["label"], percent=state["permille"] // 10))
+        timer.timeout.connect(tick)
+        timer.start()
+
+        def done(result):
+            timer.stop()
+            q.remove(AI_AFTER_UPDATE_KEY)
+            if result is None:
+                return
+            self.hint.setText((tr("AI assistant installed: {label}") if result["fresh"] else
+                               tr("AI assistant updated: {label}")).format(
+                                   label=result["label"]))
+
+        def failed(exc):
+            timer.stop()                # the key stays: the next start tries again
+            self.hint.setText(tr("The AI assistant could not be updated: {error}").format(
+                error=exc))
+
+        def stopped():
+            timer.stop()
+
+        self._ai_update_job = background.run(
+            self, task, text=tr("Updating the AI assistant…"), show_dialog=False,
+            on_done=done, on_error=failed, on_cancel=stopped)
+        return self._ai_update_job
 
     def install_update(self, release):
         """Save the model, download the installer and let it replace Volura."""

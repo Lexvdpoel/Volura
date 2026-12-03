@@ -284,7 +284,8 @@ def test_download_checks_everything_and_installs(tmp_path, serve):
                    [p.name for p in ai_models.runtimes_dir(root).glob("*")])
     assert seen[-1][0] == seen[-1][1]                       # done == total at the end
     choice = json.loads(ai_models.choice_path(root).read_text(encoding="utf-8"))
-    assert choice == {"option": "gpu", "runtime": "win-vulkan"}
+    assert choice == {"option": "gpu", "runtime": "win-vulkan",
+                      "files": ai_models.expected_files(data, "gpu", "win-vulkan")}
 
 
 def test_download_resumes_a_partial_file(tmp_path, serve):
@@ -422,3 +423,70 @@ def test_the_cuda_runtime_unpacks_both_of_its_zips(tmp_path, serve):
     folder = ai_models.runtimes_dir(root) / "win-cuda"
     assert (folder / "cudart64_13.dll").exists() and ai_models.server_binary(root, "win-cuda")
     assert not list(ai_models.runtimes_dir(root).glob("*.zip"))
+
+
+# ------------------------------------------------------------ an update of the manifest
+
+def test_nothing_installed_means_no_pending_update(tmp_path):
+    assert ai_models.pending_update(tmp_path / "ai", manifest()) is None
+
+
+def test_an_install_that_matches_the_manifest_is_up_to_date(tmp_path, serve):
+    data, root = manifest(), tmp_path / "ai"
+    ai_models.download("gpu", root=root, data=data, base_url=serve, runtime="win-vulkan")
+    assert ai_models.pending_update(root, data) is None
+
+
+def test_a_new_model_in_the_manifest_is_fetched_again_and_the_old_one_goes(tmp_path, serve):
+    data, root = manifest(), tmp_path / "ai"
+    ai_models.download("gpu", root=root, data=data, base_url=serve, runtime="win-vulkan")
+    # the next version of Volura ships another gpu model: one shard instead of two
+    new = manifest()
+    new["options"]["gpu"]["files"] = [entry("cpu-00001-of-00001.gguf")]
+    assert ai_models.installed(root, new) is None
+    assert ai_models.pending_update(root, new) == {"option": "gpu", "runtime": "win-vulkan"}
+    ai_models.download("gpu", root=root, data=new, base_url=serve, runtime="win-vulkan")
+    assert ai_models.pending_update(root, new) is None
+    assert ai_models.installed(root, new) == {"option": "gpu", "runtime": "win-vulkan"}
+    left = sorted(p.name for p in ai_models.models_dir(root).iterdir())
+    assert left == ["cpu-00001-of-00001.gguf"], "the shards of the old model are removed"
+
+
+def test_a_new_runtime_build_is_fetched_again(tmp_path, serve):
+    data, root = manifest(), tmp_path / "ai"
+    ai_models.download("gpu", root=root, data=data, base_url=serve, runtime="win-vulkan")
+    new = manifest()
+    new["runtimes"]["win-vulkan"]["files"] = [entry("runtime.zip"), entry("cudart.zip")]
+    assert ai_models.pending_update(root, new) == {"option": "gpu", "runtime": "win-vulkan"}
+    ai_models.download("gpu", root=root, data=new, base_url=serve, runtime="win-vulkan")
+    assert ai_models.pending_update(root, new) is None
+    assert ai_models.server_binary(root, "win-vulkan") is not None
+
+
+def test_an_old_install_without_its_file_record_is_adopted(tmp_path, serve):
+    data, root = manifest(), tmp_path / "ai"
+    ai_models.download("gpu", root=root, data=data, base_url=serve, runtime="win-vulkan")
+    # as an older Volura or the installer wrote it: only the option and the runtime
+    ai_models.choice_path(root).write_text('{"option": "gpu", "runtime": "win-vulkan"}',
+                                           encoding="utf-8")
+    assert ai_models.pending_update(root, data) is None
+    assert ai_models.read_choice(ai_models.choice_path(root))["files"] == \
+        ai_models.expected_files(data, "gpu", "win-vulkan")
+
+
+def test_an_option_the_manifest_does_not_publish_is_not_fetched(tmp_path, serve):
+    data, root = manifest(), tmp_path / "ai"
+    ai_models.download("gpu", root=root, data=data, base_url=serve, runtime="win-vulkan")
+    new = manifest()
+    new["options"]["gpu"]["files"] = [{"name": "next.gguf", "size": 0, "sha256": ""}]
+    assert ai_models.pending_update(root, new) is None
+
+
+def test_prune_keeps_the_runtime_in_use_and_removes_the_others(tmp_path, serve):
+    data, root = manifest(), tmp_path / "ai"
+    ai_models.download("gpu", root=root, data=data, base_url=serve, runtime="win-vulkan")
+    stray = ai_models.runtimes_dir(root) / "win-cuda"
+    stray.mkdir()
+    (stray / "x.dll").write_text("x")
+    assert ai_models.prune(root, data) == ["win-cuda"]
+    assert ai_models.server_binary(root, "win-vulkan") is not None
