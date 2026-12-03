@@ -346,6 +346,11 @@ gets for free.
   with the play you enter, so the hinge turns as soon as it is off the bed and there is nothing to
   screw or to glue. The pin ends and the holes end in a chamfer, so nothing needs support, and the
   number of barrels is odd, so the pin cannot walk out
+- **Hinge on Two Faces** (Draw > Parts): a print-in-place hinge built into two faces you pick on
+  two closed parts: the pin runs along the seam of their face planes, the leaves are fused into the
+  parts and the barrels get the round channel and the play they need to turn. The seam can carry
+  one hinge or a row of them, shifted and spaced along it, and the parts stay two groups, so one
+  undo step turns them back into what they were
 - **Snap-Fit Clip** (Draw > Parts): a printable hook and catch that click into each other after
   they come off the printer: a plate with a beam that springs sideways and ends in a barb, and
   an upright wall on a foot to glue or screw down with a slot just as wide as the beam — the

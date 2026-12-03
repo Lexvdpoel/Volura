@@ -5,6 +5,16 @@ What changed in each version of Volura. Downloads are on the
 
 ## Unreleased
 
+### New
+- **Hinge on two faces**: select one face on each of two closed parts and place a print-in-place
+  hinge directly into those parts. The pin runs along the seam of the two face planes, the leaves
+  are fused into the selected faces and the barrels get the round channel and the play they need to
+  turn. One hinge or a row of them can be shifted along the seam, and the parts keep their own two
+  groups, so the whole hinge can be undone in one step. A box and its closed lid, hinged on their two
+  back faces, come off the printer as one piece whose lid opens. The dialog shows the
+  hinge over the model, the angle between the faces, and asks for the pin flat on the bed
+  when it would stand up.
+
 ### Changed
 - **Horn-loaded tops are much smaller**: the waveguide of the horn driver now stops at the mouth
   of the midbass horn instead of making the front wider than the horn, so the default top of an

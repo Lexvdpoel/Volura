@@ -29,10 +29,10 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox,
 from . import (background, bag_clip, ball_joint, battery_holder, bin_rack, bit_holder, bracket,
                braille,
                bridge_test, cable_chain, cable_clip, cable_comb, cable_gland, cable_winder,
-               calibration_cube,
+               calibration_cube, collisions,
                card_holder, coaster, cookie_cutter, desk_hook, door_wedge, drawer_organizer,
                enclosure, face_text, fan_guard, fileio, filament_clip, first_layer_test,
-               flow_rate_test, gears, gridfinity, grommet, hex_key_holder, hinge, hose_adapter,
+               flow_rate_test, gears, gridfinity, grommet, hex_key_holder, hinge, hinge_place, hose_adapter,
                hose_clamp,
                joints, knob, label_plate, lamp_shade, lithophane, loft, max_speed_test, ops, paint_split,
                part_favourites, pegboard,
@@ -57,7 +57,7 @@ from .part_dialogs import (BagClipDialog, BallJointDialog, BatteryHolderDialog, 
                            DoorWedgeDialog, DrawerOrganizerDialog, FaceTextDialog,
                            FanGuardDialog, FilamentClipDialog, FunnelAdapterDialog,
                            GridfinityDialog, GrommetDialog, HexKeyHolderDialog,
-                           HingeDialog, HoseAdapterDialog, HoseClampDialog, KnobDialog,
+                           HingeDialog, HingeOnFacesDialog, HoseAdapterDialog, HoseClampDialog, KnobDialog,
                            LabelPlateDialog, LampShadeDialog,
                            LithophaneDialog, PegboardDialog, PenCupDialog, PhoneStandDialog,
                            PlanetaryGearboxDialog, PlantLabelDialog, PlantPotDialog,
@@ -874,6 +874,125 @@ class PrintMixin:
 
         background.run(self, work, text=tr("Building the hinge…"), on_done=done,
                        on_error=failed)
+
+    # ------------------------------------------------------------ hinge on two faces
+    def _hinge_on_faces_target(self):
+        """(group, fid, group, fid, frame) of two selected faces of two parts, or None.
+
+        The selection is read again every time, so a part that moved while the dialog stood open is
+        not hinged where it used to be. The frame is read from the model, but no volume is made
+        here: a big part is only asked whether it is closed when the work runs in the background."""
+        doc = self.doc
+        items = self._selected_faces()
+        if len(items) != 2:
+            return None
+        groups = []
+        for ctx, fid in items:
+            g = doc.group(ctx)
+            if g is None or not g.visible:
+                return None
+            groups.append((g, fid))
+        (ga, fa), (gb, fb) = groups
+        if ga.id == gb.id:
+            return None
+        try:
+            face_a = hinge_place.face_of(ga.ents, fa, ga.id)
+            face_b = hinge_place.face_of(gb.ents, fb, gb.id)
+            frame = hinge_place.hinge_frame(face_a, face_b)
+        except ValueError:
+            return None
+        return ga, fa, gb, fb, frame
+
+    def hinge_on_faces_dialog(self):
+        """Draw > Parts > Mechanical > Hinge on Two Faces…: a print-in-place hinge between two
+           selected faces, fused into the parts they belong to."""
+        target = self._hinge_on_faces_target()
+        if target is None:
+            self.view.set_status(tr("Select two faces of two parts to hinge together."))
+            HingeOnFacesDialog(self).exec()
+            self.setFocus()
+            return None
+        ga, _fa, gb, _fb, frame = target
+        if ga.locked or gb.locked:
+            self.warn_locked()
+            return None
+        dlg = HingeOnFacesDialog(self, frame)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        self.settings.hinge_length = float(options["length"])
+        self.settings.hinge_width = float(options["width"])
+        self.settings.hinge_thickness = float(options["thickness"])
+        self.settings.hinge_knuckles = int(options["knuckles"])
+        self.settings.hinge_clearance = float(options["clearance"])
+        self.settings.hinge_pin_d = float(options["pin_d"])
+        self.settings.hinge_face_offset = float(options["offset"])
+        self.settings.hinge_face_count = int(options["count"])
+        self.settings.save()
+        made = self.apply_hinge_on_faces(options)
+        self.setFocus()
+        return made
+
+    def apply_hinge_on_faces(self, options):
+        """Fuse the two halves of the placed hinge into the two groups: one undo step.
+
+        Two parts closed and the booleans round the hinge are work of a second, so it runs in the
+        background, like the loose hinge. The parts are read again here: a part that is not closed,
+        or a hinge whose halves end up standing in one another, fails before the model is touched.
+        """
+        self.set_mode("3d")
+        target = self._hinge_on_faces_target()
+        if target is None:
+            self.view.set_status(tr("Select two faces of two parts to hinge together."))
+            return False
+        ga, fa, gb, fb, _frame = target
+        if ga.locked or gb.locked:
+            self.warn_locked()
+            return False
+        doc = self.doc
+        size = {k: options[k] for k in ("length", "width", "thickness", "knuckles",
+                                        "clearance", "pin_d", "offset", "count")}
+
+        def work(report):
+            report(0.1, tr("Placing the hinge…"))
+            m_a = ops.closed_manifold(ga)
+            m_b = ops.closed_manifold(gb)
+            face_a = hinge_place.face_of(ga.ents, fa, ga.id)
+            face_b = hinge_place.face_of(gb.ents, fb, gb.id)
+            frame = hinge_place.hinge_frame(face_a, face_b)
+            report(0.35, tr("Building the hinge…"))
+            sol_a, sol_b, cut_a, cut_b = hinge_place.placed_hinge(frame, **size)
+            new_a = ops.union_all([m_a - cut_a, sol_a])
+            new_b = ops.union_all([m_b - cut_b, sol_b])
+            for new in (new_a, new_b):
+                if new.status() != mf.Error.NoError or new.is_empty():
+                    raise ValueError(tr("the result is not a valid volume"))
+            report(0.8, tr("Checking the parts…"))
+            if mf.Manifold.batch_boolean([new_a, new_b],
+                                         mf.OpType.Intersect).volume() > collisions.MIN_VOLUME:
+                raise ValueError(tr("the two parts stand in one another"))
+            return new_a, new_b, frame
+
+        def done(result):
+            new_a, new_b, frame = result
+            doc.checkpoint()                # one undo takes the hinge out of both parts again
+            doc.replace_group_ents(ga.id, Entities.from_manifold(new_a))
+            doc.replace_group_ents(gb.id, Entities.from_manifold(new_b))
+            doc.set_selection([("g", ga.id, ga.id), ("g", gb.id, gb.id)])
+            doc.notify()
+            msg = tr("Hinge placed between {a} and {b}.").format(a=ga.name, b=gb.name)
+            if abs(frame.turn[0] - frame.turn[1]) < 1e-6:
+                msg += " " + tr("The faces lie in one plane: the hinge opens to the side of its "
+                                "leaves, like the lid of a box, until the leaves meet.")
+            self.view.set_status(msg)
+
+        def failed(exc):
+            self.view.set_status(tr("Hinge on two faces failed: {error}").format(error=exc))
+
+        background.run(self, work, text=tr("Placing the hinge…"), on_done=done,
+                       on_error=failed)
+        return True
 
     # ------------------------------------------------------------ print-in-place ball joint
     def ball_joint_dialog(self):

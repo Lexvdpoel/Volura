@@ -32,7 +32,7 @@ from . import (__version__, background, bag_clip, ball_joint, battery_holder, bi
                desk_hook, door_wedge, drawer_organizer,
                dxf, enclosure, errors, face_text, fan_guard, filament_clip,
                fileio, gcode, gcode_mill, gcode_thumbnail, gears, gridfinity, grommet,
-               hex_key_holder, hinge, hose_adapter, hose_clamp, i18n, joints,
+               hex_key_holder, hinge, hinge_place, hose_adapter, hose_clamp, i18n, joints,
                keyschemes, knob, label_plate, lamp_shade, linking, lithophane, loft, soap_dish, screw_jar, snap_fit,
                nesting, ops, part_favourites, pegboard, pen_cup, phone_stand, planetary,
                plant_label, plant_pot, pulley,
@@ -194,7 +194,7 @@ PANELS = (PANEL_INFO, PANEL_COLORS, PANEL_MATERIALS, PANEL_OUTLINER, PANEL_PRINT
 # shortcut paths and the tests of tests/test_parts_menu.py follow from the table.
 PART_CATEGORIES = (
     (tr_noop("&Mechanical"), ("a_bracket", "a_grommet", "a_fan_guard", "a_filament_clip",
-                              "a_funnel_adapter", "a_hose_adapter", "a_hose_clamp", "a_knob",
+                              "a_funnel_adapter", "a_hinge_on_faces", "a_hose_adapter", "a_hose_clamp", "a_knob",
                               "a_planetary_gearbox",
                               "a_print_ball_joint", "a_print_hinge",
                               "a_snap_fit",
@@ -1016,6 +1016,18 @@ class Settings:
         except (TypeError, ValueError):
             self.hinge_pin_d = 3.0
         self.hinge_pin_d = max(hinge.PIN_MIN, min(hinge.PIN_MAX, self.hinge_pin_d))
+        try:
+            self.hinge_face_offset = float(self.q.value("hinge_face_offset", 0.0))
+        except (TypeError, ValueError):
+            self.hinge_face_offset = 0.0
+        self.hinge_face_offset = max(-hinge_place.OFFSET_MAX,
+                                     min(hinge_place.OFFSET_MAX, self.hinge_face_offset))
+        try:
+            self.hinge_face_count = int(float(self.q.value("hinge_face_count", 1)))
+        except (TypeError, ValueError):
+            self.hinge_face_count = 1
+        self.hinge_face_count = max(hinge_place.COUNT_MIN,
+                                    min(hinge_place.COUNT_MAX, self.hinge_face_count))
         try:
             self.ball_joint_ball = float(self.q.value("ball_joint_ball", 12.0))
         except (TypeError, ValueError):
@@ -2227,6 +2239,8 @@ class Settings:
         self.q.setValue("hinge_knuckles", self.hinge_knuckles)
         self.q.setValue("hinge_clearance", self.hinge_clearance)
         self.q.setValue("hinge_pin_d", self.hinge_pin_d)
+        self.q.setValue("hinge_face_offset", self.hinge_face_offset)
+        self.q.setValue("hinge_face_count", self.hinge_face_count)
         self.q.setValue("ball_joint_ball", self.ball_joint_ball)
         self.q.setValue("ball_joint_clearance", self.ball_joint_clearance)
         self.q.setValue("ball_joint_stem", self.ball_joint_stem)
@@ -3669,6 +3683,14 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                                    "on the bed, joined by a row of knuckles around a pin, so it "
                                    "prints as one piece and turns as soon as it comes off the "
                                    "printer"))
+        # ---- hinge on two faces
+        self.a_hinge_on_faces = A(tr("Hinge on Two Faces…"),
+                                  lambda checked=False: self.hinge_on_faces_dialog(), None,
+                                  "print_hinge", False,
+                                  tr("Put a print-in-place hinge between two faces of two parts: "
+                                     "select one face on each part, and the two hinge halves are "
+                                     "fused into the parts, with the pin in one and the hole in "
+                                     "the other"))
         # ---- snap-fit clip
         self.a_snap_fit = A(tr("Snap-Fit Clip…"),
                             lambda checked=False: self.snap_fit_dialog(), None, None, False,

@@ -26,7 +26,7 @@ from . import (bag_clip, ball_joint, battery_holder, bin_rack, bit_holder, brack
                cable_chain, cable_clip, cable_comb, cable_gland, cable_winder, card_holder, coaster,
                cookie_cutter, desk_hook, door_wedge, drawer_organizer, enclosure, face_text,
                fan_guard, filament_clip, fonts, gears, gridfinity, grommet, hex_key_holder,
-               hinge, hose_adapter, hose_clamp, knob, label_plate, lamp_shade, lithophane, loft, pegboard, pen_cup,
+               hinge, hinge_place, hose_adapter, hose_clamp, knob, label_plate, lamp_shade, lithophane, loft, pegboard, pen_cup,
                phone_stand, planetary, plant_label, plant_pot, pulley, qr, screw_jar, snap_fit,
                soap_dish, spool_adapter, spring, standoff, storage_bin, text3d, theme, threads,
                tie_mount, vector_import, wall_hook)
@@ -1571,6 +1571,141 @@ class HingeDialog(QDialog):
                 "knuckles": int(self.knuckles.value()),
                 "clearance": round(self.clearance.value(), 6),
                 "pin_d": round(self.pin_d.value(), 6)}
+
+
+class HingeOnFacesDialog(QDialog):
+    """The "Hinge on Two Faces…" dialog: the hinge of the loose hinge, stood on two faces.
+
+    The hinge is already in the model, between the two faces that were selected, so the dialog does
+    not ask where it goes: it asks how big it is. The size fields are those of the loose hinge, and
+    two more say how the row is divided: how far the first hinge stands along the seam and how many
+    hinges there are. The ghost over the model shows what the two halves together are, and the line
+    under the fields says what the faces themselves mean: a hinge between two faces in one plane opens
+    to the side of its leaves, like the lid of a box, until the leaves meet.
+    """
+
+    def __init__(self, win, frame=None):
+        super().__init__(win)
+        self.win = win
+        self.frame = frame
+        s = win.settings
+        self.setWindowTitle(tr("Hinge on two faces"))
+        lay = QFormLayout(self)
+
+        def spin(lo, hi, value, step=0.5):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(2)
+            sp.setSingleStep(step)
+            sp.setSuffix(" mm")
+            sp.setValue(float(value))
+            return sp
+
+        self.length = spin(hinge.LENGTH_MIN, hinge.LENGTH_MAX, s.hinge_length)
+        self.length.setToolTip(tr("Along the pin; the hinge becomes shorter when the seam is "
+                                  "shorter than this"))
+        self.width = spin(hinge.WIDTH_MIN, hinge.WIDTH_MAX, s.hinge_width)
+        self.width.setToolTip(tr("How far one leaf reaches out from the pin, on each side of it"))
+        self.thickness = spin(hinge.THICKNESS_MIN, hinge.THICKNESS_MAX, s.hinge_thickness, 0.2)
+        self.thickness.setToolTip(tr("How thick each leaf is, which is also the wall of its "
+                                     "knuckles"))
+        self.knuckles = QSpinBox()
+        self.knuckles.setRange(hinge.KNUCKLES_MIN, hinge.KNUCKLES_MAX)
+        self.knuckles.setSingleStep(2)
+        self.knuckles.setValue(s.hinge_knuckles if s.hinge_knuckles % 2 else s.hinge_knuckles + 1)
+        self.knuckles.setToolTip(tr("How many barrels there are on one pin: an odd number, so the "
+                                    "pin is held at both ends"))
+        self.clearance = spin(hinge.CLEARANCE_MIN, hinge.CLEARANCE_MAX, s.hinge_clearance, 0.05)
+        self.clearance.setToolTip(tr("The play between the pin and its hole and between two "
+                                     "knuckles: too little freezes the hinge, too much makes it "
+                                     "rattle"))
+        self.pin_d = spin(hinge.PIN_MIN, hinge.PIN_MAX, s.hinge_pin_d)
+        self.pin_d.setToolTip(tr("The rod the knuckles turn on, which prints as one piece with "
+                                 "the leaf that carries it"))
+        self.offset = spin(-hinge_place.OFFSET_MAX, hinge_place.OFFSET_MAX,
+                           s.hinge_face_offset)
+        self.offset.setToolTip(tr("How far the first hinge stands from the start of the seam, "
+                                  "along the line of the hinge"))
+        self.count = QSpinBox()
+        self.count.setRange(hinge_place.COUNT_MIN, hinge_place.COUNT_MAX)
+        self.count.setValue(s.hinge_face_count)
+        self.count.setToolTip(tr("How many hinges are put along the seam: one long hinge, or a row "
+                                 "of shorter ones"))
+        self.info = QLabel()
+        lay.addRow(tr("Length"), self.length)
+        lay.addRow(tr("Width"), self.width)
+        lay.addRow(tr("Thickness"), self.thickness)
+        lay.addRow(tr("Knuckles"), self.knuckles)
+        lay.addRow(tr("Clearance"), self.clearance)
+        lay.addRow(tr("Pin diameter"), self.pin_d)
+        lay.addRow(tr("Offset along the seam"), self.offset)
+        lay.addRow(tr("Number of hinges"), self.count)
+        lay.addRow(self.info)
+        for w in (self.length, self.width, self.thickness, self.knuckles, self.clearance,
+                  self.pin_d, self.offset, self.count):
+            w.valueChanged.connect(self._changed)
+        self.bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        self.bb.accepted.connect(self.accept)
+        self.bb.rejected.connect(self.reject)
+        lay.addRow(self.bb)
+        self._changed()
+
+    def options(self) -> dict:
+        return {"length": round(self.length.value(), 6),
+                "width": round(self.width.value(), 6),
+                "thickness": round(self.thickness.value(), 6),
+                "knuckles": int(self.knuckles.value()),
+                "clearance": round(self.clearance.value(), 6),
+                "pin_d": round(self.pin_d.value(), 6),
+                "offset": round(self.offset.value(), 6),
+                "count": int(self.count.value())}
+
+    def _changed(self, *_):
+        """The hinge halves over the model, and what the faces have to say about them."""
+        if self.frame is None:
+            self.win.view.clear_overlay_solid()
+            self._note(tr("Select two faces of two parts to hinge together."), True)
+            self.bb.button(QDialogButtonBox.Ok).setEnabled(False)
+            return
+        try:
+            sol_a, sol_b, _cut_a, _cut_b = hinge_place.placed_hinge(self.frame, **self.options())
+            shape = sol_a + sol_b
+        except ValueError as exc:
+            self.win.view.clear_overlay_solid()
+            self._note(str(exc), True)
+            self.bb.button(QDialogButtonBox.Ok).setEnabled(False)
+            return
+        if shape.is_empty():
+            self.win.view.clear_overlay_solid()
+            self._note(tr("No hinge fits on these faces."), True)
+            self.bb.button(QDialogButtonBox.Ok).setEnabled(False)
+            return
+        self.win.view.set_overlay_solid(MeshData(shape))
+        flat = abs(self.frame.turn[0] - self.frame.turn[1]) < 1e-6
+        lines = [tr("Angle between the faces: {a}°").format(a=round(self.frame.angle))]
+        if flat:
+            lines.append(tr("The faces lie in one plane: the hinge opens to the side of its "
+                            "leaves, like the lid of a box, until the leaves meet."))
+        # the knuckles print round only when the pin lies flat on the bed; standing up they
+        # are rings stacked on rings, and the gap between two of them closes
+        upright = abs(float(self.frame.axis[2])) > 0.05
+        if upright:
+            lines.append(tr("Print with the hinge axis flat on the bed; the knuckles need it."))
+        self._note("\n".join(lines), upright)
+        self.bb.button(QDialogButtonBox.Ok).setEnabled(True)
+
+    def _note(self, text, warn):
+        """A line under the fields: amber when something is off, plain when it is gone again."""
+        self.info.setStyleSheet(f"color: {theme.color('warn')};" if warn else "")
+        self.info.setText(text)
+
+    def done(self, result):
+        self.win.view.clear_overlay_solid()
+        super().done(result)
+
+    def closeEvent(self, event):
+        self.win.view.clear_overlay_solid()
+        super().closeEvent(event)
 
 
 class BallJointDialog(QDialog):
