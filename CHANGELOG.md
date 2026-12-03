@@ -3,6 +3,16 @@
 What changed in each version of Volura. Downloads are on the
 [releases page](https://github.com/Lexvdpoel/Volura/releases).
 
+## Unreleased
+
+### Changed
+- **Horn-loaded tops are much smaller**: the waveguide of the horn driver now stops at the mouth
+  of the midbass horn instead of making the front wider than the horn, so the default top of an
+  eight inch midbass goes from about 320 to about 135 litres. The summary gets a *Coverage* row that
+  says from which frequency the narrow plane really holds its angle, and a motor that needs more
+  room than the horn gives now grows the cabinet instead of eating a wall. The loose pieces of the
+  waveguide are no longer pushed into a cabinet that is wider than the print bed.
+
 ## 0.2.89 — 2026-12-03
 
 ### New
