@@ -1310,6 +1310,7 @@ released is thanked here and next to that change in the [changelog](CHANGELOG.md
 - [@ABB-JC-E](https://github.com/ABB-JC-E): export to STEP ([#2](https://github.com/Lexvdpoel/Volura/issues/2))
 - [@el-rayo-ex](https://github.com/el-rayo-ex): the Windows Defender report that led to SHA-256 checksums for every release, the privacy statement and the application for code signing ([discussion #4](https://github.com/Lexvdpoel/Volura/discussions/4))
 - [@huizebruin](https://github.com/huizebruin): loading spools from Spoolman and reporting the filament used back to it ([discussion #5](https://github.com/Lexvdpoel/Volura/discussions/5))
+- [@CirnoRobin](https://github.com/CirnoRobin): the Tape Measure that stopped placing guide points after Undo ([#7](https://github.com/Lexvdpoel/Volura/issues/7))
 
 Code that you contribute through a pull request puts you in GitHub's list of contributors as well.
 

@@ -92,6 +92,10 @@ What changed in each version of Volura. Downloads are on the
   submenu per brand, the drivers in it by size, and your own drivers under *My drivers*.
 
 ### Fixed
+- **Tape Measure after Undo**: Ctrl+Z no longer switches the Tape Measure to *measure only*, so
+  it keeps placing guide points after an Undo. A tap of Ctrl on its own still switches it, and
+  the copy mode of Move and Rotate now also switches only on a tap of Ctrl, not on a Ctrl
+  shortcut (thanks to @CirnoRobin, [#7](https://github.com/Lexvdpoel/Volura/issues/7)).
 - **Bandpass ports that fit**: the ports of a bandpass subwoofer are now slots folded along a
   chamber wall, and the alignment only chooses ports that fit in their chamber; no board of the
   3D box cuts through a driver or a port duct any more.

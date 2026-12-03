@@ -368,6 +368,7 @@ class Viewport(QOpenGLWidget):
         self.overlay_lines = []         # (pts, color, width) a dialog draws over the model
         self.overlay_solid = None       # (MeshData, color, alpha) a dialog draws over the model
         self.problem_items = []         # items the Print Check panel marks in red
+        self._ctrl_alone = False        # Ctrl is down with no other key yet (a tap)
         self.plate = plates.ALL         # the plate the view shows; plates.ALL is every plate
         self.labels = []                # (screen QPointF, text)
         self.markers = []               # (screen QPointF, inference kind)
@@ -2044,6 +2045,8 @@ class Viewport(QOpenGLWidget):
     @errors.safe_handler(ret=False, boolean=True)
     def event(self, e):
         if e.type() == QEvent.ShortcutOverride:
+            if e.key() != Qt.Key_Control:
+                self._ctrl_alone = False     # Ctrl+Z and the like: no tap of Ctrl for the tool
             t = e.text()
             if self.vcb_text and t and (t in VCB_CHARS or t.isalnum() or t == " "):
                 e.accept()
@@ -2062,6 +2065,14 @@ class Viewport(QOpenGLWidget):
     def keyPressEvent(self, e):
         k = e.key()
         t = e.text()
+        if k == Qt.Key_Control:
+            # A tap of Ctrl switches a mode of the tool (guides of the Tape Measure, copy of
+            # Move and Rotate), but only once it is let go without another key: pressed as
+            # the start of Ctrl+Z it must not switch anything (issue #7)
+            if not e.isAutoRepeat():
+                self._ctrl_alone = True
+            return
+        self._ctrl_alone = False
         if k in (Qt.Key_Return, Qt.Key_Enter):
             if self.vcb_text:
                 self.submit_vcb(self.vcb_text)
@@ -2096,6 +2107,12 @@ class Viewport(QOpenGLWidget):
 
     @errors.safe_handler
     def keyReleaseEvent(self, e):
+        if e.key() == Qt.Key_Control and not e.isAutoRepeat():
+            tapped, self._ctrl_alone = getattr(self, "_ctrl_alone", False), False
+            if tapped and self.tool and self.tool.key_press(e):
+                self.refresh_status()
+                self.update()
+                return
         if self.tool and self.tool.key_release(e):
             self.refresh_status()
             self.update()
