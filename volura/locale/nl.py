@@ -4794,6 +4794,8 @@ TRANSLATIONS = {
         'Berken multiplex is de stijvere plaat en klinkt een toon hoger, dus een paneel ervan '
         'heeft eerder versteviging nodig dan een van MDF van dezelfde dikte',
     'Amplifier': 'Versterker',
+    '+': '+',
+    '-': '-',
     'W / VA': 'W / VA',
     'Power (W)': 'Vermogen (W)',
     'Apparent power (VA)': 'Schijnlijk vermogen (VA)',
@@ -5227,6 +5229,21 @@ TRANSLATIONS = {
     'The waveguide does not fit in {w} x {d} x {h} mm; it needs at least {rw} x {rd} x {rh} mm.':
         'De hoorn past niet in {w} x {d} x {h} mm; hij heeft minstens {rw} x {rd} x {rh} mm nodig.',
     'waveguide {w} x {h} mm': 'hoorn {w} x {h} mm',
+    # The wiring diagram and the shop list of the crossover (volura/speaker_schematic.py)
+    'reversed: + to the return': 'omgekeerd: + aan de retour',
+    'in series with the woofer': 'in serie met de woofer',
+    'in series with the horn driver': 'in serie met de hoornluidspreker',
+    'from the woofer line to the return': 'van de draad van de woofer naar de retour',
+    'from the horn driver line to the return':
+        'van de draad van de hoornluidspreker naar de retour',
+    'across the coil of the baffle step network': 'over de spoel van het baffle-step-netwerk',
+    'in series with the horn driver (L-pad)': 'in serie met de hoornluidspreker (L-pad)',
+    'across the horn driver (L-pad)': 'over de hoornluidspreker (L-pad)',
+    'in series with the Zobel capacitor, across the woofer':
+        'in serie met de Zobel-condensator, over de woofer',
+    'in series with the Zobel resistor, across the woofer':
+        'in serie met de Zobel-weerstand, over de woofer',
+    'between the two wires of its branch': 'tussen de twee draden van zijn tak',
     # The two-way top in the cabinet dialog and the worksheet
     # (volura/speaker_dialogs.py, volura/window_sheet.py)
     'Top (two-way)': 'Top (tweeweg)',
