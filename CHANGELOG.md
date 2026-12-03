@@ -3,7 +3,7 @@
 What changed in each version of Volura. Downloads are on the
 [releases page](https://github.com/Lexvdpoel/Volura/releases).
 
-## Unreleased
+## 0.2.90 — 2026-12-03
 
 ### New
 - **Hinge on two faces**: select one face on each of two closed parts and place a print-in-place
