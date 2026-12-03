@@ -5,6 +5,15 @@ What changed in each version of Volura. Downloads are on the
 
 ## 0.2.89 — 2026-12-03
 
+### New
+- **Crossover diagram**: a two-way top now draws the crossover it is designed with. The new
+  *Crossover diagram* tab shows that wiring as a ladder, with the reference of every part beside it,
+  and the table under the drawing says what to buy: the reference, what the part is, its value, the
+  watts its rating is and the watts it burns. **Diagram on Worksheet** places the drawing beside the panels
+  of the cabinet, as paths in the engrave layer, and **Copy shop list** puts the table on the
+  clipboard as a table for a spreadsheet. With an *LR2* order the tab also says that the horn driver
+  has to be wired in reverse.
+
 ### Fixed
 - **An update that rolled back**: the Windows installer that an update starts now waits until
   Volura and its worker processes have really closed before it replaces the program, and closes

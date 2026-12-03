@@ -22,9 +22,10 @@ from PySide6.QtWidgets import QDialog
 
 from . import (background, boxgen, cam, collisions, dxf, errors, gcode, gcode_mill, gears,
                linking, nesting, ops, sheet3d, sheet_image, sheettools, speaker_box,
-               speaker_dialogs, speaker_horn, speaker_hornload, speaker_top, svg, vector_export)
+               speaker_dialogs, speaker_horn, speaker_hornload, speaker_schematic, speaker_top,
+               svg, vector_export)
 from .brep import Entities
-from .i18n import tr, trn
+from .i18n import tr, tr_noop, trn
 from .icons import icon
 from .model import ROOT
 from .panels import swatch
@@ -453,6 +454,22 @@ class SheetMixin:
                          "({w:g} × {d:g} × {h:g} mm), arranged on {used} sheets{note}")
         self.hint.setText(message.format(n=panel_count, w=W, d=D, h=H, used=used, note=note))
         return added
+
+    def place_crossover_diagram(self, design):
+        """"On Worksheet" of the crossover: the wiring diagram beside the panels on the sheet.
+
+        The same road the panels of the cabinet already take: the drawing of
+        `speaker_schematic.schematic` is moved beside what is on the worksheet and merged into it
+        as one undo step, on the layer the sheet uses for engraving, so the diagram can be
+        engraved on the inside of the lid next to the panels themselves.
+        """
+        self.set_mode("2d")
+        drawing = speaker_schematic.schematic(
+            design, layer=self.doc.sheet.default_layer("engrave") or None)
+        self._place_beside_sheet(drawing)
+        return self.add_drawing_to_sheet(
+            drawing, (tr_noop("{n} path of the crossover diagram on the worksheet"),
+                      tr_noop("{n} paths of the crossover diagram on the worksheet")))
 
     def make_speaker_model(self, options):
         """"Preview in 3D": the cabinet in the model, with the drivers and waveguide in place.

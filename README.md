@@ -938,7 +938,9 @@ gets for free.
   watts, volt-amperes and current that one amplifier voltage asks of the box together with the
   EPDR that follows from them, and the force with which the cone loads the baffle, the panel
   material of birch multiplex or MDF and the window braces that follow from the two,
-  warnings, a cut list, the parts of the crossover of the top, and for a horn a cut through the
+  warnings, a cut list, the parts of the crossover of the top above its wiring diagram -
+  which comes on the worksheet next to the panels, and whose list of parts to buy goes on
+  the clipboard - and for a horn a cut through the
   middle of the duct;
   the panels go on the worksheet or into the model as an assembled 3D preview with dummy drivers,
   where a top also shows its mounted waveguide and the printed pieces that fit the bed; a

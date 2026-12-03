@@ -24,10 +24,11 @@ import numpy as np  # noqa: E402
 import manifold3d as mf  # noqa: E402
 from PySide6.QtCore import QCoreApplication  # noqa: E402
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox  # noqa: E402
+from PySide6.QtGui import QImage  # noqa: E402
 
 import volura.app as app_module  # noqa: E402
-from volura import (speaker_baffle, speaker_box, speaker_dialogs, speaker_top,  # noqa: E402
-                    window_sheet)
+from volura import (speaker_baffle, speaker_box, speaker_dialogs, speaker_schematic,  # noqa: E402
+                    speaker_top, window_sheet)
 from volura.settings import qsettings  # noqa: E402
 from volura.speaker_top import CompressionDriver  # noqa: E402
 
@@ -501,6 +502,149 @@ def test_the_rating_column_says_how_many_watt_one_has_to_order():
     assert speaker_dialogs.part_rating({"watts": 900.0, "rating": 0.0}) == "not enough"
     assert speaker_dialogs.part_rating({}) == ""
     assert speaker_dialogs.part_rating({"watts": None, "rating": None}) == ""
+
+
+# ------------------------------------------------------------------ the crossover diagram
+
+def _pixels(widget):
+    """A widget as (height, width, 4): the RGBA bytes it is painted with, 0..255."""
+    img = widget.grab().toImage().convertToFormat(QImage.Format_RGBA8888)
+    line = img.bytesPerLine()
+    # .copy(): the bytes of a QImage are gone when the QImage is, and this array outlives it
+    rows = np.frombuffer(img.constBits(), dtype=np.uint8, count=line * img.height()).copy()
+    return rows.reshape(img.height(), line)[:, :img.width() * 4].reshape(
+        img.height(), img.width(), 4)
+
+
+def test_the_diagram_tab_shows_the_ladder_and_the_parts_to_buy(no_speaker_settings):
+    with speaker_dialog() as dlg:
+        top_fields(dlg)
+        dlg._recompute()
+        rows = speaker_schematic.bom(dlg.design())
+        assert len(rows) >= 4, "a top without parts is no top"
+        assert dlg.result_tabs.isTabVisible(dlg._diagram_tab)
+        assert dlg.result_tabs.maximumHeight() == speaker_dialogs.DIAGRAM_TAB_H
+        assert dlg.shop.rowCount() == len(rows) and dlg.shop.columnCount() == 6
+        for row, part in enumerate(rows):
+            assert [dlg.shop.item(row, col).text() for col in range(6)] == [
+                str(text) for text in speaker_dialogs.shop_cells(part)]
+        drawing = speaker_schematic.schematic(dlg.design())
+        assert dlg.diagram.drawing is not None
+        assert dlg.diagram.drawing.bounds() == drawing.bounds()
+        assert dlg.b_diagram.isEnabled() and dlg.b_copy_shop.isEnabled()
+        assert dlg.shop_note.text() == "" and dlg.diagram_warning.isHidden()
+
+
+def test_an_lr2_says_the_horn_driver_has_to_go_backwards(no_speaker_settings):
+    with speaker_dialog() as dlg:
+        top_fields(dlg)
+        dlg._recompute()
+        assert dlg.design().order == "LR4" and dlg.diagram_warning.text() == ""
+        dlg._set_data(dlg.order, "LR2")
+        dlg._recompute()
+        assert dlg.design().order == "LR2"
+        assert not dlg.diagram_warning.isHidden()
+        assert "Wire the horn driver in reverse" in dlg.diagram_warning.text()
+
+
+def test_a_box_of_its_own_has_no_crossover_to_draw(no_speaker_settings):
+    with speaker_dialog() as dlg:
+        dlg._set_data(dlg.box, "sealed")
+        dlg._recompute()
+        assert not dlg.result_tabs.isTabVisible(dlg._diagram_tab)
+        assert dlg.result_tabs.maximumHeight() == speaker_dialogs.RESULT_TAB_H
+        assert dlg.shop.rowCount() == 0 and dlg.diagram.drawing is None
+        assert not dlg.b_diagram.isEnabled() and not dlg.b_copy_shop.isEnabled()
+        assert dlg.shop_note.text() == "there is nothing to copy yet"
+        assert dlg.diagram_warning.isHidden()
+
+
+def test_the_text_of_the_shop_list_is_the_table(no_speaker_settings):
+    with speaker_dialog() as dlg:
+        top_fields(dlg)
+        dlg._recompute()
+        rows = speaker_schematic.bom(dlg.design())
+        lines = speaker_dialogs.shop_text(rows).splitlines()
+        assert lines[0] == "Ref\tPart\tValue\tRating\tBurns\tWhere"
+        assert len(lines) == len(rows) + 1
+        assert all(len(line.split("\t")) == 6 for line in lines)
+        assert lines[1:] == ["\t".join(str(text) for text in speaker_dialogs.shop_cells(part))
+                             for part in rows]
+        assert dlg.shop.item(0, 0).text() == rows[0]["ref"]
+        dlg.b_copy_shop.click()
+        assert dlg.shop_note.text() == "the shop list is on the clipboard"
+        assert QApplication.clipboard().text() == "\n".join(lines)
+
+
+def test_the_shop_list_without_parts_is_only_its_header():
+    assert speaker_dialogs.shop_text([]).splitlines() == [
+        "Ref\tPart\tValue\tRating\tBurns\tWhere"]
+
+
+def test_the_watt_columns_of_the_shop_list_stay_empty_when_nothing_burns():
+    assert speaker_dialogs.shop_rating({}) == ""
+    assert speaker_dialogs.shop_rating({"rating": 0.0}) == ""
+    assert speaker_dialogs.shop_rating({"rating": None}) == ""
+    assert speaker_dialogs.shop_rating({"rating": 20.0}) == "20 W"
+    assert speaker_dialogs.shop_rating({"rating": 12.5}) == "12.5 W"
+    pad = speaker_dialogs.shop_cells({"ref": "R3", "what": "resistor", "value": "6.8 Ω",
+                                      "rating": 20.0, "watts": 11.682, "where": "in the pad"})
+    assert pad == ("R3", "resistor", "6.8 Ω", "20 W", "11.7", "in the pad")
+    coil = speaker_dialogs.shop_cells({"ref": "L1", "what": "coil", "value": "0.33 mH",
+                                       "where": "in series with the woofer"})
+    assert coil == ("L1", "coil", "0.33 mH", "", "0.0", "in series with the woofer")
+
+
+def test_the_diagram_panel_draws_the_ladder_and_a_message_when_there_is_none():
+    own_cd()
+    panel = speaker_dialogs.CrossoverDiagram()
+    panel.resize(620, 220)
+    empty = _pixels(panel)
+    assert len(np.unique(empty.reshape(-1, 4), axis=0)) > 1, "an empty panel says so"
+    panel.set_drawing(speaker_schematic.schematic(top_design()))
+    painted = _pixels(panel)
+    paper = painted[1, 1, :3].astype(int)
+    ink = int(np.count_nonzero(np.abs(painted[..., :3].astype(int) - paper).sum(axis=-1) > 60))
+    assert ink > 2000, "the wires and the numbers of the ladder have to be drawn"
+
+
+def test_a_crossover_that_cannot_be_drawn_says_so_and_offers_nothing(monkeypatch,
+                                                                    no_speaker_settings):
+    def boom(design, layer=None, labels=True):
+        raise ValueError("no ladder here")
+
+    with speaker_dialog() as dlg:
+        top_fields(dlg)
+        dlg._recompute()
+        assert dlg.b_diagram.isEnabled() and dlg.shop.rowCount() > 0
+        monkeypatch.setattr(speaker_dialogs.speaker_schematic, "schematic", boom)
+        dlg._recompute()
+        assert dlg.diagram.drawing is None
+        assert dlg.diagram.message == "The crossover could not be drawn."
+        assert dlg.shop.rowCount() == 0
+        assert not dlg.b_diagram.isEnabled() and not dlg.b_copy_shop.isEnabled()
+        assert dlg.shop_note.text() == "there is nothing to copy yet"
+
+
+def test_the_diagram_button_comes_beside_the_panels_on_the_worksheet(win):
+    with speaker_dialog(win) as dlg:
+        top_fields(dlg)
+        dlg._recompute()
+        sheet = win.doc.sheet
+        sheet.sheet_w, sheet.sheet_h = None, None
+        paths, steps = len(sheet.paths), len(win.doc.undo_stack)
+        want = len(speaker_schematic.schematic(dlg.design()).paths)
+        dlg.b_diagram.click()
+        added = sheet.paths[paths:]
+        assert added and "crossover diagram" in win.hint.text()
+        assert len(sheet.paths) == paths + want and len(win.doc.undo_stack) == steps + 1
+        assert all(p.layer == added[0].layer for p in added)
+        assert added[0].layer == (sheet.default_layer("engrave") or "Engrave")
+        dlg.b_diagram.click()
+        again = sheet.paths[paths + want:]
+        assert min(p.pts[:, 0].min() for p in again) > max(p.pts[:, 0].max() for p in added)
+        win.doc.undo()
+        assert len(sheet.paths) == paths + want
 
 
 def test_the_fields_of_the_page_turn_over_into_a_design(no_speaker_settings):

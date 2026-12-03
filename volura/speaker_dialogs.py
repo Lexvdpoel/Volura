@@ -26,7 +26,7 @@ from pathlib import Path
 
 import numpy as np
 from PySide6.QtCore import QPointF, QRect, QSize, Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPolygonF
+from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPalette, QPen, QPolygonF
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog,
                                QDialogButtonBox, QDoubleSpinBox, QFileDialog, QFormLayout,
                                QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget,
@@ -36,7 +36,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
 
 from . import (background, speaker_air as sa, speaker_box as sb, speaker_baffle,
                speaker_dsp as sdsp, speaker_horn as sh, speaker_hornload as shl,
-               speaker_sketch, speaker_top as st, theme)
+               speaker_schematic, speaker_sketch, speaker_top as st, theme)
 from .i18n import tr
 from .panels import note, swatch
 from .settings import flag, qsettings
@@ -57,6 +57,9 @@ REFRESH_DELAY_MS = 250
 #: ms before the search for a place on the bed of the waveguide starts; that search is the
 #: heaviest thing of the Top page and runs in the background, so it may wait a little longer
 PIECES_DELAY_MS = 900
+#: the height of the tab with the numbers of the cabinet: a top has the wiring diagram of its
+#: crossover above the list of its parts, and that diagram carries numbers that have to be read
+RESULT_TAB_H, DIAGRAM_TAB_H = 240, 440
 #: the two ways out of the dialog
 SHEET, MODEL = "sheet", "model"
 
@@ -980,6 +983,31 @@ def parts_text(rows: list) -> str:
     return "\n".join(lines)
 
 
+def shop_rating(row: dict) -> str:
+    """The W a resistor of the shop list is bought for; empty when nothing burns enough for one."""
+    rating = float(row.get("rating") or 0.0)
+    return f"{rating:g} W" if rating else ""
+
+
+def shop_cells(row: dict) -> tuple:
+    """One row of the shop list as the six texts the table and the clipboard both show."""
+    return (row["ref"], row["what"], row["value"], shop_rating(row),
+            f"{float(row.get('watts') or 0.0):.1f}", row["where"])
+
+
+def shop_head() -> tuple:
+    """The columns of the shop list: the reference, the part, and where it goes in the ladder."""
+    return (tr("Ref"), tr("Part"), tr("Value"), tr("Rating"), tr("Burns"), tr("Where"))
+
+
+def shop_text(rows: list) -> str:
+    """The shop list of the crossover as text for the clipboard: a header and a line per part."""
+    lines = ["\t".join(shop_head())]
+    for row in rows:
+        lines.append("\t".join(str(text) for text in shop_cells(row)))
+    return "\n".join(lines)
+
+
 def _number(field) -> float:
     """A remembered number of the dialog, or the default that belongs to the field."""
     default = defaults()[field]
@@ -1540,6 +1568,96 @@ class HornSectionGraph(QWidget):
         p.setPen(QPen(QColor("#1565c0"), 1.2, Qt.DashLine))
         p.setBrush(Qt.NoBrush)
         p.drawEllipse(c, r, r)
+
+
+class CrossoverDiagram(QWidget):
+    """The wiring diagram of the crossover of a top, on the scale the panel gives it.
+
+    ``speaker_schematic.schematic`` draws the ladder in millimetres, as the sheet that is
+    engraved and stuck against the inside of the lid; this panel shows that same drawing on the
+    screen, scaled to fit with its aspect kept. The wires, the symbols and the numbers are the
+    paths of that drawing, so what is read here is what comes on the worksheet later.
+
+    The curves of a cabinet stay light in every theme, like paper; a diagram is lines and letters
+    and not a measurement, so this one follows the palette and reads in the dark theme too.
+    """
+
+    MARGIN = 10                                             # a little room around the diagram
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setMinimumSize(340, 200)
+        self.setSizePolicy(QSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding))
+        self.drawing = None
+        self.message = ""
+
+    def set_drawing(self, drawing, message: str = ""):
+        """Show a ``vector2d.Drawing``; `message` says why there is none."""
+        self.drawing = drawing
+        self.message = str(message or "")
+        self.update()
+
+    def sizeHint(self):
+        return QSize(560, 240)
+
+    # ------------------------------------------------------------------ painting
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        pal = self.palette()
+        p.fillRect(self.rect(), pal.color(QPalette.Base))
+        area = self.rect().adjusted(self.MARGIN, self.MARGIN, -self.MARGIN, -self.MARGIN)
+        bound = None if self.drawing is None else self.drawing.bounds()
+        if bound is None or area.width() < 30 or area.height() < 30:
+            p.setPen(pal.color(QPalette.PlaceholderText))
+            p.drawText(self.rect(), Qt.AlignCenter,
+                       self.message or tr("Nothing to draw yet."))
+            return
+        wide = max(bound[2] - bound[0], 1e-9)
+        high = max(bound[3] - bound[1], 1e-9)
+        scale = min(area.width() / wide, area.height() / high)
+        # the corner of the drawing, not the origin of the sheet, comes in the corner of the
+        # panel: the labels above the top wire lie above y = 0 and would fall off otherwise
+        ox = area.left() + 0.5 * (area.width() - wide * scale) - bound[0] * scale
+        oy = area.bottom() - 0.5 * (area.height() - high * scale) + bound[1] * scale
+        ink = pal.color(QPalette.Text)
+        p.setPen(QPen(ink, 1.0, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.setBrush(Qt.NoBrush)
+        # the letters are filled loops, and the hole of an "0" or a "6" is a loop of its own:
+        # all of them in one path with the even-odd rule, so a hole stays a hole
+        letters = QPainterPath()
+        letters.setFillRule(Qt.OddEvenFill)
+        for path in self.drawing.paths:
+            shape = self._shape_of(path, ox, oy, scale)
+            if shape is None:
+                continue
+            if path.filled:
+                letters.addPath(shape)
+            else:
+                p.drawPath(shape)
+        letters.setFillRule(Qt.OddEvenFill)
+        p.setPen(Qt.NoPen)
+        p.setBrush(ink)
+        p.drawPath(letters)
+
+    @staticmethod
+    def _shape_of(path, ox: float, oy: float, scale: float):
+        """One path of the drawing as a Qt path, with the y of the sheet turned the other way.
+
+        The letters of the diagram are filled loops with a hole in them - an "0" and a "6" - so
+        they keep the fill rule the drawing was written with.
+        """
+        pts = path.pts
+        if not len(pts):
+            return None
+        shape = QPainterPath()
+        shape.setFillRule(Qt.WindingFill)
+        shape.moveTo(float(ox + float(pts[0][0]) * scale), float(oy - float(pts[0][1]) * scale))
+        for u, v in pts[1:]:
+            shape.lineTo(float(ox + float(u) * scale), float(oy - float(v) * scale))
+        if path.closed:
+            shape.closeSubpath()
+        return shape
 
 
 class TopResponseGraph(QWidget):
@@ -2589,6 +2707,7 @@ class SpeakerCabinetDialog(QDialog):
         self._design = None
         self._curves = None
         self._box_pair = None           # the fc and the Qtc of the sealed box of the fields
+        self._shop = []                 # what to buy for the crossover, from its netlist
         self._cuts = []
         self._parts = []
         self._compare = []              # the numbers of the cabinet of the fields
@@ -3652,6 +3771,43 @@ class SpeakerCabinetDialog(QDialog):
         row.addWidget(self.parts_note, 1)
         lay.addLayout(row)
         self._parts_tab = tabs.addTab(page, tr("Parts"))
+        self.diagram_warning = note("")
+        self.diagram_warning.setVisible(False)
+        self.diagram = CrossoverDiagram()
+        self.shop = QTableWidget(0, 6)
+        self.shop.setHorizontalHeaderLabels(shop_head())
+        self.shop.verticalHeader().setVisible(False)
+        self.shop.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.shop.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.shop.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.shop.setMinimumHeight(70)
+        head = self.shop.horizontalHeader()
+        for col in range(5):                # as wide as the longest text, the header included
+            head.setSectionResizeMode(col, QHeaderView.ResizeToContents)
+        head.setSectionResizeMode(5, QHeaderView.Stretch)
+        # not just "On Worksheet": the dialog has that button already, for the panels
+        self.b_diagram = QPushButton(tr("Diagram on Worksheet"))
+        self.b_diagram.setToolTip(tr("Put the wiring diagram of the crossover on the worksheet, "
+                                     "beside the panels of the cabinet"))
+        self.b_diagram.clicked.connect(self._place_diagram)
+        self.b_copy_shop = QPushButton(tr("Copy shop list"))
+        self.b_copy_shop.setToolTip(tr("Put the shop list of the crossover on the clipboard, "
+                                       "with a tab between the columns, so it is a table in a "
+                                       "spreadsheet"))
+        self.b_copy_shop.clicked.connect(self._copy_shop)
+        self.shop_note = note("")
+        row = QHBoxLayout()
+        row.addWidget(self.b_diagram)
+        row.addWidget(self.b_copy_shop)
+        row.addWidget(self.shop_note, 1)
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(self.diagram_warning)
+        lay.addWidget(self.diagram, 5)
+        lay.addWidget(self.shop, 2)
+        lay.addLayout(row)
+        self._diagram_tab = tabs.addTab(page, tr("Crossover diagram"))
         self.section = HornSectionGraph()
         page = QWidget()
         lay = QVBoxLayout(page)
@@ -3660,7 +3816,7 @@ class SpeakerCabinetDialog(QDialog):
         lay.addWidget(note(tr("The horn cut through the middle: the air of the folds in blue "
                               "and the wood between them in brown.")))
         self._section_tab = tabs.addTab(page, tr("Horn section"))
-        tabs.setMaximumHeight(240)
+        tabs.setMaximumHeight(RESULT_TAB_H)
         self.result_tabs = tabs
         return tabs
 
@@ -4188,6 +4344,10 @@ class SpeakerCabinetDialog(QDialog):
             self.top_box.setEnabled(False)
         self.result_tabs.setTabVisible(self._section_tab, horn)
         self.result_tabs.setTabVisible(self._parts_tab, top or hl_top)
+        self.result_tabs.setTabVisible(self._diagram_tab, top)
+        # the wiring diagram is drawn to be read and sits above the list of the parts, so a top
+        # gets more room in the tab than the tables of a box do
+        self.result_tabs.setMaximumHeight(DIAGRAM_TAB_H if top else RESULT_TAB_H)
         # a top has curves to show too, but only those its response carries: no cone and no
         # port; its sum comes on the graph that draws both branches, the rest as a single line
         key = self._graph_key()
@@ -4398,6 +4558,7 @@ class SpeakerCabinetDialog(QDialog):
         self._show_advice(advice)
         self._show_warnings(self._warnings)
         self._show_section(design)
+        self._show_diagram(built if isinstance(design, st.Design) else None)
         self._show_top(design)
         self._enable_buttons(True)
         self._draw()
@@ -4557,6 +4718,41 @@ class SpeakerCabinetDialog(QDialog):
         else:
             self.section.set_section(None)
 
+    def _show_diagram(self, design):
+        """The wiring ladder of the crossover and the parts to buy for it, or nothing at all.
+
+        A top of two ways is the only cabinet here with a ladder of its own, and its shop list
+        comes from the same netlist as the diagram: the two always tell the same story. An LR2
+        plays its horn driver in reverse, which is the one thing the drawing cannot say with a
+        wire and the user has to know while soldering.
+        """
+        self._shop = []
+        self.diagram_warning.setText("")
+        self.diagram_warning.setVisible(False)
+        if design is None:
+            self.diagram.set_drawing(None)
+        else:
+            try:
+                self._shop = speaker_schematic.bom(design)
+                self.diagram.set_drawing(speaker_schematic.schematic(design))
+            except Exception:                       # a top that grew while we looked
+                self._shop = []
+                self.diagram.set_drawing(None, tr("The crossover could not be drawn."))
+        if self._shop and str(getattr(design, "order", "")) == "LR2":
+            self.diagram_warning.setText(
+                f'<span style="color:{theme.color("warn")}">'
+                f'{tr("Wire the horn driver in reverse (+ to the return)")}</span>')
+            self.diagram_warning.setVisible(True)
+        self.shop.setRowCount(0)
+        for row in self._shop:
+            r = self.shop.rowCount()
+            self.shop.insertRow(r)
+            for col, text in enumerate(shop_cells(row)):
+                self.shop.setItem(r, col, QTableWidgetItem(str(text)))
+        self.b_diagram.setEnabled(bool(self._shop))
+        self.b_copy_shop.setEnabled(bool(self._shop))
+        self.shop_note.setText("" if self._shop else tr("there is nothing to copy yet"))
+
     def _fail(self, message: str):
         """What the fields ask is no cabinet: say it under the graph and draw nothing."""
         self._design = None
@@ -4574,6 +4770,7 @@ class SpeakerCabinetDialog(QDialog):
         self._show_advice([])
         self._show_warnings([message])
         self._show_section(None)
+        self._show_diagram(None)
         self._show_top(None)
         self._enable_buttons(False)
         self._draw()
@@ -4800,6 +4997,20 @@ class SpeakerCabinetDialog(QDialog):
         QApplication.clipboard().setText(parts_text(self._parts))
         self.parts_note.setText(tr("the parts list is on the clipboard"))
         self._hint(tr("The parts of the crossover are on the clipboard."))
+
+    def _copy_shop(self):
+        """Copy shop list: what to buy for the crossover, a tab between the columns."""
+        if not self._shop:
+            return
+        QApplication.clipboard().setText(shop_text(self._shop))
+        self.shop_note.setText(tr("the shop list is on the clipboard"))
+        self._hint(tr("The shop list of the crossover is on the clipboard."))
+
+    def _place_diagram(self):
+        """On Worksheet: the wiring diagram of the crossover beside the panels of the cabinet."""
+        if self._design is None or not self._shop:
+            return
+        self.win.place_crossover_diagram(self._design)
 
     def _hint(self, text: str):
         """Something to read in the status bar, when there is a window with one."""

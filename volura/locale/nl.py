@@ -918,6 +918,7 @@ TRANSLATIONS = {
     'On Red Axis': 'Op rode as',
     'On which layer (operation)?': 'Op welke laag (bewerking)?',
     'On Worksheet': 'Op werkblad',
+    'Diagram on Worksheet': 'Schema op werkblad',
     'Once a day Volura checks on GitHub whether there is a newer version.': 'Eén keer per dag kijkt Volura op GitHub of er een nieuwere versie is.',
     'Only a closed contour can be offset.': 'Alleen een gesloten contour kan verschoven worden.',
     'One layer height: facets may show on large smooth curves; fine details soften.': 'Eén laaghoogte: facetten kunnen zichtbaar zijn op grote gladde bogen; fijne details verzachten.',
@@ -5374,6 +5375,27 @@ TRANSLATIONS = {
     'table in a spreadsheet':
         'De onderdelen van de crossover op het klembord zetten, met een tab tussen de kolommen, '
         'dus als tabel in een spreadsheet',
+    'Crossover diagram': 'Schema van de crossover',
+    'Put the wiring diagram of the crossover on the worksheet, beside the panels of the cabinet':
+        'Het schema van de crossover op het werkblad zetten, naast de panelen van de kast',
+    'Copy shop list': 'Inkooplijst kopiëren',
+    'Put the shop list of the crossover on the clipboard, with a tab between the columns, so it '
+    'is a table in a spreadsheet':
+        'De inkooplijst van de crossover op het klembord zetten, met een tab tussen de kolommen, '
+        'dus als tabel in een spreadsheet',
+    'the shop list is on the clipboard': 'de inkooplijst staat op het klembord',
+    'The shop list of the crossover is on the clipboard.':
+        'De inkooplijst van de crossover staat op het klembord.',
+    'Ref': 'Ref.',
+    'Burns': 'Verbrandt',
+    'Where': 'Waar',
+    'Wire the horn driver in reverse (+ to the return)':
+        'Sluit de hoornluidspreker omgekeerd aan (+ aan de retour)',
+    'The crossover could not be drawn.': 'De crossover kon niet getekend worden.',
+    '{n} path of the crossover diagram on the worksheet':
+        '{n} pad van het schema van de crossover op het werkblad',
+    '{n} paths of the crossover diagram on the worksheet':
+        '{n} paden van het schema van de crossover op het werkblad',
     'Building the waveguide…': 'De hoorn opbouwen…',
     '{p} dummy driver': '{p} dummy-luidspreker',
     '{p} dummy drivers': '{p} dummy-luidsprekers',
