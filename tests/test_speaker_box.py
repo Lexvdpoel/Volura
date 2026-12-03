@@ -9,7 +9,8 @@ cm2 and millimetres, so the first thing to check is that a group of drivers is i
 the circuit expects and that `n` drivers add the way they do in a real box. Then the curves:
 twice the power is three decibels, a cabinet on the floor is six decibels louder than free
 air, the subsonic filter and the low-pass are the Butterworth they claim to be, and two
-drivers at the same power give three decibels more.
+drivers at the same power give three decibels more, and a cabinet that stands free loses its
+low end to the edges of its own front.
 
 *The size.* The net air is what the alignment asked for, after the driver, the port and the
 bracing have taken their room; the depth is never less than the magnet; a duct is built in
@@ -37,6 +38,7 @@ import numpy as np  # noqa: E402
 import pytest  # noqa: E402
 
 from volura import boxgen  # noqa: E402
+from volura import speaker_baffle as bs  # noqa: E402
 from volura import speaker_box as sb  # noqa: E402
 from volura import speaker_dsp as sd  # noqa: E402
 from volura.speaker_drivers import KNOWN, Driver, find_driver  # noqa: E402
@@ -238,6 +240,47 @@ def test_a_cabinet_on_the_floor_is_six_decibels_louder_than_free_air():
     box = sb.bandwidth(VENTED)["plateau"]
     free = sb.bandwidth(VENTED.with_(free_space=True))["plateau"]
     assert box - free == pytest.approx(20.0 * math.log10(2.0), abs=0.05)
+
+
+def test_a_cabinet_that_stands_free_loses_its_low_end_to_its_own_front():
+    """The edges of the front do the work of the floor, but only above the step of the front:
+    down low the wave goes round the cabinet and what is left is the free field of the driver."""
+    fr = np.geomspace(20.0, 20000.0, 400)
+    floor = sb.response(DRV, VENTED, freqs=fr)["spl"]
+    air = sb.response(DRV, VENTED.with_(free_space=True), freqs=fr)["spl"]
+    free = sb.response(DRV, VENTED.with_(space="edges"), freqs=fr)["spl"]
+    assert free[0] == pytest.approx(air[0], abs=1.0)
+    assert free[-1] == pytest.approx(floor[-1], abs=0.5)
+    assert free[0] - floor[0] == pytest.approx(-20.0 * math.log10(2.0), abs=1.0)
+    assert sb.bandwidth(VENTED.with_(space="edges"))["f3"] > sb.bandwidth(VENTED)["f3"]
+
+
+def test_the_step_of_a_cabinet_that_stands_free_is_the_model_of_its_front():
+    """The step is not a curve fitted to the response: it is the same diffraction the module of
+    the edges works out from the front of the cabinet that part 1 builds anyway."""
+    fr = np.geomspace(20.0, 20000.0, 400)
+    d = VENTED.with_(space="edges")
+    floor = sb.response(DRV, VENTED, freqs=fr)["spl"]
+    free = sb.response(DRV, d, freqs=fr)["spl"]
+    front = bs.for_box(d)
+    assert free - floor == pytest.approx(bs.model_db(front, fr, d.distance_used), abs=1e-9)
+    step = bs.model_step(front, d.distance_used)
+    rule = bs.step_frequency(front["width"], front["height"])
+    assert 0.5 * rule < step < 1.5 * rule
+
+
+def test_the_space_a_cabinet_stands_in_keeps_the_yes_no_it_had_before():
+    assert sb.Design(DRV).space == "floor" and sb.Design(DRV).free_space is False
+    assert sb.Design(DRV, free_space=True).space == "free"
+    assert VENTED.with_(free_space=True).space == "free"
+    standing = VENTED.with_(space="edges")
+    assert standing.free_space is True
+    assert sb.clamp(standing).space == "edges"
+    assert sb.clamp(VENTED.with_(space="hallway")).space == "floor"
+    fr = [40.0, 400.0, 4000.0]
+    by_yes = sb.response(DRV, VENTED.with_(free_space=True), freqs=fr)["spl"]
+    by_name = sb.response(DRV, VENTED.with_(space="free"), freqs=fr)["spl"]
+    assert by_name == pytest.approx(by_yes)
 
 
 def test_two_drivers_at_the_same_power_give_three_decibels_more():

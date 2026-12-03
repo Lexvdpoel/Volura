@@ -6,6 +6,11 @@ What changed in each version of Volura. Downloads are on the
 ## Unreleased
 
 ### New
+- **Free standing cabinet**: the cabinet page asks where the box stands - *on the floor*, *free air*
+  or *free standing (cabinet edges)*. The last of those no longer promises a flat 6 dB but models
+  the diffraction of the edges of the front this cabinet really has: the step lies where the width,
+  the height and the routed or chamfered edges of that front put it, a *Baffle* curve shows what
+  those edges take off and give back, and a top is modelled on the bigger front of its waveguide.
 - **DSP chain**: a *DSP* page for the sealed, vented and passive-radiator box holds a chain of
   blocks (parametric EQ, shelves, high and low pass, notch, all-pass, Linkwitz transform with
   *From the box*, gain, delay and polarity). The Response graph shows the chain as the digital

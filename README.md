@@ -954,7 +954,11 @@ gets for free.
   the amplifier and the cabinet, whose ohm go off the damping; the same tab can compute with the
   coil of the driver hot at full power, which takes a few decibel off the maximum where the watts
   run out and leaves nothing where the cone does, and the graph of the maximum then draws the cold
-  coil of the datasheet beside it as a dashed line;
+  coil of the datasheet beside it as a dashed line; the same page says where the cabinet stands -
+  *on the floor*, *free air* or *free standing (cabinet edges)* - and the last of those does not
+  promise a flat 6 dB but models the diffraction of the edges of the front the cabinet really has,
+  which puts the baffle step where the width, the height and the rounded or chamfered edges of that
+  front put it and draws a curve of what those edges take off the low end;
   on the *DSP* tab stands the chain that runs before the amplifier - a peaking filter, a
   gain, a high or low shelf, a notch, an all-pass, a delay, a polarity flip, a Linkwitz transform
   that takes its two numbers from the sealed box of the fields, and the high- and low-pass of a

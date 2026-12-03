@@ -713,6 +713,38 @@ def test_every_graph_of_a_cabinet_draws_a_line_of_its_own(no_speaker_settings):
         assert np.all(np.isfinite(delay)) and float(np.max(delay)) > 0.5
 
 
+def test_a_cabinet_that_stands_free_shows_what_the_edges_of_its_front_do(no_speaker_settings):
+    """Where a cabinet stands is one choice of three, and the graph and the number of the step
+    come with the free standing one only: on the floor and in free air nothing is modelled."""
+    with speaker_dialog() as dlg:
+        dlg._set_data(dlg.box, "sealed")
+        dlg._set_data(dlg.alignment, "manual")
+        dlg.vb.setValue(20.0)
+        dlg._recompute()
+        page = dlg.cabinet_space.parentWidget()
+        assert dlg.cabinet_space.isVisibleTo(page)
+        assert not dlg.free_space.isVisibleTo(page)
+        assert dlg.design().space == "floor"
+        assert not dlg.graph_tabs.isTabVisible(graph_tab(dlg, "baffle_db"))
+        flat = np.asarray(dlg.curves()["baffle_db"], dtype=float)
+        assert flat.shape == np.asarray(dlg.curves()["freqs"], dtype=float).shape
+        assert np.all(flat == 0.0)
+        on_the_floor = dlg.design()
+        dlg._set_data(dlg.cabinet_space, "edges")
+        dlg._recompute()
+        assert dlg.design().space == "edges"
+        assert dlg.graph_tabs.isTabVisible(graph_tab(dlg, "baffle_db"))
+        dlg.graph_tabs.setCurrentIndex(graph_tab(dlg, "baffle_db"))
+        assert dlg.graph.key == "baffle_db"
+        step = np.asarray(dlg.curves()["baffle_db"], dtype=float)
+        assert float(np.min(step)) < -3.0 and float(np.max(step)) < 3.0
+        assert step.shape == flat.shape
+        assert (speaker_box.bandwidth(dlg.design())["f3"]
+                > speaker_box.bandwidth(on_the_floor)["f3"])
+        assert (len(speaker_box.summary(dlg.design()))
+                == len(speaker_box.summary(on_the_floor)) + 1)
+
+
 def _ink(px, colour: str) -> int:
     """How many pixels are of one colour, within a little: a line is painted with antialiasing,
     so only its core is exactly the colour of the pen."""
@@ -799,14 +831,15 @@ def test_a_graph_whose_curve_is_not_there_says_so_rather_than_crash(no_speaker_s
 @pytest.mark.parametrize("box", ("front_horn", "tapped_horn"))
 def test_a_horn_shows_only_the_graphs_its_model_knows(no_speaker_settings, box):
     """The lumped model of a horn carries no force of the cone and no curve of the amplifier;
-    those tabs may not stand there empty."""
+    those tabs may not stand there empty; and the edges of a cabinet front are nothing the lumped
+    model of a horn knows, so that graph has no curve to show either."""
     with speaker_dialog() as dlg:
         dlg._set_data(dlg.box, box)
         dlg._recompute()
         curves = dlg.curves()
         hidden = {key for key, *_rest in speaker_dialogs.GRAPHS
                   if not dlg.graph_tabs.isTabVisible(graph_tab(dlg, key))}
-        assert hidden == {"force_n", "current_a"}
+        assert hidden == {"force_n", "current_a", "baffle_db"}
         grid = np.asarray(curves["freqs"], dtype=float).shape
         for key, _label, _unit in speaker_dialogs.GRAPHS:
             if key in hidden:

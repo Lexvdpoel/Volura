@@ -69,6 +69,7 @@ import manifold3d as mf
 from . import boxgen
 from . import joints
 from . import speaker_air as sa
+from . import speaker_baffle
 from . import speaker_box as sb
 from . import speaker_horn as sh
 from .i18n import tr
@@ -1017,6 +1018,11 @@ BAFFLE_STEP_K = 115.0
 #: dB, what the baffle step network takes off above the step: a resistor of the woofer's own
 #: resistance in series halves the voltage
 BSC_DB = 20.0 * math.log10(2.0)
+#: a top lets its mouth into one of the rooms of `speaker_horn`, and may also stand free in the
+#: room with the edges of its own front doing the work of the baffle step; that last one is a
+#: place of `speaker_box` and not a room, so the mouth of such a top takes the half space of the
+#: floor it always had
+SPACES = tuple(sh.SPACES) + ("edges",)
 
 
 class Design:
@@ -1037,6 +1043,10 @@ class Design:
     the room of `speaker_air.DEFAULT`; `added_mass` grams of extra moving mass on every cone;
     `distance` the metre the curves of the sound are quoted at; and `r_source` the ohm of the
     amplifier and its cable. See `speaker_box.Design`, of which these are the same four.
+
+    `space` is the room the mouth of the waveguide opens in, as in `speaker_horn`, and where the
+    top stands: `speaker_box.SPACES` adds the free standing one to those rooms, and there the
+    edges of the front of the top do the work of the baffle step.
     """
 
     def __init__(self, driver: Driver, cd: CompressionDriver, count: int = 1,
@@ -1092,7 +1102,7 @@ class Design:
         self.pad = _num(pad, tr("Attenuation"))
         self.zobel = bool(zobel)
         self.cd_offset = _num(cd_offset, tr("Driver offset"))
-        self.space = space if space in sh.SPACES else "half"
+        self.space = space if space in SPACES else "half"
         self.air = air if isinstance(air, sa.Air) else sa.DEFAULT
         self.added_mass = max(0.0, _num(added_mass, tr("Extra cone mass")))
         self.distance = _num(distance, tr("Listening distance"))
@@ -1189,7 +1199,7 @@ def clamp(design: Design) -> Design:
     elif design.port_kind == "slot":
         out.port_count = 1
     out.port_side = design.port_side if design.port_side in ("bottom", "side") else "bottom"
-    out.space = design.space if design.space in sh.SPACES else "half"
+    out.space = design.space if design.space in SPACES else "half"
     out.order = design.order if design.order in ORDERS else "LR4"
     out.th_h = _angle(design.th_h, TH_H, TH_H_MIN, TH_H_MAX)
     out.th_v = _angle(design.th_v, TH_V, TH_V_MIN, TH_V_MAX)
@@ -1297,7 +1307,10 @@ def box_design(design: Design, aligned: bool = True, fit: bool = True) -> sb.Des
     `prefilter` applies it to both branches once; a design without a volume or without a
     tuning gets them from its alignment, as the curves of part 1 do. The kind is "bass", the
     nearest cabinet Volura knows: a top is not a cabinet of part 1, and the kind of a design
-    only decides the default low-pass, which is switched off anyway.
+    only decides the default low-pass, which is switched off anyway. The box of part 1 is not the
+    front of the top: the waveguide and the bed make that one bigger, so the edges of the front
+    are modelled for the top alone and part 1 only learns whether the top stands on the floor or
+    not.
     """
     d = clamp(design)
     out = sb.Design(d.driver.with_qts(), count=d.count, wiring=d.wiring, kind="bass",
@@ -1862,7 +1875,7 @@ def parts(design: Design) -> dict:
         # bass, above the baffle step the resistor of the woofer's own resistance takes 6 dB
         # off what the step adds - for a top that stands free
         r = rl
-        l = r / (2.0 * math.pi * baffle_step(d))
+        l = r / (2.0 * math.pi * front_step(d))
         lp = [("s", "LR", (l, r))] + lp
         lp_real = [("s", "LR", (coil(l), preferred(r)))] + lp_real
     pad = pad_of(d)
@@ -1987,6 +2000,41 @@ def baffle_shelf(design: Design, freqs) -> np.ndarray:
     return (s + wa) / (s + 2.0 * wa)
 
 
+def baffle_db(design: Design, freqs) -> np.ndarray:
+    """The dB the front of a top does to the woofer in it: nothing at all when the top stands on
+    the floor, the shelf of `baffle_shelf` when it stands free, and the edges of that front the
+    way they are really shaped for a top that stands free with its edges asked for by name."""
+    d = clamp(design)
+    f = np.maximum(np.asarray(freqs, dtype=float), 0.1)
+    if d.space == "edges":
+        return speaker_baffle.model_db(speaker_baffle.for_top(d), f, sb.R_MIC)
+    if d.free_space:
+        return 20.0 * np.log10(np.maximum(np.abs(baffle_shelf(d, f)), 1e-12))
+    return np.zeros(f.shape, dtype=float)
+
+
+def baffle_loss(design: Design, freqs) -> np.ndarray:
+    """What `woofer_pressure` multiplies the pressure of the half space by: the shelf of
+    `baffle_shelf` with the phase that belongs to it, or the model of the edges of the front,
+    which knows levels and not phases and so comes without one."""
+    d = clamp(design)
+    f = np.maximum(np.asarray(freqs, dtype=float), 0.1)
+    if d.space == "edges":
+        return 10.0 ** (baffle_db(d, f) / 20.0)
+    return baffle_shelf(d, f) if d.free_space else np.ones(f.shape, dtype=complex)
+
+
+def front_step(design: Design) -> float:
+    """Hz, where the front of this top stops holding the sound in front of it: the 3 dB of the
+    model of its edges for a top that stands free with those edges asked for by name, and the
+    rule of `baffle_step` for every other top and when the model finds no step in the band."""
+    d = clamp(design)
+    if d.space != "edges":
+        return baffle_step(d)
+    step = speaker_baffle.model_step(speaker_baffle.for_top(d), sb.R_MIC)
+    return step if step > 0.0 else baffle_step(d)
+
+
 def woofer_pressure(design: Design, freqs) -> np.ndarray:
     """Pa (complex) at one metre of one volt at the terminals of the woofer in its box.
 
@@ -2006,10 +2054,11 @@ def woofer_pressure(design: Design, freqs) -> np.ndarray:
     _ud, _up, u0, _zb = sb.loop_currents(bd, f, 1.0, filtered=False)
     u = u0 / math.sqrt(max(e["re_amp"], 1e-3))
     # on the floor the floor holds the sound in front at every frequency; standing free the
-    # front only does so above the baffle step, and below it the woofer loses its 6 dB
+    # front only does so above the baffle step, and below it the woofer loses its 6 dB - or what
+    # the edges of that front really take, once the shape of those edges is asked for by name
     area = 2.0 * math.pi * sb.R_MIC
     p = 2j * math.pi * f * d.rho * u / area
-    return p * baffle_shelf(d, f) if d.free_space else p
+    return p * baffle_loss(d, f)
 
 
 def qsec(kind: str, f0: float, freqs, q: float) -> np.ndarray:
@@ -2167,7 +2216,9 @@ def response(design: Design, freqs=None, volts: float = SENS_VOLTS) -> dict:
     the first limit is reached - the cone of the woofer at Xmax or either coil at its rating -
     `max_spl_v` the volts at the input that do it, `max_spl_limit` which of the limits rules at
     every frequency and `max_spl_text` the sentence of it; `phase_deg` is the phase of the two
-    branches together and `delay_ms` the group delay they give.
+    branches together and `delay_ms` the group delay they give. `baffle_db` is what the front of
+    the top does to its woofer on its own: nothing on the floor, the shelf of `baffle_shelf`
+    standing free, and the edges of the front itself for a top that stands free with them modelled.
     """
     d = clamp(design)
     f = frequencies() if freqs is None else np.asarray(freqs, dtype=float)
@@ -2199,7 +2250,7 @@ def response(design: Design, freqs=None, volts: float = SENS_VOLTS) -> dict:
          "sensitivity": plateau(f, out[True]["spl"], d)
          + 20.0 * math.log10(max(0.01, d.distance_used)), "pad_db": pad_db(d),
          "pad_need": pad_need(d), "fx": d.fx_used, "order": d.order,
-         "cutoff": waveguide_cutoff(d)}
+         "cutoff": waveguide_cutoff(d), "baffle_db": baffle_db(d, f)}
     r.update(_max_spl(d, f, out[True]["spl"], net, v))
     r["phase_deg"], r["delay_ms"] = sb.phase_delay(summed, f)
     return r
@@ -2280,8 +2331,11 @@ def summary(design: Design) -> list:
                 v=round(r["sensitivity"], 1), volts=f"{r['volts']:g}")),
             (tr("Impedance"), tr("{nom} ohm nominal, {min} ohm minimum").format(
                 nom=round(r["z_nominal"]), min=round(r["z_min"], 1)))]
-    step = tr("{f} Hz").format(f=round(baffle_step(d)))
-    if d.free_space:
+    step = tr("{f} Hz").format(f=round(front_step(d)))
+    if d.space == "edges":
+        step += " " + (tr("- the edges of the front do it, and the network keeps the level")
+                       if d.bsc else tr("- the edges of the front do it, as that front is shaped"))
+    elif d.free_space:
         step += " " + (tr("- standing free, the network keeps the level") if d.bsc else
                        tr("- standing free, the woofer is 6 dB softer below it"))
     rows.append((tr("Baffle step"), step))

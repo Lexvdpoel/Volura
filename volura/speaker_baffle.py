@@ -13,7 +13,8 @@ edge_radius_mm is the roundover the router cuts: it spreads the edge sources
 over a range of extra ways about the radius wide, which softens that ripple
 above c / (2 * pi * r).
 
-No Qt here: the cabinet geometry comes in as plain numbers.
+No Qt here: the cabinet geometry comes in as plain numbers, or is read from the cabinet of a
+design by for_box() and for_top().
 """
 
 import math
@@ -22,6 +23,18 @@ import numpy as np
 
 C = 343.0  # m/s, the speed of sound used by the loudspeaker models
 STEP_K = 115.0  # Hz m, the baffle step of a front W metres wide lies near 115 / W
+#: m, the listening distance the effect of a real cabinet is worked out at: on the axis, where
+#: a cabinet is heard
+EFFECT_DISTANCE = 2.0
+#: Hz, the band over which model_step walks the curve of a cabinet
+STEP_LO, STEP_HI = 20.0, 3000.0
+#: times the rule step of a front above which its curve has the plateau of the free field back;
+#: model_db widens a band that stops lower than that
+HIGH_FACTOR = 8.0
+#: the fronts whose curve model_db has worked out, so that a dialog that asks for the same front
+#: again on every keystroke does not pay for the ring of edges twice
+_MODEL_CACHE: dict = {}
+MODEL_CACHE_MAX = 24
 
 
 def _piston(x):
@@ -227,3 +240,126 @@ def effect_db(width_mm, height_mm, x_mm, y_mm, radius_mm, freqs, distance=2.0,
     e = diffraction(width_mm, height_mm, x_mm, y_mm, radius_mm, freqs, distance,
                     angle_deg, edge_radius_mm)
     return 20.0 * np.log10(np.maximum(np.abs(e), 1e-12))
+
+
+def for_box(design) -> dict:
+    """The front of a cabinet of part 1, as the plain numbers this module works on.
+
+    speaker_box.cabinet knows the box: its outer front and the seat of every driver on the
+    baffle.  Here that becomes the size of the front, the place of every driver from its centre
+    and the radius of the cone out of its Sd.  A box of part 1 has its edges square, so its
+    roundover is 0; for_top does have one.
+    """
+    from . import speaker_box as sb
+    cab = sb.cabinet(design)
+    bw, _bd, bh = (float(v) for v in cab["inner"])
+    places = sb._baffle_layout(cab, bw, bh)["drivers"]
+    return _front_of(cab, places, sb.elements(cab["design"])["sd_one"], 0.0)
+
+
+def for_top(design) -> dict:
+    """The front of a top: the cabinet of for_box, with the roundover the router cuts on it.
+
+    The woofer is what stands low on that front and needs the baffle step, so it is the source
+    here; the mouth of the waveguide sits above it and is held by the same front.
+    """
+    from . import speaker_box as sb
+    from . import speaker_top as st
+    cab = st.cabinet(design)
+    d = st.clamp(design)
+    edge = float(d.edge_r) if d.edge == "round" else 0.0
+    return _front_of(cab, cab["layout"]["drivers"],
+                     sb.elements(st.box_design(d))["sd_one"], edge)
+
+
+def _front_of(cab: dict, places, sd_one: float, edge_mm: float) -> dict:
+    """The front of a cabinet dict: width and height the outer front, drivers the place of every
+    driver on it from its centre, radius the cone and edge the roundover, all in millimetres.
+
+    The walls are as thick as each other, so the centre of the outer front is the centre of the
+    baffle the layout was worked out in.  A design whose drivers have no place yet leaves the
+    middle of the front.
+    """
+    outer, inner = cab["outer"], cab["inner"]
+    spots = [(float(x) - 0.5 * float(inner[0]), float(y) - 0.5 * float(inner[2]))
+             for x, y in places]
+    return {"width": float(outer[0]), "height": float(outer[2]),
+            "drivers": spots or [(0.0, 0.0)],
+            "radius": math.sqrt(max(float(sd_one), 0.0) / math.pi) * 1000.0,
+            "edge": max(0.0, float(edge_mm))}
+
+
+def _front_key(front: dict):
+    """A front as a key of the cache: the same numbers the same cabinet gives twice."""
+    return (float(front["width"]), float(front["height"]),
+            tuple((round(float(x), 6), round(float(y), 6)) for x, y in front["drivers"]),
+            float(front["radius"]), float(front["edge"]))
+
+
+def model_db(front: dict, freqs, distance=EFFECT_DISTANCE, angle_deg=0.0) -> np.ndarray:
+    """The effect of the front of a design from for_box or for_top, in dB.
+
+    Drivers in one box are driven alike, so the waves of the fronts they each see are added as
+    waves.  A front with no driver on it does not get in the way of anything and gives 0 dB.
+    The delays of the ring are binned by the wavelength of the highest frequency of the band, so
+    a band that stops below the plateau of the front is worked out over a wider band and read
+    back at the frequencies that were asked for.
+
+    The curve of a front over one and the same band is kept: the dialog wants it again on every
+    keystroke, and the ring of edge sources is the work of it.
+    """
+    f = np.atleast_1d(np.asarray(freqs, dtype=float))
+    if f.size == 0:
+        return np.zeros(f.shape, dtype=float)
+    if not front["drivers"]:
+        return np.zeros(f.shape, dtype=float)
+    key = (_front_key(front), float(distance), float(angle_deg), f.shape, f.tobytes())
+    hit = _MODEL_CACHE.get(key)
+    if hit is not None:
+        return hit.copy()
+    step = step_frequency(front["width"], front["height"])
+    high = max(HIGH_FACTOR * step, STEP_HI)
+    asked = f[f > 0.0]
+    lo = float(np.min(asked)) if asked.size else STEP_LO
+    if float(np.max(f)) >= high or high <= lo:
+        out = _model_on(front, f, distance, angle_deg)
+    else:
+        grid = np.geomspace(lo, high, max(240, f.size))
+        out = np.interp(f, grid, _model_on(front, grid, distance, angle_deg))
+    if len(_MODEL_CACHE) >= MODEL_CACHE_MAX:
+        _MODEL_CACHE.clear()
+    _MODEL_CACHE[key] = out
+    return out.copy()
+
+
+def _model_on(front: dict, freqs, distance: float, angle_deg: float) -> np.ndarray:
+    """The curve of the front over a band that is wide enough to resolve the ring of edges."""
+    f = np.atleast_1d(np.asarray(freqs, dtype=float))
+    if not front["drivers"]:
+        return np.zeros(f.shape, dtype=float)
+    total = np.zeros(f.shape, dtype=complex)
+    for x, y in front["drivers"]:
+        total = total + diffraction(front["width"], front["height"], x, y, front["radius"],
+                                    f, distance, angle_deg, front["edge"])
+    total = total / float(len(front["drivers"]))
+    return 20.0 * np.log10(np.maximum(np.abs(total), 1e-12))
+
+
+def model_step(front: dict, distance=EFFECT_DISTANCE) -> float:
+    """Hz, where the front of a design stops holding the sound in front of it: the first -3 dB
+    crossing of its own curve.
+
+    This is the step of this front, with the ripple its geometry makes, where step_frequency is
+    the rule of thumb of a front as wide as it is.  0.0 when the curve does not cross -3 dB in
+    the band: a front with no size, or one so big that its edges never get their 6 dB back.
+    """
+    if step_frequency(front["width"], front["height"]) <= 0.0:
+        return 0.0
+    f = np.geomspace(STEP_LO, STEP_HI, 240)
+    db = model_db(front, f, distance)
+    for i in range(len(f) - 1):
+        if db[i] <= -3.0 < db[i + 1]:
+            w = (-3.0 - db[i]) / (db[i + 1] - db[i])
+            mid = np.log(f[i]) + w * (np.log(f[i + 1]) - np.log(f[i]))
+            return float(np.exp(mid))
+    return 0.0

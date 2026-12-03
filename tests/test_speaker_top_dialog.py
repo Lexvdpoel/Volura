@@ -175,11 +175,50 @@ def test_a_top_replaces_the_type_of_box_by_the_box_of_the_woofer(no_speaker_sett
         assert not dlg.top_graph.isHidden()
         shown = [speaker_dialogs.GRAPHS[i][0] for i in range(dlg.graph_tabs.count())
                  if dlg.graph_tabs.isTabVisible(i)]
-        assert shown == list(speaker_dialogs.TOP_GRAPHS)
+        assert shown == [key for key, *_ in speaker_dialogs.GRAPHS
+                         if key in speaker_dialogs.TOP_GRAPHS and key != "baffle_db"]
+        page = dlg.cabinet_space.parentWidget()
+        assert dlg.cabinet_space.isVisibleTo(page) and not dlg.free_space.isVisibleTo(page)
         assert dlg.alignment.isEnabled() and dlg.shape.isEnabled()
         assert dlg.hipass.isEnabled() and not dlg.lowpass.isEnabled()
         assert dlg.top_box.currentData() == "vented"
         assert dlg.order.currentData() == "LR4" and dlg.wg_joint.currentData() == "pennen"
+
+
+def test_a_top_that_stands_free_models_the_edges_of_its_front(no_speaker_settings):
+    """The three places of part 1 come to the top page too. On the floor the curve of the front
+    says nothing and stays away; free standing draws it and says in the step that it is the shape
+    of that front that does the work."""
+    with speaker_dialog() as dlg:
+        top_fields(dlg)
+        dlg._recompute()
+        assert dlg.design().space == "half"
+        assert all(v == 0.0 for v in list(dlg.curves()["baffle_db"]))
+        assert not dlg.graph_tabs.isTabVisible(graph_tab(dlg, "baffle_db"))
+        dlg._set_data(dlg.cabinet_space, "edges")
+        dlg._recompute()
+        assert dlg.design().space == "edges" and dlg.design().free_space
+        assert dlg.graph_tabs.isTabVisible(graph_tab(dlg, "baffle_db"))
+        dlg.graph_tabs.setCurrentIndex(graph_tab(dlg, "baffle_db"))
+        assert dlg.top_curve.key == "baffle_db"
+        assert not dlg.top_curve.isHidden() and dlg.top_graph.isHidden()
+        curve = list(dlg.curves()["baffle_db"])
+        assert min(curve) < -3.0 and max(curve) < 3.0
+        dlg.top_curve.resize(520, 300)
+        assert not dlg.top_curve.grab().isNull()
+        step = dict(speaker_top.summary(dlg.design()))[speaker_top.tr("Baffle step")]
+        floor = dict(speaker_top.summary(
+            dlg.design().with_(space="half", free_space=False)))[speaker_top.tr("Baffle step")]
+        assert str(round(speaker_top.front_step(dlg.design()))) in step and step != floor
+        # free air is no room for the mouth, so it stays the flat shelf it always was
+        dlg._set_data(dlg.cabinet_space, "free")
+        dlg._recompute()
+        assert dlg.design().space == "half" and dlg.design().free_space
+        dlg._set_data(dlg.cabinet_space, "floor")
+        dlg._recompute()
+        assert dlg.design().space == "half" and not dlg.design().free_space
+        assert dlg._graph_key() != "baffle_db"
+        assert not dlg.graph_tabs.isTabVisible(graph_tab(dlg, "baffle_db"))
 
 
 def test_turning_back_to_a_box_leaves_part_1_as_it_was(no_speaker_settings):
@@ -194,7 +233,9 @@ def test_turning_back_to_a_box_leaves_part_1_as_it_was(no_speaker_settings):
         assert not dlg.result_tabs.isTabVisible(dlg._parts_tab)
         assert not dlg.graph_tabs.isHidden() and dlg.top_graph.isHidden()
         assert dlg.top_curve.isHidden()
-        assert all(dlg.graph_tabs.isTabVisible(i) for i in range(dlg.graph_tabs.count()))
+        assert all(dlg.graph_tabs.isTabVisible(i) for i in range(dlg.graph_tabs.count())
+                   if speaker_dialogs.GRAPHS[i][0] != "baffle_db")
+        assert not dlg.graph_tabs.isTabVisible(graph_tab(dlg, "baffle_db"))
         assert dlg.wg_note.text() == "" and dlg.wg_pieces_note.text() == ""
         box = speaker_dialogs.design_from_options(dlg.options())
         assert not isinstance(box, speaker_top.Design) and box.box == "vented"

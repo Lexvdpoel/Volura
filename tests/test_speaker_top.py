@@ -33,7 +33,9 @@ import numpy as np  # noqa: E402
 import pytest  # noqa: E402
 
 from volura import joints  # noqa: E402
+from volura import speaker_baffle  # noqa: E402
 from volura import speaker_box as sb  # noqa: E402
+from volura import speaker_horn as sh  # noqa: E402
 from volura import speaker_top as st  # noqa: E402
 from volura.speaker_drivers import Driver, find_driver  # noqa: E402
 from volura.vector2d import polygon_area  # noqa: E402
@@ -890,6 +892,83 @@ def test_the_baffle_step_network_passes_the_bass_and_takes_6_db_above_the_step()
     assert st.pad_need(d) == pytest.approx(st.pad_need(d.with_(bsc=False)) + st.BSC_DB)
     rows = [e for e in st.elements(d) if e["what"] == st.tr("Baffle step network")]
     assert len(rows) == 1 and "mH" in rows[0]["value"] and "ohm" in rows[0]["value"]
+
+
+def test_a_top_that_stands_free_loses_what_the_edges_of_its_own_front_take():
+    """The free standing place for a top is not the flat 6 dB of `baffle_shelf` but the model of
+    the front of that top: the waveguide and the bed make that front bigger than the box of part 1
+    that hides inside it, and the step lies where its shape puts it."""
+    d = BASE.with_(space="edges")
+    assert st.clamp(d).space == "edges"
+    assert st.clamp(BASE.with_(space="none")).space == "half"      # none is not a place
+    r = st.response(d)
+    assert np.allclose(r["baffle_db"], speaker_baffle.model_db(speaker_baffle.for_top(d),
+                                                               r["freqs"], sb.R_MIC))
+    assert float(np.min(r["baffle_db"])) < -4.0 and -1.0 < float(np.max(r["baffle_db"])) < 3.0
+    assert st.front_step(d) == pytest.approx(
+        speaker_baffle.model_step(speaker_baffle.for_top(d), sb.R_MIC))
+    floor = np.abs(st.woofer_pressure(BASE, r["freqs"]))
+    assert np.allclose(np.abs(st.woofer_pressure(d, r["freqs"])) / floor,
+                       10.0 ** (r["baffle_db"] / 20.0))
+    # the mouth of the waveguide still opens in the half space of the floor it does not stand on:
+    # `speaker_horn` does not know the free standing place and falls back on the floor
+    assert st.waveguide(d)["space"] == "edges"
+    a = sh.mouth_load(0.01, np.array([400.0]), "edges")
+    b = sh.mouth_load(0.01, np.array([400.0]), "half")
+    assert np.max(np.abs(a - b)) < 1e-12
+
+
+def test_a_top_on_the_floor_has_nothing_to_show_of_the_edges_of_its_front():
+    """The curve of the front is there for the graph of every top, and on the floor it says
+    "nothing" the whole band over; free air stays the flat shelf of 6 dB it always was."""
+    r = st.response(BASE)
+    assert np.all(r["baffle_db"] == 0.0)
+    shelf = st.response(BASE.with_(free_space=True))["baffle_db"]
+    assert np.allclose(shelf, 20.0 * np.log10(np.abs(st.baffle_shelf(BASE, r["freqs"]))))
+    assert st.baffle_db(BASE, []).size == 0
+    assert st.baffle_db(BASE.with_(space="edges"), []).size == 0
+    # zero and negative frequencies come out of an empty band; they must not make a nan
+    assert np.all(np.isfinite(st.baffle_db(BASE.with_(space="edges"), [0.0, -5.0])))
+
+
+def test_a_free_standing_top_with_a_recessed_front_is_still_modelled():
+    """A front that stands 30 mm in from the edges of its frame is a deeper box, not a smaller
+    baffle: the edges that diffract are the outer ones, and nothing in the model falls over."""
+    deep = BASE.with_(space="edges", recess=30.0)
+    assert st.cabinet(deep)["outer"][1] == pytest.approx(st.cabinet(BASE)["outer"][1] + 30.0)
+    r = st.response(deep)
+    assert np.all(np.isfinite(r["baffle_db"])) and np.all(np.isfinite(r["spl"]))
+    assert st.front_step(deep) > 0.0 and st.front_step(deep) == st.front_step(
+        BASE.with_(space="edges"))
+
+
+def test_the_roundover_of_the_front_softens_the_step_of_a_top_that_stands_free():
+    d = TINY.with_(space="edges")
+    square = st.response(d)["baffle_db"]
+    routed = st.response(d.with_(edge="round", edge_r=18.0))["baffle_db"]
+    assert float(np.max(routed)) < float(np.max(square))
+    assert float(np.std(routed)) < float(np.std(square))
+
+
+def test_the_network_of_a_free_standing_top_follows_the_step_it_models():
+    d = BASE.with_(space="edges", bsc=True)
+    _pos, _kind, (l, r) = st.parts(d)["lp"][0]
+    assert l == pytest.approx(r / (2.0 * math.pi * st.front_step(d)))
+    assert st.front_step(d) != st.baffle_step(d)
+    # a top that models no edges keeps the network of the rule it always had
+    _p, _k, (l2, r2) = st.parts(BASE.with_(free_space=True, bsc=True))["lp"][0]
+    assert l2 == pytest.approx(r2 / (2.0 * math.pi * st.baffle_step(BASE)))
+
+
+def test_the_summary_of_a_free_standing_top_names_the_shape_of_its_front():
+    d = BASE.with_(space="edges")
+    step = st.tr("{f} Hz").format(f=round(st.front_step(d)))
+    assert dict(st.summary(d))[st.tr("Baffle step")] == step + " " + st.tr(
+        "- the edges of the front do it, as that front is shaped")
+    assert dict(st.summary(d.with_(bsc=True)))[st.tr("Baffle step")] == step + " " + st.tr(
+        "- the edges of the front do it, and the network keeps the level")
+    assert dict(st.summary(BASE))[st.tr("Baffle step")] == st.tr("{f} Hz").format(
+        f=round(st.baffle_step(BASE)))
 
 
 @pytest.mark.parametrize("edge,area", (("chamfer", lambda r: r * r / 2.0),

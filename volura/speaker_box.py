@@ -96,7 +96,7 @@ import math
 import numpy as np
 import manifold3d as mf
 
-from . import boxgen, speaker_air as sa, speaker_dsp as sdsp
+from . import boxgen, speaker_air as sa, speaker_baffle, speaker_dsp as sdsp
 from .i18n import tr
 from .speaker_drivers import Driver, holes_note
 from .vector2d import Drawing, default_layer_names, polygon_area, VPath
@@ -203,6 +203,11 @@ KINDS = {
 BAND_LO, BAND_TOP = 12.0, 500.0
 #: what the box of the cabinet is: a spring, a Helmoltz resonator or a passive radiator
 BOX_TYPES = ("sealed", "vented", "passive")
+#: what the cabinet stands in: on the floor, which radiates into a half space, in free air, or
+#: standing free where the edges of its own front do the work of the step (`speaker_baffle`)
+SPACES = ("floor", "free", "edges")
+SPACE_LABELS = {"floor": tr("On the floor"), "free": tr("Free air"),
+                "edges": tr("Free standing (cabinet edges)")}
 #: how the drivers sit: none, or an isobaric pair with the second driver behind the first
 #: (`front_to_back`) or with its cone facing the cone of the first (`face_to_face`)
 ISOBARIC_KINDS = ("off", "face_to_face", "front_to_back")
@@ -428,7 +433,8 @@ class Design:
                  thickness: float = THICKNESS, joints: str = "butt",
                  material: str = BRACE_MATERIAL, shape: str = "golden",
                  lock_width: float = 0.0, lock_height: float = 0.0, extra: float = 0.0,
-                 power: float = 0.0, free_space: bool = False, filters: bool = True,
+                 power: float = 0.0, free_space: bool = None, space: str = "floor",
+                 filters: bool = True,
                  hipass: float = 0.0, lowpass: float = 0.0, dsp: tuple = (), ql: float = 0.0,
                  qp: float = QP, terminal: float = 70.0, tnuts: bool = False,
                  show_driver: bool = True, braces: bool = True, recess: float = 0.0,
@@ -466,7 +472,9 @@ class Design:
         self.lock_height = _num(lock_height, tr("Height"))
         self.extra = _num(extra, tr("Bracing"))
         self.power = _num(power, tr("Power"))
-        self.free_space = bool(free_space)
+        self.space = space if space in SPACES else "floor"
+        if free_space is not None:      # the yes/no the dialog had before the space had three ways
+            self.space = "free" if free_space else "floor"
         self.filters = bool(filters)
         self.hipass = _num(hipass, tr("High-pass"))
         self.lowpass = _num(lowpass, tr("Low-pass"))
@@ -611,6 +619,15 @@ class Design:
         the design; the datasheet `Re` of the driver when the option is off."""
         return hot_re(self.driver.re, self.coil_rise_k)
 
+    @property
+    def free_space(self) -> bool:
+        """whether the cabinet stands off the floor; the yes/no of the three ways of `space`."""
+        return self.space != "floor"
+
+    @free_space.setter
+    def free_space(self, value: bool) -> None:
+        self.space = "free" if value else "floor"
+
     def with_(self, **changes) -> "Design":
         """A copy with these attributes changed; the alignment fills in what is 0."""
         out = Design(self.driver, **{k: getattr(self, k) for k in _DESIGN_FIELDS})
@@ -622,7 +639,7 @@ class Design:
 _DESIGN_FIELDS = (
     "count", "wiring", "kind", "box", "alignment", "qtc", "vb", "fb", "port_kind",
     "port_count", "port_area", "port_side", "printed_port", "thickness", "joints",
-    "material", "shape", "lock_width", "lock_height", "extra", "power", "free_space",
+    "material", "shape", "lock_width", "lock_height", "extra", "power", "space",
     "filters",
     "hipass", "lowpass", "dsp", "ql", "qp", "terminal", "tnuts", "show_driver",
     "braces", "recess", "air", "added_mass", "distance", "r_source", "hot_coil", "isobaric",
@@ -648,6 +665,7 @@ def clamp(design: Design) -> Design:
     out.thickness = min(THICKNESS_MAX, max(THICKNESS_MIN, design.thickness))
     out.joints = design.joints if design.joints in JOINTS else "butt"
     out.material = (design.material if design.material in MATERIALS else BRACE_MATERIAL)
+    out.space = design.space if design.space in SPACES else "floor"
     out.port_count = min(4, max(1, int(design.port_count)))
     if design.port_kind == "corners":
         out.port_count = 4
@@ -1103,6 +1121,20 @@ def impedance(e: dict, design: Design, freqs, zb) -> np.ndarray:
             + e["weight"] * e["bl"] ** 2 / zm)
 
 
+def baffle_db(design: Design, freqs) -> np.ndarray:
+    """The dB the edges of the front of the cabinet add, over `freqs`.
+
+    Nothing at all when the cabinet stands on the floor or in free air: there the step is either
+    taken for granted or asked for as nothing, and the model of the front is not what the design
+    wants. A cabinet that stands free gets the curve of `speaker_baffle` for the front that
+    part 1 builds anyway, on the axis and at the listening distance the curve is quoted at.
+    """
+    f = np.asarray(freqs, dtype=float)
+    if design.space != "edges":
+        return np.zeros(f.shape, dtype=float)
+    return speaker_baffle.model_db(speaker_baffle.for_box(design), f, design.distance_used)
+
+
 def pressure_spl(design: Design, u0, freqs) -> np.ndarray:
     """The dB SPL at `design.distance` metres of a net volume velocity `u0` (m3/s, complex).
 
@@ -1110,23 +1142,41 @@ def pressure_spl(design: Design, u0, freqs) -> np.ndarray:
     space the same flow gives half the pressure, so `free_space` costs 6 dB. Every metre of
     the listening distance costs 6 dB too, which is the `20 log10 r` of a point source; the
     distance is what the dialog prints on the axis of the curve.
+
+    A cabinet that stands free has no floor to give it its 6 dB and no wall to stand
+    beside: the edges of its own front take over that work, and do it gradually, with the
+    step and the ripple of `speaker_baffle` where the shape of the front puts them. That
+    way around the front is worked out on the axis, at the listening distance of the
+    design.
     """
     f = np.asarray(freqs, dtype=float)
     w = 2.0 * math.pi * f
     r = design.distance_used
-    area = 2.0 * math.pi * r if not design.free_space else 4.0 * math.pi * r
-    return 20.0 * np.log10(np.maximum(w * design.rho * np.abs(u0) / area, 1e-30) / P_REF)
+    area = 4.0 * math.pi * r if design.space == "free" else 2.0 * math.pi * r
+    spl = 20.0 * np.log10(np.maximum(w * design.rho * np.abs(u0) / area, 1e-30) / P_REF)
+    if design.space == "edges":
+        # standing free: the edges of the front do the work the floor used to do, and the model
+        # of speaker_baffle knows at what rate and with what ripple the shape of that front
+        # does it. Its curve is referred to the infinite baffle of the half space: the 6 dB of
+        # the floor comes back above the step of the front and is gone below it, where the wave
+        # goes round the cabinet. On the axis, where a cabinet is heard, at the listening
+        # distance the curve is quoted at
+        spl = spl + baffle_db(design, f)
+    return spl
 
 
 def response(driver: Driver, design: Design, freqs=None, power=None) -> dict:
     """The curves of a design at `power` watts, as arrays over `freqs`.
 
     `spl` is the dB SPL at the listening distance of the design (half space, so a cabinet on
-    the floor; `free_space` of the design gives the free field of `4 pi r`),
+    the floor; `space` of the design gives the free field of `4 pi r`, or that free field with
+    the edges of the front doing the work of the step),
     `excursion_mm` the peak cone excursion of one driver, `port_ms` the peak air velocity in
     the port, `radiator_mm` the peak travel of one passive radiator and `impedance` the
     complex ohmic load of the amplifier. `filter_db` is what the subsonic filter and the
-    low-pass do, so the dialog can draw them as dotted lines.
+    low-pass do, so the dialog can draw them as dotted lines. `baffle_db` is what the edges of
+    the front do on their own: nothing for a cabinet on the floor or in free air, and the step
+    with its ripple for one that stands free.
 
     Along with these the dict carries how loud the design gets: `max_spl` is the dB SPL at
     which the first limit is reached, `max_spl_w` the wattage that does it, `max_spl_limit`
@@ -1180,6 +1230,7 @@ def response(driver: Driver, design: Design, freqs=None, power=None) -> dict:
            "va": v ** 2 / np.abs(z),                                     # VA, apparent
            "force_n": force, "accel_ms2": accel,
            "filter_db": 20.0 * np.log10(np.abs(filter_response(f, design)) + 1e-30),
+           "baffle_db": baffle_db(design, f),
            "amp_v": v, "cone": ud, "port_flow": up}
     out.update(_max_spl(design, f, spl, excursion, port, p, travel))
     out["phase_deg"], out["delay_ms"] = phase_delay(1j * w * u0, f)
@@ -4472,6 +4523,10 @@ def summary(design: Design) -> list:
         rows.append((tr("Resonance"), tr("{f} Hz").format(f=round(box_resonance(d), 1))))
     rows.append((tr("Low end -3 dB"), tr("{f} Hz").format(f=round(band["f3"], 1))))
     rows.append((tr("Low end -10 dB"), tr("{f} Hz").format(f=round(band["f10"], 1))))
+    if d.space == "edges":
+        step = speaker_baffle.model_step(speaker_baffle.for_box(built), d.distance_used)
+        rows.append((tr("Baffle step"), tr("{f} Hz").format(f=round(step, 1)) if step > 0.0
+                     else tr("not in the band")))
     rows.append((tr("Sensitivity"), tr("{v} dB SPL 1 W / 1 m").format(
         v=round(model_sensitivity(d), 1))))
     rows.append((tr("Impedance"), tr("{v} ohm minimum").format(

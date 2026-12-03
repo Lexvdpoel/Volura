@@ -63,6 +63,7 @@ SHEET, MODEL = "sheet", "model"
 #: the graphs, with the key of the curve in speaker_box.response and the unit of its axis
 GRAPHS = (("spl", tr("Response"), tr("dB SPL")),
           ("max_spl", tr("Maximum SPL"), tr("dB SPL")),
+          ("baffle_db", tr("Baffle"), tr("dB")),
           ("excursion_mm", tr("Excursion"), "mm"),
           ("force_n", tr("Cone force"), "N"),
           ("port_ms", tr("Port velocity"), "m/s"),
@@ -74,7 +75,7 @@ GRAPHS = (("spl", tr("Response"), tr("dB SPL")),
 #: of these the curves a top has: the response of a top carries no curve of the cone or of the
 #: port of its box, but how loud it gets and what it does to a transient are worth seeing over
 #: the wide band a top plays
-TOP_GRAPHS = ("spl", "max_spl", "phase_deg", "delay_ms", "impedance")
+TOP_GRAPHS = ("spl", "max_spl", "baffle_db", "phase_deg", "delay_ms", "impedance")
 
 #: of these the curves a horn has: the model of a horn knows the cone, the excursion and the
 #: impedance of its driver, but not what an amplifier has to deliver for it, nor the force that
@@ -234,6 +235,10 @@ CHOICES = {"wiring": ("parallel", (("parallel", tr("parallel")), ("series", tr("
                                              for key in sh.FLARES)),
            "space": ("half", tuple((key, str(info["label"]))
                                    for key, info in sh.SPACES.items())),
+           # where a cabinet of part 1 stands: the floor gives it a half space, free air does not,
+           # and free standing lets the edges of its own front do the work of the step
+           "cabinet_space": ("floor", tuple((key, str(sb.SPACE_LABELS[key]))
+                                            for key in sb.SPACES)),
            # the woofer box of a two-way top stays sealed or vented: the fields of a radiator
            # are those of the cabinet page, and a top has no page of its own for them yet
            "top_box": ("vented", tuple((key, str(sb.BOX_LABELS[key]))
@@ -251,7 +256,7 @@ OPTION_FIELDS = ("count", "wiring", "isobaric", "kind", "box", "alignment", "qtc
                  "port_kind", "port_count", "port_area", "port_side", "printed_port",
                  "pr_mms", "pr_vas", "pr_qms", "pr_xmax", "pr_count", "pr_added",
                  "thickness", "material", "joints", "shape", "lock_width", "lock_height",
-                 "extra", "power", "free_space", "filters", "hipass", "lowpass", "terminal",
+                 "extra", "power", "filters", "hipass", "lowpass", "terminal",
                  "recess", "hot_coil")
 
 #: the fields of speaker_horn.Design the horn page asks for, beside the shared ones; the areas
@@ -273,7 +278,7 @@ NUMBER_BOXES = ("count", "qtc", "vb", "fb", "thickness", "lock_width", "lock_hei
                 "cable_mm2")
 CHOICE_BOXES = ("wiring", "isobaric", "kind", "box", "alignment", "hl_alignment", "joints",
                 "material", "shape", "port_kind", "port_side", "pr_side", "flare", "hl_flare",
-                "space", "top_box", "order", "wg_joint", "edge")
+                "space", "cabinet_space", "top_box", "order", "wg_joint", "edge")
 
 
 #: the blocks of the chain, in the words of the page; the kinds themselves are those of
@@ -614,7 +619,8 @@ def _top_design(o: dict, driver) -> st.Design:
                      lock_height=o.get("lock_height", 0.0),
                      extra=o.get("extra", 0.0),
                      terminal=o.get("terminal", 70.0),
-                     free_space=bool(o.get("free_space", False)),
+                     space=str(o.get("cabinet_space", "floor")),
+                     free_space=str(o.get("cabinet_space", "floor")) != "floor",
                      power=o.get("power", 0.0),
                      filters=bool(o.get("filters", True)),
                      hipass=o.get("hipass", 0.0),
@@ -728,6 +734,7 @@ def design_from_options(options: dict):
     if is_horn(o.get("box")):
         return _horn_design(o, driver)
     fields = {key: o[key] for key in OPTION_FIELDS if key in o}
+    fields["space"] = str(o.get("cabinet_space", "floor"))    # where the cabinet stands
     fields.update(_extras(o))
     fields.update(_passive(o))
     fields["dsp"] = dsp_chain(o)
@@ -2733,6 +2740,11 @@ class SpeakerCabinetDialog(QDialog):
         self.free_space = QCheckBox(tr("free space, not standing on the floor"))
         self.free_space.setToolTip(tr("A cabinet on the floor radiates into a half space, "
                                       "which is 3 dB louder down low than one in free air"))
+        self.cabinet_space = self._combo("cabinet_space")
+        self.cabinet_space.setToolTip(tr("On the floor the cabinet radiates into a half space; "
+                                         "in free air it has that help without the floor; free "
+                                         "standing lets the edges of its own front do the work, "
+                                         "with the step where the shape of the front puts it"))
         self.filters = QCheckBox(tr("compute with the filters of the crossover"))
         self.filters.setToolTip(tr("A subwoofer is high-passed below its tuning, which keeps "
                                    "the cone from moving where the port cannot help"))
@@ -2765,6 +2777,8 @@ class SpeakerCabinetDialog(QDialog):
         lay.addRow(tr("Terminal plate"), self.terminal)
         lay.addRow(tr("Power"), self.power)
         lay.addRow(self.free_space)
+        self.cabinet_space_label = QLabel(tr("Room"))
+        lay.addRow(self.cabinet_space_label, self.cabinet_space)
         lay.addRow(self.filters)
         lay.addRow(tr("High-pass"), self.hipass)
         lay.addRow(tr("Low-pass"), self.lowpass)
@@ -3600,6 +3614,12 @@ class SpeakerCabinetDialog(QDialog):
                 getattr(self, field).setValue(_number(field))
             for field, start in FLAGS.items():
                 getattr(self, field).setChecked(flag(SETTING + field, start))
+            if qsettings().value(SETTING + "cabinet_space") is None:
+                # the free space a cabinet used to have a yes or no of is the place it stands in
+                # now, so a box that was in free air stays there
+                self.cabinet_space.setCurrentIndex(max(
+                    0, self.cabinet_space.findData(
+                        "free" if flag(SETTING + "free_space", False) else "floor")))
             self._touched_port = flag(SETTING + "port_touched", False)
             self.fill_drivers(str(qsettings().value(SETTING + "driver", "") or ""))
             self.fill_cds(str(qsettings().value(SETTING + "cd", "") or ""))
@@ -4109,9 +4129,18 @@ class SpeakerCabinetDialog(QDialog):
         # a top has curves to show too, but only those its response carries: no cone and no
         # port; its sum comes on the graph that draws both branches, the rest as a single line
         key = self._graph_key()
+        # a cabinet, of part 1 or of a top, stands on the floor, in free air or free standing,
+        # and only the last of those models the edges of its front; a horn and a horn-loaded top
+        # keep the yes or no they always had
+        room = not horn and not hl_top
+        self.cabinet_space.setVisible(room)
+        self.cabinet_space_label.setVisible(room)
+        self.free_space.setVisible(not room)
+        standing = room and str(self.cabinet_space.currentData()) == "edges"
         only = TOP_GRAPHS if (top or hl_top) else (HORN_GRAPHS if horn else None)
         for n, (name, _label, _unit) in enumerate(GRAPHS):
-            self.graph_tabs.setTabVisible(n, only is None or name in only)
+            self.graph_tabs.setTabVisible(n, (only is None or name in only)
+                                             and (name != "baffle_db" or standing))
         if only is not None and key not in only:
             self.graph_tabs.setCurrentIndex(0)        # a top has no curve of part 1 to show
             key = GRAPHS[0][0]

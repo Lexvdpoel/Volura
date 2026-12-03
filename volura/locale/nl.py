@@ -4961,8 +4961,18 @@ TRANSLATIONS = {
         '- vrijstaand, het netwerk houdt het niveau gelijk',
     '- standing free, the woofer is 6 dB softer below it':
         '- vrijstaand speelt de woofer daaronder 6 dB zachter',
+    '- the edges of the front do it, as that front is shaped':
+        '- de randen van het front doen het, zoals dat front gevormd is',
+    '- the edges of the front do it, and the network keeps the level':
+        '- de randen van het front doen het, en het netwerk houdt het niveau gelijk',
     'Baffle step':
         'Baffle step',
+    'Baffle':
+        'Baffle',
+    'dB':
+        'dB',
+    'not in the band':
+        'niet in het gebied',
     'Front edges':
         'Voorranden',
     '{kind}, {r} mm':
@@ -4977,6 +4987,8 @@ TRANSLATIONS = {
         'Vrijstaand verliest de woofer 6 dB onder de baffle step; een spoel met een weerstand parallel haalt er daarboven evenveel af, zodat het niveau gelijk blijft. Op de vloer of tegen een muur is het niet nodig',
     'Rounded or chamfered front edges soften the ripple round the baffle step; the router does them after gluing':
         'Afgeronde of afgeschuinde voorranden verzachten de rimpel rond de baffle step; de frees doet ze na het lijmen',
+    'On the floor the cabinet radiates into a half space; in free air it has that help without the floor; free standing lets the edges of its own front do the work, with the step where the shape of the front puts it':
+        'Op de vloer straalt de kast uit in een halve ruimte; in de vrije lucht heeft ze die hulp zonder de vloer; vrijstaand doen de randen van haar eigen front het werk, met de baffle step waar de vorm van het front hem legt',
     'The radius of the round-over or the leg of the chamfer, at most the thickness of the board':
         'De straal van de afronding of het been van de afschuining, hooguit de dikte van de plaat',
     'Edge size':
@@ -5017,6 +5029,8 @@ TRANSLATIONS = {
     'On the floor': 'Op de vloer',
     'Against a wall': 'Tegen een wand',
     'In a corner': 'In een hoek',
+    'Free air': 'In de vrije lucht',
+    'Free standing (cabinet edges)': 'Vrijstaand (randen van de kast)',
     'The fold table is empty.': 'De vouwtabel is leeg.',
     'The fold table has fewer than two areas.': 'De vouwtabel heeft minder dan twee oppervlakken.',
     'A fold table needs two positions or more: the first is the throat and the last is the '
