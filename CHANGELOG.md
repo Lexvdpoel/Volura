@@ -3,6 +3,18 @@
 What changed in each version of Volura. Downloads are on the
 [releases page](https://github.com/Lexvdpoel/Volura/releases).
 
+## Unreleased
+
+### New
+- **Real crossover parts**: a two-way top can now be computed with the parts as they are
+  bought instead of ideal ones. Switch on *compute the crossover with coils and capacitors of the shop* on the Top cabinet page and choose the
+  wire the coils are wound in, air or ferrite cores, and film or electrolytic capacitors: every
+  coil gets the resistance of its wire and every capacitor its series resistance, and the curves
+  show what they cost. The Parts tab and the shop list then also say what each part has to
+  stand at the full power of the amplifier - watts for a resistor, the peak voltage (with the
+  crest factor of the music) and the voltage rating to buy for a capacitor - and warn when a
+  part is too light. Off by default: existing designs compute exactly as before.
+
 ## 0.2.90 — 2026-12-03
 
 ### New
