@@ -3,6 +3,15 @@
 What changed in each version of Volura. Downloads are on the
 [releases page](https://github.com/Lexvdpoel/Volura/releases).
 
+## 0.2.89 — 2026-12-03
+
+### Fixed
+- **An update that rolled back**: the Windows installer that an update starts now waits until
+  Volura and its worker processes have really closed before it replaces the program, and closes
+  what is still running after half a minute; a file still in use made a silent update roll back
+  without saying why. Every installation now also leaves a log (*Setup Log ….txt* in the
+  temporary folder), so a failed update can be traced.
+
 ## 0.2.88 — 2026-12-03
 
 ### New

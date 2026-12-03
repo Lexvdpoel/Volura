@@ -130,6 +130,9 @@ SolidCompression=yes
 WizardStyle=modern
 CloseApplications=yes
 RestartApplications=no
+; every run leaves "Setup Log <date> #nnn.txt" in %TEMP%: a silent update that rolls back
+; shows nothing on screen, and the log is the only place that says why
+SetupLogging=yes
 ChangesAssociations=yes
 VersionInfoVersion={#AppVersion}
 VersionInfoProductName={#AppName}
@@ -582,6 +585,45 @@ begin
   Installed := '';
   if GetArrayLength(Lines) > 0 then Installed := Trim(Lines[0]);
   Result := Installed <> Trim('{#ProfilesStamp}');
+end;
+
+// The updater starts this Setup and then closes Volura; the worker processes of Volura follow
+// a moment later. A file of the program folder that is still in use when the old version is
+// removed makes a silent update roll back, so first wait for them, and in a silent update
+// close what is still running after half a minute. A windowed setup leaves that to the
+// "close the applications" page of Setup itself.
+function VoluraRunning: Boolean;
+var
+  Code: Integer;
+  Listing: AnsiString;
+  Tmp: String;
+begin
+  Result := False;
+  Tmp := ExpandConstant('{tmp}\volura-tasks.txt');
+  if Exec(ExpandConstant('{cmd}'), '/C tasklist /FI "IMAGENAME eq {#AppExe}" /NH > "' + Tmp + '"',
+          '', SW_HIDE, ewWaitUntilTerminated, Code) then
+    if LoadStringFromFile(Tmp, Listing) then
+      Result := Pos(Lowercase('{#AppExe}'), Lowercase(String(Listing))) > 0;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  I, Code: Integer;
+begin
+  Result := '';
+  for I := 1 to 60 do
+  begin
+    if not VoluraRunning then Exit;
+    Log('Volura is still running; waiting for it to close');
+    Sleep(500);
+  end;
+  if WizardSilent then
+  begin
+    Log('Volura did not close in 30 seconds; closing it');
+    Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM {#AppExe}', '', SW_HIDE,
+         ewWaitUntilTerminated, Code);
+    Sleep(1500);
+  end;
 end;
 
 procedure InitializeWizard;
