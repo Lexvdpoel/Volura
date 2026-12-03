@@ -34,10 +34,15 @@ driver is measured from the mouth plane as well.
 **The time alignment** does not make the waveguide as long as the horn: a waveguide of half a
 metre opens into a mouth as big as the front, and a horn-loaded top of one eight inch midbass
 becomes a wardrobe of dead air. The waveguide stays the normal one of ``speaker_top`` and stands
-as far forward as it fits, its mouth in the front plane, and the distance the alignment still
-misses is a delay: `cd_delay_mm` and `cd_delay_ms`, shown in the summary to set in the DSP and
-folded into `cd_pressure` as a pure delay, so that the sum of the two branches is what the top
-plays once that delay is set. `time_align` off leaves the stand-off the user typed, as it was.
+as far forward as it fits, its mouth in the front plane, and the rest is a delay: `cd_delay_mm`
+and `cd_delay_ms`, shown in the summary to set in the DSP and folded into the branch that lags,
+so that the sum of the two branches is what the top plays once that delay is set. How big that
+delay is does not come from the distance that is left between the two stands but from what the
+two branches are apart at the crossover as this model plays them (`branch_delay`): the flow at
+the mouth of the flare carries the time the sound walked the horn, the diaphragm of the horn
+driver has a delay of its own near its resonance, and the crossover delays both branches by a
+different amount. It can come out negative, and then it is the midbass that the DSP delays.
+`time_align` off leaves the stand-off the user typed, as it was.
 
 **The alignment** comes from the rules of ``speaker_horn`` and a search: `automatic` chooses the
 cutoff `fc` and the length of the flare so that the band from `1.4 fc` to the crossover is as
@@ -286,10 +291,11 @@ class Design:
 
         The sound of the midbass has walked the whole flare before it leaves the mouth, so a horn
         driver at the front is that much earlier and the crossover fights itself: at 1600 Hz a
-        flare of 350 mm is already a whole period. With `time_align` this is the distance the two
-        branches differ by, whatever reaches it - the depth of the waveguide (`cd_depth_used`) and
-        the delay the DSP sets (`cd_delay_mm`). Off, the distance the user typed stands, and
-        `warnings` says what it costs.
+        flare of 350 mm is already a whole period. With `time_align` this is how far back the
+        waveguide may at most go - as far as the horn reaches - and what it does not reach is made
+        up by `cd_delay_mm`, which is measured on the two branches and not taken from this
+        distance (`branch_delay`). Off, the distance the user typed stands, and `warnings` says
+        what it costs.
         """
         if self.time_align:
             return min(st.OFFSET_MAX, max(0.0, self.length)
@@ -326,13 +332,18 @@ class Design:
 
     @property
     def cd_delay_mm(self) -> float:
-        """mm, the distance the waveguide does not reach and the time alignment still asks for.
+        """mm, what the time alignment still has to make up with the DSP.
 
         The horn driver of a horn-loaded top is delayed instead of pushed back: the waveguide
-        stands at the front, the DSP plays that branch `cd_delay_ms` later, and `summary` says by
-        how much. Off, there is nothing to set and the typed stand-off is all there is.
+        stands at the front and the DSP plays that branch `cd_delay_ms` later. How much is not
+        the distance that is left between the two stands but what the two branches are really
+        apart at the crossover, and the model knows more about that than the drawing does
+        (`branch_delay`). It can come out negative, and then the midbass is the branch the DSP has
+        to delay. Off, there is nothing to set and the typed stand-off is all there is.
         """
-        return max(0.0, self.offset_used - self.cd_depth_used)
+        if not self.time_align:
+            return 0.0
+        return branch_delay(self)
 
     @property
     def cd_delay_ms(self) -> float:
@@ -793,8 +804,8 @@ def baffle_shelf(design: Design, freqs) -> np.ndarray:
     return (s + wa) / (s + 2.0 * wa)
 
 
-def mid_pressure(design: Design, freqs) -> np.ndarray:
-    """Pa (complex) at one metre of one volt at the terminals of the midbass in its horn.
+def _mid_bare(design: Design, freqs) -> np.ndarray:
+    """Pa (complex) at one metre of one volt, before any delay the time alignment sets.
 
     `_branch` drives the cone from one watt, which is the voltage `sqrt(re_amp)` at the
     terminals of the group, so one volt is that flow divided by it - the motor's own electrical
@@ -815,6 +826,21 @@ def mid_pressure(design: Design, freqs) -> np.ndarray:
     return p * np.exp(-2j * np.pi * f * centre_delay(d) / (1000.0 * C_AIR))
 
 
+def mid_pressure(design: Design, freqs) -> np.ndarray:
+    """Pa (complex) at one metre of one volt at the terminals of the midbass in its horn.
+
+    The branch of `_mid_bare`, played late when the time alignment finds that the midbass is the
+    one that is early: a DSP delays, it does not advance, so a delay that comes out negative on
+    the horn driver (`cd_delay_mm`) is set here instead.
+    """
+    d = resolved(design)
+    p = _mid_bare(d, freqs)
+    if d.cd_delay_mm < 0.0:
+        f = np.maximum(np.atleast_1d(np.asarray(freqs, dtype=float)), 0.1)
+        p = p * np.exp(-2j * np.pi * f * -d.cd_delay_mm / (1000.0 * C_AIR))
+    return p
+
+
 def mid_impedance(design: Design, freqs) -> np.ndarray:
     """ohm (complex), the load the low pass of the crossover drives.
 
@@ -828,21 +854,109 @@ def mid_impedance(design: Design, freqs) -> np.ndarray:
     return np.asarray(_branch(horn_design(d), f, 1.0)["impedance"], dtype=complex)
 
 
-def cd_pressure(design: Design, freqs) -> np.ndarray:
-    """Pa (complex) at one metre of one volt at the terminals of the horn driver.
+def _cd_bare(design: Design, freqs) -> np.ndarray:
+    """Pa (complex) at one metre of one volt, before any delay the time alignment sets.
 
-    `speaker_top.cd_pressure` for the waveguide that stands in the front of the horn, with the
-    delay of `cd_delay_mm` riding on top of it: the waveguide reaches that far behind the front
-    and the DSP walks the rest of the distance, so the sum in `response` is what the top plays
-    once that delay is set. The offset is measured from the front plane, which here is the mouth
+    `speaker_top.cd_pressure` for the waveguide that stands in the front of the horn, at the
+    depth it really reaches. The offset is measured from the front plane, which here is the mouth
     plane of the horn.
     """
     d = resolved(design)
-    p = st.cd_pressure(_top_design(d, d.cd_depth_used), freqs)
+    return st.cd_pressure(_top_design(d, d.cd_depth_used), freqs)
+
+
+def cd_pressure(design: Design, freqs) -> np.ndarray:
+    """Pa (complex) at one metre of one volt at the terminals of the horn driver.
+
+    The branch of `_cd_bare` with the delay of `cd_delay_mm` riding on top of it: the waveguide
+    reaches that far behind the front and the DSP walks the rest of the distance, so the sum in
+    `response` is what the top plays once that delay is set. A negative delay belongs to the
+    other branch and is applied in `mid_pressure`.
+    """
+    d = resolved(design)
+    p = _cd_bare(d, freqs)
     if d.cd_delay_mm > 0.0:
         f = np.maximum(np.atleast_1d(np.asarray(freqs, dtype=float)), 0.1)
         p = p * np.exp(-2j * np.pi * f * d.cd_delay_mm / (1000.0 * C_AIR))
     return p
+
+
+_DELAYS: dict = {}
+
+#: how many whole periods, on either side of the one the slope of the phase points at, are tried
+#: for the delay of the two branches: the phase wraps every period and does not count them
+PERIODS = 3
+
+
+def _branch_key(design: Design) -> tuple:
+    """What the two branches depend on: what the cabinet depends on, plus every parameter of
+    both drivers that moves air."""
+    d = resolved(design)
+    return (_cabinet_key(d), repr(d.driver), repr(d.cd))
+
+
+def branch_delay(design: Design) -> float:
+    """mm, how much further the sound of one branch has to travel than that of the other.
+
+    Not the distance between the two stands: the two branches are compared where they meet, at
+    the crossover, and there the model knows three things the drawing does not. The flow at the
+    mouth of the flare carries the time the sound walked the horn, so the midbass is later than
+    its centre; the diaphragm of the horn driver is a resonance with a delay of its own; and a
+    crossover is a delay in itself, of a different amount in each branch. So the two branches are
+    put through `network`, at the frequencies around the crossover, and compared as waves.
+
+    Their phase difference grows with the frequency and wraps around every period, so the phase
+    at the crossover alone only says how far apart they are within one period. Which period it is
+    shows in the slope of that phase across the band - the delay the two branches really are apart
+    - and is checked on the one number that matters here: of the periods around it, the one under
+    which the two branches add the most over the band is the one they are aligned by, because a
+    period that is wrong opens a hole in the band again.
+
+    Positive is a delay for the horn driver, negative one for the midbass: a DSP delays, it does
+    not advance, so a negative number is set on the other branch. Like `cabinet`, this is solved
+    once per design: the dialog asks for it on every curve it draws.
+    """
+    d = resolved(design)
+    key = _branch_key(d)
+    if key not in _DELAYS:
+        _DELAYS[key] = _branch_delay(d)
+    return _DELAYS[key]
+
+
+def _branch_delay(d: Design) -> float:
+    """mm, `branch_delay` for a design whose holes are already filled."""
+    fx = d.fx_used
+    rest = max(0.0, d.offset_used - d.cd_depth_used)   # what the drawing alone would say
+    octaves = min(math.log2(min(st.PAD_TOP, 2.0 * fx) / fx),
+                  math.log2(fx / max(st.PAD_LO, 0.5 * fx)))
+    if not octaves > 0.0:
+        # a crossover so far out of the band the two branches share that there is nothing to
+        # measure: fall back on the distance that is left between the two stands
+        return rest
+    f = fx * np.geomspace(2.0 ** -octaves, 2.0 ** octaves, 121)   # odd: the middle one is fx
+    i = len(f) // 2
+    net = network(f, d, True)
+    lo = _mid_bare(d, f) * SENS_VOLTS * net["h_lp"]
+    hi = _cd_bare(d, f) * SENS_VOLTS * net["h_hp"]
+    if d.order == "LR2":
+        hi = -hi
+    dphi = np.unwrap(np.angle(lo * np.conj(hi)))
+    want = float(np.median(-np.gradient(dphi, 2.0 * np.pi * f)))
+    seed = fx * want + dphi[i] / (2.0 * np.pi)
+    if not np.isfinite(seed):
+        return rest
+    w = 2.0 * np.pi * f
+    both = np.maximum(np.abs(lo) + np.abs(hi), 1e-30)
+    best, best_score = rest, -1.0
+    for k in range(int(round(seed)) - PERIODS, int(round(seed)) + PERIODS + 1):
+        # the phase at the crossover fixes the delay within one period; which period it is shows
+        # in how well the two branches add, because a wrong period is a hole in the band
+        shifted = hi * np.exp(-1j * w * (2.0 * np.pi * k - dphi[i]) / (2.0 * np.pi * fx))
+        score = float(np.median(np.abs(lo + shifted) / both))
+        if score > best_score:
+            best_score = score
+            best = 1000.0 * C_AIR * (2.0 * np.pi * k - dphi[i]) / (2.0 * np.pi * fx)
+    return float(best) if np.isfinite(best) else rest
 
 
 def prefilter(freqs, design: Design) -> np.ndarray:
@@ -855,31 +969,56 @@ def prefilter(freqs, design: Design) -> np.ndarray:
 # --------------------------------------------------------------------------
 
 
-def mid_sensitivity(design: Design, lo: float = 0.0, hi: float = 0.0) -> float:
-    """dB SPL at one metre of 2.83 V at the terminals of the midbass, in the band it plays.
+#: how far around the crossover the two branches are compared, as a factor of the frequency:
+#: the band they share, and the only one in which their levels may be asked to be equal
+OVERLAP = 1.5
 
-    A horn has no flat midrange to take the median of: above the frequency where its mouth
-    beams the curve falls away, and the level that matters for the attenuation of the horn
-    driver is the one where the two branches overlap. So the band is the one of the alignment,
-    from above the cutoff to the crossover.
+
+def overlap(design: Design) -> tuple:
+    """Hz, the band around the crossover in which the levels of the two branches are compared."""
+    fx = resolved(design).fx_used
+    lo, hi = max(st.PAD_LO, fx / OVERLAP), min(st.PAD_TOP, OVERLAP * fx)
+    return (st.PAD_LO, st.PAD_TOP) if hi <= lo else (lo, hi)
+
+
+def mid_sensitivity(design: Design, lo: float = 0.0, hi: float = 0.0) -> float:
+    """dB SPL at one metre of 2.83 V at the terminals of the midbass, in the band it shares.
+
+    A horn has no flat midrange to take the median of: above the frequency where its mouth beams
+    the curve falls away, and the level that matters for the attenuation of the horn driver is the
+    one where the two branches overlap, which is the band around the crossover of `overlap`. The
+    delay the DSP sets plays no part in a level, so the branch is taken as it leaves the horn.
     """
     d = resolved(design)
-    fx = d.fx_used
-    lo = max(st.PAD_LO, sh.PLATEAU_LO * d.fc) if lo <= 0 else lo
-    hi = min(st.PAD_TOP, fx) if hi <= 0 else hi
-    if hi <= lo:
-        lo, hi = st.PAD_LO, st.PAD_TOP
-    f = np.geomspace(lo, hi, 121)
-    p = np.abs(mid_pressure(d, f)) * SENS_VOLTS
-    return float(np.median(spl_db(p)))
+    if lo <= 0 or hi <= 0:
+        lo, hi = overlap(d)
+    f = np.geomspace(lo, hi, 61)
+    return float(np.median(spl_db(np.abs(_mid_bare(d, f)) * SENS_VOLTS)))
+
+
+def cd_sensitivity(design: Design, lo: float = 0.0, hi: float = 0.0) -> float:
+    """dB SPL at one metre of 2.83 V at the terminals of the horn driver, in the band it shares.
+
+    Not the figure of the datasheet: the waveguide loads the diaphragm and its own resonance sits
+    in this band, so the level is the one of `_cd_bare`, the branch as it plays behind the
+    waveguide that stands in the front of the horn and without the pad that is being looked for.
+    """
+    d = resolved(design)
+    if lo <= 0 or hi <= 0:
+        lo, hi = overlap(d)
+    f = np.geomspace(lo, hi, 61)
+    return float(np.median(spl_db(np.abs(_cd_bare(d, f)) * SENS_VOLTS)))
 
 
 def pad_need(design: Design) -> float:
     """dB the horn driver is above the midbass, also when that is more than a pad can take.
 
-    Not the datasheet figure of a box: the level of the midbass is the one of the horn
-    (`mid_sensitivity`), which is why a horn-loaded top needs more pad than the same driver in a
-    vented box - that is the price of the efficiency a horn buys.
+    Not two figures out of two catalogues: an L-pad brings down what is really there, so both
+    levels are the ones of this top, the midbass in its horn and the horn driver behind its
+    waveguide, measured in the band the two branches share (`overlap`). That is also why a
+    horn-loaded top needs more pad than the same drivers in a small box: the horn lends its
+    efficiency to the branch that was already the loud one, and the waveguide of the horn driver
+    lends a little of it back - the price of the efficiency a horn buys.
     """
     d = clamp(design)
     if d.pad > 0:
@@ -889,7 +1028,7 @@ def pad_need(design: Design) -> float:
     mid = mid_sensitivity(design)
     if d.bsc:
         mid -= st.BSC_DB
-    return d.cd.sens - mid
+    return cd_sensitivity(d) - mid
 
 
 def pad_db(design: Design) -> float:
@@ -1263,7 +1402,8 @@ def summary(design: Design) -> list:
     """The top as rows for the dialog: (name, value), both ready to show.
 
     With `time_align` one of those rows is a number the cabinet does not hold: the delay the DSP
-    sets for the horn driver, for as far as its waveguide does not reach behind the front.
+    sets for the branch that lags, which is the horn driver as often as not but can be the
+    midbass.
     """
     d = resolved(design)
     r, cab, wg = response(d), cabinet(d), st.waveguide(top_design(d))
@@ -1277,10 +1417,12 @@ def summary(design: Design) -> list:
             (tr("Waveguide"), tr("{w} x {h} mm mouth, {l} mm long").format(
                 w=round(wg["mouth_w"]), h=round(wg["mouth_h"]), l=round(wg["L"]))),
             (tr("Offset"), tr("{v} mm behind the front").format(v=round(d.cd_depth_used)))]
-    if d.cd_delay_mm > 1.0:
-        rows.append((tr("Delay for the horn driver"),
+    if abs(d.cd_delay_mm) > 1.0:
+        late = d.cd_delay_mm > 0.0
+        rows.append((tr("Delay for the horn driver") if late
+                     else tr("Delay for the midbass"),
                      tr("{t} ms ({m} mm) - set it in the DSP").format(
-                         t=round(d.cd_delay_ms, 2), m=round(d.cd_delay_mm))))
+                         t=round(abs(d.cd_delay_ms), 2), m=round(abs(d.cd_delay_mm)))))
     rows += [(tr("Crossover"), tr("{f} Hz, {order}").format(
         f=round(r["fx"]), order=str(st.ORDER_LABELS[d.order]))),
         (tr("Attenuation"), tr("{v} dB").format(v=round(r["pad_db"], 1))),

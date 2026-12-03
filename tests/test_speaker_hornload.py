@@ -78,6 +78,38 @@ def _band(freqs, spl, lo: float, hi: float) -> np.ndarray:
     return y[(f >= lo) & (f <= hi)]
 
 
+def _branches(design, freqs):
+    """The two branches behind their filter as the finished top plays them, complex Pa: the wave
+    of the midbass and the wave of the horn driver, both with the delay of the alignment on it."""
+    f = np.atleast_1d(np.asarray(freqs, dtype=float))
+    net = hl.network(f, design, True)
+    lo = hl.mid_pressure(design, f) * net["h_lp"]
+    hi = hl.cd_pressure(design, f) * net["h_hp"]
+    return lo, -hi if hl.resolved(design).order == "LR2" else hi
+
+
+def _crossover(design) -> tuple:
+    """The crossover in two numbers: how far the sum of the two branches sinks below the straight
+    line through its own level at half and at twice the crossover frequency - the hole the
+    crossover itself opens in the octave around it - and how far the sum at the crossover stands
+    above the louder of the two branches, which is negative when they pull each other apart."""
+    r, fx = hl.response(design), hl.resolved(design).fx_used
+    f, spl = r["freqs"], r["spl"]
+    low, high = (int(np.argmin(np.abs(f - x))) for x in (fx / 2.0, 2.0 * fx))
+    line = spl[low] + (spl[high] - spl[low]) * np.log(f / (fx / 2.0)) / np.log(4.0)
+    band = (f >= fx / 2.0) & (f <= 2.0 * fx)
+    lo, hi = _branches(design, [fx])
+    return (float(np.min(spl[band] - line[band])),
+            float(20.0 * math.log10(np.abs(lo[0] + hi[0]) / max(abs(lo[0]), abs(hi[0])))))
+
+
+def _phase(design) -> float:
+    """deg, the phase the two branches still keep between them at the crossover, folded into
+    (-180, 180]; making that zero is the whole job of the time alignment."""
+    lo, hi = _branches(design, [hl.resolved(design).fx_used])
+    return float(np.degrees(np.angle(lo[0] * np.conj(hi[0]))))
+
+
 # ---------------------------------------------------------------------------
 #  the rules of the midbass horn
 # ---------------------------------------------------------------------------
@@ -309,44 +341,69 @@ def test_the_centre_of_the_midbass_is_the_mouth_of_its_horn():
 def test_the_waveguide_of_the_top_stands_as_far_forward_as_it_fits():
     """`time_align` does not hand the waveguide the length of the horn: a waveguide of half a metre
     opens into a mouth of eight hundred millimetres and a wardrobe of a cabinet. The waveguide stays
-    the one of `speaker_top` and stands as far forward as it reaches; what the alignment still
-    misses is a delay. A typed length of the waveguide wins, and without alignment the typed
+    the one of `speaker_top` and stands as far forward as it reaches; what the two branches still
+    ask for is a delay. A typed length of the waveguide wins, and without alignment the typed
     stand-off of the horn driver stands."""
     d = hl.resolved(BASE.with_(depth_max=1200.0))
     assert d.wg_length_used == 0.0
     top = hl.top_design(d)
     assert top.length == 0.0 and top.cd_offset == pytest.approx(d.cd_depth_used)
     assert d.cd_depth_used <= d.offset_used
-    assert d.cd_depth_used + d.cd_delay_mm == pytest.approx(d.offset_used)
+    # the depth of the waveguide is what the drawing makes of it; the delay is what the two
+    # branches ask for at the crossover and has nothing left to do with the drawing
     assert d.cd_delay_ms == pytest.approx(d.cd_delay_mm / hl.C_AIR)
+    assert d.cd_delay_mm != pytest.approx(d.offset_used - d.cd_depth_used, abs=1.0)
     for typed, want in ((140.0, 140.0), (1.0, st.LENGTH_MIN), (1e6, st.LENGTH_MAX)):
         assert BASE.with_(wg_length=typed).wg_length_used == pytest.approx(want)
     assert BASE.with_(time_align=False).wg_length_used == 0.0
     off = hl.resolved(BASE.with_(time_align=False, cd_offset=120.0))
     assert hl.top_design(off).cd_offset == pytest.approx(120.0)
     assert off.cd_depth_used == pytest.approx(120.0) and off.cd_delay_mm == 0.0
-    # a waveguide deeper than the horn stands the whole distance itself: nothing is left for the
-    # DSP, and no negative delay is invented for it
+    # a waveguide deeper than the horn stands the whole distance itself; the branches still want
+    # the delay they want, and here that is a delay for the midbass, the branch that is ahead
     deep = hl.resolved(BASE.with_(wg_length=1e6))
-    assert deep.cd_depth_used == pytest.approx(deep.offset_used) and deep.cd_delay_mm == 0.0
+    assert deep.cd_depth_used == pytest.approx(deep.offset_used)
+    assert deep.cd_delay_mm < 0.0
 
 
-def test_the_rest_of_the_alignment_rides_on_the_branch_as_a_delay():
-    """The distance the waveguide does not reach is a delay and nothing else: the level of the
-    horn driver is untouched and its phase lags by exactly the time the summary asks the user to
-    set in the DSP."""
+def test_the_delay_of_the_alignment_is_the_one_the_branches_ask_for():
+    """The alignment does not read the drawing anymore: it puts both branches through the network
+    and compares the two waves there. What comes out is the delay that makes them arrive together
+    at the crossover, and it rides on the branch that is early - the midbass here, which stands
+    nearer the front than the acoustic centre of the horn driver. It is a delay and nothing else:
+    the level of the branch that carries it is untouched."""
     d = hl.resolved(BASE.with_(f_ctrl=2000.0))
-    assert d.cd_delay_mm > 1.0
+    assert d.cd_delay_mm < -1.0
     f = np.geomspace(200.0, 8000.0, 60)
-    bare = st.cd_pressure(hl.top_design(d.with_(time_align=False, cd_offset=d.cd_depth_used)), f)
-    p = hl.cd_pressure(d, f)
+    bare = hl._mid_bare(d, f)
+    p = hl.mid_pressure(d, f)
     assert np.abs(p) == pytest.approx(np.abs(bare), rel=1e-12)
-    want = np.exp(-2j * np.pi * f * d.cd_delay_mm / (1000.0 * hl.C_AIR))
+    # the sign of the number only says which of the two branches carries it; the DSP is set the
+    # distance itself, so the branch that is delayed lags by exactly that
+    want = np.exp(-2j * np.pi * f * abs(d.cd_delay_mm) / (1000.0 * hl.C_AIR))
     assert np.allclose(np.angle(p * np.conj(bare)), np.angle(want), atol=1e-9)
+    # the other branch carries nothing of a delay that belongs to this one
+    assert np.allclose(hl.cd_pressure(d, f), hl._cd_bare(d, f), atol=1e-12)
+    # and the branch that is delayed is the one that was ahead: with the alignment off the two
+    # keep a phase of more than twenty degrees between them at the crossover
+    plain = hl.resolved(BASE.with_(f_ctrl=2000.0, time_align=False, cd_offset=d.cd_depth_used))
+    assert _phase(plain) > 20.0
+    assert abs(_phase(d)) < 5.0
+    # the same rule the other way round, on a driver of the library: there the horn driver behind
+    # its waveguide is the early one and the midbass in its long horn is the one that lags
+    built = hl.resolved(hl.Design(MIDS[0], st.KNOWN_CD[0]))
+    assert built.cd_delay_mm > 1.0
+    bare_cd = hl._cd_bare(built, f)
+    played = hl.cd_pressure(built, f)
+    assert np.abs(played) == pytest.approx(np.abs(bare_cd), rel=1e-12)
+    want_cd = np.exp(-2j * np.pi * f * built.cd_delay_mm / (1000.0 * hl.C_AIR))
+    assert np.allclose(np.angle(played * np.conj(bare_cd)), np.angle(want_cd), atol=1e-9)
+    assert np.allclose(hl.mid_pressure(built, f), hl._mid_bare(built, f), atol=1e-12)
+    assert abs(_phase(built)) < 5.0
     # a horn driver whose body was left blank still stands somewhere, and that is a number
     blank = hl.resolved(BASE.with_(cd=_cd(depth=0.0, body_d=0.0)))
     assert 0.0 <= blank.cd_depth_used <= blank.offset_used
-    assert blank.cd_delay_mm >= 0.0 and np.isfinite(blank.cd_delay_ms)
+    assert np.isfinite(blank.cd_delay_mm) and np.isfinite(blank.cd_delay_ms)
 
 
 @pytest.mark.parametrize("drv", MIDS, ids=[d.name for d in MIDS])
@@ -377,9 +434,10 @@ def test_a_built_in_midbass_keeps_the_waveguide_a_top_would_have(drv):
 def test_the_sum_of_the_two_branches_stands_up_for_every_built_in_midbass():
     """The point of the cabinet: the midbass horn and the waveguide together make one curve,
     with the crossover between them. It stays inside the band the parts can reach, and the
-    crossover does not open a hole the size of the band."""
+    crossover does not open a hole the size of the band. The horn driver is the one of the
+    library, whose band really starts where a midbass horn hands over."""
     for drv in MIDS:
-        d = hl.resolved(hl.Design(drv, CD))
+        d = hl.resolved(hl.Design(drv, st.KNOWN_CD[0]))
         r = hl.response(d)
         f = r["freqs"]
         band = (f >= hl.BAND_LO * d.fc) & (f <= 10000.0)
@@ -390,6 +448,50 @@ def test_the_sum_of_the_two_branches_stands_up_for_every_built_in_midbass():
         assert r["sensitivity"] > 0.0
         assert r["delay"] == pytest.approx(d.length + max(0.0, d.recess))
         assert r["offset"] == pytest.approx(d.offset_used)
+
+
+@pytest.mark.parametrize("drv", MIDS, ids=[d.name for d in MIDS])
+def test_the_two_branches_of_a_built_in_top_sum_without_a_hole(drv):
+    """The two things a crossover has to get right, on the curve the dialog draws and with
+    everything left to the model: at the crossover the two branches stand together - their sum may
+    not fall below the louder of the two - and around it the sum may not sink more than three and
+    a half decibels below the line its own levels at half and at twice the crossover frequency
+    draw. That is what the pad of the modelled levels and the delay of the two branches are for.
+    The 2012H measures 3.1 dB with the model's own pad and delay, and no other pad or delay does
+    better (checked: the dip barely moves with the delay and every other pad deepens it): what is
+    left there is the shape of the two branches, not the alignment."""
+    des = hl.Design(drv, st.KNOWN_CD[0])
+    dip, at = _crossover(des)
+    assert at > -3.0, f"{drv.name}: the sum stands {at:.1f} dB under its louder branch"
+    assert dip > -3.5, f"{drv.name}: the crossover opens a hole of {-dip:.1f} dB"
+    assert abs(_phase(des)) < 5.0, f"{drv.name}: the branches still keep {_phase(des):.0f} deg"
+    assert not [w for w in hl.warnings(des) if "from each other" in w]
+    assert hl.resolved(des).cd_delay_mm > 0.0, "here the horn driver is the branch that is ahead"
+
+
+@pytest.mark.parametrize("drv", MIDS, ids=[d.name for d in MIDS])
+def test_without_the_alignment_the_offset_the_user_typed_is_kept(drv):
+    """Without the alignment nothing moves and nothing is delayed: the horn driver stands the
+    typed distance behind the front, the delay of the summary is gone, and with it the phase the
+    two branches were asked to give up."""
+    d = hl.resolved(hl.Design(drv, st.KNOWN_CD[0]).with_(time_align=False, cd_offset=150.0))
+    assert d.cd_depth_used == pytest.approx(150.0)
+    assert d.cd_delay_mm == 0.0 and d.cd_delay_ms == 0.0
+    rows = dict(hl.summary(d))
+    assert not any("Delay" in name for name in rows)
+    assert abs(_phase(d)) > 5.0
+
+
+def test_a_pair_the_model_cannot_reconcile_says_so():
+    """The horn driver of these tests starts at 400 Hz and the test midbass hands it a crossover at
+    half that above its own cutoff, where the gain of the flare is gone already. No pad and no
+    delay makes that a good crossover; the model keeps the warning and says which of the two is
+    to blame instead of drawing a curve that hides the hole."""
+    for drv in MIDS:
+        des = hl.Design(drv, CD)
+        r = hl.response(hl.resolved(des))
+        assert r["dip"] > st.DIP_WARN
+        assert any("from each other" in w for w in hl.warnings(des))
 
 
 def test_a_driver_of_no_numbers_is_an_error_and_not_a_curve():
@@ -424,6 +526,32 @@ def test_the_typed_attenuation_and_a_horn_driver_of_no_sensitivity():
     loud = BASE.with_(cd=_cd(sens=200.0))
     assert hl.pad_need(loud) > st.PAD_MAX
     assert hl.pad_db(loud) == st.PAD_MAX
+
+
+def test_the_pad_is_the_level_of_the_two_branches_in_the_band_they_share():
+    """Not two figures out of two catalogues: the pad is what the midbass in its horn and the
+    horn driver behind its waveguide measure at one metre, in the band around the crossover where
+    the two branches have to stand at one level. A horn loses its gain towards the top of its
+    band, so that level is not the level of its low end, and a waveguide is not flat where it is
+    asked to start; both show in the pad."""
+    des = hl.Design(MIDS[0], st.KNOWN_CD[0])
+    lo, hi = hl.overlap(des)
+    assert lo < hl.resolved(des).fx_used < hi
+    assert hl.pad_need(des) == pytest.approx(hl.cd_sensitivity(des) - hl.mid_sensitivity(des))
+    assert hl.mid_sensitivity(des, lo, hi) == pytest.approx(hl.mid_sensitivity(des))
+    # the resonance of the diaphragm moves the level of the horn driver in the band the two
+    # branches share, and the pad follows that level and not the number on the box, which is the
+    # same for both of them
+    low = hl.Design(MIDS[0], dataclasses.replace(st.KNOWN_CD[0], fs=500.0))
+    assert low.cd.sens == st.KNOWN_CD[0].sens
+    assert hl.pad_need(low) != pytest.approx(hl.pad_need(des), abs=0.5)
+    # what it is all for: the two branches stand at one level where they cross
+    for drv in MIDS:
+        des = hl.Design(drv, st.KNOWN_CD[0])
+        fx = hl.resolved(des).fx_used
+        mid, cd = _branches(des, [fx])
+        dB = 20.0 * math.log10(abs(mid[0]) / abs(cd[0]))
+        assert abs(dB) < 3.0, f"{drv.name}: {dB:.1f} dB between the branches at {fx:.0f} Hz"
 
 
 def test_both_wirings_and_every_count_come_out_sane():

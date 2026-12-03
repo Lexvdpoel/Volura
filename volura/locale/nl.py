@@ -5386,6 +5386,7 @@ TRANSLATIONS = {
     '{a} cm2, {v} litres of chamber': '{a} cm2, {v} liter ruimte',
     '{v} mm behind the front': '{v} mm achter het front',
     'Delay for the horn driver': 'Vertraging voor de hoornluidspreker',
+    'Delay for the midbass': 'Vertraging voor de middenbas',
     '{t} ms ({m} mm) - set it in the DSP': '{t} ms ({m} mm) - zet dit in de DSP',
     '{w} x {d} x {h} mm outside': '{w} x {d} x {h} mm uitwendig',
     'Air': 'Lucht',
