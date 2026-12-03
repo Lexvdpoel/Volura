@@ -31,11 +31,25 @@ That is a third of a wavelength at the crossover for a horn of half a metre, so 
 is folded into the sum of the two branches and shown in the summary, and the offset of the horn
 driver is measured from the mouth plane as well.
 
+**The time alignment** does not make the waveguide as long as the horn: a waveguide of half a
+metre opens into a mouth as big as the front, and a horn-loaded top of one eight inch midbass
+becomes a wardrobe of dead air. The waveguide stays the normal one of ``speaker_top`` and stands
+as far forward as it fits, its mouth in the front plane, and the distance the alignment still
+misses is a delay: `cd_delay_mm` and `cd_delay_ms`, shown in the summary to set in the DSP and
+folded into `cd_pressure` as a pure delay, so that the sum of the two branches is what the top
+plays once that delay is set. `time_align` off leaves the stand-off the user typed, as it was.
+
 **The alignment** comes from the rules of ``speaker_horn`` and a search: `automatic` chooses the
 cutoff `fc` and the length of the flare so that the band from `1.4 fc` to the crossover is as
 flat as possible (see `align`), and fills `Vrc`, `Vtc` and `St` from them the way the rules of
 part 2 do; `manual` takes what the user typed. `size` and `depth_max` are the cap on how big
 the search may build the cabinet.
+
+**The depth follows the horn**, because the horn is most of the box: a flare that is left to the
+rules gets the length `pipe_length` asks for and the cabinet is built as deep as that horn needs.
+`depth_max` only bounds the cabinet the search builds while it looks for a cutoff; it is the
+depth the dialog starts with and not a depth that was asked for. Only a length or a depth the
+user typed cuts the flare shorter than the rule wants, and `warnings` then says what it costs.
 """
 from __future__ import annotations
 
@@ -61,8 +75,10 @@ FC_DEFAULT, FC_MIN, FC_MAX = 110.0, 45.0, 250.0
 #: mm, the length of the flare of a top and the range the dialog allows: a top is carried by
 #: one hand, so a horn longer than this is a bass cabinet and not a top
 LENGTH_DEFAULT, LENGTH_MIN, LENGTH_MAX = 0.0, 200.0, 900.0
-#: mm, how deep the cabinet of the automatic alignment may be (0 = no cap): the size cap the
-#: user sets, because the length of the horn is most of the depth of the box
+#: mm, how deep the cabinet the automatic alignment searches within may be (0 = no cap): the
+#: size cap of the dialog, because the length of the horn is most of the depth of the box. It is
+#: what the field starts with and not a depth that was asked for, so it bounds the search but
+#: does not cut the flare shorter than the rules ask (see `Design.depth_asked`).
 DEPTH_MAX_DEFAULT, DEPTH_MAX_MIN, DEPTH_MAX_MAX = 550.0, 300.0, 1200.0
 #: %, how big the mouth is: 100 % is the mouth that `speaker_horn._mouth_ideal` calls matched
 #: for `fc`, and a midbass wants more than that. The matched mouth is small at the hundreds of
@@ -87,7 +103,8 @@ BAND_LO, FC_TOL = 1.5, sh.FC_TOL
 #: the flare is a tube as well as a horn: its quarter wave rings at `c / 4 L`, and a midbass
 #: horn that is too short for its cutoff has that ring right in the middle of its band. The
 #: rules make the flare at least as long as `PIPE_FACTOR` times the wavelength of `fc`, which
-#: pushes the ring under the band, and `align` may still make it longer.
+#: pushes the ring under the band, and `align` may still make it longer. `pipe_length` is that
+#: length, and the rules and `warnings` both use it so that they cannot disagree.
 PIPE_FACTOR = 1.25
 #: the number of cutoffs and lengths `align` compares, and the weights of its score: a lower
 #: corner is worth `REACH_GAIN` dB per extra octave of band, every dB of ripple in the band
@@ -109,6 +126,18 @@ def _num(value, name: str) -> float:
 def align_label(alignment: str) -> str:
     """The name of an alignment in the current language."""
     return str(ALIGN_LABELS.get(alignment, ALIGN_LABELS["automatic"]))
+
+
+def pipe_length(fc: float) -> float:
+    """mm, the shortest flare of cutoff `fc` whose quarter wave rings under the band.
+
+    A flare is a tube as well as a horn, and a tube rings at a quarter of its wavelength: a horn
+    of `L` mm rings at `c / 4 L`. A midbass horn that is shorter than `PIPE_FACTOR` times the
+    wavelength of `fc` has that ring in the middle of the band it has to cover. This is the one
+    answer to "how short may a flare of `fc` be": the rules make an automatic flare at least this
+    long, and `warnings` says what it costs when a typed length or an asked depth cuts it shorter.
+    """
+    return C_AIR * 1000.0 / (4.0 * PIPE_FACTOR * max(1.0, _num(fc, tr("Low cutoff"))))
 
 
 class Design:
@@ -237,15 +266,28 @@ class Design:
         return min(DEPTH_MAX_MAX, max(DEPTH_MAX_MIN, self.depth_max))
 
     @property
+    def depth_asked(self) -> bool:
+        """whether the user asked a depth, as opposed to leaving the field the default it starts with.
+
+        The depth of a top follows from its horn: the flare is most of the box, and a search that
+        was told to keep the cabinet under the depth of an empty field would build a flare that is
+        too short for its own cutoff. So the depth of the field is the bound of the search and not
+        a request: only a depth that stands out from it cuts the flare shorter than the rules ask
+        for, and 0 lets the horn decide how deep the box is. `warnings` has that one thing to say
+        about it, and says it only then.
+        """
+        return self.depth_max > 0.0 and self.depth_used != DEPTH_MAX_DEFAULT
+
+    @property
     def offset_used(self) -> float:
         """mm, how far behind the front the throat of the horn driver stands.
 
-        The sound of the midbass has walked the whole flare before it leaves the mouth, so a
-        horn driver at the front is that much earlier and the crossover fights itself: at 1600 Hz
-        a flare of 350 mm is already a whole period. With `time_align` the waveguide is made as
-        long as that flare, which is what a real horn-loaded top does - the path of the horn
-        driver runs down beside the horn - and both branches leave the front in the same plane.
-        Off, the distance the user typed stands, and `warnings` says what it costs.
+        The sound of the midbass has walked the whole flare before it leaves the mouth, so a horn
+        driver at the front is that much earlier and the crossover fights itself: at 1600 Hz a
+        flare of 350 mm is already a whole period. With `time_align` this is the distance the two
+        branches differ by, whatever reaches it - the depth of the waveguide (`cd_depth_used`) and
+        the delay the DSP sets (`cd_delay_mm`). Off, the distance the user typed stands, and
+        `warnings` says what it costs.
         """
         if self.time_align:
             return min(st.OFFSET_MAX, max(0.0, self.length)
@@ -254,16 +296,46 @@ class Design:
 
     @property
     def wg_length_used(self) -> float:
-        """mm, the length of the path the horn driver's waveguide takes.
+        """mm, the length of the path the horn driver's waveguide takes; 0 is the length
+        `speaker_top` gives a waveguide of this crossover.
 
-        What the user typed, or the distance of `offset_used` that the alignment asks for, since
-        that distance is exactly such a path; 0 leaves the default of `speaker_top`.
+        A real horn-loaded top keeps a normal waveguide. The mouth of its horn is already a metre
+        in front of the driver of the other branch, and a waveguide as long as that flare opens
+        into a mouth as big as the front of the cabinet. So the length is left to `speaker_top`
+        unless the user typed one, and what the time alignment still misses is a delay for the
+        DSP and not a piece of plastic (`cd_delay_mm`).
         """
         if self.wg_length > 0:
             return min(st.LENGTH_MAX, max(st.LENGTH_MIN, self.wg_length))
-        if self.time_align and self.length > 0:
-            return min(st.LENGTH_MAX, max(st.LENGTH_MIN, self.offset_used))
         return 0.0
+
+    @property
+    def cd_depth_used(self) -> float:
+        """mm, how far behind the front the waveguide and its driver really reach.
+
+        The waveguide stands as far forward as it fits, with its mouth in the front plane, so this
+        is the depth that the printed path, its throat plate and the body of the driver need
+        together (`speaker_top._waveguide_depth`) - and never more than the alignment asks for.
+        Without `time_align` the stand-off the user typed stands.
+        """
+        if not self.time_align:
+            return self.offset_used
+        return min(self.offset_used, st._waveguide_depth(_top_design(resolved(self), 0.0)))
+
+    @property
+    def cd_delay_mm(self) -> float:
+        """mm, the distance the waveguide does not reach and the time alignment still asks for.
+
+        The horn driver of a horn-loaded top is delayed instead of pushed back: the waveguide
+        stands at the front, the DSP plays that branch `cd_delay_ms` later, and `summary` says by
+        how much. Off, there is nothing to set and the typed stand-off is all there is.
+        """
+        return max(0.0, self.offset_used - self.cd_depth_used)
+
+    @property
+    def cd_delay_ms(self) -> float:
+        """ms, the same delay as the DSP sets it: the millimetres over the speed of sound."""
+        return self.cd_delay_mm / C_AIR
 
     def with_(self, **changes) -> "Design":
         """A copy with these attributes changed; what is 0 is still left for the rules."""
@@ -327,8 +399,8 @@ def clamp(design: Design) -> Design:
 # --------------------------------------------------------------------------
 
 
-def top_design(design: Design) -> st.Design:
-    """The design as `speaker_top` knows it: the waveguide, the driver and the crossover.
+def _top_design(design: Design, cd_offset: float) -> st.Design:
+    """The design as `speaker_top` knows it, with the stand-off of the horn driver given.
 
     The box fields of a top are those of its woofer, and this file does not have a woofer in a
     box: they are filled with the midbass and a sealed box of the rear chamber, so that the
@@ -343,8 +415,19 @@ def top_design(design: Design) -> st.Design:
                      terminal=d.terminal, free_space=d.free_space, power=d.power,
                      filters=d.filters, hipass=d.hipass, th_h=d.th_h, th_v=d.th_v,
                      f_ctrl=d.f_ctrl, length=d.wg_length_used, fx=d.fx, order=d.order,
-                     pad=d.pad, zobel=d.zobel, cd_offset=d.offset_used, space=d.space,
+                     pad=d.pad, zobel=d.zobel, cd_offset=cd_offset, space=d.space,
                      bsc=d.bsc, edge=d.edge, edge_r=d.edge_r, recess=d.recess)
+
+
+def top_design(design: Design) -> st.Design:
+    """The design as `speaker_top` knows it: the waveguide, the driver and the crossover.
+
+    The horn driver stands behind the front for as far as its waveguide reaches
+    (`cd_depth_used`); the rest of the distance the alignment asks for is a delay and rides on
+    the branch in `cd_pressure`, not on the geometry.
+    """
+    d = resolved(design)
+    return _top_design(d, d.cd_depth_used)
 
 
 def horn_design(design: Design) -> sh.Design:
@@ -366,11 +449,13 @@ def horn_design(design: Design) -> sh.Design:
 
 
 def _length_cap(design: Design) -> float:
-    """mm, the longest flare that still fits the depth the user asked for.
+    """mm, the longest flare that still fits the depth of `depth_used`.
 
     The front panel, the baffle the cone sits on and the room the motor needs behind that baffle
     are not part of the flare, and the rear chamber has to be at least as deep as the motor is
-    long. What is left of `depth_max` is the horn.
+    long. What is left of the depth is the horn. `align` bounds the cabinets it searches with
+    this; `rules` cuts the flare with it only when the depth was asked for (`depth_asked`), and
+    not with the depth of a field the user never touched.
     """
     d = clamp(design)
     room = max(0.0, float(d.driver.depth)) + sb.DRIVER_CLEAR
@@ -389,9 +474,9 @@ def rules(design: Design) -> dict:
     * the throat is the cone area divided by the compression - a midbass horn is never tapped,
       so the cone sits at the throat itself;
     * the length is the longer of the two a midbass needs: the one at which an exponential
-      between those areas has its cutoff on `fc`, and the quarter wave of `PIPE_FACTOR` times
-      `fc` that keeps the ringing of the flare under the band. Both are cut by `LENGTH_MAX` and
-      by the depth the user asked for (`_length_cap`); when the depth cuts it, the cutoff of the
+      between those areas has its cutoff on `fc`, and `pipe_length`, the quarter wave that keeps
+      the ringing of the flare under the band. Both are cut by `LENGTH_MAX`, and by the depth
+      only when the user asked one (`depth_asked`); when the length is cut, the cutoff of the
       flare that is built stands higher than `fc` and `warnings` says so;
     * the throat chamber is the room the cone and its spider need, and the rear chamber the one
       that stands the resonance of Keele on `fc` (`speaker_horn.rear_chamber`).
@@ -408,13 +493,13 @@ def rules(design: Design) -> dict:
     if length <= 0.0:
         # long enough that the cutoff of the flare itself stands under `fc`, and long enough
         # that the quarter wave of the flare stands under the band the branch has to cover
-        length = C_AIR * 1000.0 / (4.0 * PIPE_FACTOR * max(1.0, fc))
+        length = pipe_length(fc)
         if sm > st:
             length = max(length, C_AIR * math.log(sm / st) / (4.0 * math.pi * fc) * 1000.0)
-    if d.length <= 0.0:
-        cap = _length_cap(d)
-        if cap > 0.0:
-            length = min(length, cap)
+        if d.depth_asked:
+            cap = _length_cap(d)
+            if cap > 0.0:
+                length = min(length, cap)
     length = min(LENGTH_MAX, max(LENGTH_MIN, length))
     need = max(sh.VTC_MIN, g["sd_one"] * (max(0.0, float(d.driver.xmax)) + sh.VTC_CLEAR_MM))
     vtc = d.vtc if d.vtc > 0 else need
@@ -511,11 +596,18 @@ def align(design: Design) -> Design:
     `fc` runs from a little above `fs` - below it `rear_chamber` needs a chamber bigger than
     `Vas` for every Hz, so no corner down there can be held - to a `BAND_LO` under the
     crossover, and for every cutoff the length runs around the length the rules ask for, from
-    `ALIGN_SHORT` to `ALIGN_LONG` times it and never over the depth the user asked for. The
-    candidates are compared with `band_score` and `REACH_GAIN` dB per extra octave of band, so
-    the search trades a lower corner against the ripple a short horn makes. The chambers, the
-    throat and the mouth of every candidate come from the rules, so what is searched is the pair
-    (`fc`, length) that the rules turn into an alignment.
+    `ALIGN_SHORT` to `ALIGN_LONG` times it and never over `_length_cap`, so that the search does
+    not compare cabinets of two metres. The candidates are compared with `band_score` and
+    `REACH_GAIN` dB per extra octave of band, so the search trades a lower corner against the
+    ripple a short horn makes. The chambers, the throat and the mouth of every candidate come
+    from the rules, so what is searched is the pair (`fc`, length) that the rules turn into an
+    alignment.
+
+    A horn that is left to the search never comes back shorter than the rules ask for: the depth
+    of `_length_cap` bounds the cabinets the search compares, while the cabinet of the alignment
+    that won is built as deep as the horn it won needs (`cabinet`). Only a typed length, or a
+    depth the user asked for (`depth_asked`), cuts the flare shorter, and `warnings` tells what
+    that costs.
 
     A design that already has both numbers is returned as it is: `automatic` asks the search
     once, when the user has not typed a cutoff or a length yet, and every curve, panel and hole
@@ -549,8 +641,13 @@ def align(design: Design) -> Design:
             score += REACH_GAIN * math.log2(max(1.0, fx / (BAND_LO * float(fc))))
             if score > best_score:
                 best_score, best = score, cand
-    return best.with_(fc=best.fc if best.fc > 0.0 else lo,
+    best = best.with_(fc=best.fc if best.fc > 0.0 else lo,
                       length=best.length if best.length > 0.0 else LENGTH_MIN)
+    if d.length <= 0.0 and not d.depth_asked:
+        # what the search compared was bounded by the depth of the field, but a horn that was
+        # left to the rules is not cut by it: the cabinet is made as deep as this horn needs
+        best = best.with_(length=max(best.length, rules(best.with_(length=0.0))["length"]))
+    return best
 
 
 def resolved(design: Design) -> Design:
@@ -653,12 +750,18 @@ def mid_impedance(design: Design, freqs) -> np.ndarray:
 def cd_pressure(design: Design, freqs) -> np.ndarray:
     """Pa (complex) at one metre of one volt at the terminals of the horn driver.
 
-    `speaker_top.cd_pressure` unchanged: the waveguide, the diaphragm and the offset of the
-    driver behind the front are the same in this cabinet as in a vented top. The offset is
-    measured from the front plane, which here is the mouth plane of the horn.
+    `speaker_top.cd_pressure` for the waveguide that stands in the front of the horn, with the
+    delay of `cd_delay_mm` riding on top of it: the waveguide reaches that far behind the front
+    and the DSP walks the rest of the distance, so the sum in `response` is what the top plays
+    once that delay is set. The offset is measured from the front plane, which here is the mouth
+    plane of the horn.
     """
     d = resolved(design)
-    return st.cd_pressure(top_design(d), freqs)
+    p = st.cd_pressure(_top_design(d, d.cd_depth_used), freqs)
+    if d.cd_delay_mm > 0.0:
+        f = np.maximum(np.atleast_1d(np.asarray(freqs, dtype=float)), 0.1)
+        p = p * np.exp(-2j * np.pi * f * d.cd_delay_mm / (1000.0 * C_AIR))
+    return p
 
 
 def prefilter(freqs, design: Design) -> np.ndarray:
@@ -1021,13 +1124,18 @@ def warnings(design: Design) -> list:
                       "front had to grow: {v} litres beside the horn do not breathe with "
                       "it.").format(w=round(cab["cd_cutout"][0]),
                                     v=round(cab["air"]["dead"], 1)))
-    if cab["air"]["chamber"] > 3.0 * max(1.0, d.vtc + d.vrc):
+    tuned = resolved(design)
+    tuned = tuned.vtc + tuned.vrc  # the chambers of the rules, also when they were left automatic
+    if cab["air"]["chamber"] > 3.0 * max(1.0, tuned):
         out.append(tr("The room behind the throat plate is {v} litres while the horn is tuned "
                       "for {t} litres: the resonance of the chamber falls well below the cutoff, "
                       "so block part of it off.").format(
-                          v=round(cab["air"]["chamber"], 1), t=round(d.vtc + d.vrc, 1)))
-    want = C_AIR * 1000.0 / (4.0 * PIPE_FACTOR * max(1.0, d.fc))
-    if d.depth_max > 0.0 and cab["length"] < want - 1.0:
+                          v=round(cab["air"]["chamber"], 1), t=round(tuned, 1)))
+    # the same `pipe_length` the rules made the flare from, measured on the cutoff of the horn
+    # that was really built; the depth of the cabinet follows the horn, so there is only
+    # something to say when a length was typed or a depth was asked that cut the flare shorter
+    want = pipe_length(cab["design"].fc)
+    if cab["length"] < want - 1.0 and (d.length > 0.0 or d.depth_asked):
         out.append(tr("The cabinet you asked for is too shallow for a horn of this cutoff: it "
                       "is {l} mm instead of {w} mm, so the ring of the flare falls in the band "
                       "and the low end comes up.").format(l=round(cab["length"]), w=round(want)))
@@ -1071,10 +1179,14 @@ def warnings(design: Design) -> list:
 
 
 def summary(design: Design) -> list:
-    """The top as rows for the dialog: (name, value), both ready to show."""
+    """The top as rows for the dialog: (name, value), both ready to show.
+
+    With `time_align` one of those rows is a number the cabinet does not hold: the delay the DSP
+    sets for the horn driver, for as far as its waveguide does not reach behind the front.
+    """
     d = resolved(design)
     r, cab, wg = response(d), cabinet(d), st.waveguide(top_design(d))
-    return [(tr("Midbass"), f"{d.driver.brand} {d.driver.name}".strip() or tr("unknown")),
+    rows = [(tr("Midbass"), f"{d.driver.brand} {d.driver.name}".strip() or tr("unknown")),
             (tr("Drivers"), str(d.count)),
             (tr("Horn driver"), d.cd.label or tr("unknown")),
             (tr("Horn"), tr("{m} mm mouth, {l} mm long, {f} Hz cutoff").format(
@@ -1083,21 +1195,25 @@ def summary(design: Design) -> list:
                 a=round(1e4 * d.st), v=round(d.vtc + d.vrc, 1))),
             (tr("Waveguide"), tr("{w} x {h} mm mouth, {l} mm long").format(
                 w=round(wg["mouth_w"]), h=round(wg["mouth_h"]), l=round(wg["L"]))),
-            (tr("Offset"), tr("{v} mm, the horn driver as far forward as the horn is "
-                              "deep").format(v=round(r["offset"]))),
-            (tr("Crossover"), tr("{f} Hz, {order}").format(
-                f=round(r["fx"]), order=str(st.ORDER_LABELS[d.order]))),
-            (tr("Attenuation"), tr("{v} dB").format(v=round(r["pad_db"], 1))),
-            (tr("Low end -3 dB"), tr("{f} Hz").format(f=round(d.fc, 1))),
-            (tr("Sensitivity"), tr("{v} dB SPL {volts} V / 1 m").format(
-                v=round(r["sensitivity"], 1), volts=f"{r['volts']:g}")),
-            (tr("Impedance"), tr("{nom} ohm nominal, {min} ohm minimum").format(
-                nom=round(r["z_nominal"]), min=round(r["z_min"], 1))),
-            (tr("Cabinet"), tr("{w} x {d} x {h} mm outside").format(
-                w=round(cab["outer"][0]), d=round(cab["outer"][1]),
-                h=round(cab["outer"][2]))),
-            (tr("Air"), tr("{net} litres, {flare} litres of horn").format(
-                net=round(cab["air"]["net"], 1), flare=round(cab["air"]["flare"], 1)))]
+            (tr("Offset"), tr("{v} mm behind the front").format(v=round(d.cd_depth_used)))]
+    if d.cd_delay_mm > 1.0:
+        rows.append((tr("Delay for the horn driver"),
+                     tr("{t} ms ({m} mm) - set it in the DSP").format(
+                         t=round(d.cd_delay_ms, 2), m=round(d.cd_delay_mm))))
+    rows += [(tr("Crossover"), tr("{f} Hz, {order}").format(
+        f=round(r["fx"]), order=str(st.ORDER_LABELS[d.order]))),
+        (tr("Attenuation"), tr("{v} dB").format(v=round(r["pad_db"], 1))),
+        (tr("Low end -3 dB"), tr("{f} Hz").format(f=round(d.fc, 1))),
+        (tr("Sensitivity"), tr("{v} dB SPL {volts} V / 1 m").format(
+            v=round(r["sensitivity"], 1), volts=f"{r['volts']:g}")),
+        (tr("Impedance"), tr("{nom} ohm nominal, {min} ohm minimum").format(
+            nom=round(r["z_nominal"]), min=round(r["z_min"], 1))),
+        (tr("Cabinet"), tr("{w} x {d} x {h} mm outside").format(
+            w=round(cab["outer"][0]), d=round(cab["outer"][1]),
+            h=round(cab["outer"][2]))),
+        (tr("Air"), tr("{net} litres, {flare} litres of horn").format(
+            net=round(cab["air"]["net"], 1), flare=round(cab["air"]["flare"], 1)))]
+    return rows
 
 
 # ---------------------------------------------------------------------------

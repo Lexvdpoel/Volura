@@ -6,9 +6,10 @@ crossover of ``speaker_top`` the other half of the band. As in ``test_speaker_to
 ``test_speaker_horn`` nothing here trusts the module with its own arithmetic.
 
 *The rules.* A cutoff of a midbass is not clamped to what a bass horn is asked to reach; the
-flare the rules pick is long enough that its quarter wave stands under the band; the mouth is
-the matched piston of ``speaker_horn`` times the size the user asked for; typed areas and
-chambers are taken as they are.
+flare the rules pick is long enough that its quarter wave stands under the band, and a flare that
+was left alone makes the cabinet as deep as it needs - only a typed length or a typed depth cuts
+it short; the mouth is the matched piston of ``speaker_horn`` times the size the user asked for;
+typed areas and chambers are taken as they are.
 
 *The sound.* A stub of constant area is a direct radiator and nothing more; the throat of a long
 exponential follows the analytic radiation impedance of an infinite horn; the rear chamber moves
@@ -139,13 +140,59 @@ def test_typed_areas_and_chambers_are_taken_as_they_are():
 @pytest.mark.parametrize("drv", MIDS, ids=[d.name for d in MIDS])
 def test_the_alignment_stays_within_its_own_bounds(drv):
     """The search is free to pick the cutoff and the length, but never outside the range of the
-    module, never deeper than the cabinet the user asked for, and never without chambers."""
+    module, never shorter than the rules ask for, never without chambers - and never deeper than
+    the cabinet the user asked for, which the depth of an empty field is not."""
     d = hl.resolved(hl.Design(drv, CD))
     assert hl.FC_MIN <= d.fc <= hl.FC_MAX
     assert hl.LENGTH_MIN <= d.length <= hl.LENGTH_MAX
-    assert d.length <= hl._length_cap(d) + 1e-6
+    assert d.length >= hl.rules(d.with_(length=0.0))["length"] - 1e-6
     assert d.st > 0.0 and d.sm > d.st
     assert d.vtc >= sh.VTC_MIN and d.vrc > 0.0
+    asked = hl.resolved(hl.Design(drv, CD, depth_max=450.0))
+    assert asked.length <= hl._length_cap(asked) + 1e-6
+    assert asked.length < hl.pipe_length(asked.fc) - 1.0
+
+
+@pytest.mark.parametrize("drv", MIDS, ids=[d.name for d in MIDS])
+def test_an_automatic_flare_is_as_long_as_its_cutoff_asks(drv):
+    """The dialog never asks a depth, so the horn is the one that decides how deep the box is:
+    the flare the search leaves alone is at least as long as the quarter wave of its cutoff, on
+    the very number `warnings` measures with, so that a top never calls its own horn too short.
+    The throat plate stands at the end of the flare and the cabinet is deeper than that."""
+    d = hl.Design(drv, CD)
+    cab = hl.cabinet(d)
+    want = hl.pipe_length(cab["design"].fc)
+    assert cab["length"] >= want - 1.0
+    assert cab["plate_at"] == pytest.approx(cab["length"])
+    assert cab["inner"][1] > cab["length"]
+    assert not [w for w in hl.warnings(d) if "shallow" in w]
+
+
+def test_a_depth_that_was_asked_may_still_cut_the_flare_short():
+    """A depth the user typed is a request and the horn has to fit it: the flare stops at what
+    fits and `warnings` says what that costs. The depth a field starts with is no such request
+    (see `test_an_automatic_flare_is_as_long_as_its_cutoff_asks`)."""
+    for fc, dm in ((150.0, hl.DEPTH_MAX_MIN), (150.0, 450.0), (45.0, hl.DEPTH_MAX_MAX)):
+        d = BASE.with_(fc=fc, alignment="manual", depth_max=dm)
+        cab = hl.cabinet(d)
+        want = hl.pipe_length(cab["design"].fc)
+        assert hl.LENGTH_MIN <= cab["length"] <= max(hl.LENGTH_MIN, hl._length_cap(d)) + 1e-6
+        assert cab["length"] < want - 1.0
+        assert any("shallow" in w for w in hl.warnings(d))
+
+
+def test_a_flare_of_no_cutoff_or_of_every_depth_is_still_a_flare():
+    """The quarter wave of a horn of no cutoff is not a division by zero, and a horn asked for a
+    depth stands no taller than the cabinet of the module: the number is the same at the edges of
+    what the dialog allows, and a design that is built once is not stretched a second time."""
+    assert hl.pipe_length(0.0) == pytest.approx(hl.pipe_length(1.0))
+    assert hl.pipe_length(-20.0) == hl.pipe_length(0.0)
+    for fc in (hl.FC_MIN, hl.FC_MAX):
+        assert hl.pipe_length(fc) > 0.0
+        assert hl.rules(BASE.with_(fc=fc, alignment="manual",
+                                  depth_max=hl.DEPTH_MAX_MAX))["length"] <= hl.LENGTH_MAX
+    built = hl.resolved(BASE)
+    assert hl.resolved(built).length == pytest.approx(built.length)
 
 
 @pytest.mark.parametrize("drv", MIDS, ids=[d.name for d in MIDS])
@@ -259,17 +306,67 @@ def test_the_centre_of_the_midbass_is_the_mouth_of_its_horn():
     assert BASE.with_(time_align=False, cd_offset=1e6).offset_used == st.OFFSET_MAX
 
 
-def test_the_waveguide_of_the_top_follows_the_length_that_was_asked_for():
-    """`time_align` hands the waveguide a length of its own so that the two branches come from
-    the same plane; a typed length wins, and without alignment the default of `speaker_top`
-    stands."""
+def test_the_waveguide_of_the_top_stands_as_far_forward_as_it_fits():
+    """`time_align` does not hand the waveguide the length of the horn: a waveguide of half a metre
+    opens into a mouth of eight hundred millimetres and a wardrobe of a cabinet. The waveguide stays
+    the one of `speaker_top` and stands as far forward as it reaches; what the alignment still
+    misses is a delay. A typed length of the waveguide wins, and without alignment the typed
+    stand-off of the horn driver stands."""
     d = hl.resolved(BASE.with_(depth_max=1200.0))
-    assert d.wg_length_used == pytest.approx(min(st.LENGTH_MAX, max(st.LENGTH_MIN, d.length)))
-    typed = BASE.with_(wg_length=140.0)
-    assert typed.wg_length_used == pytest.approx(140.0)
-    assert BASE.with_(time_align=False).wg_length_used == 0.0
+    assert d.wg_length_used == 0.0
     top = hl.top_design(d)
-    assert top.length == d.wg_length_used and top.cd_offset == d.offset_used
+    assert top.length == 0.0 and top.cd_offset == pytest.approx(d.cd_depth_used)
+    assert d.cd_depth_used <= d.offset_used
+    assert d.cd_depth_used + d.cd_delay_mm == pytest.approx(d.offset_used)
+    assert d.cd_delay_ms == pytest.approx(d.cd_delay_mm / hl.C_AIR)
+    for typed, want in ((140.0, 140.0), (1.0, st.LENGTH_MIN), (1e6, st.LENGTH_MAX)):
+        assert BASE.with_(wg_length=typed).wg_length_used == pytest.approx(want)
+    assert BASE.with_(time_align=False).wg_length_used == 0.0
+    off = hl.resolved(BASE.with_(time_align=False, cd_offset=120.0))
+    assert hl.top_design(off).cd_offset == pytest.approx(120.0)
+    assert off.cd_depth_used == pytest.approx(120.0) and off.cd_delay_mm == 0.0
+    # a waveguide deeper than the horn stands the whole distance itself: nothing is left for the
+    # DSP, and no negative delay is invented for it
+    deep = hl.resolved(BASE.with_(wg_length=1e6))
+    assert deep.cd_depth_used == pytest.approx(deep.offset_used) and deep.cd_delay_mm == 0.0
+
+
+def test_the_rest_of_the_alignment_rides_on_the_branch_as_a_delay():
+    """The distance the waveguide does not reach is a delay and nothing else: the level of the
+    horn driver is untouched and its phase lags by exactly the time the summary asks the user to
+    set in the DSP."""
+    d = hl.resolved(BASE.with_(f_ctrl=2000.0))
+    assert d.cd_delay_mm > 1.0
+    f = np.geomspace(200.0, 8000.0, 60)
+    bare = st.cd_pressure(hl.top_design(d.with_(time_align=False, cd_offset=d.cd_depth_used)), f)
+    p = hl.cd_pressure(d, f)
+    assert np.abs(p) == pytest.approx(np.abs(bare), rel=1e-12)
+    want = np.exp(-2j * np.pi * f * d.cd_delay_mm / (1000.0 * hl.C_AIR))
+    assert np.allclose(np.angle(p * np.conj(bare)), np.angle(want), atol=1e-9)
+    # a horn driver whose body was left blank still stands somewhere, and that is a number
+    blank = hl.resolved(BASE.with_(cd=_cd(depth=0.0, body_d=0.0)))
+    assert 0.0 <= blank.cd_depth_used <= blank.offset_used
+    assert blank.cd_delay_mm >= 0.0 and np.isfinite(blank.cd_delay_ms)
+
+
+@pytest.mark.parametrize("drv", MIDS, ids=[d.name for d in MIDS])
+def test_a_built_in_midbass_keeps_the_waveguide_a_top_would_have(drv):
+    """The waveguide of the horn driver is the one `speaker_top` picks for that horn driver and
+    that crossover, also here: stretched to the length of the horn it opens into a mouth of eight
+    hundred millimetres, the front grows with it and the box becomes a wardrobe of dead air. What
+    is left is the horn, the band above its mouth and the room behind the throat plate; an eight
+    inch top stays a top and not a wardrobe, and is a fraction of what the stretched waveguide
+    made of it."""
+    cd = st.KNOWN_CD[0]
+    d = hl.resolved(hl.Design(drv, cd))
+    mine = st.waveguide(hl.top_design(d))
+    ref = st.waveguide(st.Design(drv, cd, fx=d.fx, th_h=d.th_h, th_v=d.th_v, f_ctrl=d.f_ctrl))
+    assert mine["mouth_w"] <= 1.5 * ref["mouth_w"]
+    litres = float(np.prod(hl.cabinet(d)["outer"])) * 1e-6
+    assert litres < 300.0
+    if drv.size_inch == 8.0:
+        stretched = float(np.prod(hl.cabinet(hl.Design(drv, cd, wg_length=d.length))["outer"]))
+        assert litres < 0.6 * stretched * 1e-6
 
 
 # ---------------------------------------------------------------------------
@@ -415,7 +512,8 @@ def test_the_cabinet_says_what_does_not_fit():
     assert cab["length"] < hl.C_AIR * 1000.0 / (4.0 * hl.PIPE_FACTOR * hl.resolved(shallow).fc)
     assert any("shallow" in w for w in hl.warnings(shallow))
     fat = dataclasses.replace(MID, cutout=900.0, frame=960.0)
-    assert any("mm across" in w for w in hl.warnings(BASE.with_(driver=fat)))
+    narrow = BASE.with_(f_ctrl=4000.0)             # a small waveguide, so the front is the horn
+    assert any("mm across" in w for w in hl.warnings(narrow.with_(driver=fat)))
 
 
 def test_a_tiny_mouth_and_a_plain_woofer_still_come_out_as_a_box():
@@ -442,6 +540,23 @@ def test_the_summary_is_a_table_that_is_ready_to_show():
     assert "nan" not in text and "inf" not in text and "None" not in text
     cab = hl.cabinet(BASE)
     assert str(round(cab["outer"][0])) in text and str(round(cab["mouth"])) in text
+
+
+@pytest.mark.parametrize("drv", MIDS, ids=[d.name for d in MIDS])
+def test_the_delay_of_the_horn_driver_is_a_row_of_its_own(drv):
+    """The row the user takes to the DSP: the horn driver stands in the front as far as its
+    waveguide reaches and the table says how much time that misses of the alignment. Without
+    alignment there is nothing to set and the row is gone."""
+    cd = st.KNOWN_CD[0]
+    d = hl.resolved(hl.Design(drv, cd))
+    assert d.cd_delay_mm > 1.0
+    rows = dict(hl.summary(d))
+    delay = str(tr("Delay for the horn driver"))
+    assert delay in rows
+    assert str(round(d.cd_delay_mm)) in rows[delay]
+    assert str(round(d.cd_delay_ms, 2)) in rows[delay]
+    assert str(round(d.cd_depth_used)) in rows[str(tr("Offset"))]
+    assert delay not in dict(hl.summary(d.with_(time_align=False)))
 
 
 # ---------------------------------------------------------------------------
@@ -577,7 +692,7 @@ def test_a_hole_that_does_not_fit_its_panel_is_said_out_loud():
     """A driver whose seat is wider than the cabinet is not quietly cut off the edge: the panel
     says it does not fit and the warnings name it."""
     fat = dataclasses.replace(MID, cutout=1200.0, frame=1260.0)
-    d = BASE.with_(driver=fat)
+    d = BASE.with_(driver=fat, f_ctrl=4000.0)      # a small waveguide, so the front is the horn
     bad = [it["name"] for it in hl.design_panels(d) if not it["fits"]]
     assert "plate" in bad
     assert any("do not fit" in w for w in hl.warnings(d))
@@ -699,32 +814,33 @@ def test_a_frame_wider_than_the_mouth_lifts_the_mouth_in_the_front():
 
 def test_the_plate_needs_a_hole_for_the_horn_driver_only_where_its_body_comes():
     """The body of the horn driver hangs through the throat plate on its way to the waveguide, and
-    the plate is cut for it there. A horn long enough to keep that body in front of the plate keeps
+    the plate is cut for it there. A horn deep enough to keep that body in front of the plate keeps
     the plate whole, and the note of the plate says which of the two it is."""
-    short = hl.cabinet(BASE)
-    des = hl.Design(MID, CD, fc=110.0, length=620.0, depth_max=1200.0)
-    long_ = hl.cabinet(des)
+    here, there = (BASE.with_(f_ctrl=2000.0, length=length, depth_max=1200.0)
+                   for length in (200.0, 400.0))
+    short, long_ = hl.cabinet(here), hl.cabinet(there)
     assert short["cd_hole"] > 0.0 and long_["cd_hole"] == 0.0
     for cab, passage in ((short, 1), (long_, 0)):
         plate = next(p for p in cab["panels"] if p["key"] == "plate")
         assert len(plate["holes"]) == 2 + MID.bolts + passage
     passage = str(tr("horn driver passage Ø {d} mm")).split(" Ø")[0]
-    here = next(it["note"] for it in hl.design_panels(BASE) if it["name"] == "plate")
-    there = next(it["note"] for it in hl.design_panels(des) if it["name"] == "plate")
-    assert str(round(short["cd_hole"])) in here and passage in here
-    assert passage not in there
+    here_note = next(it["note"] for it in hl.design_panels(here) if it["name"] == "plate")
+    there_note = next(it["note"] for it in hl.design_panels(there) if it["name"] == "plate")
+    assert str(round(short["cd_hole"])) in here_note and passage in here_note
+    assert passage not in there_note
 
 
 def test_the_printed_waveguide_of_the_top_is_the_one_of_the_top():
     """The horn around it changes the cabinet and nothing of the print: the pieces, their names
     and the refusal of a bed that is too small are those of `speaker_top`."""
+    des = BASE.with_(f_ctrl=3000.0)
     bed = (600.0, 600.0, 400.0)
-    mine, theirs = hl.waveguide_pieces(BASE, bed), st.waveguide_pieces(hl.top_design(BASE), bed)
+    mine, theirs = hl.waveguide_pieces(des, bed), st.waveguide_pieces(hl.top_design(des), bed)
     assert len(mine) == len(theirs) > 0
     assert [n for n, _m in mine] == [n for n, _m in theirs]
     assert all(m.volume() > 0.0 for _n, m in mine)
     with pytest.raises(ValueError):
-        hl.waveguide_pieces(BASE)                             # the default bed is far too small
+        hl.waveguide_pieces(des, (60.0, 60.0, 20.0))       # a bed far too small for it
 
 
 def test_built_design_is_the_design_the_cabinet_is_built_from():

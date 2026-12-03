@@ -5291,8 +5291,9 @@ TRANSLATIONS = {
     'Horn top': 'Bovenwand van de hoorn',
     '{m} mm mouth, {l} mm long, {f} Hz cutoff': 'monding {m} mm, {l} mm lang, ondergrens {f} Hz',
     '{a} cm2, {v} litres of chamber': '{a} cm2, {v} liter ruimte',
-    '{v} mm, the horn driver as far forward as the horn is deep':
-        '{v} mm, de hoornluidspreker zo ver naar voren als de hoorn diep is',
+    '{v} mm behind the front': '{v} mm achter het front',
+    'Delay for the horn driver': 'Vertraging voor de hoornluidspreker',
+    '{t} ms ({m} mm) - set it in the DSP': '{t} ms ({m} mm) - zet dit in de DSP',
     '{w} x {d} x {h} mm outside': '{w} x {d} x {h} mm uitwendig',
     'Air': 'Lucht',
     '{net} litres, {flare} litres of horn': '{net} liter, {flare} liter hoorn',

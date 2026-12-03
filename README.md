@@ -914,8 +914,9 @@ gets for free.
   sealed, vented or with a passive radiator, a front loaded horn, a tapped horn, a box for the
   woofer with a printed
   waveguide and a compression driver, or a horn-loaded top whose midbass screws on the back of
-  the throat plate of a flare of its own and fires through it - a vented box can follow one of
-  the published
+  the throat plate of a flare of its own and fires through it, with its horn driver as far
+  forward as its printed waveguide reaches and the last of the alignment a delay you set in the
+  DSP - a vented box can follow one of the published
   alignments (QB3, SBB4, C4, EBS or QC), which gives the volume and the tuning that belong
   to the Qts of the driver; instead of a duct the box can carry a passive radiator, of which
   you fill in the area, the moving mass, the Vas of its suspension, its Qms, its Xmax and how
