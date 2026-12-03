@@ -28,12 +28,18 @@ STEP_K = 115.0  # Hz m, the baffle step of a front W metres wide lies near 115 /
 EFFECT_DISTANCE = 2.0
 #: Hz, the band over which model_step walks the curve of a cabinet
 STEP_LO, STEP_HI = 20.0, 3000.0
+#: dB the models of part 1 and of the top give a driver that stands on a hard floor: the wave and
+#: its image below that floor, in phase.  floor_bounce_db counts that as well, so a cabinet whose
+#: model already sits in a half space has to be brought back by it before the two are compared
+HALF_SPACE_DB = 20.0 * math.log10(2.0)
 #: times the rule step of a front above which its curve has the plateau of the free field back;
 #: model_db widens a band that stops lower than that
 HIGH_FACTOR = 8.0
 #: the fronts whose curve model_db has worked out, so that a dialog that asks for the same front
 #: again on every keystroke does not pay for the ring of edges twice
 _MODEL_CACHE: dict = {}
+#: the same for model_complex, which wants the wave and not the dB of it
+_WAVE_CACHE: dict = {}
 MODEL_CACHE_MAX = 24
 
 
@@ -289,11 +295,52 @@ def _front_of(cab: dict, places, sd_one: float, edge_mm: float) -> dict:
             "edge": max(0.0, float(edge_mm))}
 
 
+def driver_height_mm(front: dict) -> float:
+    """mm, the height of the middle of the drivers above the bottom edge of the front.
+
+    A cabinet that stands on the floor with this front down has its drivers exactly that high
+    above the floor, which is the height the floor of the room reflects them from. Drivers of
+    different heights come out as their middle; a front without drivers is the middle of itself.
+    """
+    ys = [float(y) for _x, y in front.get("drivers", ())]
+    return 0.5 * float(front["height"]) + (float(np.mean(ys)) if ys else 0.0)
+
+
 def _front_key(front: dict):
     """A front as a key of the cache: the same numbers the same cabinet gives twice."""
     return (float(front["width"]), float(front["height"]),
             tuple((round(float(x), 6), round(float(y), 6)) for x, y in front["drivers"]),
             float(front["radius"]), float(front["edge"]))
+
+
+def model_complex(front: dict, freqs, distance=EFFECT_DISTANCE, angle_deg=0.0) -> np.ndarray:
+    """The front of a design from for_box or for_top as a wave: size and phase together.
+
+    model_db is the same thing in dB, and the dB is enough to draw a curve or to size a network.
+    But what the edges do to the low frequencies is late as well as smaller - the wave that goes
+    round the cabinet arrives after the one that came straight - and only a wave carries that.
+    """
+    f = np.atleast_1d(np.asarray(freqs, dtype=float))
+    if f.size == 0:
+        return np.zeros(f.shape, dtype=complex)
+    key = (_front_key(front), float(distance), float(angle_deg), f.shape, f.tobytes())
+    hit = _WAVE_CACHE.get(key)
+    if hit is not None:
+        return hit.copy()
+    step = step_frequency(front["width"], front["height"])
+    high = max(HIGH_FACTOR * step, STEP_HI)
+    asked = f[f > 0.0]
+    lo = float(np.min(asked)) if asked.size else STEP_LO
+    if float(np.max(f)) >= high or high <= lo:
+        out = _model_wave(front, f, distance, angle_deg)
+    else:
+        grid = np.geomspace(lo, high, max(240, f.size))
+        wave = _model_wave(front, grid, distance, angle_deg)
+        out = np.interp(f, grid, wave.real) + 1j * np.interp(f, grid, wave.imag)
+    if len(_WAVE_CACHE) >= MODEL_CACHE_MAX:
+        _WAVE_CACHE.clear()
+    _WAVE_CACHE[key] = out
+    return out.copy()
 
 
 def model_db(front: dict, freqs, distance=EFFECT_DISTANCE, angle_deg=0.0) -> np.ndarray:
@@ -332,16 +379,22 @@ def model_db(front: dict, freqs, distance=EFFECT_DISTANCE, angle_deg=0.0) -> np.
     return out.copy()
 
 
-def _model_on(front: dict, freqs, distance: float, angle_deg: float) -> np.ndarray:
-    """The curve of the front over a band that is wide enough to resolve the ring of edges."""
+def _model_wave(front: dict, freqs, distance: float, angle_deg: float) -> np.ndarray:
+    """The wave the front gives over a band that is wide enough to resolve the ring of edges.
+    Drivers in one box are driven alike, so the fronts they each see are added as waves."""
     f = np.atleast_1d(np.asarray(freqs, dtype=float))
     if not front["drivers"]:
-        return np.zeros(f.shape, dtype=float)
+        return np.ones(f.shape, dtype=complex)   # nothing on the front to get in the way
     total = np.zeros(f.shape, dtype=complex)
     for x, y in front["drivers"]:
         total = total + diffraction(front["width"], front["height"], x, y, front["radius"],
                                     f, distance, angle_deg, front["edge"])
-    total = total / float(len(front["drivers"]))
+    return total / float(len(front["drivers"]))
+
+
+def _model_on(front: dict, freqs, distance: float, angle_deg: float) -> np.ndarray:
+    """The curve of that wave in dB."""
+    total = _model_wave(front, freqs, distance, angle_deg)
     return 20.0 * np.log10(np.maximum(np.abs(total), 1e-12))
 
 
@@ -363,3 +416,65 @@ def model_step(front: dict, distance=EFFECT_DISTANCE) -> float:
             mid = np.log(f[i]) + w * (np.log(f[i + 1]) - np.log(f[i]))
             return float(np.exp(mid))
     return 0.0
+
+
+def model_loss_db(front: dict, distance=EFFECT_DISTANCE) -> float:
+    """dB the edges of the front of a design take from the driver in it: the plateau of its own
+    curve minus the level far below the step, where the wave goes round the edges and fills the
+    space behind the cabinet as well.
+
+    The rule of thumb says 6 dB; this is what the front of this cabinet really takes, and it lies
+    near that as long as the step of the front falls in the band and near nothing for a front so
+    big that its edges never get their share back at all.  Both ends are averaged over a piece of
+    the curve, because a front ripples and that ripple is not part of the step a network undoes.
+    """
+    step = model_step(front, distance)
+    if step <= 0.0:
+        return 0.0
+    f = np.geomspace(STEP_LO, STEP_HI, 240)
+    db = model_db(front, f, distance)
+    below = db[f <= step / 3.0]
+    above = db[f >= 3.0 * step]
+    if below.size < 3:      # the step lies under the band: there the bottom of the band is the
+        below = db[:3]      # lowest the curve gets and its top is the plateau back in full
+    if above.size < 3:      # or above it: there the top of the band has not reached the plateau
+        above = db[-3:]
+    return max(0.0, float(np.mean(above)) - float(np.mean(below)))
+
+
+def floor_bounce_db(h_source, h_listener, distance, absorption_db, freqs):
+    """dB a floor adds to the direct sound of a cabinet that stands on it, one reflection deep.
+
+    h_source, h_listener  the height of the driver and of the ear above the floor, in m
+    distance              the way between them along the floor, in m
+    absorption_db         dB the floor takes off the reflection: nothing for a concrete slab, a
+                          little for a carpet, a lot for a mat of foam
+    freqs                 the frequencies in Hz; an empty list gives an empty answer
+
+    A floor reflects as if the source went on below it: the image source stands as far under the
+    floor as the driver stands above it, so its wave has `r_b - r_d` metres more to travel and
+    comes back with the 1/r of that longer way and `absorption_db` less on it.  Wave and reflection
+    add, and what is heard is a comb of peaks and notches, a notch every time the extra way is half
+    a wavelength.  The answer is 0 dB for the direct wave on its own, so the 6 dB that a hard floor
+    gives far below the first notch is in it: it is what to add to the curve of a cabinet that does
+    not stand on that floor, and nothing to add to one whose model already sits in a half space.
+    """
+    f = np.atleast_1d(np.asarray(freqs, dtype=float))
+    hs, hl = float(h_source), float(h_listener)
+    dist, ab = float(distance), float(absorption_db)
+    if hs < 0.0 or hl < 0.0:
+        raise ValueError("a height above the floor cannot be negative")
+    if dist <= 0.0:
+        raise ValueError("the way to the listening place has to be positive")
+    if ab < 0.0:
+        raise ValueError("the floor cannot give back more than it takes")
+    if f.size == 0:
+        return np.zeros(f.shape, dtype=float)
+    r_direct = math.hypot(dist, hl - hs)
+    r_bounce = math.hypot(dist, hl + hs)
+    extra = r_bounce - r_direct
+    share = (r_direct / r_bounce) * 10.0 ** (-ab / 20.0)
+    if share <= 0.0:
+        return np.zeros(f.shape, dtype=float)   # the floor takes all: only the direct wave is left
+    k = 2.0 * np.pi * np.maximum(f, 0.0) / C
+    return 20.0 * np.log10(np.abs(1.0 + share * np.exp(-1j * k * extra)))

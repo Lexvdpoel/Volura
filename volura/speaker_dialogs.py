@@ -34,8 +34,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
                                QSizePolicy, QSpinBox, QTabBar, QTableWidget, QTableWidgetItem,
                                QTabWidget, QVBoxLayout, QWidget)
 
-from . import (background, speaker_air as sa, speaker_box as sb, speaker_dsp as sdsp,
-               speaker_horn as sh, speaker_hornload as shl,
+from . import (background, speaker_air as sa, speaker_box as sb, speaker_baffle,
+               speaker_dsp as sdsp, speaker_horn as sh, speaker_hornload as shl,
                speaker_sketch, speaker_top as st, theme)
 from .i18n import tr
 from .panels import note, swatch
@@ -204,6 +204,11 @@ FIELDS = {"count": (1, 1, 4, 1),
           "air_press": (sa.DEFAULT.pressure_hpa, 500.0, 1100.0, 5.0),
           "added_mass": (0.0, 0.0, 500.0, 1.0),
           "distance_m": (sb.R_MIC, 0.1, sb.DISTANCE_MAX, 0.5),
+          # the floor of the room: 0 in the height of the driver means the height the cabinet of
+          # the fields gives it, standing on the floor with its front down
+          "floor_source": (0.0, 0.0, 3.0, 0.05),
+          "floor_ear": (1.0, 0.05, 3.0, 0.05),
+          "floor_absorb": (3.0, 0.0, 20.0, 0.5),
           "cable_len": (0.0, 0.0, 50.0, 0.5),
           "cable_mm2": (sb.CABLE_MM2, 0.5, 16.0, 0.5)}
 
@@ -249,7 +254,9 @@ CHOICES = {"wiring": ("parallel", (("parallel", tr("parallel")), ("series", tr("
 
 #: the check boxes, with the state they start in
 FLAGS = {"printed_port": True, "free_space": False, "filters": True, "zobel": True,
-         "bsc": False, "hot_coil": False}
+         "bsc": False, "hot_coil": False,
+         # the floor of the room comes on the graph and is never built into the response
+         "floor_bounce": False}
 
 #: the fields of speaker_box.Design this dialog asks for
 OPTION_FIELDS = ("count", "wiring", "isobaric", "kind", "box", "alignment", "qtc", "vb", "fb",
@@ -1118,6 +1125,11 @@ class ResponseGraph(QWidget):
         The excursion of a passive box shows the cone and the diaphragm together: they are both
         in millimetres, and it is exactly the point of the cabinet that the one travels while
         the other stands still.
+
+        The baffle step of a cabinet that also has the floor of its room drawn shows both: the
+        edges of its own front, which the cabinet is built with, and the floor it stands on, which
+        it is not. The two are of the same order of size and work in opposite directions, so they
+        come on one axis, beside each other.
         """
         if key == "max_spl" and self.curves is not None and "cold_max_spl" in self.curves:
             return (("max_spl", tr("Hot coil"), "#1565c0", False),
@@ -1125,6 +1137,9 @@ class ResponseGraph(QWidget):
         if key == "excursion_mm" and _radiator_travels(self.curves):
             return (("excursion_mm", tr("Driver"), "#1565c0", False),
                     ("radiator_mm", tr("Radiator"), "#8d6e63", False))
+        if key == "baffle_db" and self.curves is not None and "floor_db" in self.curves:
+            return (("baffle_db", tr("Edges of the front"), "#1565c0", False),
+                    ("floor_db", tr("Floor of the room"), "#8d6e63", False))
         return GRAPH_CURVES.get(key, ())
 
     def sizeHint(self):
@@ -3139,12 +3154,41 @@ class SpeakerCabinetDialog(QDialog):
                                     "the cone hangs on its own mass, and damping. Off, the "
                                     "curves are those of the cold coil of the datasheet"))
         self.hot_coil.toggled.connect(self._changed)
+        # the floor of the room is not part of the cabinet: it comes beside the edges of the front
+        # on the graph of the baffle step and never into the response itself
+        self.floor_bounce = QCheckBox(tr("Show what the floor of the room does"))
+        self.floor_bounce.setToolTip(tr("The floor sends a copy of the sound up to the listener, "
+                                        "a little way behind the direct sound; where the two meet "
+                                        "the level peaks and dips. That is what the room does, not "
+                                        "what the cabinet does, so the line comes beside the edges "
+                                        "of the front and stays out of the response"))
+        self.floor_bounce.toggled.connect(self._changed)
+        self.floor_source = self._spin("floor_source", decimals=2, suffix=" m")
+        self.floor_source.setSpecialValueText(tr("as the cabinet stands"))
+        self.floor_source.setToolTip(tr("How high the middle of the drivers is above the floor; 0 "
+                                        "takes the cabinet of the fields standing on the floor "
+                                        "with its front down"))
+        self.floor_ear = self._spin("floor_ear", decimals=2, suffix=" m")
+        self.floor_ear.setToolTip(tr("How high the ears of the listener are above the floor"))
+        self.floor_absorb = self._spin("floor_absorb", decimals=1, suffix=" dB")
+        self.floor_absorb.setToolTip(tr("How much of the level a floor takes from the copy that "
+                                        "bounces off it; thick carpet a good few dB, bare concrete "
+                                        "almost nothing"))
+        self.floor_note = note("")
+        self.floor_source_label = QLabel(tr("Driver above the floor"))
+        self.floor_ear_label = QLabel(tr("Ear above the floor"))
+        self.floor_absorb_label = QLabel(tr("Floor absorption"))
         lay.addRow(tr("Air temperature"), self.air_temp)
         lay.addRow(tr("Humidity"), self.air_hum)
         lay.addRow(tr("Air pressure"), self.air_press)
         lay.addRow(self.air_note)
         lay.addRow(tr("Extra cone mass"), self.added_mass)
         lay.addRow(tr("Listening distance"), self.distance_m)
+        lay.addRow(self.floor_bounce)
+        lay.addRow(self.floor_source_label, self.floor_source)
+        lay.addRow(self.floor_ear_label, self.floor_ear)
+        lay.addRow(self.floor_absorb_label, self.floor_absorb)
+        lay.addRow(self.floor_note)
         lay.addRow(tr("Cable length"), self.cable_len)
         lay.addRow(tr("Cable cross-section"), self.cable_mm2)
         lay.addRow(self.cable_note)
@@ -3161,6 +3205,24 @@ class SpeakerCabinetDialog(QDialog):
                                    "cabinet.").format(ohm=f"{ohm:.2f}")
                                 if ohm > 0 else tr("The cabinet hangs directly on the "
                                                    "amplifier."))
+
+    def _show_floor(self, room: bool):
+        """The fields of the floor of the room: a cabinet that stands in a room has them.
+
+        The floor is not part of the cabinet, so the line under the check box says so plainly and
+        the three fields of the bounce only come when that line is asked for.
+        """
+        self.floor_bounce.setVisible(room)
+        self.floor_note.setVisible(room)
+        self.floor_note.setText(tr("What the floor of the room does is not what the cabinet does: "
+                                   "its line comes beside the edges of the front and stays out of "
+                                   "the response."))
+        on = room and self.floor_bounce.isChecked()
+        for label, box in ((self.floor_source_label, self.floor_source),
+                           (self.floor_ear_label, self.floor_ear),
+                           (self.floor_absorb_label, self.floor_absorb)):
+            label.setVisible(on)
+            box.setVisible(on)
 
     def _spin(self, field, decimals=2, suffix=" mm"):
         """A number box with the range and the default of its field."""
@@ -4137,10 +4199,14 @@ class SpeakerCabinetDialog(QDialog):
         self.cabinet_space_label.setVisible(room)
         self.free_space.setVisible(not room)
         standing = room and str(self.cabinet_space.currentData()) == "edges"
+        self._show_floor(room)
+        # the floor of the room belongs on the same graph as the edges of the front, so a cabinet
+        # that has its floor drawn has that tab open to it as well
+        floor = room and self.floor_bounce.isChecked()
         only = TOP_GRAPHS if (top or hl_top) else (HORN_GRAPHS if horn else None)
         for n, (name, _label, _unit) in enumerate(GRAPHS):
             self.graph_tabs.setTabVisible(n, (only is None or name in only)
-                                             and (name != "baffle_db" or standing))
+                                             and (name != "baffle_db" or standing or floor))
         if only is not None and key not in only:
             self.graph_tabs.setCurrentIndex(0)        # a top has no curve of part 1 to show
             key = GRAPHS[0][0]
@@ -4315,6 +4381,11 @@ class SpeakerCabinetDialog(QDialog):
         self.box_sketch.set_design(design)
         self._show_passive(built)
         self._curves = curves
+        floor = self._floor_curve()
+        if floor is not None:
+            # the floor of the room is a line to look at and nothing the design is built with, so
+            # it goes in a dict of its own, not in the curves the rest of the dialog works from
+            self._curves = dict(curves, floor_db=floor)
         self._parts = parts
         self._warnings = list(warns) + self._dsp_warnings(curves)
         self._cuts = list(cuts)
@@ -4330,6 +4401,52 @@ class SpeakerCabinetDialog(QDialog):
         self._show_top(design)
         self._enable_buttons(True)
         self._draw()
+
+    def _floor_curve(self) -> np.ndarray | None:
+        """The floor of the room under the cabinet, in dB, for the graph of the baffle step.
+
+        The height the drivers are above the floor is what the cabinet of the fields gives when it
+        stands on that floor with its front down, unless the hand puts them somewhere else; the
+        listener sits as high as the field for the ears asks and as far away as the listening
+        distance says.
+
+        A cabinet that the model lets stand on the floor has the half space of that floor in its
+        response already, so the line that is drawn is the bounce minus that help; one in free air
+        or one that stands free has counted no floor at all and is drawn with the whole of it.
+
+        Nothing is worked out while the check box of the room stands off, nor for a horn, which
+        lives in the space it was cut for and not in a room with a floor.
+        """
+        box = str(self.box.currentData())
+        if (not self.floor_bounce.isChecked() or is_horn(box) or is_horn_top(box)
+                or self._curves is None):
+            return None
+        freqs = np.asarray(self._curves.get("freqs", ()), dtype=float)
+        if freqs.size < 2:
+            return None
+        if self.floor_source.value() > 0.0:
+            height = float(self.floor_source.value())
+        else:
+            try:
+                front = (speaker_baffle.for_top(self._design) if isinstance(self._design,
+                                                                            st.Design)
+                         else speaker_baffle.for_box(self._design))
+                height = speaker_baffle.driver_height_mm(front) / 1000.0
+            except (ValueError, KeyError, TypeError, AttributeError):
+                return None             # a cabinet that cannot be laid out has no height to show
+        db = speaker_baffle.floor_bounce_db(
+            height, float(self.floor_ear.value()), float(self.distance_m.value()),
+            float(self.floor_absorb.value()), freqs)
+        if str(self.cabinet_space.currentData()) == "floor":
+            db = db - speaker_baffle.HALF_SPACE_DB
+        return db
+
+    def _baffle_words(self) -> str:
+        """The sentence under the graph of the baffle step, when the floor of the room is on it."""
+        if self._curves is None or "floor_db" not in self._curves:
+            return ""
+        return tr("The blue line is what the edges of the front do; the brown line is what the "
+                  "floor of the room does, and that is not part of the response of the cabinet.")
 
     def _bed(self) -> tuple:
         """The bed the waveguide is printed on, as ``speaker_top.waveguide_pieces`` wants it."""
@@ -4608,6 +4725,8 @@ class SpeakerCabinetDialog(QDialog):
                 words += " " + tr("The thin line is that chain as the biquads of a DSP play it, "
                                   "at {rate}.").format(
                     rate=f"{self.dsp_page.sample_rate():g} Hz")
+        elif key == "baffle_db":
+            words = self._baffle_words()
         elif key == "force_n" and self._curves is not None:
             words = tr("The force with which the cone pushes on the baffle; the peak of this "
                        "line is what the bracing is worked out from.")
@@ -4644,7 +4763,12 @@ class SpeakerCabinetDialog(QDialog):
         if key != "spl":
             message = "" if self._curves is not None else (self._error
                                                            or tr("Nothing to draw yet."))
-            self._set_graph_note(self._max_spl_words() if key == "max_spl" else "")
+            words = ""
+            if key == "max_spl":
+                words = self._max_spl_words()
+            elif key == "baffle_db":
+                words = self._baffle_words()
+            self._set_graph_note(words)
             self.top_curve.set_curve(self._curves, key, self._graph_unit(key), 0.0, message,
                                      self._reference_series())
             return

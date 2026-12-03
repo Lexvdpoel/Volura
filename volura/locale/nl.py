@@ -5531,4 +5531,40 @@ TRANSLATIONS = {
         'Die kabel kost {ohm} Ω tussen versterker en kast.',
     'The cabinet hangs directly on the amplifier.':
         'De kast hangt rechtstreeks aan de versterker.',
+
+    # de vloer van de kamer waaronder de kast staat, op de graph van de baffle step
+    # (volura/speaker_baffle.py en het tabblad 'Room and cable')
+    'Show what the floor of the room does': 'Laat zien wat de vloer van de kamer doet',
+    'The floor sends a copy of the sound up to the listener, a little way behind the direct '
+    'sound; where the two meet the level peaks and dips. That is what the room does, not what '
+    'the cabinet does, so the line comes beside the edges of the front and stays out of the '
+    'response':
+        'De vloer stuurt een kopie van het geluid omhoog naar de luisteraar, een eindje achter '
+        'het directe geluid; waar die twee samenkomen krijg je pieken en dalen. Dat doet de '
+        'kamer, niet de kast: die lijn komt naast de randen van het front te staan en blijft '
+        'buiten de respons',
+    'as the cabinet stands': 'zoals de kast staat',
+    'How high the middle of the drivers is above the floor; 0 takes the cabinet of the fields '
+    'standing on the floor with its front down':
+        'Hoe hoog het midden van de luidsprekers boven de vloer is; 0 neemt de kast uit de '
+        'velden, staand op de vloer met zijn front naar beneden',
+    'How high the ears of the listener are above the floor':
+        'Hoe hoog de oren van de luisteraar boven de vloer zijn',
+    'How much of the level a floor takes from the copy that bounces off it; thick carpet a good '
+    'few dB, bare concrete almost nothing':
+        'Hoeveel van het niveau een vloer afpakt van de kopie die erop terugkaatst; dik tapijt '
+        'een flink aantal dB, kaal beton bijna niets',
+    'Driver above the floor': 'Luidspreker boven de vloer',
+    'Ear above the floor': 'Oren boven de vloer',
+    'Floor absorption': 'Demping van de vloer',
+    'Edges of the front': 'Randen van het front',
+    'Floor of the room': 'Vloer van de kamer',
+    'What the floor of the room does is not what the cabinet does: its line comes beside the '
+    'edges of the front and stays out of the response.':
+        'Wat de vloer van de kamer doet is niet wat de kast doet: zijn lijn komt naast de randen '
+        'van het front en blijft buiten de respons.',
+    'The blue line is what the edges of the front do; the brown line is what the floor of the '
+    'room does, and that is not part of the response of the cabinet.':
+        'De blauwe lijn is wat de randen van het front doen; de bruine lijn is wat de vloer van '
+        'de kamer doet, en dat hoort niet bij de respons van de kast.',
 }

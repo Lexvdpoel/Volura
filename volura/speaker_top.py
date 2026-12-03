@@ -1792,10 +1792,10 @@ def pad_need(design: Design) -> float:
         return 0.0
     # the two branches meet far above the baffle step, where the front holds the woofer's
     # sound in front of it whether the top stands free or not; a baffle step network takes
-    # its 6 dB off there, and the horn driver has to come down as far
+    # that step off there, and the horn driver has to come down as far
     woofer = sb.model_sensitivity(box_design(d).with_(free_space=False))
     if d.bsc:
-        woofer -= BSC_DB
+        woofer -= bsc_db(d)
     return d.cd.sens - woofer
 
 
@@ -1872,9 +1872,11 @@ def parts(design: Design) -> dict:
     hp, hp_real = ladder_of(_LR[d.order]["hp"], rh)
     if d.bsc:
         # a coil with a resistor across it, in series before the low pass: the coil passes the
-        # bass, above the baffle step the resistor of the woofer's own resistance takes 6 dB
-        # off what the step adds - for a top that stands free
-        r = rl
+        # bass, above the baffle step the resistor takes the step off what the front adds - for a
+        # top that stands free.  The arm is a divider of the resistance of the woofer, so the
+        # resistor across the coil is the one that leaves `bsc_db` of it: rl * (10^(db/20) - 1).
+        db = bsc_db(d)
+        r = rl * (10.0 ** (db / 20.0) - 1.0)
         l = r / (2.0 * math.pi * front_step(d))
         lp = [("s", "LR", (l, r))] + lp
         lp_real = [("s", "LR", (coil(l), preferred(r)))] + lp_real
@@ -2015,12 +2017,12 @@ def baffle_db(design: Design, freqs) -> np.ndarray:
 
 def baffle_loss(design: Design, freqs) -> np.ndarray:
     """What `woofer_pressure` multiplies the pressure of the half space by: the shelf of
-    `baffle_shelf` with the phase that belongs to it, or the model of the edges of the front,
-    which knows levels and not phases and so comes without one."""
+    `baffle_shelf` with the phase that belongs to it, or the wave of the model of the edges of the
+    front, which carries along the delay of the part that goes the longer way round the cabinet."""
     d = clamp(design)
     f = np.maximum(np.asarray(freqs, dtype=float), 0.1)
     if d.space == "edges":
-        return 10.0 ** (baffle_db(d, f) / 20.0)
+        return speaker_baffle.model_complex(speaker_baffle.for_top(d), f, sb.R_MIC)
     return baffle_shelf(d, f) if d.free_space else np.ones(f.shape, dtype=complex)
 
 
@@ -2033,6 +2035,21 @@ def front_step(design: Design) -> float:
         return baffle_step(d)
     step = speaker_baffle.model_step(speaker_baffle.for_top(d), sb.R_MIC)
     return step if step > 0.0 else baffle_step(d)
+
+
+def bsc_db(design: Design) -> float:
+    """dB the baffle step network takes off above the step of the front.
+
+    The arm in front of the low pass is a divider of the resistance of the woofer, so this is the
+    number that sizes the resistor across its coil.  For a top whose front is only a width and a
+    height that is the 6 dB of `BSC_DB`; for one whose edges are asked for by name it is what the
+    model of those edges says the front really takes, which is what the network has to undo.
+    """
+    d = clamp(design)
+    if d.space != "edges":
+        return BSC_DB
+    loss = speaker_baffle.model_loss_db(speaker_baffle.for_top(d), sb.R_MIC)
+    return loss if loss > 0.0 else BSC_DB
 
 
 def woofer_pressure(design: Design, freqs) -> np.ndarray:

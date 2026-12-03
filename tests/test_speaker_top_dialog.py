@@ -20,12 +20,14 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import pytest  # noqa: E402
+import numpy as np  # noqa: E402
 import manifold3d as mf  # noqa: E402
 from PySide6.QtCore import QCoreApplication  # noqa: E402
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox  # noqa: E402
 
 import volura.app as app_module  # noqa: E402
-from volura import speaker_box, speaker_dialogs, speaker_top, window_sheet  # noqa: E402
+from volura import (speaker_baffle, speaker_box, speaker_dialogs, speaker_top,  # noqa: E402
+                    window_sheet)
 from volura.settings import qsettings  # noqa: E402
 from volura.speaker_top import CompressionDriver  # noqa: E402
 
@@ -219,6 +221,41 @@ def test_a_top_that_stands_free_models_the_edges_of_its_front(no_speaker_setting
         assert dlg.design().space == "half" and not dlg.design().free_space
         assert dlg._graph_key() != "baffle_db"
         assert not dlg.graph_tabs.isTabVisible(graph_tab(dlg, "baffle_db"))
+
+
+def test_the_floor_under_a_top_comes_on_the_graph_of_its_front(no_speaker_settings):
+    """The room of part 1 is a line on the graph of a top too: the check box opens the tab of the
+    baffle step even for a top that stands on the floor, draws the floor in brown next to the
+    edges of the front, takes the height of the woofer from the cabinet itself and lets a hand put
+    that cabinet somewhere else."""
+    with speaker_dialog() as dlg:
+        top_fields(dlg)
+        dlg._recompute()
+        assert dlg.design().space == "half"
+        assert "floor_db" not in dlg.curves()
+        dlg.floor_bounce.setChecked(True)
+        dlg._recompute()
+        page = dlg.floor_bounce.parentWidget()
+        assert dlg.floor_bounce.isVisibleTo(page) and dlg.floor_ear.isVisibleTo(page)
+        assert dlg.graph_tabs.isTabVisible(graph_tab(dlg, "baffle_db"))
+        dlg.graph_tabs.setCurrentIndex(graph_tab(dlg, "baffle_db"))
+        assert dlg.top_curve.key == "baffle_db" and not dlg.top_curve.isHidden()
+        assert [key for key, *_rest in dlg.top_curve.series] == ["baffle_db", "floor_db"]
+        freqs = np.asarray(dlg.curves()["freqs"], dtype=float)
+        floor = np.asarray(dlg.curves()["floor_db"], dtype=float)
+        assert floor.shape == freqs.shape and np.all(np.isfinite(floor))
+        assert "brown line" in dlg.graph_note.text()
+        height = speaker_baffle.driver_height_mm(speaker_baffle.for_top(dlg.design())) / 1000.0
+        want = (speaker_baffle.floor_bounce_db(
+            height, float(dlg.floor_ear.value()), float(dlg.distance_m.value()),
+            float(dlg.floor_absorb.value()), freqs) - speaker_baffle.HALF_SPACE_DB)
+        assert np.allclose(floor, want), "the half space of the floor is not counted twice"
+        dlg.floor_source.setValue(1.6)
+        dlg._recompute()
+        elsewhere = np.asarray(dlg.curves()["floor_db"], dtype=float)
+        assert not np.allclose(elsewhere, floor), "the hand may lift the cabinet off the floor"
+        dlg.top_curve.resize(520, 300)
+        assert not dlg.top_curve.grab().isNull()
 
 
 def test_turning_back_to_a_box_leaves_part_1_as_it_was(no_speaker_settings):

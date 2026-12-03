@@ -961,7 +961,10 @@ gets for free.
   *on the floor*, *free air* or *free standing (cabinet edges)* - and the last of those does not
   promise a flat 6 dB but models the diffraction of the edges of the front the cabinet really has,
   which puts the baffle step where the width, the height and the rounded or chamfered edges of that
-  front put it and draws a curve of what those edges take off the low end;
+  front put it and draws a curve of what those edges take off the low end; the same tab can draw
+  the floor of the room beside that curve, a second line of the peaks and dips that the copy
+  bouncing off the floor makes at the ear, as a line to look at and never part of the response of
+  the cabinet;
   on the *DSP* tab stands the chain that runs before the amplifier - a peaking filter, a
   gain, a high or low shelf, a notch, an all-pass, a delay, a polarity flip, a Linkwitz transform
   that takes its two numbers from the sealed box of the fields, and the high- and low-pass of a

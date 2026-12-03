@@ -38,8 +38,8 @@ from PySide6.QtGui import QImage  # noqa: E402
 from PySide6.QtWidgets import (QApplication, QDialog, QMessageBox)  # noqa: E402
 
 import volura.app as app_module  # noqa: E402
-from volura import (nesting, speaker_air as sa, speaker_box, speaker_dialogs,  # noqa: E402
-                    speaker_hornload, window_sheet)
+from volura import (nesting, speaker_air as sa, speaker_baffle, speaker_box,  # noqa: E402
+                    speaker_dialogs, speaker_hornload, window_sheet)
 from volura.settings import qsettings  # noqa: E402
 from volura.speaker_dialogs import driver_named, user_drivers  # noqa: E402
 from volura.speaker_drivers import SETTING_DRIVERS, Driver, derived_parameters  # noqa: E402
@@ -743,6 +743,66 @@ def test_a_cabinet_that_stands_free_shows_what_the_edges_of_its_front_do(no_spea
                 > speaker_box.bandwidth(on_the_floor)["f3"])
         assert (len(speaker_box.summary(dlg.design()))
                 == len(speaker_box.summary(on_the_floor)) + 1)
+
+
+def test_the_floor_of_the_room_comes_beside_the_edges_of_the_front(no_speaker_settings):
+    """The floor a cabinet stands on is a line to look at and nothing the cabinet is built with:
+    the option opens the graph of the baffle step even for a cabinet that stands on the floor,
+    draws the floor in the brown of the room next to the edges of the front, leaves the response of
+    the cabinet exactly as it was, and does not count the half space twice in a model that already
+    has it."""
+    with speaker_dialog() as dlg:
+        dlg._set_data(dlg.box, "sealed")
+        dlg._set_data(dlg.alignment, "manual")
+        dlg.vb.setValue(20.0)
+        dlg._recompute()
+        page = dlg.floor_bounce.parentWidget()
+        assert dlg.floor_bounce.isVisibleTo(page)
+        assert not dlg.floor_ear.isVisibleTo(page)
+        assert not dlg.floor_ear_label.isVisibleTo(page)
+        assert "floor_db" not in dlg.curves()
+        assert not dlg.graph_tabs.isTabVisible(graph_tab(dlg, "baffle_db"))
+        spl = np.asarray(dlg.curves()["spl"], dtype=float).copy()
+        dlg.floor_bounce.setChecked(True)
+        dlg._recompute()
+        for widget in (dlg.floor_source, dlg.floor_source_label, dlg.floor_ear,
+                       dlg.floor_ear_label, dlg.floor_absorb, dlg.floor_absorb_label):
+            assert widget.isVisibleTo(page), "the fields of the room come with the check box"
+        assert dlg.floor_source.value() == 0.0, "0 stands for the height the cabinet gives itself"
+        assert dlg.graph_tabs.isTabVisible(graph_tab(dlg, "baffle_db"))
+        dlg.graph_tabs.setCurrentIndex(graph_tab(dlg, "baffle_db"))
+        assert [key for key, *_rest in dlg.graph.series] == ["baffle_db", "floor_db"]
+        freqs = np.asarray(dlg.curves()["freqs"], dtype=float)
+        on_floor = np.asarray(dlg.curves()["floor_db"], dtype=float)
+        assert on_floor.shape == freqs.shape and np.all(np.isfinite(on_floor))
+        assert np.allclose(np.asarray(dlg.curves()["spl"], dtype=float), spl), \
+            "the line of the floor is not part of the response"
+        assert float(np.max(on_floor) - np.min(on_floor)) > 6.0, "the floor leaves a comb"
+        assert "brown line" in dlg.graph_note.text()
+        # a cabinet in free air has counted no floor at all, so the whole bounce is drawn: what the
+        # two lines differ by is exactly the half space the cabinet on the floor already has
+        dlg._set_data(dlg.cabinet_space, "free")
+        dlg._recompute()
+        in_free_air = np.asarray(dlg.curves()["floor_db"], dtype=float)
+        assert np.allclose(in_free_air - on_floor, speaker_baffle.HALF_SPACE_DB)
+        dlg.graph.resize(520, 300)
+        px = _pixels(dlg.graph)
+        assert _ink(px, "#1565c0") > 40 and _ink(px, "#8d6e63") > 40, "both lines are painted"
+
+
+def test_the_floor_of_the_room_is_not_asked_of_a_horn(no_speaker_settings):
+    """A horn lives in the space it was cut for and not in a room with a floor: the fields of the
+    floor are away and no line of the floor is drawn, whatever the check box says."""
+    with speaker_dialog() as dlg:
+        dlg._set_data(dlg.box, "front_horn")
+        dlg.floor_bounce.setChecked(True)
+        dlg._recompute()
+        page = dlg.floor_bounce.parentWidget()
+        assert not dlg.floor_bounce.isVisibleTo(page)
+        assert not dlg.floor_note.isVisibleTo(page)
+        assert dlg._floor_curve() is None
+        assert "floor_db" not in dlg.curves()
+        assert not dlg.graph_tabs.isTabVisible(graph_tab(dlg, "baffle_db"))
 
 
 def _ink(px, colour: str) -> int:

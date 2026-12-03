@@ -11,6 +11,9 @@ The other half is the geometry: for_box and for_top read the front, the place of
 drivers and the roundover out of the cabinet of a design, and model_step finds where
 the curve of that front crosses -3 dB.
 
+The last part is the floor: floor_bounce_db sums the direct wave with the copy the
+floor under the cabinet sends back, and checks where that comb of notches lands.
+
 Run with:  python -m pytest tests/test_speaker_baffle.py
 """
 import math
@@ -198,6 +201,21 @@ def test_a_cabinet_with_two_drivers_sees_both_of_them():
     assert np.all(np.isfinite(bs.model_db(front, CURVE)))
 
 
+def test_the_height_of_the_drivers_is_measured_from_the_bottom_edge_of_the_front():
+    front = bs.for_box(SEALED)
+    assert bs.driver_height_mm(front) == pytest.approx(0.5 * front["height"])
+    low = dict(front, drivers=[(0.0, -0.4 * front["height"])])
+    assert bs.driver_height_mm(low) == pytest.approx(0.1 * front["height"])
+    two = dict(front, drivers=[(0.0, -0.4 * front["height"]), (0.0, 0.0)])
+    assert bs.driver_height_mm(two) == pytest.approx(0.3 * front["height"])
+    # a front without drivers is the middle of itself, and a top stands its woofer low
+    assert bs.driver_height_mm(dict(front, drivers=[])) == pytest.approx(0.5 * front["height"])
+    top = bs.for_top(TOP)
+    assert 0.0 < bs.driver_height_mm(top) < 0.5 * top["height"]
+    middle = 0.5 * top["height"] + top["drivers"][0][1]
+    assert bs.driver_height_mm(top) == pytest.approx(middle)
+
+
 def test_a_design_that_has_no_thiele_small_data_of_its_own_has_no_front():
     with pytest.raises(ValueError):
         bs.for_box(sb.Design(Driver(name="blank"), box="sealed"))
@@ -237,9 +255,79 @@ def test_a_front_that_never_gets_its_six_db_back_has_no_step():
     assert bs.model_step(huge) == 0.0                 # its edges are nowhere near the bass
 
 
+def test_the_loss_a_front_takes_is_the_step_of_its_own_edges():
+    """dB that a baffle step network has to put back: the plateau of the curve of a front minus
+    the level far below its step.  The rule of thumb calls that 6 dB; a front whose step lies
+    far under the band never takes it, and there is nothing to put back."""
+    plain = {"width": W, "height": H, "drivers": [(0.0, 0.0)], "radius": A, "edge": 0.0}
+    assert 5.5 <= bs.model_loss_db(plain) <= 7.0      # the 6 dB of the rule, ripple and all
+    huge = {"width": 10000.0, "height": 10000.0, "drivers": [(0.0, 0.0)],
+            "radius": A, "edge": 0.0}
+    assert bs.model_loss_db(huge) == pytest.approx(0.0, abs=0.3)
+    no_size = {"width": 0.0, "height": H, "drivers": [(0.0, 0.0)], "radius": A, "edge": 0.0}
+    assert bs.model_loss_db(no_size) == 0.0
+    nobody = {"width": W, "height": H, "drivers": [], "radius": A, "edge": 0.0}
+    assert bs.model_loss_db(nobody) == 0.0            # nothing on the front, nothing taken
+    # the front of a design, at the metre the sensitivity is quoted at
+    assert 5.0 <= bs.model_loss_db(bs.for_box(SEALED), 1.0) <= 7.0
+
+
 def test_a_point_source_and_a_front_without_a_driver_stay_easy():
     point = {"width": W, "height": H, "drivers": [(0.0, 0.0)], "radius": 0.0, "edge": 0.0}
     assert np.all(np.isfinite(bs.model_db(point, CURVE)))
     assert bs.model_step(point) > 0.0
     nobody = {"width": W, "height": H, "drivers": [], "radius": A, "edge": 0.0}
     assert np.all(bs.model_db(nobody, CURVE) == 0.0)
+
+
+def test_the_floor_under_a_cabinet_leaves_a_comb_of_peaks_and_notches():
+    """One reflection, off the floor the cabinet stands on: the image below that floor has an
+    extra way to travel, and the notch of it lies where that way is half a wavelength."""
+    hs, hl, dist = 1.0, 1.2, 5.0
+    extra = math.hypot(dist, hl + hs) - math.hypot(dist, hl - hs)
+    want = bs.C / (2.0 * extra)
+    f = np.geomspace(20.0, 8000.0, 4000)
+    db = bs.floor_bounce_db(hs, hl, dist, 0.0, f)
+    inner = db[1:-1]
+    notches = np.where((inner < db[:-2]) & (inner <= db[2:]))[0] + 1
+    assert f[notches[0]] == pytest.approx(want, rel=0.03)
+    assert f[notches[1]] == pytest.approx(3.0 * want, rel=0.03)
+    # far below the first notch wave and image are in phase, so what is left is the 6 dB of a
+    # half space, with the longer way of the image and its 1/r already on it
+    lf = 20.0 * np.log10(1.0 + math.hypot(dist, hl - hs) / math.hypot(dist, hl + hs))
+    assert db[0] == pytest.approx(lf, abs=0.1)
+    # and that is exactly the half space of the models when the listener is far off
+    far = bs.floor_bounce_db(hs, hl, 100.0, 0.0, [20.0])[0]
+    assert far == pytest.approx(bs.HALF_SPACE_DB, abs=0.1)
+    # a hard floor under a driver a metre up is a big effect, and it sits where the geometry
+    # puts it
+    assert _ripple(db, f, want, 8.0 * want) > 20.0
+
+
+def test_a_floor_that_absorbs_smooths_the_comb_and_does_not_move_it():
+    hs, hl, dist = 1.0, 1.2, 5.0
+    want = bs.C / (2.0 * (math.hypot(dist, hl + hs) - math.hypot(dist, hl - hs)))
+    f = np.geomspace(20.0, 8000.0, 4000)
+    hard = bs.floor_bounce_db(hs, hl, dist, 0.0, f)
+    soft = bs.floor_bounce_db(hs, hl, dist, 20.0, f)
+    assert _ripple(soft, f, want, 8.0 * want) < 2.0
+    assert _ripple(soft, f, want, 8.0 * want) < 0.1 * _ripple(hard, f, want, 8.0 * want)
+    for db in (hard, soft):
+        inner = db[1:-1]
+        notches = np.where((inner < db[:-2]) & (inner <= db[2:]))[0] + 1
+        assert f[notches[0]] == pytest.approx(want, rel=0.03)
+    # and a floor that takes more than any floor takes leaves the direct wave on its own
+    assert np.all(np.abs(bs.floor_bounce_db(hs, hl, dist, 200.0, [400.0])) < 1e-6)
+
+
+def test_the_floor_bounce_of_odd_geometry_stays_easy():
+    assert bs.floor_bounce_db(1.0, 1.0, 4.0, 3.0, []).size == 0
+    # a driver that stands on the floor: the image travels exactly the way the wave does
+    assert np.all(bs.floor_bounce_db(0.0, 1.0, 4.0, 0.0, [50.0, 500.0, 5000.0])
+                  == pytest.approx(bs.HALF_SPACE_DB))
+    assert np.all(np.isfinite(bs.floor_bounce_db(1.0, 1.0, 4.0, 3.0, [0.0, -5.0])))
+    for hs, hl, dist in ((-1.0, 1.0, 4.0), (1.0, -1.0, 4.0), (1.0, 1.0, 0.0)):
+        with pytest.raises(ValueError):
+            bs.floor_bounce_db(hs, hl, dist, 3.0, [100.0])
+    with pytest.raises(ValueError):
+        bs.floor_bounce_db(1.0, 1.0, 4.0, -1.0, [100.0])

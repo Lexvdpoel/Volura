@@ -11,6 +11,9 @@ What changed in each version of Volura. Downloads are on the
   the diffraction of the edges of the front this cabinet really has: the step lies where the width,
   the height and the routed or chamfered edges of that front put it, a *Baffle* curve shows what
   those edges take off and give back, and a top is modelled on the bigger front of its waveguide.
+  The baffle step network of a free-standing top undoes the loss that front really has instead of a
+  fixed 6 dB, and an optional *floor of the room* line on the *Baffle* graph shows the floor bounce
+  for the height of the drivers, the height of the ear and the absorption of the floor.
 - **DSP chain**: a *DSP* page for the sealed, vented and passive-radiator box holds a chain of
   blocks (parametric EQ, shelves, high and low pass, notch, all-pass, Linkwitz transform with
   *From the box*, gain, delay and polarity). The Response graph shows the chain as the digital

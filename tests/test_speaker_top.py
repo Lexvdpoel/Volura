@@ -960,6 +960,45 @@ def test_the_network_of_a_free_standing_top_follows_the_step_it_models():
     assert l2 == pytest.approx(r2 / (2.0 * math.pi * st.baffle_step(BASE)))
 
 
+def test_the_network_of_a_modelled_front_takes_what_that_front_takes():
+    """Not the 6 dB of the rule: the resistor across the coil of the network is sized by the loss
+    the model of this front says the cabinet really takes, and that network then undoes exactly
+    that much of the step in the band the low pass hands to the woofer."""
+    d = BASE.with_(space="edges", bsc=True)
+    loss = speaker_baffle.model_loss_db(speaker_baffle.for_top(d), sb.R_MIC)
+    assert 4.0 < loss < 6.5
+    assert st.bsc_db(d) == pytest.approx(loss)
+    assert st.bsc_db(BASE.with_(free_space=True)) == pytest.approx(st.BSC_DB)
+    p = st.parts(d)
+    _pos, _kind, (l, r) = p["lp"][0]
+    assert r == pytest.approx(p["woofer_ohm"] * (10.0 ** (loss / 20.0) - 1.0))
+    f = np.geomspace(3.0 * st.front_step(d), st.clamp(d).fx_used, 40)
+    with_net = np.abs(st.network(f, d, real=False)["h_lp"])
+    without = np.abs(st.network(f, d.with_(bsc=False), real=False)["h_lp"])
+    taken = -20.0 * np.log10(with_net / without)
+    assert float(np.mean(taken)) == pytest.approx(loss, abs=0.5)
+    # the horn driver comes down to what the network leaves of the woofer, not to the rule
+    assert st.pad_need(d) == pytest.approx(st.pad_need(d.with_(bsc=False)) + loss)
+
+
+def test_a_modelled_front_gives_the_wave_and_not_only_the_level():
+    """The part of the sound that goes round the front has a longer way to travel, so the front of
+    a top that models its edges carries a phase as well as a size.  baffle_loss hands that to the
+    crossover; baffle_db is only the size of it."""
+    d = BASE.with_(space="edges")
+    f = np.geomspace(20.0, 3000.0, 400)
+    loss = st.baffle_loss(d, f)
+    assert np.abs(loss) == pytest.approx(10.0 ** (st.baffle_db(d, f) / 20.0), rel=1e-9)
+    assert float(np.max(np.abs(np.angle(loss)))) > 0.1
+    # and that phase is the extra way round a front of this size: some tens of cm of sound
+    delay = -np.diff(np.unwrap(np.angle(loss))) / (2.0 * np.pi * np.diff(f))
+    assert float(np.max(np.abs(delay))) < 0.6 / speaker_baffle.C
+    # a top that only knows a width and a height keeps the shelf with the phase that belongs to it
+    free = BASE.with_(free_space=True)
+    assert np.allclose(st.baffle_loss(free, f), st.baffle_shelf(free, f))
+    assert np.all(st.baffle_loss(BASE, f) == 1.0 + 0.0j)
+
+
 def test_the_summary_of_a_free_standing_top_names_the_shape_of_its_front():
     d = BASE.with_(space="edges")
     step = st.tr("{f} Hz").format(f=round(st.front_step(d)))
