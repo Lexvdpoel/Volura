@@ -41,8 +41,11 @@ from .i18n import tr
 from .panels import note, swatch
 from .settings import flag, qsettings
 from .brand_combo import BRAND_ROLE, OWN_ROLE, SIZE_ROLE, BrandCombo
-from .speaker_drivers import (SETTING_DRIVERS, Driver, derived_parameters, drivers_from_json,
-                              drivers_to_json, find_driver, known_drivers, validate)
+from .speaker_drivers import (SETTING_DRIVERS, SETTING_RADIATORS, Driver, PassiveRadiator,
+                              computed_radiator_fs, derived_parameters, drivers_from_json,
+                              drivers_to_json, find_driver, find_radiator, known_drivers,
+                              known_radiators, radiator_problems, radiators_from_json,
+                              radiators_to_json, validate)
 from .speaker_refs import (MAX_REFERENCES, SETTING_REFS, Reference, from_json, reference_color,
                            to_json)
 from .speaker_top import CompressionDriver
@@ -221,6 +224,9 @@ CHOICES = {"wiring": ("parallel", (("parallel", tr("parallel")), ("series", tr("
            "port_kind": ("slot", tuple((key, str(info["label"]))
                                        for key, info in sb.PORT_KINDS.items())),
            "port_side": ("bottom", PORT_SIDES),
+           # the panel the radiators are built in, as the model names its walls
+           "pr_side": ("front", tuple((key, str(label))
+                                      for key, label in sb.PR_SIDE_LABELS.items())),
            "flare": ("exponential", tuple((key, str(sh.FLARE_LABELS[key]))
                                           for key in sh.FLARES)),
            # the flare of the midbass horn of a horn-loaded top, chosen apart from the bass horn
@@ -265,9 +271,9 @@ NUMBER_BOXES = ("count", "qtc", "vb", "fb", "thickness", "lock_width", "lock_hei
                 "bed_w", "bed_d", "bed_h", "edge_r", "recess",
                 "air_temp", "air_hum", "air_press", "added_mass", "distance_m", "cable_len",
                 "cable_mm2")
-CHOICE_BOXES = ("wiring", "isobaric", "kind", "box", "alignment", "hl_alignment", "joints", "material",
-                "shape", "port_kind", "port_side", "flare", "hl_flare", "space", "top_box",
-                "order", "wg_joint", "edge")
+CHOICE_BOXES = ("wiring", "isobaric", "kind", "box", "alignment", "hl_alignment", "joints",
+                "material", "shape", "port_kind", "port_side", "pr_side", "flare", "hl_flare",
+                "space", "top_box", "order", "wg_joint", "edge")
 
 
 #: the blocks of the chain, in the words of the page; the kinds themselves are those of
@@ -429,6 +435,7 @@ def defaults() -> dict:
     out.update(FLAGS)
     out["driver"] = default_driver().name
     out["cd"] = st.default_cd().name
+    out["pr_radiator"] = ""
     return out
 
 
@@ -457,6 +464,49 @@ def all_drivers() -> list[Driver]:
 def driver_named(name: str) -> Driver:
     """The chosen driver by name; the default one when the name remembers nothing."""
     return find_driver(str(name or ""), extra=user_drivers()) or default_driver()
+
+
+#: the choice of the radiator list that asks for a hole as big as the driver of the box
+PR_FROM_DRIVER = "@driver"
+
+
+def user_radiators() -> list[PassiveRadiator]:
+    """The radiators the user added himself, as the setting keeps them."""
+    return radiators_from_json(str(qsettings().value(SETTING_RADIATORS, "") or ""))
+
+
+def save_user_radiators(radiators: list[PassiveRadiator]):
+    """Keep the radiators of the user; an empty list is no list at all."""
+    qsettings().setValue(SETTING_RADIATORS, radiators_to_json(list(radiators or [])))
+    qsettings().sync()
+
+
+def all_radiators() -> list[PassiveRadiator]:
+    """Every radiator to choose from: the built-in ones first, then the ones the user added."""
+    return known_radiators() + user_radiators()
+
+
+def radiator_named(name) -> PassiveRadiator | None:
+    """The radiator of a choice; None for no radiator and for the hole of the driver itself."""
+    name = str(name or "")
+    if not name or name == PR_FROM_DRIVER:
+        return None
+    return find_radiator(name, extra=user_radiators())
+
+
+def radiator_note(radiator: PassiveRadiator) -> str:
+    """One line about a radiator: the hole it asks for and the sheet the numbers came from."""
+    parts = []
+    if radiator.cutout > 0:
+        parts.append(tr("radiator seat Ø {d} mm").format(d=f"{radiator.cutout:g}"))
+    if radiator.depth > 0:
+        parts.append(tr("{v} mm deep").format(v=f"{radiator.depth:g}"))
+    if radiator.bolts > 0 and radiator.bolt_circle > 0:
+        parts.append(tr("{n} bolts on Ø {d} mm").format(n=int(radiator.bolts),
+                                                        d=f"{radiator.bolt_circle:g}"))
+    if not parts:
+        parts.append(tr("no sizes known"))
+    return ", ".join(parts) + ". " + (radiator.source or tr("no datasheet known"))
 
 
 def user_cds() -> list[CompressionDriver]:
@@ -515,8 +565,24 @@ def _passive(o: dict) -> dict:
     The page asks for the area in square centimetres, because that is what a datasheet of a
     passive unit gives; 0 means the cone of the driver itself. The grams are those of one
     radiator, also when the box has more than one of them.
+
+    What is cut follows from the radiator that was chosen: an entry of the library brings its
+    own seat, frame, depth and screws, the marker takes the sizes of the driver, and nothing
+    chosen cuts nothing at all. The physics stay what stands in the fields, so a sheet can be
+    corrected without arguing with the library.
     """
-    return {"pr_sd": max(0.0, _value(o.get("pr_sd_cm2"), 0.0)) * 1e-4}
+    out = {"pr_sd": max(0.0, _value(o.get("pr_sd_cm2"), 0.0)) * 1e-4,
+           "pr_side": str(o.get("pr_side") or "front")}
+    name = str(o.get("pr_radiator") or "")
+    radiator = radiator_named(name)
+    if radiator is not None:
+        out.update(pr_model=radiator.name, pr_cutout=radiator.cutout,
+                   pr_frame=radiator.frame, pr_depth=radiator.depth,
+                   pr_bolts=radiator.bolts, pr_bolt_circle=radiator.bolt_circle,
+                   pr_bolt_d=radiator.bolt_d)
+    elif name == PR_FROM_DRIVER:
+        out.update(pr_model="", pr_depth=sb.PR_DEPTH)
+    return out
 
 
 def _top_design(o: dict, driver) -> st.Design:
@@ -1996,6 +2062,113 @@ class CompressionDriverEditDialog(QDialog):
         self._ok.setEnabled(bool(self.name.text().strip()))
 
 
+#: the words the number fields of a passive radiator are shown with
+RAD_FIELDS = (("size_inch", tr("Size"), 0.0, 40.0, 0.5, " inch"),
+              ("sd", tr("Radiator area"), 0.0, 50000.0, 10.0, " cm2"),
+              ("mms", tr("Moving mass"), 0.0, 5000.0, 5.0, " g"),
+              ("vas", tr("Vas"), 0.0, 2000.0, 5.0, " l"),
+              ("qms", tr("Qms"), 0.0, 50.0, 0.5, ""),
+              ("xmax", tr("Xmax"), 0.0, 100.0, 0.5, " mm"),
+              ("fs", tr("Resonance"), 0.0, 500.0, 1.0, " Hz"),
+              ("cutout", tr("Radiator cutout"), 0.0, 600.0, 1.0, " mm"),
+              ("frame", tr("Radiator frame"), 0.0, 700.0, 1.0, " mm"),
+              ("depth", tr("Radiator depth"), 0.0, 400.0, 1.0, " mm"),
+              ("bolt_circle", tr("Radiator bolt circle"), 0.0, 700.0, 1.0, " mm"),
+              ("bolt_d", tr("Radiator bolt"), 0.0, 30.0, 0.5, " mm"))
+
+
+class RadiatorEditDialog(QDialog):
+    """One radiator of the user: what the datasheet gives and what the saw has to cut.
+
+    Nothing is refused here: a unit of which only the mass and the area are known still designs
+    a box, so ``radiator_problems`` only says what could not be checked. Beside the resonance the
+    dialog shows in gray the one the mass and the suspension give, because a maker of radiators
+    rarely prints a resonance at all.
+    """
+
+    def __init__(self, parent, radiator: PassiveRadiator | None = None):
+        super().__init__(parent)
+        was = radiator or PassiveRadiator()
+        self.setWindowTitle(tr("Radiator"))
+        self.resize(420, 560)
+        outer = QVBoxLayout(self)
+        area = QScrollArea()
+        area.setWidgetResizable(True)
+        inner = QWidget()
+        lay = QFormLayout(inner)
+        area.setWidget(inner)
+        self.name = QLineEdit(was.name)
+        self.name.setToolTip(tr("What you call this radiator; two radiators cannot have the "
+                                "same name"))
+        self.brand = QLineEdit(was.brand)
+        self.brand.setToolTip(tr("The manufacturer of the radiator"))
+        self.source = QLineEdit(was.source)
+        self.source.setToolTip(tr("Which datasheet the numbers came from, so you know later "
+                                  "where they are from"))
+        self.bolts = QSpinBox()
+        self.bolts.setRange(0, 16)
+        self.bolts.setValue(int(was.bolts))
+        self.bolts.setToolTip(tr("How many screws hold the radiator; 0 leaves their holes out"))
+        self.boxes = {}
+        for field, _label, lo, hi, step, suffix in RAD_FIELDS:
+            box = QDoubleSpinBox()
+            box.setRange(lo, hi)
+            box.setDecimals(2 if step < 1 else 1)
+            box.setSingleStep(step)
+            box.setSuffix(suffix)
+            box.setValue(float(getattr(was, field)))
+            box.valueChanged.connect(self._check)
+            self.boxes[field] = box
+        self.hint = note("")
+        self.hint.setEnabled(False)     # gray: what Volura works out is not to type
+        self.bolts.valueChanged.connect(self._check)
+        lay.addRow(tr("Name"), self.name)
+        lay.addRow(tr("Brand"), self.brand)
+        for field, label, _lo, _hi, _step, _suffix in RAD_FIELDS:
+            if field != "fs":
+                lay.addRow(label, self.boxes[field])
+                continue
+            line = QHBoxLayout()
+            line.setContentsMargins(0, 0, 0, 0)
+            line.addWidget(self.boxes[field], 1)
+            line.addWidget(self.hint)
+            lay.addRow(label, line)
+        lay.addRow(tr("Bolt holes"), self.bolts)
+        lay.addRow(tr("Datasheet"), self.source)
+        outer.addWidget(area, 1)
+        self.checks = note("")
+        self.checks.setWordWrap(True)
+        outer.addWidget(self.checks)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        outer.addWidget(bb)
+        self._ok = bb.button(QDialogButtonBox.Ok)
+        self.name.textChanged.connect(self._check)
+        self._check()
+
+    def radiator(self) -> PassiveRadiator:
+        """What stands in the fields."""
+        return PassiveRadiator(name=self.name.text().strip(),
+                               brand=self.brand.text().strip(),
+                               bolts=int(self.bolts.value()),
+                               source=self.source.text().strip(),
+                               **{field: box.value() for field, box in self.boxes.items()})
+
+    def _check(self, *_args):
+        """What the data say: the warnings of speaker_drivers, and an OK that wants a name."""
+        radiator = self.radiator()
+        warns = [w for w in radiator_problems(radiator) if w != tr("The radiator has no name.")]
+        self.checks.setText(" ".join(warns))
+        check = computed_radiator_fs(radiator)
+        if radiator.fs > 0 or check <= 0 or not math.isfinite(check):
+            self.hint.setText("")
+        else:
+            self.hint.setText(tr("{value} {unit} from the rest of the data").format(
+                value=f"{check:.1f}", unit="Hz"))
+        self._ok.setEnabled(bool(radiator.name.strip()))
+
+
 #: the target Qtc of a sealed box the dialog offers as a quick choice, with what each one does
 #: to the low end: 0.707 is the flattest response that still goes deep, the others trade damping
 #: for depth or the other way round
@@ -2631,7 +2804,30 @@ class SpeakerCabinetDialog(QDialog):
     def _passive_page(self) -> QWidget:
         page = QWidget()
         lay = QFormLayout(page)
-        self.pr_sd_cm2 = self._spin("pr_sd_cm2", decimals=0, suffix=" cm2")
+        self.pr_radiator = BrandCombo()
+        self.pr_radiator.setToolTip(tr("The radiator that goes in the box; Volura cuts the hole "
+                                       "its datasheet gives and knows how deep it is"))
+        self.pr_radiator.currentIndexChanged.connect(self._radiator_changed)
+        self.b_pr_add = QPushButton(tr("Add"))
+        self.b_pr_add.setToolTip(tr("Type the data of a passive radiator of your own"))
+        self.b_pr_edit = QPushButton(tr("Edit"))
+        self.b_pr_edit.setToolTip(tr("Change the radiator you added yourself"))
+        self.b_pr_remove = QPushButton(tr("Remove"))
+        self.b_pr_remove.setToolTip(tr("Take the radiator you added yourself away again"))
+        self.b_pr_add.clicked.connect(self._add_radiator)
+        self.b_pr_edit.clicked.connect(self._edit_radiator)
+        self.b_pr_remove.clicked.connect(self._remove_radiator)
+        pr_row = QHBoxLayout()
+        for button in (self.b_pr_add, self.b_pr_edit, self.b_pr_remove):
+            pr_row.addWidget(button)
+        self.pr_side = self._combo("pr_side")
+        self.pr_side.setToolTip(tr("The panel the radiators are built in; the box grows so that "
+                                   "the frame fits, a panel too small for all of them shares "
+                                   "them out over two, and in the back the terminal plate moves "
+                                   "down"))
+        self.pr_data = note("")
+        self.pr_data.setWordWrap(True)
+        self.pr_sd_cm2 = self._spin("pr_sd_cm2", decimals=1, suffix=" cm2")
         self.pr_sd_cm2.setSpecialValueText(tr("same as the cone"))
         self.pr_sd_cm2.setToolTip(tr("The area of the diaphragm of one radiator; 0 takes the "
                                      "area of the cone, as a radiator that came with the "
@@ -2642,7 +2838,7 @@ class SpeakerCabinetDialog(QDialog):
         self.pr_vas = self._spin("pr_vas", decimals=1, suffix=" l")
         self.pr_vas.setToolTip(tr("The volume of air whose spring is that of the suspension of "
                                   "the radiator; without this number there is nothing to tune"))
-        self.pr_qms = self._spin("pr_qms", decimals=1, suffix="")
+        self.pr_qms = self._spin("pr_qms", decimals=2, suffix="")
         self.pr_qms.setToolTip(tr("How damped the surround of the radiator is; a plain unit is "
                                   "round 5 and a rubber surround is lower"))
         self.pr_xmax = self._spin("pr_xmax", decimals=1, suffix=" mm")
@@ -2659,6 +2855,10 @@ class SpeakerCabinetDialog(QDialog):
                                      "the maker glues in; this is what tunes the box"))
         self.pr_note = note("")
         self.pr_note.setWordWrap(True)
+        lay.addRow(tr("Radiator"), self.pr_radiator)
+        lay.addRow(pr_row)
+        lay.addRow(self.pr_data)
+        lay.addRow(tr("Panel"), self.pr_side)
         lay.addRow(tr("Radiator area"), self.pr_sd_cm2)
         lay.addRow(tr("Moving mass"), self.pr_mms)
         lay.addRow(tr("Vas"), self.pr_vas)
@@ -3245,6 +3445,8 @@ class SpeakerCabinetDialog(QDialog):
                 self.fill_drivers(str(o["driver"] or ""))
             if "cd" in o:
                 self.fill_cds(str(o["cd"] or ""))
+            if "pr_radiator" in o:
+                self.fill_radiators(str(o["pr_radiator"] or ""))
             for field in CHOICE_BOXES:
                 if field in o:
                     self._set_data(getattr(self, field), o[field])
@@ -3401,6 +3603,7 @@ class SpeakerCabinetDialog(QDialog):
             self._touched_port = flag(SETTING + "port_touched", False)
             self.fill_drivers(str(qsettings().value(SETTING + "driver", "") or ""))
             self.fill_cds(str(qsettings().value(SETTING + "cd", "") or ""))
+            self.fill_radiators(str(qsettings().value(SETTING + "pr_radiator", "") or ""))
             if self.win is not None:
                 self._default_bed()
             self._port_kind_changed()
@@ -3464,6 +3667,7 @@ class SpeakerCabinetDialog(QDialog):
             q.setValue(SETTING + field, float(o[field]))
         q.setValue(SETTING + "driver", str(o["driver"]))
         q.setValue(SETTING + "cd", str(o["cd"]))
+        q.setValue(SETTING + "pr_radiator", str(o["pr_radiator"]))
         q.setValue(SETTING + "port_touched", bool(self._touched_port))
         q.setValue(SETTING + "dsp", json.dumps(self.dsp_page.blocks()))
         q.setValue(SETTING + "dsp_fs", float(self.dsp_page.sample_rate()))
@@ -3479,6 +3683,7 @@ class SpeakerCabinetDialog(QDialog):
             o[field] = getattr(self, field).isChecked()
         o["driver"] = str(self.driver.currentData() or "")
         o["cd"] = str(self.cd.currentData() or "")
+        o["pr_radiator"] = str(self.pr_radiator.currentData() or "")
         o["mode"] = self.mode
         o["dsp"] = self.dsp_page.blocks()
         o["dsp_fs"] = self.dsp_page.sample_rate()
@@ -3580,6 +3785,118 @@ class SpeakerCabinetDialog(QDialog):
             return
         save_user_drivers(keep)
         self.fill_drivers(defaults()["driver"])
+        self._changed()
+
+    # ------------------------------------------------------------------ the radiators
+    def fill_radiators(self, want: str = ""):
+        """The list of radiators: none, the driver itself, the built-in ones, then the own ones."""
+        radiators = all_radiators()
+        known = len(known_radiators())
+        self.pr_radiator.blockSignals(True)
+        self.pr_radiator.clear()
+        self.pr_radiator.addItem(tr("no radiator"), "")
+        self.pr_radiator.addItem(tr("the size of the driver"), PR_FROM_DRIVER)
+        self.pr_radiator.insertSeparator(self.pr_radiator.count())
+        for i, radiator in enumerate(radiators):
+            if i == known and known:
+                self.pr_radiator.insertSeparator(self.pr_radiator.count())
+            self.pr_radiator.addItem(radiator.label, radiator.name)
+            row = self.pr_radiator.count() - 1
+            self.pr_radiator.setItemData(row, i >= known, OWN_ROLE)
+            self.pr_radiator.setItemData(row, radiator.brand, BRAND_ROLE)
+            self.pr_radiator.setItemData(row, radiator.size_inch, SIZE_ROLE)
+        row = self.pr_radiator.findData(want)
+        if row < 0:
+            row = self.pr_radiator.findData(defaults()["pr_radiator"])
+        self.pr_radiator.setCurrentIndex(max(0, row))
+        self.pr_radiator.blockSignals(False)
+        self._radiator_changed()
+
+    def _chosen_radiator(self) -> PassiveRadiator | None:
+        row = self.pr_radiator.currentIndex()
+        if row < 0:
+            return None
+        return find_radiator(str(self.pr_radiator.itemData(row) or ""), extra=user_radiators())
+
+    def _show_radiator_buttons(self):
+        """Edit and Remove are only for a radiator the user added himself."""
+        row = self.pr_radiator.currentIndex()
+        some = (row >= 0 and bool(self.pr_radiator.itemData(row, Qt.UserRole + 1))
+                and self.pr_radiator.isEnabled())
+        self.b_pr_edit.setEnabled(some)
+        self.b_pr_remove.setEnabled(some)
+
+    def _radiator_changed(self, *_args):
+        """The line under the list: what this radiator is, and its data in the physics fields."""
+        self._show_radiator_buttons()
+        if self.pr_radiator.currentData() == PR_FROM_DRIVER:
+            self.pr_data.setText(tr("the size of the driver"))
+            self._changed()
+            return
+        radiator = self._chosen_radiator()
+        if radiator is None:
+            self.pr_data.setText(tr("no radiator"))
+            self._changed()
+            return
+        self.pr_data.setText(radiator_note(radiator))
+        if not self._sync:
+            # the sheet in the fields of the box, which stay free to correct
+            _set_number(self.pr_sd_cm2, radiator.sd)
+            _set_number(self.pr_mms, radiator.mms)
+            _set_number(self.pr_vas, radiator.vas)
+            _set_number(self.pr_qms, radiator.qms or sb.PR_QMS_DEFAULT)
+            _set_number(self.pr_xmax, radiator.xmax)
+        self._changed()
+
+    def _add_radiator(self):
+        """Add: the data of a radiator of your own, kept under speaker_radiators."""
+        dlg = RadiatorEditDialog(self, PassiveRadiator(name=tr("New radiator")))
+        if dlg.exec() != QDialog.Accepted:
+            return
+        radiator = dlg.radiator()
+        if self._keep_radiator(radiator, user_radiators()):
+            self.fill_radiators(radiator.name)
+
+    def _edit_radiator(self):
+        """Edit: one of your own radiators back in the fields of the radiator dialog."""
+        name = str(self.pr_radiator.currentData() or "")
+        radiators = user_radiators()
+        here = [i for i, r in enumerate(radiators) if r.name == name]
+        if not here:
+            return
+        i = here[0]
+        dlg = RadiatorEditDialog(self, radiators[i])
+        if dlg.exec() != QDialog.Accepted:
+            return
+        radiator = dlg.radiator()
+        others = [r for j, r in enumerate(radiators) if j != i]
+        if self._keep_radiator(radiator, others):
+            self.fill_radiators(radiator.name)
+
+    def _keep_radiator(self, radiator: PassiveRadiator, others: list) -> bool:
+        """Add a radiator to the list of the user and keep it; False when the name is taken."""
+        if find_radiator(radiator.name, extra=others) is not None:
+            QMessageBox.warning(self, tr("Radiator"),
+                                tr("There is already a radiator called {name}.").format(
+                                    name=radiator.name))
+            return False
+        save_user_radiators(list(others) + [radiator])
+        self._changed()
+        return True
+
+    def _remove_radiator(self):
+        """Remove: one of your own radiators away again; the choice falls back to none."""
+        name = str(self.pr_radiator.currentData() or "")
+        radiators = user_radiators()
+        keep = [r for r in radiators if r.name != name]
+        if len(keep) == len(radiators):
+            return
+        answer = QMessageBox.question(self, tr("Remove radiator"),
+                                      tr("Remove {name} from the radiators?").format(name=name))
+        if answer != QMessageBox.Yes:
+            return
+        save_user_radiators(keep)
+        self.fill_radiators(defaults()["pr_radiator"])
         self._changed()
 
     # ------------------------------------------------------------------ the horn drivers
@@ -3690,13 +4007,14 @@ class SpeakerCabinetDialog(QDialog):
         """A slot is always one port and a corner port always four; the note says what it is."""
         entry = _port_entry(self.port_kind.currentData())
         lo, hi = int(entry["count"][0]), int(entry["count"][1])
+        was = self._sync               # this also answers while another fill is running
         self._sync = True
         try:
             self.port_count.setRange(lo, hi)
             if not lo <= self.port_count.value() <= hi:
                 self.port_count.setValue(lo)
         finally:
-            self._sync = False
+            self._sync = was
         self.port_note.setText(str(entry["note"]))
         self._enable_fields()
 
@@ -3749,6 +4067,10 @@ class SpeakerCabinetDialog(QDialog):
         self.vb.setEnabled(manual and not horn)
         # the tuning of a radiator follows from the grams on it, so the field is not for the hand
         self.fb.setEnabled(manual and not sealed and not horn and not passive)
+        self.pr_radiator.setEnabled(passive)
+        self.b_pr_add.setEnabled(passive)
+        self.pr_side.setEnabled(passive)
+        self._show_radiator_buttons()
         self.pr_sd_cm2.setEnabled(passive)
         self.pr_mms.setEnabled(passive)
         self.pr_vas.setEnabled(passive)

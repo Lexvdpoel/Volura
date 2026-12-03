@@ -14,6 +14,10 @@ the driver: a datasheet that gives Qts only is still perfectly usable.
 User drivers (the ones the user adds in the dialog) live as JSON in the
 setting ``speaker_drivers``; ``drivers_to_json`` and ``drivers_from_json``
 convert, and are tolerant: a broken entry is skipped, never fatal.
+
+The same happens one level down for the passive radiators of a box, which are
+not drivers at all and so have a list, a setting ``speaker_radiators`` and a
+dialog of their own.
 """
 
 from __future__ import annotations
@@ -1282,3 +1286,207 @@ KNOWN: list[Driver] = [
         source='JBL Professional 2012H datasheet, jblpro.com',
     ),
 ]
+
+
+# --------------------------------------------------------------------------
+#  the passive radiator
+# --------------------------------------------------------------------------
+
+#: setting that holds the radiators the user added as JSON
+SETTING_RADIATORS = "speaker_radiators"
+
+
+@dataclass
+class PassiveRadiator:
+    """One passive radiator: a cone without a motor, with only what a box asks for.
+
+    Units as for a driver: hertz, litre, cm2, gram and millimetre. A maker rarely gives the
+    resonance of a radiator; what the sheet does give is the moving mass and the compliance of
+    the suspension, and from those the resonance follows, so ``fs`` may stay 0 and
+    ``radiator_fs`` works it out. A sheet that does give it is kept as it is and checked
+    against the rest. ``mms`` is the mass of the diaphragm alone, without the added grams that
+    tune the box.
+    """
+
+    name: str = ""
+    brand: str = ""
+    size_inch: float = 8.0
+    fs: float = 0.0            # Hz, 0 = the one the mass and the spring give
+    mms: float = 0.0           # g, moving mass of the diaphragm, without the added mass
+    vas: float = 0.0           # litre, the compliance of the suspension
+    qms: float = 0.0           # the damping of the surround
+    sd: float = 0.0            # cm2, area of the diaphragm
+    xmax: float = 0.0          # mm, one way
+    cutout: float = 0.0        # mm, the hole the radiator sits in
+    frame: float = 0.0         # mm, outer diameter of the frame
+    depth: float = 0.0         # mm, depth behind the panel
+    bolts: int = 8
+    bolt_circle: float = 0.0   # mm, diameter of the circle the screws lie on
+    bolt_d: float = 6.0        # mm, diameter of one bolt hole
+    source: str = ""           # datasheet title and year
+
+    @property
+    def label(self) -> str:
+        """One line for the comboboxes of the dialog."""
+        brand = f"{self.brand} " if self.brand else ""
+        return tr("{brand}{name} ({size}, {fs} Hz)").format(
+            brand=brand, name=self.name, size=f'{self.size_inch:g}"',
+            fs=f"{radiator_fs(self):g}",
+        )
+
+    # ----------------------------------------------------------- (de)serialise
+
+    def to_dict(self) -> dict:
+        """Plain dict for the setting; every value a str, int or float."""
+        return {
+            "name": self.name,
+            "brand": self.brand,
+            "size_inch": self.size_inch,
+            "fs": self.fs,
+            "mms": self.mms,
+            "vas": self.vas,
+            "qms": self.qms,
+            "sd": self.sd,
+            "xmax": self.xmax,
+            "cutout": self.cutout,
+            "frame": self.frame,
+            "depth": self.depth,
+            "bolts": self.bolts,
+            "bolt_circle": self.bolt_circle,
+            "bolt_d": self.bolt_d,
+            "source": self.source,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "PassiveRadiator":
+        """Radiator from a dict as made by to_dict; a missing key keeps default.
+
+        As tolerant as ``Driver.from_dict``: a number that stands as text is read and one that
+        is no number at all becomes 0, so one bad field does not lose the whole radiator.
+        """
+        fields = {}
+        for key, default in cls().to_dict().items():
+            if key not in data:
+                continue
+            value = data[key]
+            if isinstance(default, str):
+                fields[key] = "" if value is None else str(value)
+            elif isinstance(default, int):
+                fields[key] = int(_num(value, 0))
+            else:
+                fields[key] = _num(value, 0.0)
+        return cls(**fields)
+
+
+def computed_radiator_fs(radiator: PassiveRadiator) -> float:
+    """The resonance that follows from the mass and the spring of a radiator (0 without data).
+
+    The suspension of a radiator is a compliance as that of a driver, so the equation of Small
+    is the same one: `Cms = Vas / (rho c^2 Sd^2)` and `fs = 1 / (2 pi sqrt(Mms Cms))`.
+    """
+    if radiator.mms <= 0 or radiator.vas <= 0 or radiator.sd <= 0:
+        return 0.0
+    rho, c_air = air()
+    cms = (radiator.vas / 1000.0) / (rho * c_air ** 2 * (radiator.sd / 10000.0) ** 2)
+    return 1.0 / (2.0 * math.pi * math.sqrt(radiator.mms / 1000.0 * cms))
+
+
+def radiator_fs(radiator: PassiveRadiator) -> float:
+    """The resonance of a radiator: the figure of the sheet, or the one its data give."""
+    return radiator.fs if radiator.fs > 0 else computed_radiator_fs(radiator)
+
+
+def radiator_problems(radiator: PassiveRadiator) -> list[str]:
+    """Warnings about the data of a radiator; empty when everything that is needed is there.
+
+    Never an error: a radiator of which only the mass and the area are known still designs a
+    box, the user only sees what could not be checked or what disagrees.
+    """
+    out: list[str] = []
+    if not radiator.name.strip():
+        out.append(tr("The radiator has no name."))
+    if radiator.sd <= 0:
+        out.append(tr("Without the area of the diaphragm Volura cannot say how far the "
+                      "radiator has to travel."))
+    if radiator.mms <= 0:
+        out.append(tr("Without the moving mass of the radiator there is nothing to tune."))
+    if radiator.vas <= 0:
+        out.append(tr("Without the suspension of the radiator there is nothing to tune."))
+    given, check = radiator.fs, computed_radiator_fs(radiator)
+    if given > 0 and check > 0 and abs(given - check) / check > PARAMETER_SPAN:
+        out.append(tr("Fs of the datasheet ({given} Hz) is over 10% away from the one of the "
+                      "mass and the suspension of this radiator ({check} Hz).").format(
+                          given=f"{given:g}", check=f"{check:.1f}"))
+    return out
+
+
+def radiators_to_json(radiators: list[PassiveRadiator]) -> str:
+    """The radiators as the JSON text of the setting."""
+    return json.dumps([r.to_dict() for r in radiators], ensure_ascii=False)
+
+
+def radiators_from_json(text: str) -> list[PassiveRadiator]:
+    """Radiators from the JSON text of the setting; unusable input gives []."""
+    if not text:
+        return []
+    try:
+        data = json.loads(text)
+    except (ValueError, TypeError):
+        return []
+    if not isinstance(data, list):
+        return []
+    out = []
+    for item in data:
+        if isinstance(item, dict):
+            radiator = PassiveRadiator.from_dict(item)
+            if radiator.name:
+                out.append(radiator)
+    return out
+
+
+#: Radiators Volura knows by name, each with the figures of its maker's product page. Those
+#: pages give no bolt circle, so the screw holes are left to the user (`bolt_circle` 0 drills
+#: none): measure the radiator, or check the holes by hand before cutting.
+_DAYTON_PR = "Dayton Audio {0} Designer Series Passive Radiator, product page daytonaudio.com (2026)"
+KNOWN_RADIATORS: list[PassiveRadiator] = [
+    PassiveRadiator(
+        name="DS175-PR", brand="Dayton Audio", size_inch=6.5, fs=24.5, mms=36.6, vas=27.1,
+        qms=5.57, sd=128.7, xmax=8.0, cutout=143.0, frame=176.28, depth=47.75, bolts=5,
+        bolt_circle=0.0, bolt_d=0.0, source=_DAYTON_PR.format("DS175-PR"),
+    ),
+    PassiveRadiator(
+        # the page gives Xmax 10 mm in its text and 11 mm in its table: the smaller one
+        name="DS215-PR", brand="Dayton Audio", size_inch=8.0, fs=23.3, mms=68.8, vas=43.1,
+        qms=7.34, sd=211.2, xmax=10.0, cutout=180.0, frame=216.0, depth=58.0, bolts=5,
+        bolt_circle=0.0, bolt_d=0.0, source=_DAYTON_PR.format("DS215-PR"),
+    ),
+    PassiveRadiator(
+        name="DS270-PR", brand="Dayton Audio", size_inch=10.0, fs=21.9, mms=88.4, vas=105.8,
+        qms=3.98, sd=353.0, xmax=11.0, cutout=227.0, frame=270.0, depth=71.4, bolts=5,
+        bolt_circle=0.0, bolt_d=0.0, source=_DAYTON_PR.format("DS270-PR"),
+    ),
+    PassiveRadiator(
+        name="DS315-PR", brand="Dayton Audio", size_inch=12.0, fs=18.6, mms=147.1, vas=162.4,
+        qms=4.27, sd=480.0, xmax=13.0, cutout=272.0, frame=314.0, depth=89.0, bolts=5,
+        bolt_circle=0.0, bolt_d=0.0, source=_DAYTON_PR.format("DS315-PR"),
+    ),
+]
+
+
+def known_radiators() -> list[PassiveRadiator]:
+    """A copy of the built-in radiators, in the order of the combobox."""
+    return [replace(r) for r in KNOWN_RADIATORS]
+
+
+def find_radiator(name: str,
+                  extra: list[PassiveRadiator] | None = None) -> PassiveRadiator | None:
+    """The known (or extra) radiator with this name; None when there is none."""
+    for radiator in list(KNOWN_RADIATORS) + list(extra or []):
+        if radiator.name == name:
+            return replace(radiator)
+    return None
+
+
+def default_radiator() -> PassiveRadiator:
+    """The radiator the dialog falls back on: the 8" one."""
+    return replace(KNOWN_RADIATORS[1])

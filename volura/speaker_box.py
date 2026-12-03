@@ -296,6 +296,18 @@ FB_FALLBACK = 0.4
 PR_QMS_DEFAULT = 5.0
 #: the number of passive radiators a cabinet can hold
 PR_COUNT_MIN, PR_COUNT_MAX = 1, 4
+#: the panels a passive radiator can be mounted in: the baffle, one of the sides or the back
+PR_SIDES = ("front", "side", "back")
+PR_SIDE_LABELS = {"front": tr("front"), "side": tr("side"), "back": tr("back")}
+#: mm, the room a radiator needs behind its panel on top of its own depth: the diaphragm does
+#: not stop dead at the end of its stroke, so the braces and the wall next to it stay this far
+#: away from it. A radiator travels slowly and the surround of it is soft, so a hand's width of
+#: empty air is what a box builder leaves it
+PR_TRAVEL = 8.0
+#: mm, the depth behind the panel of a radiator of which nothing is known. The depth of the
+#: driver is no use here: a radiator is a shallow cone where the driver is a tall magnet, and
+#: taking the depth of the driver would take metres of litre out of the box
+PR_DEPTH = 45.0
 #: how the panels are joined: butt joints for a normal board, the joints of `boxgen` for a
 #: thin sheet
 JOINTS = ("butt", "fingers")
@@ -399,6 +411,13 @@ class Design:
     bought for that driver usually has - `pr_xmax` its peak travel in millimetres,
     `pr_count` how many of them the cabinet holds and `pr_added` the grams of extra mass on
     every one of them, which is the usual way of tuning a radiator down.
+
+    A radiator also stands somewhere: `pr_side` says which panel carries it, "front", "side"
+    or "back", and `pr_model` is the name it has in the list of radiators, so the dialog can
+    fill the numbers of its datasheet in. `pr_cutout`, `pr_frame`, `pr_depth`, `pr_bolts`,
+    `pr_bolt_circle` and `pr_bolt_d` are the sizes of the hole it sits in; a 0 there takes the
+    size of the driver, because a radiator bought with a driver usually fits the same hole -
+    only the depth keeps a value of its own, see `PR_DEPTH`.
     """
 
     def __init__(self, driver: Driver, count: int = 1, wiring: str = "parallel",
@@ -418,7 +437,10 @@ class Design:
                  isobaric: str = "off",
                  pr_sd: float = 0.0, pr_mms: float = 0.0, pr_vas: float = 0.0,
                  pr_qms: float = PR_QMS_DEFAULT, pr_xmax: float = 0.0,
-                 pr_count: int = 1, pr_added: float = 0.0):
+                 pr_count: int = 1, pr_added: float = 0.0,
+                 pr_model: str = "", pr_side: str = "front",
+                 pr_cutout: float = 0.0, pr_frame: float = 0.0, pr_depth: float = 0.0,
+                 pr_bolts: int = 0, pr_bolt_circle: float = 0.0, pr_bolt_d: float = 0.0):
         self.driver = driver
         self.count = int(count)
         self.wiring = wiring if wiring in ("parallel", "series") else "parallel"
@@ -468,6 +490,16 @@ class Design:
         self.pr_xmax = max(0.0, _num(pr_xmax, tr("Radiator excursion")))
         self.pr_count = int(pr_count)
         self.pr_added = max(0.0, _num(pr_added, tr("Added mass")))
+        # where the radiator stands and how big the hole is it stands in; a 0 there is no size
+        # of its own, so the driver decides - see `radiator_shape`
+        self.pr_model = str(pr_model or "")
+        self.pr_side = pr_side if pr_side in PR_SIDES else "front"
+        self.pr_cutout = max(0.0, _num(pr_cutout, tr("Radiator cutout")))
+        self.pr_frame = max(0.0, _num(pr_frame, tr("Radiator frame")))
+        self.pr_depth = max(0.0, _num(pr_depth, tr("Radiator depth")))
+        self.pr_bolts = max(0, int(pr_bolts))
+        self.pr_bolt_circle = max(0.0, _num(pr_bolt_circle, tr("Radiator bolt circle")))
+        self.pr_bolt_d = max(0.0, _num(pr_bolt_d, tr("Radiator bolt")))
 
     # ------------------------------------------------------------- the settings
 
@@ -527,6 +559,17 @@ class Design:
                 and self.pr_sd_used > 0.0)
 
     @property
+    def has_radiator_shape(self) -> bool:
+        """Whether the cabinet also knows which radiator to cut. The physics is happy with the
+        grams and the litres of a cone nobody has bought yet, but the saw has to know the hole:
+        that is a name from the list of radiators or a size of its own. Without them the box is
+        built as the sealed box of the alignment and `warnings` says that nothing is cut."""
+        return self.has_radiator and bool(
+            self.pr_model or self.pr_cutout > 0.0 or self.pr_frame > 0.0
+            or self.pr_depth > 0.0 or self.pr_bolts > 0 or self.pr_bolt_circle > 0.0
+            or self.pr_bolt_d > 0.0)
+
+    @property
     def hipass_used(self) -> float:
         """Hz, the subsonic filter: the option, else the recommendation. 0 = none."""
         if not self.filters:
@@ -584,6 +627,8 @@ _DESIGN_FIELDS = (
     "hipass", "lowpass", "dsp", "ql", "qp", "terminal", "tnuts", "show_driver",
     "braces", "recess", "air", "added_mass", "distance", "r_source", "hot_coil", "isobaric",
     "pr_sd", "pr_mms", "pr_vas", "pr_qms", "pr_xmax", "pr_count", "pr_added",
+    "pr_model", "pr_side", "pr_cutout", "pr_frame", "pr_depth", "pr_bolts",
+    "pr_bolt_circle", "pr_bolt_d",
 )
 
 # the settings the geometry is built from: `dsp` is not among them, because it moves the
@@ -637,6 +682,12 @@ def clamp(design: Design) -> Design:
     out.pr_count = min(PR_COUNT_MAX, max(PR_COUNT_MIN, int(getattr(design, "pr_count", 1)
                                                            or PR_COUNT_MIN)))
     out.pr_added = max(0.0, float(getattr(design, "pr_added", 0.0) or 0.0))
+    out.pr_model = str(getattr(design, "pr_model", "") or "")
+    side = str(getattr(design, "pr_side", "front"))
+    out.pr_side = side if side in PR_SIDES else "front"
+    for field in ("pr_cutout", "pr_frame", "pr_depth", "pr_bolt_circle", "pr_bolt_d"):
+        setattr(out, field, max(0.0, float(getattr(design, field, 0.0) or 0.0)))
+    out.pr_bolts = min(16, max(0, int(getattr(design, "pr_bolts", 0) or 0)))
     if not isinstance(getattr(design, "air", None), sa.Air):
         out.air = sa.DEFAULT
     return out
@@ -2497,6 +2548,145 @@ def _driver_od(driver: Driver) -> float:
 PREVIEW_FRAME = 3.0
 
 
+def radiator_shape(design: Design) -> dict:
+    """The sizes of the hole a passive radiator sits in, in millimetres ({} without radiator).
+
+    A radiator is often not a unit of its own but the second cone of the driver, whose sheet
+    says nothing about it, so every size falls back on the driver: the hole the cone sits in is
+    the hole its twin sits in too. The depth is the one size that may not, because the magnet
+    of a driver is many times thicker than the cone of a radiator and would take that much air
+    out of the box; without a number of its own a radiator counts `PR_DEPTH` deep.
+    `travel` is how far the diaphragm comes towards the back of the box, `clear` all the room
+    behind the panel that has to stay empty.
+
+    Without a name or a size of its own (`has_radiator_shape`) nothing is returned: a cone
+    nobody has bought yet cannot be sawn, and the box is built as the sealed box the alignment
+    asks for.
+    """
+    d = clamp(design)
+    if not d.has_radiator_shape:
+        return {}
+    drv = d.driver
+    cutout = d.pr_cutout if d.pr_cutout > 0 else max(0.0, float(drv.cutout))
+    frame = d.pr_frame if d.pr_frame > 0 else _driver_od(drv)
+    # a radiator with bolts of its own never takes the hole pattern of the driver: without its
+    # bolt circle no holes are drilled and the user places them by hand
+    own = d.pr_bolts > 0
+    bolts = d.pr_bolts if own else max(0, int(drv.bolts))
+    circle = d.pr_bolt_circle if own else max(0.0, float(drv.bolt_circle))
+    bolt = d.pr_bolt_d if own else max(0.0, float(drv.bolt_d))
+    od = max(frame, cutout)
+    if bolts > 0 and circle > 0.0 and bolt > 0.0:
+        od = max(od, circle + bolt)
+    depth = d.pr_depth if d.pr_depth > 0 else PR_DEPTH
+    travel = max(0.0, d.pr_xmax) + PR_TRAVEL
+    return {"cutout": cutout, "seat": cutout + CUT_CLEAR, "frame": frame, "depth": depth,
+            "bolts": bolts, "bolt_circle": circle, "bolt_d": bolt, "od": od,
+            "travel": travel, "clear": depth + travel,
+            "count": max(PR_COUNT_MIN, min(PR_COUNT_MAX, int(d.pr_count))),
+            "side": d.pr_side, "model": d.pr_model}
+
+
+def radiator_displacement(design: Design) -> float:
+    """litre, the volume the radiators of a passive box take out of the air inside it.
+
+    Only what stands in the box counts, as for a driver: what hangs in front of the panel hangs
+    in the hole it sits in. The same part of the cylinder a driver takes (`Driver
+    .volume_displaced`), because a radiator is a cone on a light basket.
+    """
+    shape = radiator_shape(design)
+    if not shape:
+        return 0.0
+    area = math.pi / 4.0 * (shape["seat"] / 1000.0) ** 2          # m2
+    return shape["count"] * 0.4 * area * (shape["depth"] / 1000.0) * 1000.0
+
+
+def radiator_room(design: Design, cab: dict = None) -> tuple:
+    """(the room the radiator needs behind its panel, the room the cabinet has), in mm.
+
+    The room wanted is all of `clear` plus `BRACE_CLEAR`, because the first brace behind the
+    panel may not stand in it either; the room there is the depth of the box for a radiator in
+    the front or the back and its width for one in the side. For a radiator in the back the
+    magnet of the driver stands in the way too, so what is left between them is what counts.
+    (0, 0) when the box has no radiator.
+    """
+    shape = radiator_shape(design)
+    if not shape:
+        return 0.0, 0.0
+    cab = cabinet(design) if cab is None else cab
+    _bw, bd, _bh = (float(v) for v in cab["inner"])
+    bw = float(cab["inner"][0])
+    want = shape["clear"] + BRACE_CLEAR
+    if shape["side"] == "side":
+        return want, bw
+    if shape["side"] == "back":
+        behind = bd - max(0.0, float(cab["design"].driver.depth)) - DRIVER_CLEAR
+        return want, max(0.0, behind)
+    return want, bd
+
+
+def radiator_room_note(design: Design, cab: dict = None) -> str:
+    """The note for a cabinet too small to give the radiator its room, "" when it is big
+    enough."""
+    want, got = radiator_room(design, cab)
+    if want <= 0.0 or got >= want:
+        return ""
+    return tr("{side}: the radiator needs {want} mm behind its panel, but there is only "
+              "{got} mm - make the box deeper or wider, or the diaphragm has nowhere to "
+              "travel.").format(side=str(PR_SIDE_LABELS.get(
+                  radiator_shape(design)["side"], "")), want=round(want), got=round(got))
+
+
+def radiator_need(design: Design) -> tuple:
+    """(wide, high, deep), the millimetres of inside size the panel of a radiator asks for.
+
+    A radiator is screwed with its whole frame flat on the board it stands in, so its hole and
+    its bolts have to stay `BAFFLE_MARGIN` inside the part of that panel that is flat: `wide` and
+    `high` are how big that panel has to be for it and `deep` how much of the box the radiator
+    itself takes. Which of the three is the depth of the box follows from the panel it is built
+    in: a radiator in the front or the back stands in the depth of the box, behind the magnet of
+    the driver, and one in the side lies over the width of the box, so the depth only has to be
+    as large as the frame needs to lie flat between the front and the back panel. As many of them
+    are asked for as *one* panel must hold: the row of them in the front the baffle already asks
+    for in `driver_layout`, the side walls share them, and the back holds all of them above the
+    terminal plate - see `radiator_places` - and a panel that is still too small says so with the
+    `fits` of `panel_holes`. What is asked for here is what has to be sawn; the air the
+    diaphragm travels in is advice the user can weigh - see `radiator_room_note` - and is not
+    worth a box that grows twice as deep. `cabinet` pays for the depth out of the front, as it
+    does for the duct of a port, and a front the user locked in `shape` "lock" only ever grows
+    in its depth.
+    """
+    shape = radiator_shape(design)
+    if not shape:
+        return 0.0, 0.0, 0.0
+    d = clamp(design)
+    t = _thickness(d)
+    od, gap = shape["od"], 2.0 * BAFFLE_MARGIN
+    n = max(1, int(shape["count"]))
+    frame = od + 2.0 * BAFFLE_MARGIN              # the hole and the frame, with its margin
+
+    def line(k: int) -> float:
+        """`k` radiators side by side, with the margin at both ends."""
+        return k * od + (k - 1) * gap + 2.0 * BAFFLE_MARGIN
+
+    inside = max(0.0, shape["depth"])             # what of the radiator stands in the box
+    if shape["side"] == "side":
+        # the flat of a side wall runs from the front panel to the back panel: a butt-jointed
+        # wall carries those two on itself, a finger-jointed one is only the depth of the box,
+        # and what one wall cannot hold is shared with the other - see `radiator_places`
+        row = line(-(-n // 2))
+        return inside, frame, row - (0.0 if d.joints == "fingers" else 2.0 * t)
+    if shape["side"] == "back":
+        drv = d.driver
+        column = line(n)                          # the back has no second wall to share with
+        plate = _num(d.terminal, tr("Terminal plate"))
+        if plate > 0.0:
+            column += plate + 2.0 * BAFFLE_MARGIN     # the plate lies under the radiators
+        return (frame, column,
+                max(0.0, _num(drv.depth, tr("Depth"))) + DRIVER_CLEAR + inside)
+    return 0.0, 0.0, inside
+
+
 def _preview_segments(dia: float) -> int:
     """How round a dummy driver is in the preview: enough for 100 mm, never too heavy."""
     return int(max(32, min(128, 0.8 * max(1.0, float(dia)))))
@@ -2521,7 +2711,8 @@ def driver_solids(design: Design, cab: dict = None, trim: mf.Manifold = None) ->
     baffle and a barrel of the seat through the hole and back to the mounting depth. With
     `trim` the panel they sit in is taken away again, so a part that lies flush against it
     does not report itself as a collision. An isobaric pair gets a second driver on the
-    plate behind the baffle, facing the first.
+    plate behind the baffle, facing the first. The passive radiators of the design come back
+    too, in the panel they are mounted in.
     """
     cab = cabinet(design) if cab is None else cab
     d = cab["design"]
@@ -2530,7 +2721,9 @@ def driver_solids(design: Design, cab: dict = None, trim: mf.Manifold = None) ->
         bw, _bd, bh = (float(v) for v in cab["inner"])
         lay = _baffle_layout(cab, bw, bh)
     drivers = lay.get("drivers") or []
-    if not drivers:
+    t = float(cab["thickness"])
+    radiators = radiator_places(d, cab["inner"], t, lay)
+    if not drivers and not radiators:
         return []
     R, origin, _ = _front_axes(float(cab["thickness"]))
     seat = max(1.0, _num(d.driver.cutout, tr("Cutout")) + CUT_CLEAR)
@@ -2551,7 +2744,7 @@ def driver_solids(design: Design, cab: dict = None, trim: mf.Manifold = None) ->
                                                                    axis=1), dtype=np.float64))
 
     out = []
-    t = float(cab["thickness"])
+    bw, bd, _bh = (float(v) for v in cab["inner"])
     iso = d.isobaric != "off"
     face = d.isobaric == "face_to_face"
     plate_y = t + chamber_depth(d)
@@ -2580,6 +2773,33 @@ def driver_solids(design: Design, cab: dict = None, trim: mf.Manifold = None) ->
         if trim is not None:
             m = m - trim
         out.append((name, m))
+    if radiators:
+        sh = radiators["shape"]
+        seg = _preview_segments(max(sh["frame"], sh["seat"]))
+        plate = mf.Manifold.cylinder(PREVIEW_FRAME, 0.5 * sh["frame"], 0.5 * sh["frame"], seg)
+        if sh["depth"] > 0.0:
+            cone = mf.Manifold.cylinder(sh["depth"], 0.5 * sh["seat"], 0.5 * sh["seat"], seg)
+            plate = mf.Manifold.batch_boolean(
+                [plate, cone.translate((0.0, 0.0, -sh["depth"]))], mf.OpType.Add)
+        axes = {"front": (R, origin),
+                "left": (np.column_stack([boxgen.Y, boxgen.Z, -boxgen.X]),
+                         np.array([0.0, 0.0, t], dtype=float)),
+                "right": (np.column_stack([boxgen.Y, boxgen.Z, boxgen.X]),
+                          np.array([bw + 2.0 * t, 0.0, t], dtype=float)),
+                "back": (np.column_stack([-boxgen.X, boxgen.Z, boxgen.Y]),
+                         np.array([bw + t, bd + 2.0 * t, t], dtype=float))}
+        left = sum(len(places) for _key, places in radiators["groups"])
+        i = 0
+        for key, places in radiators["groups"]:
+            A, off0 = axes.get(key, (R, origin))
+            for cx, cy in places:
+                i += 1
+                name = tr("Radiator") if left == 1 else tr("Radiator {n}").format(n=i)
+                m = place(A, off0 + A @ np.array([float(cx), float(cy), 0.0], dtype=float),
+                          plate)
+                if trim is not None:
+                    m = m - trim
+                out.append((name, m))
     return out
 
 
@@ -2749,6 +2969,95 @@ def _grid(n: int) -> tuple:
     return cols, rows
 
 
+def _plate_place(d: Design, bh: float) -> float:
+    """The height of the centre of the terminal plate in the back panel, 0 without a plate.
+
+    A quarter up the wall is the usual place, out of the way of the stand; a passive radiator
+    that stands in the same panel needs the middle of it, so the plate goes down to the bottom
+    margin and the radiators stay above it - see `radiator_places`.
+    """
+    plate = _num(d.terminal, tr("Terminal plate"))
+    if plate <= 0.0:
+        return 0.0
+    if radiator_shape(d).get("side") == "back":
+        return BAFFLE_MARGIN + 0.5 * plate
+    return 0.25 * float(bh)
+
+
+def radiator_places(d: Design, inner, thickness: float, layout: dict = None) -> dict:
+    """Where the radiators of a passive box stand: `groups` is a list of (panel, centres) with
+    every centre in millimetres of its own panel, and `shape` the sizes of the hole ({} without
+    radiator).
+
+    In the front they take a band of their own along the bottom of the baffle, as the row of
+    tubes of a round port does, which is what the `layout` of the baffle holds. In the side they
+    lie one behind the other against the middle of the walls, all of them on the left - the wall
+    the ear of a listener standing in front of the box is furthest from - and as evenly over both
+    walls as they fit when one wall is too short for them. In the back they hang against the
+    middle of the back wall, one above the other when it is the height that holds them and side
+    by side when it is the width.
+    All of them `BAFFLE_MARGIN` inside the flat part of the
+    panel, so with finger joints nothing is sawn away; `radiator_room` says what they need behind
+    the panel and the `fits` of `panel_holes` whether they fit in it.
+    """
+    shape = radiator_shape(d)
+    if not shape:
+        return {}
+    d = clamp(d)
+    bw, bd, bh = (float(v) for v in inner)
+    t = float(thickness)
+    n, od = shape["count"], shape["od"]
+    gap = 2.0 * BAFFLE_MARGIN
+
+    def row(x0: float, x1: float, count: int, cy: float) -> list:
+        """`count` radiators side by side in the strip x0..x1, centred on `cy`."""
+        room = (x1 - x0) - 2.0 * BAFFLE_MARGIN
+        px = x0 + BAFFLE_MARGIN + 0.5 * max(0.0, room - (count * od + (count - 1) * gap))
+        return [(px + 0.5 * od + i * (od + gap), cy) for i in range(count)]
+
+    def stack(x0: float, x1: float, y0: float, y1: float, cols: int, rows: int) -> list:
+        """`cols` by `rows` radiators centred in the panel, the lowest row first."""
+        px = x0 + BAFFLE_MARGIN + 0.5 * max(0.0, (x1 - x0) - 2.0 * BAFFLE_MARGIN
+                                            - (cols * od + (cols - 1) * gap))
+        py = y0 + BAFFLE_MARGIN + 0.5 * max(0.0, (y1 - y0) - 2.0 * BAFFLE_MARGIN
+                                            - (rows * od + (rows - 1) * gap))
+        return [(px + 0.5 * od + c * (od + gap), py + 0.5 * od + r * (od + gap))
+                for r in range(rows) for c in range(cols)][:n]
+
+    if shape["side"] == "front":
+        places = [tuple(p) for p in (layout or {}).get("radiator") or []]
+        if not places:
+            places = row(0.0, bw + 2.0 * t, n, BAFFLE_MARGIN + 0.5 * od)
+        return {"groups": [("front", places)], "shape": shape}
+    if shape["side"] == "side":
+        x0, y0, x1, y1 = _inner_rect("left", bw, bd, bh, t, d.joints)
+        cy = 0.5 * (y0 + y1)
+        room = (x1 - x0) - 2.0 * BAFFLE_MARGIN
+        cap = int((room + gap) // (od + gap)) if od > 0.0 else n
+        walls = 1 if n <= max(1, cap) else 2       # what one wall cannot hold goes to both
+        k = -(-n // walls)
+        groups = [("left", row(x0, x1, k, cy))]
+        if k < n:
+            groups.append(("right", row(x0, x1, n - k, cy)))
+        return {"groups": groups, "shape": shape}
+    x0, y0, x1, y1 = _inner_rect("back", bw, bd, bh, t, d.joints)
+    plate = _num(d.terminal, tr("Terminal plate"))
+    py = _plate_place(d, bh)
+    if py > 0.0:
+        y0 = max(y0, py + 0.5 * plate)      # the plate lies below, the radiators stand above it
+    ax, ay = (x1 - x0) - 2.0 * BAFFLE_MARGIN, (y1 - y0) - 2.0 * BAFFLE_MARGIN
+    # one column first, because the back wall is the tall one, and as many columns as the height
+    # needs; when the wall cannot hold them at all the row of the baffle stays, so that the
+    # `fits` of `panel_holes` can say so
+    cols, rows = n, 1
+    for c in range(1, n + 1):
+        r = -(-n // c)
+        if c * od + (c - 1) * gap <= ax and r * od + (r - 1) * gap <= ay:
+            cols, rows = c, r
+            break
+    return {"groups": [("back", stack(x0, x1, y0, y1, cols, rows))], "shape": shape}
+
+
 def driver_layout(design: Design, width: float = 0.0, height: float = 0.0,
                   port: dict = None, inner=None, mouth_room: bool = True) -> dict:
     """The drivers and the port mouths on the baffle, in millimetres of baffle.
@@ -2762,7 +3071,10 @@ def driver_layout(design: Design, width: float = 0.0, height: float = 0.0,
     and `height` the places are worked out in that baffle: the drivers in a grid as square
     as they fit (see `_grid`), clear of those bands and in the middle of what is left. With
     `mouth_room` False the `need` asks only for the drivers: a cabinet whose duct was
-    refused cuts no mouth, and its baffle is no wider than the frames on it.
+    refused cuts no mouth, and its baffle is no wider than the frames on it. The radiators of
+    a passive box come back under "radiator": in the front they take a band of their own along
+    the bottom, as the row of tubes of a port does; in the side or the back they are not on the
+    baffle at all, see `radiator_places`.
     """
     d = clamp(design)
     od = _driver_od(d.driver)
@@ -2772,6 +3084,13 @@ def driver_layout(design: Design, width: float = 0.0, height: float = 0.0,
     grid_h = rows * od + (rows - 1) * gap
     box = (width, 0.0, height) if (width > 0.0 and height > 0.0) else inner
     m = port_mouth(d, port, box) if d.box == "vented" and mouth_room else None
+    pr = radiator_shape(d) if d.box == "passive" else {}
+    if pr and pr["side"] != "front":
+        pr = {}                                # in the side or the back they are no room here
+    pr_row = pr_band = 0.0
+    if pr:
+        pr_row = pr["count"] * pr["od"] + (pr["count"] - 1) * gap
+        pr_band = pr["od"] + gap                # the drivers stand clear of the radiators
     need_w, need_h = grid_w, grid_h
     if m is not None and m["corners"]:
         need_h = grid_h + 2.0 * m["width"]
@@ -2785,7 +3104,10 @@ def driver_layout(design: Design, width: float = 0.0, height: float = 0.0,
         dia = max(m["hole"], m["height"])         # a printed tube needs a bigger hole
         need_w = max(need_w, m["count"] * dia + (m["count"] - 1) * gap)
         need_h = grid_h + dia + gap
-    places, mouths = [], []
+    if pr:
+        need_w = max(need_w, pr_row)
+        need_h = max(need_h, grid_h + pr_band)
+    places, mouths, radiators = [], [], []
     if width > 0.0 and height > 0.0:
         x0, x1 = BAFFLE_MARGIN, width - BAFFLE_MARGIN
         y0, y1 = BAFFLE_MARGIN, height - BAFFLE_MARGIN
@@ -2800,6 +3122,8 @@ def driver_layout(design: Design, width: float = 0.0, height: float = 0.0,
                 y0 += band
         elif m is not None:
             y0 += max(m["hole"], m["height"]) + gap
+        if pr:
+            y0 += pr_band
         gx = x0 + 0.5 * max(0.0, (x1 - x0) - grid_w)
         gy = y0 + 0.5 * max(0.0, (y1 - y0) - grid_h)
         for i in range(max(1, d.count)):
@@ -2813,8 +3137,13 @@ def driver_layout(design: Design, width: float = 0.0, height: float = 0.0,
             for i in range(m["count"]):
                 mouths.append((px + 0.5 * dia + i * (dia + gap),
                                BAFFLE_MARGIN + 0.5 * dia))
+        if pr:
+            px = BAFFLE_MARGIN + 0.5 * max(0.0, width - 2.0 * BAFFLE_MARGIN - pr_row)
+            radiators = [(px + 0.5 * pr["od"] + i * (pr["od"] + gap),
+                          BAFFLE_MARGIN + 0.5 * pr["od"]) for i in range(pr["count"])]
     return {"need": (need_w + 2.0 * BAFFLE_MARGIN, need_h + 2.0 * BAFFLE_MARGIN),
             "od": od, "grid": (cols, rows), "drivers": places, "port": mouths,
+            "radiator": radiators,
             "mouth": (m["width"], m["height"]) if m is not None else (0.0, 0.0),
             "corners": bool(m is not None and m["corners"])}
 
@@ -2852,16 +3181,18 @@ def _box_size(design: Design, gross: float, need, depth_min: float,
     equal to the width of the cube of the same volume - together h : w : d = 1.618 : 1 : 0.618.
     The minimums then narrow the choice: the baffle the drivers and the mouths need (`need`)
     asks for a front that is wide and high enough, the magnet of the driver with
-    `DRIVER_CLEAR` behind it (`depth_min`) for a front that is not too wide, and the cube of
+    `DRIVER_CLEAR` behind it, or the room a passive radiator needs (`depth_min`), for a front
+    that is not too wide, and the cube of
     the same volume picks the nicest one in between. When `need` and `depth_min` leave no
     golden front at all - a big driver in a small box - the drivers come first: the smallest
     front that holds them is taken, the depth follows from the volume and it is the golden
     ratio that is given up and not the air; `warnings` says so when the box then comes bigger
     than the alignment asked for.
 
-    A box that is made deeper for a duct gives that room back from the front, so that the
-    volume stays what the alignment asked for: the front follows from the volume and the new
-    depth and keeps the golden ratio for as long as the drivers fit in it. With `shape`
+    A box that is made deeper - for a duct or for the room a passive radiator needs - gives
+    that room back from the front, so that the volume stays what the alignment asked for: the
+    front follows from the volume and the new depth, and keeps the golden ratio for as long as
+    the drivers fit in it. With `shape`
     "lock" the front is what the user filled in and only the depth moves.
     """
     wide, high = float(need[0]), float(need[1])
@@ -2947,34 +3278,41 @@ def _port_fit(design: Design, port: dict, lay: dict, driver: float, brace: float
     """
     d = design
     lock = d.shape == "lock" and d.lock_width > 0.0 and d.lock_height > 0.0
+    pr_w, pr_h, pr_deep = radiator_need(d)     # what the panel of a radiator asks for
+    depth_min = max(depth_min, pr_deep)        # the barrel of the radiator fits in the box
     gross0 = (d.vb + driver) / (1.0 - brace) * 1e6                    # litre -> mm3
     if port is None:
-        bw, bd, bh = (math.ceil(v) for v in _box_size(d, gross0, lay["need"], depth_min))
+        need = lay["need"] if lock else (max(lay["need"][0], pr_w), max(lay["need"][1], pr_h))
+        bw, bd, bh = (math.ceil(v) for v in _box_size(d, gross0, need, depth_min, pr_deep))
         return bw, bd, bh, "straight", (0.0, 0.0), 0.0
     # an isobaric pair stands behind the baffle, so it is the depth that has to hold it and
     # the front is only sized on the drivers: the room its mouth asks for is paid for once the
     # duct really stands in this box - see the mouth check at the end of this function
     bare = d.isobaric != "off"
     need = lay["need"] if not bare else driver_layout(d, mouth_room=False)["need"]
+    if not lock:                            # a front that is locked in only grows in its depth
+        need = (max(need[0], pr_w), max(need[1], pr_h))
+    depth_ask = pr_deep                     # what the radiator takes comes out of the front
     gross = gross0 + port_volume(d, port) * 1e6      # a head start, refined in the loop
     depth_port = taken = 0.0
     layout, legs = "", ()
     for _ in range(4):
         bw, bd, bh = (math.ceil(v) for v in _box_size(d, gross, need, depth_min,
-                                                      depth_port))
+                                                      max(depth_port, depth_ask)))
         m = port_mouth(d, port, (bw, bd, bh))
         layout, legs = _port_plan(port, m, (bw, bd, bh), d.thickness,
                                   m["kind"] == "slot" and m["side"] == "bottom")
         if layout == "deeper":
             depth_port = port["lphys"] + port_clear(port, m)   # the same air, deep enough
-            dw, dd, dh = _box_size(d, gross, need, depth_min, depth_port)
+            dw, dd, dh = _box_size(d, gross, need, depth_min, max(depth_port, depth_ask))
             left = (dd * dw * dh * (1.0 - brace) * 1e-6 - driver
                     - port_volume(d, port, inner=(dw, dd, dh)))       # the air it leaves
             if lock or dd > dh or left > d.vb * (1.0 + VOLUME_DEEP) + 0.5:
                 # the front cannot shrink any further, and a cabinet deeper than it is high
                 # or bigger than the alignment is not this design any more: nothing of the
                 # duct is built and `port_warnings` says what fits in its place
-                bw, bd, bh = (math.ceil(v) for v in _box_size(d, gross0, need, depth_min))
+                bw, bd, bh = (math.ceil(v) for v in _box_size(d, gross0, need, depth_min,
+                                                              depth_ask))
                 return bw, bd, bh, "refused", (0.0, 0.0), 0.0
             continue
         taken = port_volume(d, port, inner=(bw, bd, bh))
@@ -2985,7 +3323,7 @@ def _port_fit(design: Design, port: dict, lay: dict, driver: float, brace: float
     if bare and layout != "refused" and not _mouth_fits(d, port, (bw, bd, bh)):
         # that front is as small as the drivers allow and still has no room for the mouth:
         # nothing of the duct is built, and the room the mouth asked for goes back to the air
-        bw, bd, bh = (math.ceil(v) for v in _box_size(d, gross0, need, depth_min))
+        bw, bd, bh = (math.ceil(v) for v in _box_size(d, gross0, need, depth_min, depth_ask))
         return bw, bd, bh, "refused", (0.0, 0.0), 0.0
     if depth_port > 0.0 and layout in ("straight", "deeper"):
         layout = "deeper"            # the duct runs straight, but in a deeper cabinet
@@ -3135,14 +3473,21 @@ def _stiff_brace_count(d: Design, inner, t: float, n_span: int) -> int:
 
 def _brace_free(d: Design, p, lay: dict, inner, t: float) -> list:
     """The heights (z from the inside of the bottom) where a horizontal brace may stand: the
-    inside of the box less the bands of the drivers, the round ports, the duct of a slot or a
-    corner port, the leg of a folded slot and the terminal plate, each with BRACE_CLEAR."""
+    inside of the box less the bands of the drivers, the passive radiators, the round ports,
+    the duct of a slot or a corner port, the leg of a folded slot and the terminal plate, each
+    with BRACE_CLEAR."""
     bw, bd, bh = (float(v) for v in inner)
     c = BRACE_CLEAR
     taken = [(-1.0, c + t), (bh - c - t, bh + 1.0)]
     od = _driver_od(d.driver)
     for (_cx, cy) in lay.get("drivers", []):
         taken.append((cy - 0.5 * od - c, cy + 0.5 * od + c))
+    got = radiator_places(d, inner, t, lay)
+    if got:
+        hr = 0.5 * got["shape"]["od"] + c         # a brace board reaches past a shallow
+        for _key, places in got["groups"]:        # radiator, so its height is what clashes
+            for (_cx, cy) in places:
+                taken.append((cy - hr, cy + hr))
     if p is not None:
         m = port_mouth(d, p, inner)
         if m["kind"] == "round":
@@ -3155,9 +3500,9 @@ def _brace_free(d: Design, p, lay: dict, inner, t: float) -> list:
         else:
             leg = m["width"] + t
             taken += [(-1.0, leg + c), (bh - leg - c, bh + 1.0)]
-    plate = max(0.0, float(d.terminal))
+    plate, py = max(0.0, float(d.terminal)), _plate_place(d, bh)
     if plate > 0.0:
-        taken.append((0.25 * bh - 0.5 * plate - c, 0.25 * bh + 0.5 * plate + c))
+        taken.append((py - 0.5 * plate - c, py + 0.5 * plate + c))
     taken.sort()
     free, z = [], 0.0
     for lo, hi in taken:
@@ -3250,9 +3595,9 @@ def cabinet(design: Design) -> dict:
     built and nothing is cut, and the cabinet is the one this design would have had without
     a port at all. With `shape` "lock" the width and the height are the ones the user filled
     in (`lock_width`, `lock_height`) and the depth follows. `vb` of the design is the **net**
-    air, so the box is built big enough to hold that after the driver, the port and the
-    bracing (`extra`, a percentage of the box) have taken their room; `air` says what is
-    really left.
+    air, so the box is built big enough to hold that after the driver, the passive radiators,
+    the port and the bracing (`extra`, a percentage of the box) have taken their room; `air`
+    says what is really left.
 
     The answer is remembered for the driver and the settings it came from - it is the same
     dictionary every time, so a caller that wants to change it takes a copy first.
@@ -3278,7 +3623,8 @@ def cabinet(design: Design) -> dict:
     driver = driver_displacement(d.driver) * d.cones
     coupling = isobaric_volume(d)
     plate = isobaric_plate_volume(d)
-    occupied = driver + coupling + plate
+    radiator = radiator_displacement(d)
+    occupied = driver + coupling + plate + radiator
     brace = min(BRACE_MAX, max(0.0, d.extra)) / 100.0
     driver_depth = _num(d.driver.depth, tr("Depth"))
     depth_min = driver_depth + DRIVER_CLEAR
@@ -3309,7 +3655,8 @@ def cabinet(design: Design) -> dict:
     inner = bw * bd * bh * 1e-6                                        # mm3 -> litre
     bracing = brace * inner
     air = {"target": d.vb, "gross": inner, "driver": driver, "coupling": coupling,
-           "plate": plate, "port": port, "bracing": bracing, "braces": wood,
+           "plate": plate, "radiator": radiator, "port": port, "bracing": bracing,
+           "braces": wood,
            "net": max(0.0, inner - occupied - port - bracing - wood)}
     m = port_mouth(d, p, (bw, bd, bh)) if p is not None else None
     clear = port_clear(p, m)
@@ -3329,8 +3676,8 @@ def cabinet(design: Design) -> dict:
 
 
 def air_volume(design: Design) -> dict:
-    """The litres: `target`, `gross`, `driver`, `coupling`, `plate`, `port`, `bracing`,
-    `net`.
+    """The litres: `target`, `gross`, `driver`, `coupling`, `plate`, `radiator`, `port`,
+    `bracing`, `net`.
 
     The physics works on the net volume, the saw works on the walls, and this is where the
     two meet. When the cabinet is smaller than the alignment asked for - a "lock" shape
@@ -3573,8 +3920,10 @@ def panel_holes(design: Design, cab: dict = None) -> dict:
     with its bolt holes, and the mouth of the port - all mouths are in the baffle, so a
     round port gets its tubes under the drivers, a slot one wide opening along the bottom
     edge or along the edge of one side, and a corner port a triangle in each of the four
-    corners. The back carries the terminal plate. Everything stays BAFFLE_MARGIN inside the
-    flat part of the panel, so no hole cuts into a joint; the mouth of a slot or of a corner
+    corners. The back carries the terminal plate and a passive radiator stands in the panel the
+    design picked for it - the baffle, the left wall or the back - with its bolt holes.
+    Everything stays BAFFLE_MARGIN inside the flat part of the panel, so no hole cuts into a
+    joint; the mouth of a slot or of a corner
     port is the exception, because it lies against the wall the duct runs on - it may touch
     the edge of the panel but not hang over it. `fits` says whether it really does, and
     `warnings` reports the panels that do not.
@@ -3616,6 +3965,29 @@ def panel_holes(design: Design, cab: dict = None) -> dict:
             for (cx, cy) in lay["port"]:
                 out["front"]["loops"].append(_circle(cx, cy, max(m["hole"], m["height"])))
         notes["front"].append(tr("port mouth {a} mm2").format(a=round(m["area"])))
+    got = radiator_places(d, cab["inner"], t, lay)
+    if got:
+        # the radiator is cut in the panel the design picked for it, which is not always the
+        # baffle; in the side it is the walls, seen from inside the box
+        sh = got["shape"]
+        hole = sh["bolt_d"] + BOLT_CLEAR
+        for key, places in got["groups"]:
+            for (cx, cy) in places:
+                out[key]["loops"].append(_circle(cx, cy, max(1.0, sh["seat"])))
+            if sh["bolts"] > 0 and sh["bolt_circle"] > 0.0 and sh["bolt_d"] > 0.0:
+                for (cx, cy) in places:
+                    for i in range(sh["bolts"]):
+                        a = 2.0 * math.pi * (i + 0.5) / sh["bolts"]
+                        out[key]["loops"].append(
+                            _circle(cx + 0.5 * sh["bolt_circle"] * math.cos(a),
+                                    cy + 0.5 * sh["bolt_circle"] * math.sin(a),
+                                    max(1.0, hole)))
+            notes[key].append(tr("radiator seat Ø {d} mm").format(d=round(sh["seat"])))
+            if key != "front":
+                hx0, hy0, hx1, hy1 = _inner_rect(key, bw, bd, bh, t, d.joints)
+                if not _fits(out[key]["loops"], hx0 + BAFFLE_MARGIN, hy0 + BAFFLE_MARGIN,
+                             hx1 - BAFFLE_MARGIN, hy1 - BAFFLE_MARGIN):
+                    out[key]["fits"] = False
     out["front"]["loops"].extend(edge)
     fx0, fy0, fx1, fy1 = _inner_rect("front", bw, bd, bh, t, d.joints)
     rest = [q for q in out["front"]["loops"] if not any(q is w for w in edge)]
@@ -3626,8 +3998,8 @@ def panel_holes(design: Design, cab: dict = None) -> dict:
         out["front"]["fits"] = False
     plate = _num(d.terminal, tr("Terminal plate"))
     if plate > 0.0:
-        out["back"]["loops"].append(_rect_loop(0.5 * bw, 0.25 * bh, plate, plate))
-        out["back"]["note"] = tr("terminal plate {s} mm").format(s=round(plate))
+        out["back"]["loops"].append(_rect_loop(0.5 * bw, _plate_place(d, bh), plate, plate))
+        notes["back"].append(tr("terminal plate {s} mm").format(s=round(plate)))
     if not _fits(out["back"]["loops"], BAFFLE_MARGIN, BAFFLE_MARGIN,
                  bw - BAFFLE_MARGIN, bh - BAFFLE_MARGIN):
         out["back"]["fits"] = False
@@ -3920,6 +4292,13 @@ def warnings(design: Design) -> list:
             out.append(note)
     if holes_note(design.driver):
         out.append(holes_note(design.driver))
+    note = radiator_room_note(d, cab)
+    if note:
+        out.append(note)
+    if d.box == "passive" and d.has_radiator and not d.has_radiator_shape:
+        out.append(tr("The box is tuned for a passive radiator, but no radiator is chosen, so "
+                      "nothing is cut for it: pick one to get its hole and the room behind "
+                      "it."))
     if d.driver.kind == MIDBASS_KIND:
         out.append(tr("{name} is a midbass made for a horn: in this box it humps {db} dB; the "
                       "horn-loaded top is what it is for.").format(
@@ -4086,6 +4465,10 @@ def summary(design: Design) -> list:
                              tr("{n} x {area} cm2, {m} g moving mass").format(
                                  n=d.pr_count, area=round(d.pr_sd_used * 1e4),
                                  m=round(d.pr_mms, 1))))
+            if d.has_radiator_shape:
+                rows.append((tr("Radiator panel"), tr("{model}, {side}").format(
+                    model=d.pr_model or tr("the size of the driver"),
+                    side=str(PR_SIDE_LABELS[d.pr_side]))))
         rows.append((tr("Resonance"), tr("{f} Hz").format(f=round(box_resonance(d), 1))))
     rows.append((tr("Low end -3 dB"), tr("{f} Hz").format(f=round(band["f3"], 1))))
     rows.append((tr("Low end -10 dB"), tr("{f} Hz").format(f=round(band["f10"], 1))))

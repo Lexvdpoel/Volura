@@ -4552,6 +4552,39 @@ TRANSLATIONS = {
     '{n} x {area} cm2, {m} g of which {add} g added':
         '{n} x {area} cm2, {m} g waarvan {add} g extra',
     '{n} x {area} cm2, {m} g moving mass': '{n} x {area} cm2, {m} g bewegende massa',
+    # the radiator in the cabinet: the panel it sits in, the hole for it and the data of a unit
+    'Radiator cutout': 'Uitsparing van de radiator',
+    'Radiator frame': 'Frame van de radiator',
+    'Radiator depth': 'Diepte van de radiator',
+    'Radiator bolt circle': 'Boutcirkel van de radiator',
+    'Radiator bolt': 'Bout van de radiator',
+    'side': 'zij',
+    'Radiator panel': 'Radiatorplank',
+    '{model}, {side}': '{model}, {side}',
+    'the size of the driver': 'de maat van de luidspreker',
+    'radiator seat Ø {d} mm': 'radiatorzitting Ø {d} mm',
+    'Radiator {n}': 'Radiator {n}',
+    '{side}: the radiator needs {want} mm behind its panel, but there is only {got} mm - make '
+    'the box deeper or wider, or the diaphragm has nowhere to travel.':
+        '{side}: de radiator heeft {want} mm achter zijn paneel nodig, maar er is maar '
+        '{got} mm - maak de kast dieper of breder, of het membraan heeft geen slagruimte.',
+    'The box is tuned for a passive radiator, but no radiator is chosen, so nothing is cut for '
+    'it: pick one to get its hole and the room behind it.':
+        'De kast is op een passieve radiator afgestemd, maar er is geen radiator gekozen, dus '
+        'er wordt niets voor gezaagd: kies er een, dan worden zijn gat en de ruimte erachter '
+        'ook gemaakt.',
+    'The radiator has no name.': 'De radiator heeft geen naam.',
+    'Without the area of the diaphragm Volura cannot say how far the radiator has to travel.':
+        'Zonder het oppervlak van het membraan kan Volura niet zeggen hoe ver de radiator '
+        'moet uitwijken.',
+    'Without the moving mass of the radiator there is nothing to tune.':
+        'Zonder de bewegende massa van de radiator is er niets af te stemmen.',
+    'Without the suspension of the radiator there is nothing to tune.':
+        'Zonder de ophanging van de radiator is er niets af te stemmen.',
+    'Fs of the datasheet ({given} Hz) is over 10% away from the one of the mass and the '
+    'suspension of this radiator ({check} Hz).':
+        'De Fs van het datasheet ({given} Hz) wijkt meer dan 10% af van die van de massa en de '
+        'ophanging van deze radiator ({check} Hz).',
     'The dashed lines are the maximum excursion Xmax of the driver and of the radiator; the '
     'brown diaphragm travels where the cone of the driver stands still.':
         'De stippellijnen zijn de maximale uitwijking Xmax van de luidspreker en van de '
@@ -4561,6 +4594,35 @@ TRANSLATIONS = {
         'De bruine lijn is de uitwijking van de radiator; vul zijn Xmax in om te zien waar het '
         'membraan aanslaat.',
     'Radiator {v} mm': 'Radiator {v} mm',
+    # the radiator in the dialog: the list to choose from, its editor and the panel it goes in
+    'no radiator': 'geen radiator',
+    '{v} mm deep': '{v} mm diep',
+    '{n} bolts on Ø {d} mm': '{n} schroeven op Ø {d} mm',
+    'no sizes known': 'geen maten bekend',
+    'New radiator': 'Nieuwe radiator',
+    'Remove radiator': 'Radiator verwijderen',
+    'Remove {name} from the radiators?': '{name} uit de radiators verwijderen?',
+    'There is already a radiator called {name}.': 'Er is al een radiator die {name} heet.',
+    'What you call this radiator; two radiators cannot have the same name':
+        'Hoe je deze radiator noemt; twee radiators mogen niet dezelfde naam hebben',
+    'The manufacturer of the radiator': 'De maker van de radiator',
+    'How many screws hold the radiator; 0 leaves their holes out':
+        'Hoeveel schroeven de radiator vasthouden; met 0 laat je hun gaten weg',
+    'The radiator that goes in the box; Volura cuts the hole its datasheet gives and knows how '
+    'deep it is':
+        'De radiator die in de kast gaat; Volura zaagt het gat uit zijn datasheet en weet hoe '
+        'diep hij is',
+    'Type the data of a passive radiator of your own':
+        'Typ de gegevens van een passieve radiator van jezelf',
+    'Change the radiator you added yourself': 'Wijzig de radiator die je zelf hebt toegevoegd',
+    'Take the radiator you added yourself away again':
+        'Haal de radiator weg die je zelf hebt toegevoegd',
+    'The panel the radiators are built in; the box grows so that the frame fits, a panel too '
+    'small for all of them shares them out over two, and in the back the terminal plate moves '
+    'down':
+        'De plank waar de radiators in zitten; de kast groeit zodat de rand past, is een plank '
+        'te klein voor ze allemaal, dan verdeelt Volura ze over tweeën, en in de achterwand gaat '
+        'de aansluitplaat naar beneden',
     'Port layout': 'Ligging van de poort',
     'Resonance': 'Resonantie',
     'Low end -3 dB': 'Ondergrens -3 dB',

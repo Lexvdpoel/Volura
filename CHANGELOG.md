@@ -22,6 +22,11 @@ What changed in each version of Volura. Downloads are on the
   for. The diaphragm travels beside the cone on the Excursion graph, each with its own dashed
   Xmax, and it is that travel which holds the maximum SPL of the box down. With no radiator in
   the fields nothing changes for a sealed or a vented box.
+- **Passive radiators in the cabinet**: a list of radiators (the Dayton Audio DS175-PR,
+  DS215-PR, DS270-PR and DS315-PR with the figures of their product pages, and your own behind
+  *Add*) fills the page, and the radiator is sawn in the baffle, a side or the back, with room
+  for its travel, in the sketch, the cut list and the 3D preview. Those pages give no bolt
+  circle, so their screw holes are left to you: check them by hand before cutting.
 - **Voice coil heating**: *Voice coil heating at full power* on the *Room and cable* tab
   computes a box at its full power with the coil as hot as it gets there. The summary gives
   the power compression and the coil temperature, the Maximum SPL graph draws the cold coil

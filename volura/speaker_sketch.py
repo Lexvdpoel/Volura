@@ -2,11 +2,12 @@
 geometry Volura builds.
 
 A box shows its walls, the driver at its own height and size, the port as it is built - a
-tube, a slot along the bottom (folded up the back when it has to), corner ducts - the window
-braces and a recessed front; a horn is the section `speaker_horn.horn_section` works out, with
-its folds, its reflectors, the driver and the mouth; a top is its woofer box with the waveguide
-in the front and the horn driver behind it. `draw_design` paints a design, `draw` the default
-design of a cabinet type (for the small pictures of the combo box), `icon` makes one of those
+tube, a slot along the bottom (folded up the back when it has to), corner ducts - the plate of
+a passive radiator in the panel it sits in - the window braces and a recessed front; a horn is
+the section `speaker_horn.horn_section` works out, with its folds, its reflectors, the driver
+and the mouth; a top is its woofer box with the waveguide in the front and the horn driver
+behind it. `draw_design` paints a design, `draw` the default design of a cabinet type (for the
+small pictures of the combo box), `icon` makes one of those
 and `CabinetSketch` is the widget under the combo box that follows the design being edited.
 Everything is QPainter in the colours of the theme, so a dark theme needs no other pictures.
 """
@@ -146,6 +147,28 @@ def _radiator(p: QPainter, view: _View, c: dict, t: float, D: float, v0: float, 
                          v1 - 0.2 * (v1 - v0)))
 
 
+def _hidden_holes(got: dict, D: float, H: float, t: float) -> list:
+    """The holes of the radiators that the cut does not meet, as (u0, v0, u1, v1) in millimetres
+    of the section: the plate in the back wall, behind the cut, and the hole in a side wall seen
+    through the box. A radiator in the baffle is met by the cut and drawn whole, so it is not
+    here; the first of a group is drawn, they all stand at the same height.
+    """
+    if not got:
+        return []
+    seat = 0.5 * float(got["shape"]["seat"])
+    out = []
+    for key, places in got["groups"]:
+        if key == "front" or not places:
+            continue
+        u, v = places[0]
+        v0, v1 = max(0.0, float(v) - seat), min(H, float(v) + seat)
+        if key == "back":
+            out.append((D, v0, D + t, v1))
+        else:
+            out.append((max(-t, float(u) - t - seat), v0, min(D + t, float(u) - t + seat), v1))
+    return out
+
+
 def _walls(p: QPainter, view: _View, c: dict, D: float, H: float, t: float, recess: float,
            openings=()):
     """The bottom, the lid, the back and the front of a box of inside D x H, the front `recess`
@@ -217,13 +240,29 @@ def _box(p: QPainter, rect: QRectF, design, top: bool = False):
         cz = float(cab["cd_center"][1])
         mh, L = float(w["mouth_h"]), float(w["L"])
         openings.append((cz - mh / 2, cz + mh / 2))
-    # a radiator takes the place of the mouth of a duct: the cut meets the plate in the front
-    pr = (0.06 * H, 0.46 * H) if (not top and d.box == "passive" and d.has_radiator) else None
+    # a radiator takes the place of the mouth of a duct: the cut meets the plate in the front,
+    # while a plate in the back wall or a hole in a side wall lies behind the cut and is drawn
+    # dashed as the corner ducts are
+    got = None if top else sb.radiator_places(d, cab["inner"], t, lay)
+    pr, hints = None, []
+    if got:
+        seat = 0.5 * float(got["shape"]["seat"])
+        band = [q for key, places in got["groups"] if key == "front" for q in places]
+        if band:
+            pr = (max(0.0, float(band[0][1]) - seat), min(H, float(band[0][1]) + seat))
+        hints = _hidden_holes(got, D, H, t)
+    elif not top and d.box == "passive" and d.has_radiator:
+        pr = (0.06 * H, 0.46 * H)       # the plate of a tuned radiator nobody has bought yet
     if pr is not None:
         openings.append(pr)
     _walls(p, view, c, D, H, t, r, openings)
     if pr is not None:
         _radiator(p, view, c, t, D, pr[0], pr[1])
+    if hints:
+        p.setPen(QPen(c["edge"], 1.0, Qt.DashLine))
+        p.setBrush(Qt.NoBrush)
+        for (u0, v0, u1, v1) in hints:
+            p.drawRect(view.rect(u0, v0, u1, v1))
     rim = sb.brace_rim(cab["inner"], t)
     for z in cab.get("braces", []):                                 # window braces, end on
         _wood(p, c, view.rect(0.0, z, rim, z + t))

@@ -920,7 +920,10 @@ gets for free.
   alignments (QB3, SBB4, C4, EBS or QC), which gives the volume and the tuning that belong
   to the Qts of the driver; instead of a duct the box can carry a passive radiator, of which
   you fill in the area, the moving mass, the Vas of its suspension, its Qms, its Xmax and how
-  many of them the box has, and the grams you add on top are what tune it - drivers can also
+  many of them the box has, and the grams you add on top are what tune it - pick a radiator of
+  the list and the seat, the frame, the depth and the screws of its sheet come with it, and it
+  is sawn in the baffle, in a side or in the back, whichever you choose; a radiator of your own
+  is added with the same data and kept - drivers can also
   stand in isobaric pairs, face to face or front to back, with the second driver on a plate of
   its own behind the first, and with the least depth of the box set by the pair - with the
   response (also as the cabinet stands without
