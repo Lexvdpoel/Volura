@@ -5413,6 +5413,17 @@ TRANSLATIONS = {
     'driver.':
         'De gaten van {panels} passen niet met {m} mm marge: deze kast is te klein voor deze '
         'luidspreker.',
+    'Chamber wall': 'Kamerwand',
+    'Chamber top': 'Kamerblad',
+    'Chamber back': 'Kamerachterwand',
+    'rear chamber {v} litres': 'achterkamer {v} liter',
+    'The rear chamber is as small as the motor allows, {v} litres instead of the {t} litres the '
+    'horn is tuned for; the curves are those of the air that is really there.':
+        'De achterkamer is zo klein als de motor toestaat, {v} liter in plaats van de {t} liter '
+        'waar de hoorn op afgestemd is; de curve is die van de lucht die er echt is.',
+    '{v} litres behind the midbass': '{v} liter achter de middenbas',
+    'Dead air': 'Dode lucht',
+    '{v} litres beside the horn': '{v} liter naast de hoorn',
     'Volura searches the cutoff and the length of the flare that fit the band of the top; you can '
     'also fill the two in yourself':
         'Volura zoekt de ondergrens en de lengte van de trechter die bij het bandgebied van de '

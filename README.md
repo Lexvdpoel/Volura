@@ -914,7 +914,10 @@ gets for free.
   sealed, vented or with a passive radiator, a front loaded horn, a tapped horn, a box for the
   woofer with a printed
   waveguide and a compression driver, or a horn-loaded top whose midbass screws on the back of
-  the throat plate of a flare of its own and fires through it, with its horn driver as far
+  the throat plate of a flare of its own and fires through it, standing in a sealed rear chamber
+  of its own that is really built - four boards around the motor, back in the cut list, the
+  drawing and the 3D model - never smaller than the litres the horn is tuned for and never smaller
+  than the motor needs, with its horn driver as far
   forward as its printed waveguide reaches and the last of the alignment a delay you set in the
   DSP - a vented box can follow one of the published
   alignments (QB3, SBB4, C4, EBS or QC), which gives the volume and the tuning that belong

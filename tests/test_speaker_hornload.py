@@ -476,7 +476,9 @@ def test_the_box_of_a_straight_horn_adds_up():
     assert cab["plate_at"] == pytest.approx(cab["length"]) and cab["length"] <= bd
     assert cab["room"] >= d.driver.depth and cab["room"] * bw * bh >= (d.vtc + d.vrc) * 1e6
     assert [p["key"] for p in cab["panels"]] == ["front", "back", "plate", "horn_left",
-                                                "horn_right", "horn_bottom", "horn_top"]
+                                                 "horn_right", "horn_bottom", "horn_top",
+                                                 "part_left", "part_right", "part_top",
+                                                 "part_back"]
     assert all(p["w"] > 0.0 and p["h"] > 0.0 for p in cab["panels"])
     for p in cab["panels"]:
         for hole in p["holes"]:
@@ -488,19 +490,116 @@ def test_the_box_of_a_straight_horn_adds_up():
 
 
 def test_the_air_of_the_cabinet_is_the_horn_and_what_does_not_breathe():
-    """The horn is the air that works; the rest of the box stands beside it and behind the throat
-    plate. The three parts may not add up to more than the box, and the driver takes its own
-    litres from what is left."""
+    """The horn is the air that works, the rear chamber the air the cone breathes; the rest of the
+    box stands beside them and does not. The three parts add up to the box, and the driver takes
+    its own litres from the chamber."""
     cab, d = hl.cabinet(BASE), hl.resolved(BASE)
     air, bw, bd, bh = cab["air"], *cab["inner"]
     flare = sh.flare_volume(hl.horn_design(d), 0.0, d.length)
     assert air["flare"] == pytest.approx(flare)
     assert air["gross"] == pytest.approx(bw * bd * bh * 1e-6)
-    assert air["chamber"] == pytest.approx(bw * bh * (bd - cab["length"]) * 1e-6)
+    assert air["chamber"] == pytest.approx(cab["partition"]["net"])
     assert air["target"] == pytest.approx(flare + d.vtc + d.vrc)
     assert air["net"] == pytest.approx(air["gross"] - sb.driver_displacement(d.driver))
     assert air["dead"] >= 0.0 and air["flare"] + air["chamber"] <= air["gross"]
     assert air["gross"] == pytest.approx(air["flare"] + air["chamber"] + air["dead"])
+
+
+def test_the_rear_chamber_is_a_box_of_dead_air_the_midbass_stands_in():
+    """The midbass no longer breathes into the whole room behind the throat plate: four boards
+    close a tight chamber around it against the plate, the cabinet bottom is its floor and the
+    plate is its front. The chamber holds at least the air the horn is tuned for, the curves are
+    built on the air that is really there, and no board shares wood with another or with a wall."""
+    des = hl.Design(MIDS[0], CD, depth_max=1400.0)
+    cab, d = hl.cabinet(des), hl.resolved(des)
+    rc = cab["partition"]
+    assert rc["net"] > 0.0 and rc["net"] >= rc["tuned"] - 1e-9
+    assert hl.horn_design(d).vrc == pytest.approx(rc["net"])
+    items = {it["name"] for it in hl.design_panels(des)}
+    assert set(hl.PARTITION_SIDES) <= items
+    assert len(hl.cut_list(des)) == len(hl.design_panels(des))
+    names = [it["name"] for it in hl.design_panels(des)]
+    mans = hl.cabinet_manifolds(des)
+    part = {n: m for n, m in zip(names, mans) if n in set(hl.PARTITION_SIDES)}
+    rest = {n: m for n, m in zip(names, mans) if n not in set(hl.PARTITION_SIDES)}
+    assert len(part) == len(hl.PARTITION_SIDES)
+    for a, ma in part.items():
+        for b, mb in rest.items():
+            assert mf.Manifold.batch_boolean([ma, mb], mf.OpType.Intersect).volume() * 1e-3 < 1.0
+    for _name, dummy in hl.driver_solids(des):
+        for a, ma in part.items():
+            assert mf.Manifold.batch_boolean([ma, dummy], mf.OpType.Intersect).volume() * 1e-3 \
+                < 1.0, f"a driver stands in {a}"
+
+
+def test_the_chamber_still_fits_at_the_smallest_mouth_margin():
+    """Even with the smallest legal margin around the mouth and a row of drivers filling the
+    front, the boards of the rear chamber stand clear of the side walls: the cabinet grows to give
+    the chamber the width its own boards need."""
+    for drv in MIDS:
+        des = hl.Design(drv, CD, count=4, wiring="series", mouth_edge=hl.MOUTH_EDGE_MIN,
+                        depth_max=1600.0)
+        cab, s = hl.cabinet(des), hl._section(des)
+        names = [it["name"] for it in hl.design_panels(des)]
+        M = dict(zip(names, hl.cabinet_manifolds(des)))
+        for side, wall in (("part_left", "left"), ("part_right", "right")):
+            v = mf.Manifold.batch_boolean([M[side], M[wall]], mf.OpType.Intersect).volume() * 1e-3
+            assert v < 1.0, f"{drv.name}: {side} stands in the {wall} wall"
+        assert cab["inner"][0] >= s["part_w"] + 4.0 * cab["thickness"] - 1e-6
+
+
+def test_the_midbass_is_wholly_inside_its_rear_chamber():
+    """The chamber is sealed around the motor: the whole midbass dummy lies between its boards,
+    `speaker_box.DRIVER_CLEAR` behind the magnet and `PARTITION_CLEAR` from the walls."""
+    for count in (1, 2, 4):
+        des = hl.Design(MIDS[2], CD, count=count, depth_max=1400.0)
+        rc = hl.cabinet(des)["partition"]
+        x0 = float(rc["center_x"]) - 0.5 * float(rc["w"])
+        x1 = float(rc["center_x"]) + 0.5 * float(rc["w"])
+        mid = [m for name, m in hl.driver_solids(des)
+               if str(name).startswith(str(tr("Midbass")))]
+        assert len(mid) == count
+        for m in mid:
+            v = np.array([[p[0], p[1], p[2]] for p in m.to_mesh().vert_properties], dtype=float)
+            assert v[:, 0].min() > x0 and v[:, 0].max() < x1
+            assert v[:, 2].max() < rc["z1"]         # the top board clears the frame
+            assert v[:, 1].max() <= float(rc["y0"]) + float(rc["depth"]) + 1e-6
+
+
+def test_the_chamber_is_the_rules_air_when_the_motor_leaves_room():
+    """Ask for a chamber the motor fits into with room to spare and the box is built to the rules:
+    what the midbass breathes is then the tuned litres, within a few per cent."""
+    base = hl.resolved(hl.Design(MIDS[2], CD))
+    for vrc in (30.0, 60.0):
+        d = base.with_(vrc=vrc, alignment="manual")
+        rc = hl._partition(d)
+        assert rc["forced"] is False
+        assert rc["net"] == pytest.approx(vrc, rel=0.05)
+        assert hl.horn_design(d).vrc == pytest.approx(rc["net"], rel=1e-9)
+
+
+def test_a_motor_wider_than_the_rules_makes_the_chamber_bigger_and_says_so():
+    """A motor that does not fit the tuned litres gets a chamber as big as it needs - never
+    smaller than the rules ask - and the dialog says the curves are those of the real air. The old
+    warning about a room behind the plate that is too big is gone, because there is no such room."""
+    for drv in MIDS:
+        des = hl.Design(drv, CD)
+        cab, d = hl.cabinet(des), hl.resolved(des)
+        rc = cab["partition"]
+        assert rc["net"] > rc["tuned"] + 1e-9, drv.name
+        assert rc["depth"] >= float(d.driver.depth) + sb.DRIVER_CLEAR - 1e-9
+        assert any("rear chamber" in w.lower() or "achterkamer" in w.lower()
+                   for w in hl.warnings(des))
+        assert not any("block part of it off" in w for w in hl.warnings(des))
+
+
+def test_the_rear_chamber_is_a_row_of_the_summary():
+    """The dialog table says how big the chamber really is and how much of the box does not
+    breathe beside it."""
+    rows = dict(hl.summary(BASE))
+    cab = hl.cabinet(BASE)
+    assert str(round(cab["partition"]["net"], 1)) in rows[str(tr("Rear chamber"))]
+    assert str(round(cab["air"]["dead"], 1)) in rows[str(tr("Dead air"))]
 
 
 def test_the_cabinet_says_what_does_not_fit():
@@ -564,19 +663,22 @@ def test_the_delay_of_the_horn_driver_is_a_row_of_its_own(drv):
 # ---------------------------------------------------------------------------
 
 
-def test_the_panels_of_the_top_are_the_walls_the_plate_and_the_flare():
-    """Six walls of a rectangular box, the throat plate behind the horn and four boards for the
-    flare: eleven pieces, each with the holes that are cut in it and the note the saw needs."""
+def test_the_panels_of_the_top_are_the_walls_the_plate_the_flare_and_the_chamber():
+    """Six walls of a rectangular box, the throat plate behind the horn, four boards for the flare
+    and four for the rear chamber: each with the holes that are cut in it and the note the saw
+    needs."""
     cab, d = hl.cabinet(BASE), hl.resolved(BASE)
     items = hl.design_panels(BASE)
     flare = [key for key, _off, _axis in hl.FLARE_SIDES]
-    assert [it["name"] for it in items] == list(sb.PANELS) + ["plate"] + flare
+    chamber = list(hl.PARTITION_SIDES)
+    assert [it["name"] for it in items] == list(sb.PANELS) + ["plate"] + flare + chamber
     assert all(it["label"] and it["fits"] for it in items)
     assert all(it["panel"].thickness == cab["thickness"] for it in items)
     holes = {it["name"]: len(it["holes"]) for it in items}
     assert holes["front"] == 2 and holes["back"] == 1
     assert holes["plate"] == 2 + MID.bolts + (1 if cab["cd_hole"] > 0.0 else 0)
-    assert all(holes[key] == 0 for key in list(sb.PANELS[:1]) + list(sb.PANELS[3:]) + flare)
+    assert all(holes[key] == 0 for key in list(sb.PANELS[:1]) + list(sb.PANELS[3:]) + flare
+               + chamber)
     notes = {it["name"]: it["note"] for it in items}
     assert str(round(cab["mouth"])) in notes["front"]
     assert str(round(cab["cd_cutout"][0])) in notes["front"]
@@ -621,7 +723,8 @@ def test_the_cut_list_has_one_row_for_every_board():
     with their slanting length instead of the depth of the horn."""
     cab = hl.cabinet(BASE)
     items, rows = hl.design_panels(BASE), hl.cut_list(BASE)
-    assert len(rows) == len(items) == len(sb.PANELS) + 1 + len(hl.FLARE_SIDES)
+    assert (len(rows) == len(items)
+            == len(sb.PANELS) + 1 + len(hl.FLARE_SIDES) + len(hl.PARTITION_SIDES))
     assert all(r["qty"] == 1 and r["thickness"] == cab["thickness"] for r in rows)
     by = {it["name"]: r for it, r in zip(items, rows)}
     bw, bd, bh = cab["inner"]
@@ -704,7 +807,7 @@ def test_an_extreme_top_still_comes_out_as_boards_and_volumes():
     the mouth, no terminal plate, finger joints, four drivers, and a driver whose seat and depth
     are blank. None of that may lose a panel or break a volume."""
     blank = dataclasses.replace(MID, cutout=0.0, frame=0.0, depth=0.0, displacement=0.0)
-    flare = len(hl.FLARE_SIDES)
+    flare = len(hl.FLARE_SIDES) + len(hl.PARTITION_SIDES)
     for des in (BASE.with_(sm=1e-4, st=1e-6, thickness=1.0, mouth_edge=0.0, wg_band=10.0,
                            count=4, wiring="series", terminal=0.0, joints="fingers"),
                 BASE.with_(joints="fingers"),
@@ -851,3 +954,18 @@ def test_built_design_is_the_design_the_cabinet_is_built_from():
     assert built.offset_used == pytest.approx(done.offset_used)
     air = hl.air_volume(BASE)
     assert air == hl.cabinet(BASE)["air"] and air is not hl.cabinet(BASE)["air"]
+
+
+def test_the_cut_list_of_the_chamber_has_the_boards_the_model_builds():
+    # the saw gets the boards the 3D model puts in the cabinet: two walls as deep and as high as
+    # the chamber, a top as wide and as deep, a back as wide and as high - not four of a size
+    d = hl.Design(MID, CD)
+    cab = hl.cabinet(d)
+    listed = {p["key"]: sorted((round(p["w"], 3), round(p["h"], 3))) for p in cab["panels"]
+              if p["key"] in hl.PARTITION_SIDES}
+    for board in hl.partition_boards(d, cab):
+        pts = board["panel"].points
+        size = sorted((round(float(np.ptp(pts[:, 0])), 3), round(float(np.ptp(pts[:, 1])), 3)))
+        assert listed[board["name"]] == size, board["name"]
+    rc = cab["partition"]
+    assert sorted(listed["part_back"]) == sorted((round(rc["w"], 3), round(rc["h"], 3)))

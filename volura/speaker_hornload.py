@@ -116,6 +116,8 @@ REACH_GAIN, RIPPLE_PENALTY, CORNER_PENALTY = 0.6, 1.2, 8.0
 #: Hz, the top of the band the duct of a midbass horn is resolved for; part 2 resolves a bass
 #: horn to 300 Hz, but this one is crossed an octave or two higher
 SEG_TOP_MID = 2000.0
+#: millimetres of free air between the midbass and the boards of the rear chamber it stands in
+PARTITION_CLEAR = 8.0
 
 
 def _num(value, name: str) -> float:
@@ -430,17 +432,96 @@ def top_design(design: Design) -> st.Design:
     return _top_design(d, d.cd_depth_used)
 
 
+def _section(design: Design) -> dict:
+    """The cross section of the top: what the mouth, the waveguide and the row of midbasses ask
+    for, before the length of the horn and the depth of the room behind it are known.
+
+    The width and the height of the front depend only on the horn, the waveguide and the drivers,
+    never on the chambers; `cabinet` turns them into a box and the rear chamber of `_partition`
+    stands inside them. They are computed here once so the cabinet and the chamber cannot drift
+    apart.
+    """
+    d = resolved(design)
+    mouth = math.sqrt(max(1e-6, d.sm)) * 1000.0
+    throat = math.sqrt(max(1e-5, d.st)) * 1000.0
+    wg = st.waveguide(top_design(d))
+    cw, ch = float(wg["mouth_w"]), float(wg["mouth_h"])
+    band = max(d.wg_band, ch + 2.0 * d.mouth_edge)
+    n = max(1, int(d.count))
+    od = sb._driver_od(d.driver)
+    pitch = max(1.0, od) + 2.0 * sb.BAFFLE_MARGIN
+    across = 0.0 if n == 1 else (n - 1) * pitch + od + 2.0 * sb.BAFFLE_MARGIN
+    t = float(d.thickness)
+    part_w = od + 2.0 * PARTITION_CLEAR if n == 1 else (n - 1) * pitch + od + 2.0 * PARTITION_CLEAR
+    # the rear chamber has to stand between the side walls with a board of its own on each side,
+    # and its top board under the lid, so it asks for a little more room than the drivers alone.
+    # That extra is asked of the cabinet only when the drivers are what makes the front big; when
+    # the horn or the waveguide is, the chamber fits in what is already there, and a driver too
+    # big for that front stays the error it is instead of quietly making the cabinet bigger.
+    base = max(mouth, cw, across)
+    below = max(d.mouth_edge, 0.5 * od + sb.BAFFLE_MARGIN - 0.5 * mouth)
+    y_mouth = below + 0.5 * mouth
+    fills = across >= max(mouth, cw) - 1e-9
+    bw = base + 2.0 * d.mouth_edge
+    bh = below + mouth + band
+    if fills:
+        bw = max(bw, part_w + 4.0 * t)
+        bh = max(bh, y_mouth + 0.5 * od + PARTITION_CLEAR)
+    return {"mouth": mouth, "throat": throat, "cw": cw, "ch": ch, "band": band, "n": n,
+            "od": od, "pitch": pitch, "across": across, "part_w": part_w, "bw": bw,
+            "below": below, "bh": bh,
+            "y_mouth": y_mouth, "y_cd": below + mouth + 0.5 * band}
+
+
+def _partition(design: Design) -> dict:
+    """The sealed rear chamber the midbass really stands in, as the litres it holds and the boards
+    that close it.
+
+    The horn wants the chamber of the rules, but a chamber that small cannot hold the motor: the
+    magnet is `speaker_box.DRIVER_CLEAR` from any board and the frame disc is `PARTITION_CLEAR`
+    from the side walls. So the chamber is a box against the back of the throat plate that is at
+    least that deep and that wide, with the bottom panel of the cabinet as its floor and the throat
+    plate as its front. When the rules ask for more air than that box holds, the box is simply
+    made deeper, and the curves are the curves of the air that is really there - never less than
+    the rules, never less than the motor needs.
+    """
+    d = resolved(design)
+    s = _section(d)
+    t = float(d.thickness)
+    od = max(1.0, s["od"])
+    n = s["n"]
+    clear = PARTITION_CLEAR
+    w = s["part_w"]
+    z1 = s["y_mouth"] + 0.5 * od + clear          # the top board stands here
+    h = max(1.0, z1 - t)                          # the bottom panel is the floor of the chamber
+    area = max(1.0, w) * h
+    disp = sb.driver_displacement(d.driver) * n
+    motor = max(0.0, float(d.driver.depth)) + sb.DRIVER_CLEAR
+    tuned = float(d.vrc)                          # the chamber the horn is tuned for
+    depth = max(motor, (tuned + disp) * 1e6 / area)
+    gross = area * depth * 1e-6
+    net = gross - disp
+    return {"w": w, "h": h, "depth": depth, "gross": gross, "net": net, "disp": disp,
+            "tuned": tuned, "motor_net": motor * area * 1e-6 - disp,
+            "forced": motor * area * 1e-6 - disp > tuned + 1e-9,
+            "center_x": 0.5 * s["bw"], "z0": t, "z1": z1,
+            "y0": 2.0 * t + float(d.length)}
+
+
 def horn_design(design: Design) -> sh.Design:
     """The midbass branch as `speaker_horn` knows it: a front loaded horn, straight.
 
     The filters of part 2 stay off: the subsonic filter of the top stands in front of the
     crossover and so in front of both branches, and the low-pass of a sub is the crossover
-    itself here.
+    itself here. The midbass stands in the rear chamber that is really built, not in the chamber
+    of the rules: that is the air the cone breathes, so the curves of the branch are the curves
+    of the box.
     """
     d = resolved(design)
     return sh.Design(d.driver, count=d.count, wiring=d.wiring, horn="front", fc=d.fc,
                      size=d.size, flare=d.flare, tau=d.tau, compression=d.compression,
-                     st=d.st, sm=d.sm, length=d.length, vtc=d.vtc, vrc=d.vrc,
+                     st=d.st, sm=d.sm, length=d.length, vtc=d.vtc,
+                     vrc=_partition(design)["net"],
                      space=d.space, thickness=d.thickness, joints=d.joints,
                      mouth_edge=d.mouth_edge, power=d.power, filters=False, hipass=0.0,
                      lowpass=0.0, losses=d.losses, ql=d.ql,
@@ -1011,29 +1092,20 @@ def cabinet(design: Design) -> dict:
         return got
     d = resolved(design)
     t = float(d.thickness)
-    mouth = math.sqrt(max(1e-6, d.sm)) * 1000.0
-    throat = math.sqrt(max(1e-5, d.st)) * 1000.0
-    wg = st.waveguide(top_design(d))
-    cw, ch = float(wg["mouth_w"]), float(wg["mouth_h"])
-    band = max(d.wg_band, ch + 2.0 * d.mouth_edge)
-    n = max(1, int(d.count))
-    od = sb._driver_od(d.driver)
-    pitch = max(1.0, od) + 2.0 * sb.BAFFLE_MARGIN
-    # the midbasses stand in a row on the throat plate, and that row asks for the same edge of
-    # wood around it as the mouth and the waveguide do: more of them than fit in the width of the
-    # front make that front wider. One motor that is wider than the front is a mismatch with the
-    # horn and is said out loud instead, by `fits_note`
-    across = 0.0 if n == 1 else (n - 1) * pitch + od + 2.0 * sb.BAFFLE_MARGIN
-    bw = max(mouth, cw, across) + 2.0 * d.mouth_edge
-    # the mouth hangs at the bottom of the front, and the frame of the midbass on its plate hangs
-    # with it: as soon as that frame is wider than the mouth, the mouth moves up so that the frame
-    # still clears the bottom panel with the margin of `speaker_box`
-    below = max(d.mouth_edge, 0.5 * od + sb.BAFFLE_MARGIN - 0.5 * mouth)
-    bh = below + mouth + band
+    s = _section(d)
+    mouth, throat = s["mouth"], s["throat"]
+    cw, ch, band = s["cw"], s["ch"], s["band"]
+    n, od, pitch = s["n"], s["od"], s["pitch"]
+    bw, below, bh = s["bw"], s["below"], s["bh"]
+    # the rear chamber the midbass really stands in: its depth and the board that closes it are
+    # what the room behind the throat plate has to hold, on top of the waveguide that hangs in
+    # the flare in front of that plate
+    rc = _partition(design)
     length = float(d.length)
-    room = max(max(0.0, float(d.driver.depth)) + sb.DRIVER_CLEAR
+    room = max(rc["depth"] + 2.0 * t,
+               max(0.0, float(d.driver.depth)) + sb.DRIVER_CLEAR
                + (sh.SERVICE_CLEAR if d.service_panel else 0.0),
-               (d.vtc + d.vrc) * 1e6 / max(1.0, bw * bh),
+               (d.vtc + rc["net"]) * 1e6 / max(1.0, bw * bh),
                st._waveguide_depth(top_design(d)) - length)
     depth = length + room
     fw, fh, fd = bw + 2.0 * t, bh + 2.0 * t, depth + 2.0 * t
@@ -1072,18 +1144,29 @@ def cabinet(design: Design) -> dict:
         {"key": "plate", "label": tr("Throat plate"), "w": bw, "h": bh, "thickness": t,
          "holes": plate_holes},
     ]
-    for part, label in (("horn_left", tr("Horn side")), ("horn_right", tr("Horn side")),
-                        ("horn_bottom", tr("Horn bottom")), ("horn_top", tr("Horn top"))):
-        panels.append({"key": part, "label": label, "w": slant, "h": mouth,
+    for pk, label in (("horn_left", tr("Horn side")), ("horn_right", tr("Horn side")),
+                      ("horn_bottom", tr("Horn bottom")), ("horn_top", tr("Horn top"))):
+        panels.append({"key": pk, "label": label, "w": slant, "h": mouth,
                        "thickness": t, "taper": (throat, mouth), "lean": lean, "holes": []})
+    # the boards of the rear chamber: the walls around the midbass and the board that closes the
+    # chamber at the back; the cabinet bottom and the throat plate close the other two sides
+    # the sizes are those partition_boards cuts: the walls as deep and as high as the chamber, the
+    # top as wide and as deep, the back as wide and as high
+    for pk, label, pw, ph in (
+            ("part_left", tr("Chamber wall"), rc["depth"], rc["h"]),
+            ("part_right", tr("Chamber wall"), rc["depth"], rc["h"]),
+            ("part_top", tr("Chamber top"), rc["w"], rc["depth"]),
+            ("part_back", tr("Chamber back"), rc["w"], rc["h"])):
+        panels.append({"key": pk, "label": label, "w": pw, "h": ph,
+                       "thickness": t, "holes": []})
     gross = bw * bh * depth * 1e-6
     flare = max(0.0, sh.flare_volume(horn_design(d), 0.0, length))
-    chamber = bw * bh * (depth - length) * 1e-6
+    chamber = rc["net"]
     drv = sb.driver_displacement(d.driver) * max(1, int(d.count))
     air = {"target": flare + d.vtc + d.vrc, "gross": gross, "flare": flare,
            "chamber": chamber, "dead": max(0.0, gross - flare - chamber), "driver": drv,
            "net": max(0.0, gross - drv)}
-    out = {"design": d, "thickness": t, "air": air, "panels": panels,
+    out = {"design": d, "thickness": t, "air": air, "panels": panels, "partition": rc,
            "inner": (bw, depth, bh), "outer": (fw, fd, fh),
            "mouth": mouth, "throat": throat, "length": length, "room": room,
            "flare_slant": slant, "flare_lean": lean, "waveguide_mouth": (cw, ch),
@@ -1124,13 +1207,11 @@ def warnings(design: Design) -> list:
                       "front had to grow: {v} litres beside the horn do not breathe with "
                       "it.").format(w=round(cab["cd_cutout"][0]),
                                     v=round(cab["air"]["dead"], 1)))
-    tuned = resolved(design)
-    tuned = tuned.vtc + tuned.vrc  # the chambers of the rules, also when they were left automatic
-    if cab["air"]["chamber"] > 3.0 * max(1.0, tuned):
-        out.append(tr("The room behind the throat plate is {v} litres while the horn is tuned "
-                      "for {t} litres: the resonance of the chamber falls well below the cutoff, "
-                      "so block part of it off.").format(
-                          v=round(cab["air"]["chamber"], 1), t=round(tuned, 1)))
+    rc = cab["partition"]
+    if rc["forced"]:
+        out.append(tr("The rear chamber is as small as the motor allows, {v} litres instead of "
+                      "the {t} litres the horn is tuned for; the curves are those of the air that "
+                      "is really there.").format(v=round(rc["net"], 1), t=round(rc["tuned"], 1)))
     # the same `pipe_length` the rules made the flare from, measured on the cutoff of the horn
     # that was really built; the depth of the cabinet follows the horn, so there is only
     # something to say when a length was typed or a depth was asked that cut the flare shorter
@@ -1213,6 +1294,11 @@ def summary(design: Design) -> list:
             h=round(cab["outer"][2]))),
         (tr("Air"), tr("{net} litres, {flare} litres of horn").format(
             net=round(cab["air"]["net"], 1), flare=round(cab["air"]["flare"], 1)))]
+    rows.append((tr("Rear chamber"), tr("{v} litres behind the midbass").format(
+        v=round(cab["partition"]["net"], 1))))
+    if cab["air"]["dead"] > 1.0:
+        rows.append((tr("Dead air"), tr("{v} litres beside the horn").format(
+            v=round(cab["air"]["dead"], 1))))
     return rows
 
 
@@ -1224,6 +1310,11 @@ def summary(design: Design) -> list:
 #: in a vertical edge of the square, the bottom and the top in a horizontal one
 FLARE_SIDES = (("horn_left", (-1.0, 0.0), boxgen.Z), ("horn_right", (1.0, 0.0), boxgen.Z),
                ("horn_bottom", (0.0, -1.0), boxgen.X), ("horn_top", (0.0, 1.0), boxgen.X))
+
+#: the boards of the rear chamber: the left, the right and the top wall around the midbass and the
+#: board that closes it at the back; the bottom of the chamber is the bottom panel of the cabinet
+#: and its front is the throat plate, so those four boards are all the partition needs
+PARTITION_SIDES = ("part_left", "part_right", "part_top", "part_back")
 
 
 def _hole_loops(part: dict) -> list:
@@ -1293,6 +1384,38 @@ def flare_boards(design: Design, cab: dict = None) -> list:
     return boards
 
 
+def partition_boards(design: Design, cab: dict = None) -> list:
+    """The boards of the rear chamber the midbass stands in, each with the place it gets.
+
+    The chamber is the box of `speaker_hornload._partition`: it hangs against the back of the
+    throat plate, the bottom panel of the cabinet is its floor and the throat plate is its front,
+    and four boards close the rest of it - a wall on each side of the row of drivers, a board
+    above them and a board behind the magnet. They butt against the plate, the bottom and each
+    other, so they share no wood with anything; the air inside them is what the cone breathes.
+    """
+    cab = cab if cab is not None else cabinet(design)
+    rc = cab["partition"]
+    t = float(cab["thickness"])
+    w, h, depth = float(rc["w"]), float(rc["h"]), float(rc["depth"])
+    x0 = float(rc["center_x"]) - 0.5 * w
+    x1 = float(rc["center_x"]) + 0.5 * w
+    y0, z0, z1 = float(rc["y0"]), float(rc["z0"]), float(rc["z1"])
+    parts = {p["key"]: p for p in cab["panels"]}
+    note = tr("rear chamber {v} litres").format(v=round(rc["net"], 1))
+    faces = {
+        "part_left": sb._rect_panel(str(parts["part_left"]["label"]), depth, h,
+                                    boxgen.Y, boxgen.Z, -boxgen.X, (x0, y0, z0), t),
+        "part_right": sb._rect_panel(str(parts["part_right"]["label"]), depth, h,
+                                     boxgen.Y, boxgen.Z, boxgen.X, (x1, y0, z0), t),
+        "part_top": sb._rect_panel(str(parts["part_top"]["label"]), w, depth,
+                                   boxgen.X, boxgen.Y, boxgen.Z, (x0, y0, z1), t),
+        "part_back": sb._rect_panel(str(parts["part_back"]["label"]), w, h,
+                                    boxgen.X, boxgen.Z, boxgen.Y, (x0, y0 + depth, z0), t),
+    }
+    return [{"name": key, "label": str(parts[key]["label"]), "fits": True, "holes": [],
+             "panel": panel, "note": note} for key, panel in faces.items()]
+
+
 def design_panels(design: Design) -> list:
     """The panels of the top, with the holes that are cut in them.
 
@@ -1341,6 +1464,7 @@ def design_panels(design: Design) -> list:
                   "fits": sb._fits(loops, sb.BAFFLE_MARGIN, sb.BAFFLE_MARGIN,
                                    bw - sb.BAFFLE_MARGIN, bh - sb.BAFFLE_MARGIN)})
     items.extend(flare_boards(design, cab))
+    items.extend(partition_boards(design, cab))
     return items
 
 
