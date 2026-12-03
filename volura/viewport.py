@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ctypes
+import math
 
 import numpy as np
 from PySide6.QtCore import QEvent, QPointF, Qt, QTimer, Signal
@@ -2310,13 +2311,21 @@ class Viewport(QOpenGLWidget):
         self.commit_camera()
         self.update()
 
-    def zoom_items(self, items):
-        """Zoom in on the given items (the Print Check panel uses this on double click)."""
+    def zoom_items(self, items, at_least=0.0):
+        """Zoom in on the given items (the Print Check panel uses this on double click).
+
+        `at_least` is the smallest diagonal of the box that is shown, so that a small spot
+        keeps some of what lies around it in view."""
         pts = [p for p in (self.item_points(it) for it in items) if p is not None and len(p)]
         if not pts:
             return
         P = np.concatenate(pts)
-        self.cam.fit((P.min(axis=0), P.max(axis=0)))
+        lo, hi = P.min(axis=0), P.max(axis=0)
+        diag = float(np.linalg.norm(hi - lo))
+        if at_least > diag:
+            grow = (at_least - diag) / (2.0 * math.sqrt(3.0))
+            lo, hi = lo - grow, hi + grow
+        self.cam.fit((lo, hi))
         self.commit_camera()
         self.update()
 

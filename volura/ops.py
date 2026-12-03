@@ -1962,3 +1962,235 @@ def repair_all(doc: Document):
         doc.push_state(before)        # one undo step, and only when there is something to undo
     doc.notify()
     return changed
+
+# ------------------------------------------------------------- one spot at a time
+#
+# A problem of `inspect` is everything of one kind in one part: all the open edges of a
+# part, however many holes they make. The Print Check panel walks through the spots
+# instead - one hole, one chain of loose edges, one patch of reversed faces - so that each
+# can be looked at and repaired on its own.
+
+
+def _edge_chains(ents, eids):
+    """The edges `eids` in groups that hang together through a shared vertex."""
+    left = {e for e in eids if e in ents.E}
+    at = {}
+    for e in left:
+        for v in ents.E[e]:
+            at.setdefault(v, []).append(e)
+    out = []
+    while left:
+        e0 = min(left)
+        left.discard(e0)
+        comp, stack = [e0], [e0]
+        while stack:
+            for v in ents.E[stack.pop()]:
+                for g in at.get(v, ()):
+                    if g in left:
+                        left.discard(g)
+                        comp.append(g)
+                        stack.append(g)
+        out.append(sorted(comp))
+    return out
+
+
+def _spot_detail(kind, n):
+    if kind == OPEN_EDGE:
+        return trn("hole of {n} edge", "hole of {n} edges", n).format(n=n)
+    if kind == LOOSE_EDGE:
+        return trn("{n} edge without a face", "{n} edges without a face", n).format(n=n)
+    if kind == MANY_FACES:
+        return trn("{n} edge with more than 2 faces",
+                   "{n} edges with more than 2 faces", n).format(n=n)
+    if kind == INTERIOR_FACE:
+        return trn("{n} face inside a volume", "{n} faces inside a volume", n).format(n=n)
+    return trn("{n} face with the normal pointing inwards",
+               "{n} faces with the normal pointing inwards", n).format(n=n)
+
+
+def spots(doc: Document, problems=None):
+    """The problems of `inspect` split into the separate spots they are made of.
+
+    The edges of an open, loose or doubled edge problem fall apart into the chains that
+    hang together, so every hole is a spot of its own; interior and reversed faces into the
+    patches of faces that share an edge. A part without a volume stays one spot. Within a
+    problem the spots run from left to right, front to back and bottom to top, so that Next
+    walks through a part in a way the eye can follow."""
+    problems = inspect(doc) if problems is None else problems
+    out = []
+    for p in problems:
+        ents = doc.ents(p.ctx)
+        if ents is None:
+            continue
+        if p.edges and p.kind in (OPEN_EDGE, LOOSE_EDGE, MANY_FACES):
+            parts = [(c, []) for c in _edge_chains(ents, p.edges)]
+        elif p.faces and p.kind in (INTERIOR_FACE, REVERSED_FACE):
+            parts = [([], sorted(c)) for c in _shells_of(ents, p.faces)]
+        else:
+            out.append(p)
+            continue
+        made = []
+        for edges, faces in parts:
+            point = _edge_mid(ents, edges[0]) if edges else _face_center(ents, faces[0])
+            made.append(Problem(p.kind, p.ctx, p.part, edges=edges, faces=faces, point=point,
+                                detail=_spot_detail(p.kind, len(edges) or len(faces))))
+        made.sort(key=lambda s: tuple(float(x) for x in np.round(s.point, 6)))
+        out += made
+    return out
+
+
+def _closed_loop(ents, eids):
+    """The vertices of the edges `eids` in order when they make one closed loop, else None."""
+    at = {}
+    for e in eids:
+        a, b = ents.E[e]
+        at.setdefault(a, []).append(b)
+        at.setdefault(b, []).append(a)
+    if len(at) < 3 or any(len(n) != 2 for n in at.values()):
+        return None
+    start = min(at)
+    loop, prev, cur = [start], None, start
+    while True:
+        a, b = at[cur]
+        nxt = a if a != prev else b
+        if nxt == start:
+            break
+        loop.append(nxt)
+        prev, cur = cur, nxt
+        if len(loop) > len(at):
+            return None
+    return loop if len(loop) == len(at) else None
+
+
+def _cross2(o, a, b):
+    return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+
+
+def _simple(Q):
+    """No two edges of the closed polygon Q cross (neighbours share an end and do not count)."""
+    m = len(Q)
+    for i in range(m):
+        a, b = Q[i], Q[(i + 1) % m]
+        for j in range(i + 2, m):
+            if i == 0 and j == m - 1:
+                continue
+            c, d = Q[j], Q[(j + 1) % m]
+            if (_cross2(a, b, c) * _cross2(a, b, d) < 0
+                    and _cross2(c, d, a) * _cross2(c, d, b) < 0):
+                return False
+    return True
+
+
+def _ear_clip(Q):
+    """Triangles (index triples) of the simple polygon Q, by ear clipping; [] when it fails."""
+    idx = list(range(len(Q)))
+    if polygon_area(Q) < 0:
+        idx.reverse()
+    out = []
+    while len(idx) > 3:
+        for k in range(len(idx)):
+            i, j, l = idx[k - 1], idx[k], idx[(k + 1) % len(idx)]
+            if _cross2(Q[i], Q[j], Q[l]) <= 1e-12:
+                continue
+            if any(_cross2(Q[i], Q[j], Q[m]) >= 0 and _cross2(Q[j], Q[l], Q[m]) >= 0
+                   and _cross2(Q[l], Q[i], Q[m]) >= 0 for m in idx if m not in (i, j, l)):
+                continue
+            out.append((i, j, l))
+            idx.pop(k)
+            break
+        else:
+            return []
+    out.append(tuple(idx))
+    return out
+
+
+def _fill_loop(ents, loop):
+    """Close a hole whose edges are not flat with triangles over its own plane.
+
+    Only when the loop, seen along the plane that fits it best, is a simple polygon: then
+    the triangles of that polygon cover the hole without folding over each other."""
+    P = np.array([ents.V[v] for v in loop], dtype=float)
+    c = P.mean(axis=0)
+    n = np.linalg.svd(P - c)[2][2]
+    u = default_u(n)
+    w = np.cross(n, u)
+    Q = np.column_stack([(P - c) @ u, (P - c) @ w])
+    if abs(polygon_area(Q)) < 1e-9 or not _simple(Q):
+        return False
+    tris = _ear_clip(Q)
+    for tri in tris:
+        _add_triangle(ents, *(P[i] for i in tri))
+    return bool(tris)
+
+
+def _add_triangle(ents, a, b, c):
+    """One flat triangle as a face, on its own plane only."""
+    n = np.cross(b - a, c - a)
+    if float(np.linalg.norm(n)) < 1e-12:
+        return
+    pl = Plane(a, normalize(n))
+    ents.add_shape(pl, [pl.to_local(np.array([a, b, c]))])
+
+
+def _flat(ents, eids):
+    """Whether the edges `eids` lie in one plane. Only then may `make_faces` close them:
+    the planes it tries for a skew chain cut through the part and face it on the inside."""
+    vids = sorted({v for e in eids for v in ents.E[e]})
+    if len(vids) < 3:
+        return False
+    P = np.array([ents.V[v] for v in vids], dtype=float)
+    P = P - P.mean(axis=0)
+    n = np.linalg.svd(P)[2][2]
+    return float(np.max(np.abs(P @ n))) < TOL * 10
+
+
+def _still_there(ents, spot):
+    """Whether the geometry of a spot is still a problem after a repair."""
+    if spot.kind == OPEN_EDGE:
+        bad = set(ents.open_edges())
+        return any(e in bad for e in spot.edges)
+    if spot.kind == LOOSE_EDGE:
+        return any(e in ents.E and not ents.e2f.get(e) for e in spot.edges)
+    if spot.kind == INTERIOR_FACE:
+        return any(f in ents.F for f in spot.faces)
+    return False
+
+
+def repair_spot(doc: Document, spot) -> bool:
+    """Print Check > Repair: try to close or clean one spot of `spots`, as one undo step.
+
+    A hole whose edges make one flat loop gets its face; a loop that is not flat is filled
+    with triangles when it is a simple polygon seen along its own plane. Loose edges go,
+    faces inside a volume go, reversed faces are turned round. Anything else gets the
+    repair of `repair_all`, on its own part only. Returns whether the spot is gone; when
+    nothing changed there is no undo step either."""
+    ents = doc.ents(spot.ctx)
+    if ents is None or (spot.ctx != ROOT and doc.group(spot.ctx).locked):
+        return False
+    before = doc._state()
+    stamp = ents.state()
+    if spot.kind == OPEN_EDGE:
+        edges = [e for e in spot.edges if e in ents.E]
+        if _flat(ents, edges):
+            ents.make_faces(edges)
+        if _still_there(ents, spot):
+            loop = _closed_loop(ents, [e for e in spot.edges if e in ents.E])
+            if loop is not None:
+                _fill_loop(ents, loop)
+        flip = _faces_to_reverse(ents, set(ents.F))
+        if flip:
+            ents.reverse_faces(flip)
+    elif spot.kind == LOOSE_EDGE:
+        ents.remove([], [e for e in spot.edges if e in ents.E and not ents.e2f.get(e)])
+    elif spot.kind == INTERIOR_FACE:
+        ents.erase_faces([f for f in spot.faces if f in ents.F])
+    elif spot.kind == REVERSED_FACE:
+        ents.reverse_faces([f for f in spot.faces if f in ents.F])
+    else:
+        _repair_ents(ents)
+    ents.touch()
+    if ents.state() == stamp:
+        return False
+    doc.push_state(before)
+    doc.notify()
+    return not _still_there(ents, spot)

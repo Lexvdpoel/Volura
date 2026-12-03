@@ -5885,10 +5885,22 @@ class PrintMixin:
         b2 = QPushButton(tr("Close"))
         b2.clicked.connect(dlg.accept)
         row.addWidget(b1)
+        if ops.spots(self.doc):
+            # the spots that are not closed, one by one in the Print Check panel
+            b3 = QPushButton(tr("Show one by one"))
+            b3.setObjectName("print_check_spots")
+            b3.clicked.connect(lambda: (dlg.accept(), self.show_print_spots()))
+            row.addWidget(b3)
         row.addStretch(1)
         row.addWidget(b2)
         lay.addLayout(row)
         dlg.exec()
+
+    def show_print_spots(self):
+        """Print Check > Show one by one: the panel, on the first spot that is not closed."""
+        self.open_print_check()
+        self.print_panel.refresh()
+        self.print_panel.show_spot(0)
 
     def show_help(self):
         """Help > Keyboard Shortcuts: the keys of the scheme that is on now."""

@@ -6,6 +6,11 @@ What changed in each version of Volura. Downloads are on the
 ## Unreleased
 
 ### New
+- **Print Check, one spot at a time**: every hole, chain of loose edges and patch of reversed
+  faces is now a spot of its own. *Previous* and *Next* (Shift+F3 / F3) walk through them, mark
+  each in red and zoom to it, and *Repair* tries to close just that spot - a flat hole gets a
+  face, a hole that is not flat is filled with triangles - and moves on to the next. The F5
+  window has a *Show one by one* button that opens the panel on the first spot.
 - **Free standing cabinet**: the cabinet page asks where the box stands - *on the floor*, *free air*
   or *free standing (cabinet edges)*. The last of those no longer promises a flat 6 dB but models
   the diffraction of the edges of the front this cabinet really has: the step lies where the width,

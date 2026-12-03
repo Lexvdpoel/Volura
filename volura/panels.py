@@ -11,7 +11,8 @@ from contextlib import contextmanager
 
 import numpy as np
 from PySide6.QtCore import QSize, Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPen, QPixmap
+from PySide6.QtGui import (QColor, QFont, QIcon, QKeySequence, QPainter, QPen, QPixmap,
+                           QShortcut)
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QColorDialog, QComboBox, QDialog,
                                QDialogButtonBox, QDoubleSpinBox, QFormLayout, QHBoxLayout,
                                QHeaderView, QLabel, QLineEdit, QListWidget, QListWidgetItem,
@@ -762,8 +763,11 @@ class OutlinerPanel(QWidget):
 class PrintCheckPanel(QWidget):
     """Tray panel "Print Check": why something is not a valid volume (Solid Inspector).
 
-    One row per part with its problems underneath. Clicking a problem selects the
-    geometry involved and marks it red in the viewport; double clicking zooms on it."""
+    One row per part with its problems underneath, one row per spot: every hole, every
+    chain of loose edges, every patch of reversed faces on its own (`ops.spots`). Clicking a
+    spot selects the geometry involved and marks it red in the viewport; double clicking
+    zooms on it. Previous and Next walk through the spots one by one and zoom on each, and
+    Repair tries to close or clean the spot that is shown (`ops.repair_spot`)."""
 
     def __init__(self, win):
         super().__init__()
@@ -779,21 +783,44 @@ class PrintCheckPanel(QWidget):
         self.tree.currentItemChanged.connect(self.on_current)
         self.tree.itemDoubleClicked.connect(self.on_double)
         lay.addWidget(self.tree, 1)
+        walk = QHBoxLayout()
+        self.b_prev = QPushButton(tr("◀ Previous"))
+        self.b_prev.setToolTip(tr("Show the previous spot (Shift+F3)"))
+        self.b_prev.clicked.connect(lambda: self.step(-1))
+        self.where = QLabel("")
+        self.where.setAlignment(Qt.AlignCenter)
+        self.b_next = QPushButton(tr("Next ▶"))
+        self.b_next.setToolTip(tr("Show the next spot (F3)"))
+        self.b_next.clicked.connect(lambda: self.step(1))
+        walk.addWidget(self.b_prev)
+        walk.addWidget(self.where, 1)
+        walk.addWidget(self.b_next)
+        lay.addLayout(walk)
         row = QHBoxLayout()
         self.b_check = QPushButton(tr("Check"))
         self.b_check.clicked.connect(self.refresh)
+        self.b_spot = QPushButton(tr("Repair"))
+        self.b_spot.setToolTip(tr("Try to close or clean the spot that is shown"))
+        self.b_spot.clicked.connect(self.repair_current)
         self.b_fix = QPushButton(tr("Repair All"))
         self.b_fix.clicked.connect(self.repair)
         row.addWidget(self.b_check)
+        row.addWidget(self.b_spot)
         row.addWidget(self.b_fix)
         lay.addLayout(row)
+        for key, step in (("F3", 1), ("Shift+F3", -1)):
+            sc = QShortcut(QKeySequence(key), self, context=Qt.WidgetWithChildrenShortcut)
+            sc.activated.connect(lambda s=step: self.step(s))
+        self.rows = []
+        self._walk_buttons()
         self.summary = QLabel(tr("Click Check to test every part for a closed volume."))
         self.summary.setWordWrap(True)
         lay.addWidget(self.summary)
 
     # ------------------------------------------------------------ checking
     def refresh(self, checked=False):
-        self.problems = ops.inspect(self.win.doc)
+        self.problems = ops.spots(self.win.doc)
+        self.rows = [None] * len(self.problems)
         by_part, order = {}, []
         for n, p in enumerate(self.problems):
             key = (p.ctx, p.part)
@@ -814,6 +841,7 @@ class PrintCheckPanel(QWidget):
                 it.setToolTip(0, tr("{kind}: {detail}\n{faces} faces, {edges} edges").format(
                     kind=p.kind, detail=p.detail, faces=len(p.faces), edges=len(p.edges)))
                 head.addChild(it)
+                self.rows[n] = it
             head.setExpanded(True)
         if not order:
             ok = QTreeWidgetItem([tr("✔ every part is a closed volume")])
@@ -830,6 +858,67 @@ class PrintCheckPanel(QWidget):
             self.summary.setText(tr("All parts are closed volumes and can be printed."))
         self.win.view.problem_items = []
         self.win.view.update()
+        self._walk_buttons()
+
+    # ------------------------------------------------------------ one spot at a time
+    def current(self):
+        """The index of the spot that is shown, or -1."""
+        n = None if self.tree.currentItem() is None else self.tree.currentItem().data(
+            0, Qt.UserRole)
+        return n if isinstance(n, int) and 0 <= n < len(self.problems) else -1
+
+    def _walk_buttons(self):
+        have = bool(self.problems)
+        for b in (self.b_prev, self.b_next, self.b_spot):
+            b.setEnabled(have)
+        n = self.current()
+        if not have:
+            self.where.setText("")
+        elif n < 0:
+            self.where.setText(trn("{count} spot", "{count} spots",
+                                   len(self.problems)).format(count=len(self.problems)))
+        else:
+            self.where.setText(tr("Spot {n} of {count}").format(n=n + 1,
+                                                                count=len(self.problems)))
+
+    def show_spot(self, n):
+        """Select spot `n`, mark it red and zoom on it with some of the part around it."""
+        if not self.problems:
+            return
+        n %= len(self.problems)
+        self.tree.setCurrentItem(self.rows[n])
+        self.tree.scrollToItem(self.rows[n])
+        spot = self.problems[n]
+        ents = self.win.doc.ents(spot.ctx)
+        bb = None if ents is None else ents.bbox()
+        size = 0.0 if bb is None else 0.2 * float(np.linalg.norm(bb[1] - bb[0]))
+        self.win.view.zoom_items(spot.items(), at_least=size)
+        self._walk_buttons()
+
+    def step(self, direction=1):
+        """Previous / Next: the spot before or after the one shown, round the list."""
+        if not self.problems:
+            return
+        n = self.current()
+        if n < 0:
+            n = 0 if direction > 0 else len(self.problems) - 1
+        else:
+            n += direction
+        self.show_spot(n)
+
+    def repair_current(self, checked=False):
+        """Repair: try to close or clean the spot that is shown, then show the next one."""
+        n = self.current()
+        if n < 0:
+            if not self.problems:
+                return
+            n = 0
+        ok = ops.repair_spot(self.win.doc, self.problems[n])
+        self.refresh()
+        self.win.hint.setText(tr("Spot repaired (Undo reverts it).") if ok
+                              else tr("This spot could not be repaired automatically."))
+        if self.problems:
+            self.show_spot(min(n, len(self.problems) - 1) if ok else n)
 
     def repair(self, checked=False):
         """Repair All: one undo step that closes and orients the parts."""
@@ -855,6 +944,7 @@ class PrintCheckPanel(QWidget):
         self.win.view.problem_items = items
         self.win.doc.set_selection(items)
         self.win.view.update()
+        self._walk_buttons()
 
     def on_double(self, it, column=0):
         p = self._problem(it)
