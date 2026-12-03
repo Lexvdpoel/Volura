@@ -233,10 +233,15 @@ def bom(design: st.Design) -> list:
     is the W a resistor is bought for - 0 when nothing burns enough to ask for one, which is
     also what `speaker_top.elements` says. `watts` is what the part burns at the power of the
     design, with the margin of `speaker_top.POWER_MARGIN` that `speaker_top.pad_of` already
-    carries.
+    carries. With the lossy parts of `speaker_top` on, a coil also knows the wire it is wound in
+    (`wire`) and a capacitor the voltage it has to hold (`v_rating`), which is what a capacitor
+    is bought for; both stay 0 when the parts are the ideal ones.
     """
     d = st.clamp(design)
     pad = st.parts(d)["pad"]
+    power = st.part_power(d)
+    caps = {b: [r for r in power.get(b, []) if r["kind"] == "C"] for b in ("lp", "hp")}
+    used = {"lp": 0, "hp": 0}
     rows = []
     for part in netlist(d):
         if part["kind"] in DRIVERS:
@@ -244,9 +249,19 @@ def bom(design: st.Design) -> list:
         role = part["role"]
         watts = pad["watts_series"] if role == "pad_s" else (
             pad["watts_parallel"] if role == "pad_p" else 0.0)
+        wire = peak = 0.0
+        if d.lossy and part["kind"] == "L":
+            wire = d.wire
+        elif d.lossy and part["kind"] == "C":
+            if role == "zobel_c":
+                peak = power.get("zobel_c", {}).get("peak", 0.0)
+            elif role == "filter" and used[part["branch"]] < len(caps[part["branch"]]):
+                peak = caps[part["branch"]][used[part["branch"]]]["peak"]
+                used[part["branch"]] += 1
         rows.append({"ref": part["ref"], "what": WHAT[part["kind"]],
                      "kind": part["kind"], "value": st.fmt(part["kind"], part["value"]),
-                     "rating": part["rating"], "watts": watts, "where": where(part)})
+                     "rating": part["rating"], "watts": watts, "where": where(part),
+                     "wire": float(wire), "v_rating": st.v_rating(peak) if peak else 0.0})
     return rows
 
 

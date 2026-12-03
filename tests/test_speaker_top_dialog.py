@@ -464,12 +464,13 @@ def test_the_parts_table_says_what_to_order(no_speaker_settings):
         dlg._recompute()
         parts = speaker_top.elements(dlg.design())
         assert len(parts) > 4, "a Zobel network adds a line"
-        assert dlg.parts.rowCount() == len(parts) and dlg.parts.columnCount() == 6
+        assert dlg.parts.rowCount() == len(parts) and dlg.parts.columnCount() == 7
         assert dlg.b_copy_parts.isEnabled() and dlg.parts_note.text() == ""
         for row, part in enumerate(parts):
-            got = [dlg.parts.item(row, col).text() for col in range(6)]
+            got = [dlg.parts.item(row, col).text() for col in range(7)]
             assert got == [part["branch"], part["pos"], part["what"], part["ideal"],
-                           part["value"], speaker_dialogs.part_rating(part)]
+                           part["value"], speaker_dialogs.part_detail(part),
+                           speaker_dialogs.part_rating(part)]
 
 
 def test_a_box_has_no_parts_to_copy(no_speaker_settings):
@@ -488,12 +489,14 @@ def test_the_text_of_the_parts_list_is_the_table(no_speaker_settings):
         rows = speaker_top.elements(dlg.design())
         lines = speaker_dialogs.parts_text(rows).splitlines()
         assert len(lines) == len(rows) + 1
-        assert all(len(line.split("\t")) == 6 for line in lines)
+        assert all(len(line.split("\t")) == 7 for line in lines)
         for line, part in zip(lines[1:], rows):
             assert line.split("\t")[:5] == [part["branch"], part["pos"], part["what"],
                                             part["ideal"], part["value"]]
+            assert line.split("\t")[5:] == [speaker_dialogs.part_detail(part),
+                                            speaker_dialogs.part_rating(part)]
         assert speaker_dialogs.parts_text([]).splitlines() == [
-            "Branch\tPosition\tWhat\tDesign value\tOrder\tRating"]
+            "Branch\tPosition\tWhat\tDesign value\tOrder\tDetail\tRating"]
 
 
 def test_the_rating_column_says_how_many_watt_one_has_to_order():
@@ -502,6 +505,77 @@ def test_the_rating_column_says_how_many_watt_one_has_to_order():
     assert speaker_dialogs.part_rating({"watts": 900.0, "rating": 0.0}) == "not enough"
     assert speaker_dialogs.part_rating({}) == ""
     assert speaker_dialogs.part_rating({"watts": None, "rating": None}) == ""
+    # a coil that burns in its own wire is not bought for a watt rating, nor is a capacitor
+    assert speaker_dialogs.part_rating({"watts": 12.0, "rating": 0.0, "dcr": 0.4}) == ""
+    assert speaker_dialogs.part_rating({"watts": 12.0, "rating": 0.0, "esr": 0.3}) == ""
+
+
+def test_the_detail_column_says_what_to_ask_for_at_the_shop():
+    """The wire of a coil and the winding of a capacitor are not in the value one orders, so they
+    stand in a column of their own; with the ideal parts of the default there is nothing to ask."""
+    assert speaker_dialogs.part_detail({}) == ""
+    assert speaker_dialogs.part_detail({"wire": 0.0, "dcr": 0.0, "esr": 0.0}) == ""
+    assert speaker_dialogs.part_detail({"wire": None, "dcr": None}) == ""
+    assert speaker_dialogs.part_detail({"wire": 1.0, "dcr": 0.412}) == "1 mm, 0.41 ohm"
+    assert speaker_dialogs.part_detail({"esr": 0.3, "v_rating": 63.0}) == "0.3 ohm, 63 V"
+    assert speaker_dialogs.part_detail({"v_rating": 50.0}) == "50 V"
+    assert speaker_dialogs.part_detail({"dcr": 1.0}) == "1.00 ohm"
+    # and a row that knows nothing of wire or voltage says nothing about them either
+    assert speaker_dialogs.shop_value({"value": "1.00 mH"}) == "1.00 mH"
+    assert speaker_dialogs.shop_value({"value": "1.00 mH", "wire": 0.0}) == "1.00 mH"
+    assert speaker_dialogs.shop_rating({}) == ""
+
+
+def test_real_parts_change_the_table_and_the_shop_list(no_speaker_settings):
+    with speaker_dialog() as dlg:
+        top_fields(dlg, wire=1.0)
+        assert dlg.lossy.isChecked() is False, "the ideal parts are the default"
+        dlg.lossy.setChecked(True)
+        dlg._recompute()
+        d = dlg.design()
+        assert d.lossy is True and d.wire == pytest.approx(1.0)
+        coils = [row for row in speaker_top.elements(d)
+                 if row["what"] == speaker_top.WHAT_LABELS["L"]]
+        assert coils and all(row["wire"] == pytest.approx(1.0) and row["dcr"] > 0.0
+                             for row in coils)
+        assert all("mm" in speaker_dialogs.part_detail(row) for row in coils)
+        for part in speaker_schematic.bom(d):
+            if part["kind"] == "L":
+                assert part["wire"] == pytest.approx(1.0)
+                assert speaker_dialogs.shop_value(part).startswith(part["value"])
+                assert "1 mm" in speaker_dialogs.shop_value(part)
+            if part["kind"] == "C":
+                assert part["v_rating"] > 0.0
+                assert speaker_dialogs.shop_rating(part).endswith(" V")
+        # and the ideal top again is exactly what it was: nothing to ask for at the shop
+        off = speaker_dialogs.design_from_options(dict(dlg.options(), lossy=False))
+        assert all(row["wire"] == 0.0 and row["dcr"] == 0.0 and row["esr"] == 0.0
+                   for row in speaker_top.elements(off))
+        assert all(row["wire"] == 0.0 and row["v_rating"] == 0.0
+                   for row in speaker_schematic.bom(off))
+        assert all(speaker_dialogs.shop_value(row) == row["value"]
+                   for row in speaker_schematic.bom(off))
+
+
+def test_the_parts_of_the_shop_are_kept_in_the_options(no_speaker_settings):
+    with speaker_dialog() as dlg:
+        top_fields(dlg, wire=1.5, crest=9.0)
+        dlg.lossy.setChecked(True)
+        dlg._set_data(dlg.core, "ferrite")
+        dlg._set_data(dlg.cap_type, "electrolytic")
+        o = dlg.options()
+        assert o["lossy"] is True and o["wire"] == pytest.approx(1.5)
+        assert o["core"] == "ferrite" and o["cap_type"] == "electrolytic"
+        assert o["crest"] == pytest.approx(9.0)
+        d = speaker_dialogs.design_from_options(o)
+        assert (d.lossy, d.core, d.cap_type) == (True, "ferrite", "electrolytic")
+        assert d.wire == pytest.approx(1.5) and d.crest == pytest.approx(9.0)
+        # an old document, whose options know nothing of any of this, stays the ideal top
+        base = speaker_dialogs.defaults()
+        assert base["lossy"] is False and base["wire"] == speaker_top.WIRE_DEFAULT
+        assert base["crest"] == speaker_top.CREST_DEFAULT
+        plain = speaker_dialogs.design_from_options(top_options())
+        assert (plain.lossy, plain.core, plain.cap_type) == (False, "air", "film")
 
 
 # ------------------------------------------------------------------ the crossover diagram

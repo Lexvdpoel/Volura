@@ -653,6 +653,24 @@ def test_the_shop_list_shops_for_parts_and_not_for_drivers(design, name):
         assert row["watts"] <= row["rating"] + 1e-9
 
 
+@pytest.mark.parametrize("design,name", VARIANTS, ids=[n for _d, n in VARIANTS])
+def test_the_shop_list_of_real_parts_adds_wire_and_voltage(design, name):
+    """A coil says in what wire it is wound and a capacitor what voltage it has to hold; the
+    value, the rating and the watts of the row keep saying what they always said, and with the
+    ideal parts of the default neither of the two new numbers is said at all."""
+    ideal = ss.bom(design.with_(power=120.0))
+    assert all(row["wire"] == 0.0 and row["v_rating"] == 0.0 for row in ideal)
+    lossy = ss.bom(design.with_(lossy=True, wire=1.0, power=120.0))
+    assert [row["ref"] for row in lossy] == [row["ref"] for row in ideal]
+    assert [(row["value"], row["rating"], row["watts"]) for row in lossy] == \
+        [(row["value"], row["rating"], row["watts"]) for row in ideal]
+    coils = [row for row in lossy if row["kind"] == "L"]
+    caps = [row for row in lossy if row["kind"] == "C"]
+    assert coils and caps, name
+    assert all(row["wire"] == pytest.approx(1.0) for row in coils)
+    assert all(row["v_rating"] in st.VOLTAGE_RATINGS for row in caps)
+
+
 def test_an_lr2_says_the_horn_driver_is_wired_in_reverse():
     # speaker_top plays the horn branch of an LR2 in reverse; a builder who follows the sheet
     # without that would get a deep notch at the crossover

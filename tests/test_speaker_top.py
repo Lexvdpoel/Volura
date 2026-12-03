@@ -326,6 +326,213 @@ def test_the_rounding_is_the_series_and_rating_of_the_shop():
     assert st.nominal(3.2) == 4.0 and st.nominal(6.4) == 8.0
 
 
+# ------------------------------------------------------------------- the parts of the shop
+
+def test_the_ideal_parts_are_the_default_and_ignore_the_shop():
+    """With the wire and the winding off nothing of the shop is looked at: the core, the kind of
+    capacitor and the crest factor may be nonsense, the top is still the ideal one."""
+    odd = BASE.with_(wire=0.0, core="iron", cap_type="mica", crest=-5.0)
+    assert odd.lossy is False
+    for key in CURVES:
+        assert np.array_equal(RESP[key], st.response(odd)[key])
+    rows = st.elements(odd.with_(pad=6.0, zobel=True, order="LR4"))
+    assert len(rows) > 6
+    assert all(row["dcr"] == 0.0 and row["esr"] == 0.0 and row["wire"] == 0.0
+               and row["volts"] == 0.0 and row["v_rating"] == 0.0 for row in rows)
+    assert all(row["watts"] == 0.0 and row["rating"] == 0.0
+               for row in rows if row["what"] != st.WHAT_LABELS["R"])
+
+
+def test_the_wire_of_a_coil_is_the_resistance_of_that_wire():
+    """A coil is a length of copper, so a thinner wire is at once longer and thinner and costs
+    more ohm. The number is the one a meter shows, so it is checked on the wire and not with a
+    constant of the module."""
+    assert st.coil_dcr(1e-3, 0.5) > st.coil_dcr(1e-3, 2.0) > 0.0
+    assert st.coil_dcr(2e-3, 1.0) > st.coil_dcr(1e-3, 1.0) > 0.0
+    assert st.coil_dcr(1e-3, 1.0, "ferrite") == pytest.approx(
+        st.coil_dcr(1e-3, 1.0) * st.CORE_DCR_FACTOR)
+    # the optimum (Brooks-shaped) air coil is a little better than the ones on sale, never far
+    # off: a 1.0 mH air coil in 1.0 mm wire is sold at about 0.55 ohm and a 10 mH one in 1.4 mm
+    # at about 1.1 ohm (Jantzen, Intertechnik); the optimum lies 0-20 % under that
+    assert 0.44 <= st.coil_dcr(1e-3, 1.0) <= 0.56
+    assert 0.90 <= st.coil_dcr(10e-3, 1.4) <= 1.15
+
+
+def test_the_coil_that_is_wound_has_the_inductance_it_is_wound_for():
+    """The winding `_coil_turns` finds, put back into the formula of Wheeler for a multilayer
+    air coil, `L = 0.8 N^2 r^2 / (6 r + 9 l + 10 c)` (microhenry, inch), gives the inductance
+    that was asked: a radius solved wrong gives a wire of the wrong length."""
+    for value, wire in ((0.22e-3, 0.8), (1e-3, 1.0), (3.3e-3, 1.4), (10e-3, 1.4)):
+        turns, metre = st._coil_turns(value, wire)
+        n = int(round(math.sqrt(turns)))
+        side = n * wire * 1e-3 / st.INCH
+        r = metre / (2.0 * math.pi * turns * st.INCH)
+        l_us = 0.8 * turns ** 2 * r ** 2 / (6.0 * r + 9.0 * side + 10.0 * side)
+        assert l_us == pytest.approx(value * 1e6, rel=1e-6), (value, wire)
+
+
+def test_a_coil_without_wire_is_no_resistance():
+    # nothing to wind, or no wire to wind it with, is no resistance and no crash either
+    assert st.coil_dcr(0.0) == 0.0 and st.coil_dcr(-1e-3, 1.0) == 0.0
+    assert st.coil_dcr(1e-3, 0.0) == 0.0 and st.coil_dcr(float("nan")) == 0.0
+    assert st.esr("film") < st.esr("electrolytic") and st.esr("mica") == st.esr("film")
+
+
+def test_the_wire_of_a_coil_takes_level_off_like_a_resistance_does():
+    """The one place where a loss may be written down exactly: a coil in front of a resistance is
+    a divider, and the wire of that coil is simply more ohm in the upper arm."""
+    f = np.array([80.0, 400.0, 1500.0])
+    w = 2.0 * np.pi * f
+    for value, wire in ((1.8e-3, 0.5), (0.33e-3, 1.0), (0.1e-3, 2.0)):
+        dcr = st.coil_dcr(value, wire)
+        assert np.allclose(st.ladder([("s", "L", value)], 6.0, w)[0],
+                           6.0 / (6.0 + 1j * w * value), rtol=1e-12)
+        real = st.ladder([("s", "L", value)], 6.0, w, [dcr])[0]
+        assert np.allclose(abs(real), 6.0 / np.abs(6.0 + dcr + 1j * w * value), rtol=1e-12)
+    assert np.allclose(st.ladder([("s", "L", value)], 6.0, w, [0.0])[0],
+                       st.ladder([("s", "L", value)], 6.0, w)[0], rtol=1e-12)
+    # the winding of a capacitor stands in series with it, also when it hangs in parallel
+    c, e = 12e-6, st.esr("electrolytic")
+    assert np.allclose(st.ladder([("p", "C", c)], 6.0, w, [e])[1],
+                       1.0 / (1.0 / (e - 1j / (w * c)) + 1.0 / 6.0), rtol=1e-12)
+
+
+def test_a_top_of_real_parts_is_quieter_by_about_the_wire_of_its_coils():
+    d = BASE.with_(lossy=True, wire=0.5)
+    f = np.array([120.0, 200.0, 400.0])
+    quiet = st.response(d, freqs=f)["spl"] - st.response(BASE, freqs=f)["spl"]
+    assert np.all(quiet < 0.0)
+    p = st.parts(d)
+    dcr = sum(loss for (pos, kind, _v), loss in zip(p["lp_real"], p["lp_real_loss"])
+              if pos == "s" and kind in ("L", "LR"))
+    want = 20.0 * math.log10(p["woofer_ohm"] / (p["woofer_ohm"] + dcr))
+    assert dcr > 0.5 and quiet[0] == pytest.approx(want, abs=0.15)
+    # and it grows towards the crossover, where the coil has to carry everything
+    assert quiet[1] < quiet[0]
+    # the same design with the switch off is the ideal top again, sample for sample
+    assert np.array_equal(st.response(BASE, freqs=f)["spl"],
+                          st.response(d.with_(lossy=False), freqs=f)["spl"])
+
+
+def test_a_capacitor_is_bought_for_the_voltage_that_stands_over_it():
+    """A capacitor takes the voltage of the whole branch at the frequency where its own
+    resistance is biggest, which for a series capacitor is far below the crossover; the rating to
+    order follows from the peak of that voltage, not from its RMS value."""
+    d = BASE.with_(lossy=True, power=120.0)
+    p, pw = st.parts(d), st.part_power(d)
+    crest = 10.0 ** (st.CREST_DEFAULT / 20.0)
+    for branch in ("lp", "hp"):
+        values = {i: value for i, (_pos, kind, value) in enumerate(p[branch + "_real"])
+                  if kind == "C"}
+        caps = [row for row in pw[branch] if row["kind"] == "C"]
+        assert caps and len(caps) == len(values)
+        for row in caps:
+            w = 2.0 * math.pi * row["freq"]
+            assert row["volts"] == pytest.approx(row["amps"] / (w * values[row["index"]]),
+                                                 rel=0.02)
+            assert row["peak"] == pytest.approx(row["volts"] * crest)
+            assert row["watts"] == pytest.approx(row["amps"] ** 2 * st.esr("film"), rel=1e-6)
+    rows = [row for row in st.elements(d) if row["what"] == st.WHAT_LABELS["C"]]
+    assert rows and all(row["esr"] == pytest.approx(st.esr("film")) for row in rows)
+    assert {row["v_rating"] for row in rows} == {
+        st.v_rating(row["peak"] * st.VOLTAGE_MARGIN) for row in pw["lp"] + pw["hp"]
+        if row["kind"] == "C"}
+    assert all(row in st.VOLTAGE_RATINGS for row in {r["v_rating"] for r in rows})
+
+
+def test_the_rating_of_a_capacitor_is_the_smallest_that_holds():
+    assert st.v_rating(0.0) == st.VOLTAGE_RATINGS[0]
+    assert st.v_rating(40.0) == 50.0 and st.v_rating(50.1) == 63.0
+    assert st.v_rating(390.0) == 400.0 and st.v_rating(400.1) == 0.0
+    assert st.v_rating(float("nan")) == 0.0
+
+
+def test_the_pad_resistors_are_bought_for_what_the_amplifier_puts_in_them():
+    for d in (BASE.with_(pad=6.0), BASE.with_(pad=6.0, lossy=True, wire=0.4, power=120.0)):
+        pad = st.pad_of(d)
+        rows = [row for row in st.elements(d) if row["what"] == st.WHAT_LABELS["R"]]
+        assert [row["watts"] for row in rows] == [pad["watts_series"], pad["watts_parallel"]]
+        assert [row["rating"] for row in rows] == [st.rating(pad["watts_series"]),
+                                                  st.rating(pad["watts_parallel"])]
+
+
+def test_a_higher_crest_factor_asks_for_a_higher_capacitor():
+    """The peak is what a capacitor is bought for, so a design whose music has bigger peaks asks
+    for a bigger capacitor, and one that counts with no peak at all comes away smaller."""
+    def caps(**changes):
+        rows = st.elements(BASE.with_(lossy=True, power=120.0, **changes))
+        return [row["v_rating"] for row in rows if row["what"] == st.WHAT_LABELS["C"]]
+
+    low, high = caps(crest=st.CREST_MIN), caps(crest=18.0)
+    assert len(low) == len(high) > 0
+    assert all(a <= b for a, b in zip(low, high))
+    assert max(high) > max(low)
+
+
+def test_a_pair_of_woofers_shares_the_wire_of_its_coils():
+    """The ladder hangs behind the terminals of the box, so a pair of woofers asks for another
+    filter and therefore for other coils; what does not change is that the wire of a coil is the
+    resistance of that wire, and a pair, whose coils are smaller, winds them in no more copper."""
+    d = BASE.with_(lossy=True, wire=0.5, power=120.0)
+    pair = d.with_(count=2, wiring="parallel")
+
+    def dcrs(design):
+        return sorted(row["dcr"] for row in st.elements(design)
+                      if row["what"] == st.WHAT_LABELS["L"])
+
+    one, two = dcrs(d), dcrs(pair)
+    assert len(one) == len(two) == 4 and all(x > 0.0 for x in two)
+    assert all(b <= a + 1e-9 for a, b in zip(one, two))
+    f = np.array([200.0])
+    for design in (d, pair):
+        quiet = (st.response(design, freqs=f)["spl"]
+                 - st.response(design.with_(lossy=False), freqs=f)["spl"])
+        assert quiet[0] < 0.0, design.count
+
+
+def test_a_top_without_amplifier_power_has_nothing_to_burn():
+    """A datasheet that does not say what the driver takes and no amplifier power filled in
+    either: there is nothing to count with, and neither the table nor the list falls over that."""
+    quiet = replace(BASE.driver, pe=0.0)
+    d = BASE.with_(driver=quiet, power=0.0)
+    assert d.power_used == 0.0
+    for flag in (False, True):
+        rows = st.elements(d.with_(lossy=flag))
+        assert rows
+        assert all(row["watts"] == 0.0 and row["v_rating"] == 0.0 for row in rows)
+        coils = [row for row in rows if row["what"] == st.WHAT_LABELS["L"]]
+        assert coils
+        if flag:
+            assert all(row["dcr"] > 0.0 for row in coils)
+        else:
+            assert all(row["dcr"] == 0.0 for row in coils)
+        # the resistors of the pad keep the smallest rating that is wound, as they always did
+        assert all(row["rating"] == st.POWER_RATINGS[0] for row in rows
+                   if row["what"] == st.WHAT_LABELS["R"])
+    # nothing burns, so nothing is said about burn or about the voltage a capacitor must hold;
+    # what the wire of the coils costs in level is said anyway, because that needs no power
+    assert not [w for w in st.warnings(d.with_(lossy=True))
+                if "burns" in w or "voltage over a capacitor" in w]
+
+
+def test_choices_the_shop_does_not_sell_fall_back_on_the_defaults():
+    """A document from an earlier version, or one typed by hand: a wire out of the range of the
+    dialog is made the nearest one that exists, and a core or a capacitor that is neither is
+    dropped; the ideal design is untouched by any of this."""
+    d = st.clamp(BASE.with_(lossy=True, wire=99.0, crest=-3.0, core="cheese", cap_type="oil"))
+    assert d.wire == st.WIRE_MAX and d.crest == st.CREST_MIN
+    assert d.core == "air" and d.cap_type == "film"
+    d = st.clamp(BASE.with_(lossy=True, wire=0.01, crest=99.0))
+    assert d.wire == st.WIRE_MIN and d.crest == st.CREST_MAX
+    kept = st.clamp(BASE.with_(lossy=True, wire=1.5, crest=9.0, core="ferrite",
+                               cap_type="electrolytic"))
+    assert (kept.wire, kept.crest, kept.core, kept.cap_type) == (1.5, 9.0, "ferrite",
+                                                                "electrolytic")
+    plain = st.clamp(BASE)
+    assert (plain.wire, plain.crest, plain.core, plain.cap_type) == (
+        st.WIRE_DEFAULT, st.CREST_DEFAULT, "air", "film")
+
+
 # --------------------------------------------------------------------- the network solver
 
 def test_the_subsonic_filter_stands_in_front_of_both_branches():
@@ -489,9 +696,17 @@ def test_the_warnings_point_at_the_obvious_mistakes():
         ("above the woofer", BASE.with_(cd=replace(CD, sens=120.0))),
         ("W into this top", BASE.with_(power=50.0, cd=replace(CD, power=20.0))),
         ("series resistor of the pad burns", BASE.with_(pad=24.0, power=300.0)),
+        ("wire of a coil burns", BASE.with_(lossy=True, wire=0.2, power=1000.0)),
+        ("wire of the coils in front of the woofer",
+         BASE.with_(lossy=True, wire=st.WIRE_MIN, power=200.0)),
+        ("voltage over a capacitor",
+         BASE.with_(lossy=True, cap_type="electrolytic", power=500.0)),
     ]
     for needle, design in cases:
         assert any(needle in s for s in st.warnings(design)), needle
+    # the ideal parts of the default have nothing to complain about either
+    assert [s for s in st.warnings(BASE.with_(lossy=True, wire=1.0, core="ferrite"))
+            if "wire" in s or "capacitor" in s] == []
 
 
 def test_the_summary_and_the_parts_are_ready_to_show():

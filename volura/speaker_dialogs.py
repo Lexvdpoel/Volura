@@ -189,6 +189,10 @@ FIELDS = {"count": (1, 1, 4, 1),
           "wg_length": (0.0, 0.0, st.LENGTH_MAX, 5.0),
           "fx": (0.0, 0.0, st.FX_MAX, 10.0),
           "pad": (0.0, 0.0, st.PAD_MAX, 0.5),
+          # the parts of the crossover of the shop: the wire a coil is wound in and the peak the
+          # music puts over the average, which is what a capacitor is rated for
+          "wire": (st.WIRE_DEFAULT, st.WIRE_MIN, st.WIRE_MAX, 0.05),
+          "crest": (st.CREST_DEFAULT, st.CREST_MIN, st.CREST_MAX, 0.5),
           "cd_offset": (0.0, 0.0, st.OFFSET_MAX, 5.0),
           # the horn of the midbass of a horn-loaded top: its own ranges, a midbass horn is
           # shorter than a bass horn and its chambers are smaller
@@ -253,11 +257,14 @@ CHOICES = {"wiring": ("parallel", (("parallel", tr("parallel")), ("series", tr("
                                        for key in sb.BOX_TYPES if key != "passive")),
            "edge": ("square", tuple((key, str(st.EDGE_LABELS[key])) for key in st.EDGES)),
            "order": ("LR4", tuple((key, str(st.ORDER_LABELS[key])) for key in st.ORDERS)),
+           # what a coil is wound on and what kind of capacitor hangs in the ladder
+           "core": ("air", tuple((key, str(st.CORE_LABELS[key])) for key in st.CORES)),
+           "cap_type": ("film", tuple((key, str(st.CAP_LABELS[key])) for key in st.CAP_TYPES)),
            "wg_joint": ("pennen", PRINT_JOINTS)}
 
 #: the check boxes, with the state they start in
 FLAGS = {"printed_port": True, "free_space": False, "filters": True, "zobel": True,
-         "bsc": False, "hot_coil": False,
+         "bsc": False, "lossy": False, "hot_coil": False,
          # the floor of the room comes on the graph and is never built into the response
          "floor_bounce": False}
 
@@ -282,13 +289,15 @@ NUMBER_BOXES = ("count", "qtc", "vb", "fb", "thickness", "lock_width", "lock_hei
                 "fc", "size", "compression", "tap", "st_cm2", "sm_cm2", "length", "vrc", "vtc",
                 "horn_width", "horn_depth", "horn_height",
                 "th_h", "th_v", "f_ctrl", "wg_length", "fx", "pad", "cd_offset",
+                "wire", "crest",
                 "hl_fc", "hl_compression", "hl_length", "hl_vtc", "hl_vrc",
                 "bed_w", "bed_d", "bed_h", "edge_r", "recess",
                 "air_temp", "air_hum", "air_press", "added_mass", "distance_m", "cable_len",
                 "cable_mm2")
 CHOICE_BOXES = ("wiring", "isobaric", "kind", "box", "alignment", "hl_alignment", "joints",
                 "material", "shape", "port_kind", "port_side", "pr_side", "flare", "hl_flare",
-                "space", "cabinet_space", "top_box", "order", "wg_joint", "edge")
+                "space", "cabinet_space", "top_box", "order", "wg_joint", "edge",
+                "core", "cap_type")
 
 
 #: the blocks of the chain, in the words of the page; the kinds themselves are those of
@@ -644,6 +653,11 @@ def _top_design(o: dict, driver) -> st.Design:
                      zobel=bool(o.get("zobel", True)),
                      cd_offset=o.get("cd_offset", 0.0),
                      bsc=bool(o.get("bsc", False)),
+                     lossy=bool(o.get("lossy", False)),
+                     wire=o.get("wire", st.WIRE_DEFAULT),
+                     core=str(o.get("core", "air")),
+                     cap_type=str(o.get("cap_type", "film")),
+                     crest=o.get("crest", st.CREST_DEFAULT),
                      edge=o.get("edge", "square"),
                      edge_r=o.get("edge_r", 18.0),
                      recess=o.get("recess", 0.0),
@@ -962,36 +976,73 @@ def cut_list_text(options: dict) -> str:
 def part_rating(row: dict) -> str:
     """The last column of the parts list: the rating to order, or what says that it is not enough.
 
-    A coil burns nothing and has no rating; a resistor whose burn is more than the biggest
-    rating that is wound has no rating either, and there the honest word is "not enough".
+    A coil burns nothing in its own right and a capacitor is not bought for watts, so neither of
+    them asks for a rating; a resistor whose burn is more than the biggest rating that is wound
+    has no rating either, and there the honest word is "not enough".
     """
     rating = float(row.get("rating") or 0.0)
     if rating:
         return f"{rating:g} W"
-    return tr("not enough") if float(row.get("watts") or 0.0) > 0 else ""
+    if float(row.get("dcr") or 0.0) or float(row.get("esr") or 0.0):
+        return ""
+    return tr("not enough") if float(row.get("watts") or 0.0) > st.POWER_RATINGS[-1] else ""
+
+
+def part_detail(row: dict) -> str:
+    """What more the shop has to know about a part: the wire a coil is wound in and what that
+    wire costs in ohm, the loss of a capacitor and the voltage it has to hold. Empty for the
+    ideal parts of the default design, which know nothing about either.
+    """
+    bits = []
+    wire = float(row.get("wire") or 0.0)
+    dcr = float(row.get("dcr") or 0.0)
+    esr = float(row.get("esr") or 0.0)
+    volts = float(row.get("v_rating") or 0.0)
+    if wire:
+        bits.append(f"{wire:g} mm")
+    if dcr:
+        bits.append(f"{dcr:.2f} ohm")
+    if esr:
+        bits.append(f"{esr:g} ohm")
+    if volts:
+        bits.append(f"{volts:g} V")
+    return ", ".join(bits)
 
 
 def parts_text(rows: list) -> str:
     """The parts of the crossover as text for the clipboard: a header and a line per component."""
     head = (tr("Branch"), tr("Position"), tr("What"), tr("Design value"), tr("Order"),
-            tr("Rating"))
+            tr("Detail"), tr("Rating"))
     lines = ["\t".join(head)]
     for row in rows:
         lines.append("\t".join(str(text) for text in (
             row["branch"], row["pos"], row["what"], row["ideal"], row["value"],
-            part_rating(row))))
+            part_detail(row), part_rating(row))))
     return "\n".join(lines)
 
 
+def shop_value(row: dict) -> str:
+    """The value as it is ordered: a coil says in what wire it is wound, which is what a coil is
+    bought for when the user winds it himself."""
+    text = str(row["value"])
+    wire = float(row.get("wire") or 0.0)
+    return f"{text}, {wire:g} mm" if wire else text
+
+
 def shop_rating(row: dict) -> str:
-    """The W a resistor of the shop list is bought for; empty when nothing burns enough for one."""
+    """What a part of the shop list is bought for: the W of a resistor, and for a capacitor the
+    V it has to hold, which is the number a capacitor is sold by. Empty when nothing burns
+    enough to ask for a rating and nothing is rated."""
     rating = float(row.get("rating") or 0.0)
-    return f"{rating:g} W" if rating else ""
+    if rating:
+        return f"{rating:g} W"
+    volts = float(row.get("v_rating") or 0.0)
+    return f"{volts:g} V" if volts else ""
 
 
 def shop_cells(row: dict) -> tuple:
     """One row of the shop list as the six texts the table and the clipboard both show."""
-    return (row["ref"], row["what"], row["value"], shop_rating(row),
+    return (row["ref"], row["what"], shop_value(row), shop_rating(row),
             f"{float(row.get('watts') or 0.0):.1f}", row["where"])
 
 
@@ -3149,6 +3200,26 @@ class SpeakerCabinetDialog(QDialog):
                                "so the level stays even. On the floor or against a wall it "
                                "is not needed"))
         self.bsc.toggled.connect(self._changed)
+        self.lossy = QCheckBox(tr("compute the crossover with coils and capacitors of the shop"))
+        self.lossy.setToolTip(tr("A coil has a winding resistance and a capacitor an internal "
+                                 "loss; both take a little of the level off, and both have to be "
+                                 "bought for what runs through them"))
+        self.lossy.toggled.connect(self._changed)
+        self.wire = self._spin("wire", decimals=2, suffix=" mm")
+        self.wire.setToolTip(tr("The diameter of the wire the coils are wound in; a thicker wire "
+                                "loses less but does not always find room on the bobbin"))
+        self.core = self._combo("core")
+        self.core.setToolTip(tr("Ferrite or iron powder needs far less turns, so the wire is "
+                                "shorter and the coil loses much less; it costs a little at the "
+                                "top of the band"))
+        self.cap_type = self._combo("cap_type")
+        self.cap_type.setToolTip(tr("Film capacitors hardly lose anything and are what belongs "
+                                    "in a crossover; electrolytic ones are cheaper and lose "
+                                    "more"))
+        self.crest = self._spin("crest", decimals=1, suffix=" dB")
+        self.crest.setToolTip(tr("How much louder the peaks of the music are than its average; "
+                                 "6 dB is the usual figure of pink noise, and it is the peak a "
+                                 "capacitor has to hold"))
         self.edge = self._combo("edge")
         self.edge.setToolTip(tr("Rounded or chamfered front edges soften the ripple round the "
                                 "baffle step; the router does them after gluing"))
@@ -3173,6 +3244,11 @@ class SpeakerCabinetDialog(QDialog):
         lay.addRow(tr("Attenuation"), self.pad)
         lay.addRow(self.zobel)
         lay.addRow(self.bsc)
+        lay.addRow(self.lossy)
+        lay.addRow(tr("Wire diameter"), self.wire)
+        lay.addRow(tr("Coil core"), self.core)
+        lay.addRow(tr("Capacitors"), self.cap_type)
+        lay.addRow(tr("Crest factor"), self.crest)
         lay.addRow(tr("Front edges"), self.edge)
         lay.addRow(tr("Edge size"), self.edge_r)
         lay.addRow(tr("Driver offset"), self.cd_offset)
@@ -3746,14 +3822,15 @@ class SpeakerCabinetDialog(QDialog):
         lay.addWidget(note(tr("This cabinet beside the designs you kept; hide a reference in the "
                               "list and its column disappears.")))
         tabs.addTab(page, tr("Compare"))
-        self.parts = QTableWidget(0, 6)
+        self.parts = QTableWidget(0, 7)
         self.parts.setHorizontalHeaderLabels((tr("Branch"), tr("Position"), tr("What"),
-                                             tr("Design value"), tr("Order"), tr("Rating")))
+                                             tr("Design value"), tr("Order"), tr("Detail"),
+                                             tr("Rating")))
         self.parts.verticalHeader().setVisible(False)
         self.parts.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.parts.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.parts.setEditTriggers(QTableWidget.NoEditTriggers)
-        for col, width in enumerate((90, 70, 110, 90, 90, 70)):
+        for col, width in enumerate((90, 70, 110, 90, 90, 110, 70)):
             self.parts.setColumnWidth(col, width)
         self.parts.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
         page = QWidget()
@@ -4703,7 +4780,7 @@ class SpeakerCabinetDialog(QDialog):
             r = self.parts.rowCount()
             self.parts.insertRow(r)
             for col, text in enumerate((row["branch"], row["pos"], row["what"], row["ideal"],
-                                        row["value"], part_rating(row))):
+                                        row["value"], part_detail(row), part_rating(row))):
                 self.parts.setItem(r, col, QTableWidgetItem(str(text)))
         self.b_copy_parts.setEnabled(bool(self._parts))
         self.parts_note.setText("" if self._parts else tr("there is nothing to copy yet"))

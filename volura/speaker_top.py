@@ -54,6 +54,15 @@ draw the ideal sum as the gray curve. The Zobel across the woofer (`re`, `le / r
 L-pad in front of the horn driver are part of the network too: the first keeps the load of the
 low pass resistive, the second brings the horn driver down to the level of the woofer and
 leaves the load it presents at `re`.
+
+**The real components** are what is on the table in front of the soldering iron: a coil is a
+wire of a diameter the user chooses, with the resistance of its length in series with its
+inductance, and a capacitor is a capacitance with an equivalent series resistance. Both come in
+by `coil_dcr` and `ESR`, and with them on, `network` solves the same two ladders with those
+resistances in series; with them off - the default - the ladder stays the ideal one of the
+tables above. `part_power` drives the solved network with a pink noise spectrum at the power of
+the design and says what every part burns and what voltage it has to stand, which is what the
+dialog lists and what `warnings` complains about.
 """
 from __future__ import annotations
 
@@ -148,6 +157,44 @@ NOMINALS = (2.0, 4.0, 8.0, 16.0)
 #: how low the impedance may fall of that rating before `warnings` says so
 Z_SAG = 0.8
 
+# ------------------------------------------------------------ the real components
+#: ohm m, the resistivity of copper at 20 C: the temperature a coil is measured at
+RHO_COPPER = 1.7241e-8
+#: m, the inch, since the formula of Medhurst for the inductance of a solenoid is in inches
+INCH = 0.0254
+#: mm, the winding wire of a coil, and what the dialog lets the user choose between
+WIRE_DEFAULT, WIRE_MIN, WIRE_MAX = 1.0, 0.2, 3.0
+#: the core a coil is wound on; the turns of a coil on a ferrite or iron powder core are the
+#: turns of the air core divided by the permeability the core adds
+CORES = ("air", "ferrite")
+CORE_LABELS = {"air": tr("air core"), "ferrite": tr("ferrite or iron powder core")}
+#: the copper of a coil on a ferrite or iron powder core is about a third of that of the air
+#: core of the same inductance: what the core gives in permeability, the wire has to give no
+#: longer in turns. The factor is the average of the small toroids and bobbins that are sold as
+#: crossover chokes, which measure a third to a half of their air core; the number is the
+#: conservative end of that, and `warnings` says when the difference matters.
+CORE_DCR_FACTOR = 0.35
+#: the winding of a capacitor and its equivalent series resistance in ohm: a film capacitor is
+#: nearly nothing next to the load it hangs in, an electrolytic is not
+CAP_TYPES = ("film", "electrolytic")
+CAP_LABELS = {"film": tr("film"), "electrolytic": tr("electrolytic")}
+ESR = {"film": 0.01, "electrolytic": 0.3}
+#: V, the working voltage a capacitor of this kind is usually made for: a bipolar electrolytic
+#: is cheap up to about 50 V, a film capacitor goes far above what a crossover ever sees
+CAP_VOLTAGES = {"film": 400.0, "electrolytic": 50.0}
+#: V, the voltage ratings capacitors are made in; `v_rating` picks the smallest that fits
+VOLTAGE_RATINGS = (50.0, 63.0, 100.0, 160.0, 250.0, 400.0)
+#: the margin between the peak voltage of the signal and the rating a capacitor is bought for
+VOLTAGE_MARGIN = 1.2
+#: dB, the crest factor of the program: its peak over its RMS value, which is what a capacitor
+#: is rated for and not the RMS. Pink noise measures around 6 dB; music goes higher.
+CREST_DEFAULT, CREST_MIN, CREST_MAX = 6.0, 0.0, 24.0
+#: Hz, the band over which the power of the amplifier is spread by the pink noise of
+#: `part_power`; under the tuning of the box and over what a horn driver takes, nothing burns
+PINK_LO, PINK_TOP = 40.0, 20000.0
+#: dB, how much the wire of the coils may take off the woofer before `warnings` says so
+COIL_LOSS_WARN = 1.0
+
 
 def _num(value, name: str) -> float:
     """A size as a float, or a ValueError with the name of the field in it."""
@@ -158,6 +205,16 @@ def _angle(value: float, default: float, lo: float, hi: float) -> float:
     """A coverage angle in degrees, within the range a waveguide can be milled from."""
     v = _num(value, tr("Coverage"))
     return default if v <= 0 else min(hi, max(lo, v))
+
+
+def _kept(value, default: float) -> float:
+    """A number of a design that may have come from anywhere: the default when it is not a
+    number at all. `clamp` uses it for the fields that only ever scale something."""
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return default
+    return v if math.isfinite(v) else default
 
 
 # --------------------------------------------------------------------------
@@ -1047,6 +1104,13 @@ class Design:
     `space` is the room the mouth of the waveguide opens in, as in `speaker_horn`, and where the
     top stands: `speaker_box.SPACES` adds the free standing one to those rooms, and there the
     edges of the front of the top do the work of the baffle step.
+
+    Of the components: `lossy` switches the real parts on, the coil with the resistance of its
+    wire and the capacitor with its equivalent series resistance, and off by default, which is
+    the ideal ladder of the books. `wire` is the diameter of the winding wire in millimetres,
+    `core` the core it is wound on, `cap_type` the kind of capacitor and `crest` the crest
+    factor in dB the program is played at; all four only mean something with `lossy` on, and
+    `part_power` is where they are used.
     """
 
     def __init__(self, driver: Driver, cd: CompressionDriver, count: int = 1,
@@ -1063,7 +1127,9 @@ class Design:
                  zobel: bool = True, cd_offset: float = 0.0, space: str = "half",
                  bsc: bool = False, edge: str = "square", edge_r: float = 18.0,
                  recess: float = 0.0, air: sa.Air = None, added_mass: float = 0.0,
-                 distance: float = sb.R_MIC, r_source: float = 0.0):
+                 distance: float = sb.R_MIC, r_source: float = 0.0,
+                 lossy: bool = False, wire: float = WIRE_DEFAULT, core: str = "air",
+                 cap_type: str = "film", crest: float = CREST_DEFAULT):
         self.driver = driver
         self.cd = cd
         self.count = int(count)
@@ -1101,6 +1167,11 @@ class Design:
         self.order = order if order in ORDERS else "LR4"
         self.pad = _num(pad, tr("Attenuation"))
         self.zobel = bool(zobel)
+        self.lossy = bool(lossy)
+        self.wire = _num(wire, tr("Wire diameter"))
+        self.core = core if core in CORES else "air"
+        self.cap_type = cap_type if cap_type in CAP_TYPES else "film"
+        self.crest = _num(crest, tr("Crest factor"))
         self.cd_offset = _num(cd_offset, tr("Driver offset"))
         self.space = space if space in SPACES else "half"
         self.air = air if isinstance(air, sa.Air) else sa.DEFAULT
@@ -1169,7 +1240,8 @@ _DESIGN_FIELDS = (
     "count", "wiring", "box", "alignment", "qtc", "vb", "fb", "port_kind", "port_count",
     "port_area", "port_side", "printed_port", "thickness", "joints", "shape", "lock_width",
     "lock_height", "extra", "terminal", "free_space", "power", "filters", "hipass",
-    "th_h", "th_v", "f_ctrl", "length", "fx", "order", "pad", "zobel", "cd_offset", "space",
+    "th_h", "th_v", "f_ctrl", "length", "fx", "order", "pad", "zobel", "lossy", "wire",
+    "core", "cap_type", "crest", "cd_offset", "space",
     "bsc", "edge", "edge_r", "recess",
     "air", "added_mass", "distance", "r_source",
 )
@@ -1201,6 +1273,10 @@ def clamp(design: Design) -> Design:
     out.port_side = design.port_side if design.port_side in ("bottom", "side") else "bottom"
     out.space = design.space if design.space in SPACES else "half"
     out.order = design.order if design.order in ORDERS else "LR4"
+    out.core = design.core if design.core in CORES else "air"
+    out.cap_type = design.cap_type if design.cap_type in CAP_TYPES else "film"
+    out.wire = min(WIRE_MAX, max(WIRE_MIN, _kept(design.wire, WIRE_DEFAULT)))
+    out.crest = min(CREST_MAX, max(CREST_MIN, _kept(design.crest, CREST_DEFAULT)))
     out.th_h = _angle(design.th_h, TH_H, TH_H_MIN, TH_H_MAX)
     out.th_v = _angle(design.th_v, TH_V, TH_V_MIN, TH_V_MAX)
     out.qtc = min(4.0, max(0.2, design.qtc))
@@ -1262,6 +1338,11 @@ def defaults() -> dict:
         "order": "LR4",
         "pad": 0.0,
         "zobel": False,
+        "lossy": False,
+        "wire": WIRE_DEFAULT,
+        "core": "air",
+        "cap_type": "film",
+        "crest": CREST_DEFAULT,
         "cd_offset": 0.0,
         "space": "half",
     }
@@ -1740,6 +1821,10 @@ _LR = {
 #: one decade of the E12 series, the values capacitors and resistors are made in
 E12 = (1.0, 1.2, 1.5, 1.8, 2.2, 2.7, 3.3, 3.9, 4.7, 5.6, 6.8, 8.2)
 
+#: the coils of which the wire is already measured out: the same inductance and wire diameter
+#: come back every time the dialog recomputes, and the search below is not free
+_COILS: dict = {}
+
 POS_LABELS = {"s": tr("Series"), "p": tr("Parallel")}
 WHAT_LABELS = {"L": tr("Coil"), "C": tr("Capacitor"), "R": tr("Resistor")}
 
@@ -1756,6 +1841,79 @@ def preferred(value: float) -> float:
 def coil(value: float) -> float:
     """H, the nearest coil of the values they are wound in: steps of 0.01 mH."""
     return 0.0 if not value > 0 else round(value * 1e5) * 1e-5
+
+
+def _coil_turns(value: float, wire: float) -> tuple:
+    """The coil of `value` henry in `wire` millimetres that costs the least copper, as its
+    number of turns and the length of its wire in metres.
+
+    The inductance of an air solenoid of N turns, mean radius r, length l and radial depth c -
+    everything in inch - is Medhurst' `L = 0.8 N^2 r^2 / (6 r + 9 l + 10 c)` in microhenry. The
+    wire lies in the winding in squares, so the coil with `n` turns in a layer is `n wire` long
+    and as many layers deep, and the shape that costs the least wire for its inductance is the
+    square one: `N = n^2` turns in `n` layers of `n`, which is the optimum the coil calculators
+    of Brooks search for. For every `n` the radius that makes the inductance is the root of a
+    quadratic; the shortest wire over all the `n` is the answer, and the resistance is flat
+    enough around it that a finer search is wasted.
+    """
+    key = (round(float(value) * 1e9), round(float(wire) * 1e6))
+    got = _COILS.get(key)
+    if got is not None:
+        return got
+    l_us = max(1e-12, float(value)) * 1e6
+    d = max(0.01, float(wire)) * 0.001 / INCH        # the wire diameter in inch
+    best = None
+    for n in range(1, 64):
+        turns, side = n * n, n * d                  # the winding is a square of side n wire
+        a = 0.8 * turns * turns
+        b = 6.0 * l_us                              # a r^2 - b r + c = 0
+        c = -l_us * 19.0 * side                     # 9 l + 10 c with l = c = side
+        r = (b + math.sqrt(b * b - 4.0 * a * c)) / (2.0 * a)
+        if r <= side / 2.0:                         # nothing left for the former to sit on
+            continue
+        metre = 2.0 * math.pi * r * turns * INCH
+        if best is None or metre < best[1]:
+            best = (turns, metre)
+    if best is None:
+        # so little inductance for so thick a wire that no square winding fits: a handful of
+        # turns on a former of 20 mm, whose resistance is nothing next to the load anyway
+        turns = max(3, int(round(0.02 / (2.0 * 0.001 * float(wire)))))
+        best = (turns, turns * math.pi * 0.02)
+    _COILS[key] = best
+    return best
+
+
+def coil_dcr(value: float, wire: float = WIRE_DEFAULT, core: str = "air") -> float:
+    """ohm, the resistance of the wire of the coil of `value` henry: `wire` millimetres of
+    copper, wound on the shape that costs the least of it (`_coil_turns`), at 20 C.
+
+    The length of the wire follows from the inductance and the diameter alone, which is what
+    makes the number usable before the coil is bought; a coil that is wound loose on a bigger
+    former costs a little more. A coil on a ferrite or iron powder core is `CORE_DCR_FACTOR` of
+    it, because the core gives the inductance and the wire has fewer turns to carry - and pays
+    for it with a core that saturates and a permeability that is not flat, which is why a
+    crossover coil is air core unless the box is small.
+    """
+    if not value > 0 or not wire > 0:
+        return 0.0
+    metre = _coil_turns(float(value), float(wire))[1]
+    area = math.pi * (0.001 * float(wire) / 2.0) ** 2
+    factor = CORE_DCR_FACTOR if core == "ferrite" else 1.0
+    return factor * RHO_COPPER * metre / area
+
+
+def esr(cap_type: str = "film") -> float:
+    """ohm, the equivalent series resistance of a capacitor wound like this."""
+    return ESR.get(cap_type, ESR["film"])
+
+
+def v_rating(volts: float) -> float:
+    """V, the smallest voltage a capacitor is rated for that stands this peak.
+
+    0 means that 400 V is not enough either, which `warnings` says instead of naming a value
+    that does not exist.
+    """
+    return next((v for v in VOLTAGE_RATINGS if v >= volts), 0.0)
 
 
 def rating(watts: float) -> float:
@@ -1854,6 +2012,11 @@ def parts(design: Design) -> dict:
     the same ladder does to the real, complex driver. Coils are rounded to 0.01 mH and
     everything else to the E12 series; that is what the shop has, and the difference with the
     ideal value is what the dialog draws as the gray curve.
+
+    Next to every element the `..._loss` lists give the ohm it adds in series with itself: the
+    wire of the coil (`coil_dcr`) and the winding of the capacitor (`ESR`). They are all zero
+    with the ideal parts, which is the default, and `network` puts them in the ladder when they
+    are not.
     """
     d = clamp(design)
     w0 = 2.0 * math.pi * d.fx_used
@@ -1867,6 +2030,22 @@ def parts(design: Design) -> dict:
         real = [(pos, kind, coil(v) if kind == "L" else preferred(v))
                 for pos, kind, v in ideal]
         return ideal, real
+
+    def losses(elems):
+        """the ohm every element of this ladder adds in series with itself: the wire of a coil
+        and the winding of a capacitor, and nothing at all with the ideal parts, which is the
+        default and has to stay exactly what it is"""
+        if not d.lossy:
+            return [0.0] * len(elems)
+        out = []
+        for _pos, kind, value in elems:
+            if kind == "LR":
+                out.append(coil_dcr(value[0], d.wire, d.core))
+            elif kind == "L":
+                out.append(coil_dcr(value, d.wire, d.core))
+            else:
+                out.append(esr(d.cap_type) if kind == "C" else 0.0)
+        return out
 
     lp, lp_real = ladder_of(_LR[d.order]["lp"], rl)
     hp, hp_real = ladder_of(_LR[d.order]["hp"], rh)
@@ -1886,6 +2065,8 @@ def parts(design: Design) -> dict:
         hp_real = hp_real + [("s", "R", pad["series_real"])]
     return {"fx": d.fx_used, "order": d.order, "woofer_ohm": rl, "cd_ohm": rh,
             "lp": lp, "lp_real": lp_real, "hp": hp, "hp_real": hp_real,
+            "lp_loss": losses(lp), "lp_real_loss": losses(lp_real),
+            "hp_loss": losses(hp), "hp_real_loss": losses(hp_real),
             "pad": pad, "zobel": zobel_of(d)}
 
 
@@ -1897,59 +2078,93 @@ def elements(design: Design) -> list:
     table. A resistor also says what it burns at full volume, with the margin of
     `POWER_MARGIN`, and the rating to order; `watts` is 0 for a coil and a `rating` of 0 says
     that the biggest of `POWER_RATINGS` is not enough and the level had better come off in the
-    amplifier.
+    amplifier. The resistors of the pad keep the wattage of `pad_of`, which puts the whole
+    power of the amplifier in front of the pad - that is what they are bought for.
+
+    A coil also says what it is wound in (`wire`, mm) and what that wire measures (`dcr`), and a
+    capacitor what its winding measures (`esr`) and the peak voltage that stands over it
+    (`volts`), with the rating of `VOLTAGE_RATINGS` to order it on (`v_rating`). The watts of a
+    wire and of a winding come from `part_power` and are 0 with the ideal parts, which have
+    neither; the voltage over a capacitor is a property of the circuit and stands there with
+    either kind of part.
     """
     d = clamp(design)
     p = parts(d)
     pad = p["pad"]
+    power = part_power(d)
     rows = []
-    for branch, ideal, real in ((tr("Woofer"), p["lp"], p["lp_real"]),
-                                (tr("Horn driver"), p["hp"], p["hp_real"])):
-        for (pos, kind, want), (_pos, _kind, value) in zip(ideal, real):
+    for branch, ideal, real, loss, heat in (
+            (tr("Woofer"), p["lp"], p["lp_real"], p["lp_real_loss"], power["lp"]),
+            (tr("Horn driver"), p["hp"], p["hp_real"], p["hp_real_loss"], power["hp"])):
+        for i, ((pos, kind, want), (_pos, _kind, value)) in enumerate(zip(ideal, real)):
+            burn = heat[i]["watts"] if i < len(heat) else 0.0
+            dcr = loss[i] if d.lossy and kind in ("L", "LR") else 0.0
             if kind == "LR":
                 rows.append({"branch": branch, "pos": POS_LABELS[pos],
                              "what": tr("Baffle step network"),
                              "ideal": f"{fmt('L', want[0])} // {fmt('R', want[1])}",
                              "value": f"{fmt('L', value[0])} // {fmt('R', value[1])}",
-                             "watts": 0.0, "rating": 0.0})
+                             "watts": burn, "rating": 0.0,
+                             "wire": d.wire if d.lossy else 0.0, "dcr": dcr, "esr": 0.0,
+                             "volts": 0.0, "v_rating": 0.0})
                 continue
-            burn = pad["watts_series"] if kind == "R" and pad["db"] > 0 else 0.0
-            rows.append({"branch": branch, "pos": POS_LABELS[pos], "what": WHAT_LABELS[kind],
-                         "ideal": fmt(kind, want), "value": fmt(kind, value),
-                         "watts": burn, "rating": rating(burn) if burn else 0.0})
+            esr_ = loss[i] if d.lossy and kind == "C" else 0.0
+            volts = heat[i]["peak"] if d.lossy and kind == "C" and i < len(heat) else 0.0
+            row = {"branch": branch, "pos": POS_LABELS[pos], "what": WHAT_LABELS[kind],
+                   "ideal": fmt(kind, want), "value": fmt(kind, value),
+                   "watts": burn, "rating": 0.0,
+                   "wire": d.wire if d.lossy and kind == "L" else 0.0, "dcr": dcr,
+                   "esr": esr_, "volts": volts,
+                   "v_rating": v_rating(volts * VOLTAGE_MARGIN) if volts else 0.0}
+            if kind == "R" and pad["db"] > 0:
+                row["watts"] = pad["watts_series"]
+                row["rating"] = rating(row["watts"])
+            rows.append(row)
     zo = p["zobel"]
     if pad["db"] > 0:
         burn = pad["watts_parallel"]
         rows.append({"branch": tr("Horn driver"), "pos": tr("Parallel"),
                      "what": tr("Resistor"), "ideal": fmt("R", pad["parallel"]),
                      "value": fmt("R", pad["parallel_real"]),
-                     "watts": burn, "rating": rating(burn)})
+                     "watts": burn, "rating": rating(burn),
+                     "wire": 0.0, "dcr": 0.0, "esr": 0.0,
+                     "volts": power["pad_p"].get("peak", 0.0) if d.lossy else 0.0,
+                     "v_rating": 0.0})
     if zo["uf"] > 0:
+        zr = power["zobel_r"]
+        burn = zr.get("watts", 0.0) if d.lossy else 0.0
+        peak = power["zobel_c"].get("peak", 0.0) if d.lossy else 0.0
         rows.append({"branch": tr("Woofer"), "pos": tr("Parallel"),
                      "what": tr("Zobel network"), "ideal": "",
                      "value": f"{zo['ohm']:.1f} ohm + {zo['uf']:.1f} uF",
-                     "watts": 0.0, "rating": 0.0})
+                     "watts": burn, "rating": rating(burn) if burn else 0.0,
+                     "wire": 0.0, "dcr": 0.0, "esr": esr(d.cap_type) if d.lossy else 0.0,
+                     "volts": peak,
+                     "v_rating": v_rating(peak * VOLTAGE_MARGIN) if peak else 0.0})
     return rows
 
 
-def _impedance(kind: str, value, w):
-    """The impedance of one component at these angular frequencies; "LR" is a coil and a
-    resistor side by side, the baffle step network."""
+def _impedance(kind: str, value, w, loss: float = 0.0):
+    """The impedance of one component at these angular frequencies, with the `loss` ohm of its
+    own wire or winding in series with it; "LR" is a coil and a resistor side by side, the
+    baffle step network, and its loss sits with the coil, because that is the wire in it."""
     if kind == "LR":
         l, r = value
-        return 1.0 / (1.0 / (1j * w * l) + 1.0 / r)
+        return 1.0 / (1.0 / (loss + 1j * w * l) + 1.0 / r)
     if kind == "L":
-        return 1j * w * value
+        return loss + 1j * w * value
     if kind == "C":
-        return -1j / (w * value)
-    return np.full(np.shape(w), complex(value))
+        return loss - 1j / (w * value)
+    return np.full(np.shape(w), complex(value + loss))
 
 
-def ladder(elems, load, w) -> tuple:
+def ladder(elems, load, w, loss=None) -> tuple:
     """What a chain of `elems` in front of `load` does: its transfer and its input impedance.
 
     The elements are `(position, kind, value)` in henry, farad and ohm, read from the
-    amplifier towards the driver. Each section is a two-port and the matrices multiply into
+    amplifier towards the driver, and `loss` the ohm that every one of them adds in series
+    with itself - the wire of a coil and the winding of a capacitor, or nothing at all, which
+    is the ideal ladder. Each section is a two-port and the matrices multiply into
     one `(A B; C D)`, which with the load across the output gives `1 / (A + B / Z)` for the
     voltage that arrives and `(A Z + B) / (C Z + D)` for what the amplifier sees. An element
     in parallel with a driver is not a filter on its own but a divider with the impedance of
@@ -1960,8 +2175,8 @@ def ladder(elems, load, w) -> tuple:
     b = np.zeros(w.shape, dtype=complex)
     c = np.zeros(w.shape, dtype=complex)
     d = np.ones(w.shape, dtype=complex)
-    for pos, kind, value in elems:
-        z = _impedance(kind, value, w)
+    for i, (pos, kind, value) in enumerate(elems):
+        z = _impedance(kind, value, w, 0.0 if loss is None else loss[i])
         if pos == "s":
             b, d = a * z + b, c * z + d
         else:
@@ -2117,20 +2332,13 @@ def cd_pressure(design: Design, freqs) -> np.ndarray:
     return out * z * np.exp(-2j * math.pi * f * d.cd_offset / (1000.0 * d.c))
 
 
-def network(freqs, design: Design, real: bool = True) -> dict:
-    """The two branches solved as the network they are, at these frequencies.
-
-    `h_lp` and `h_hp` are the complex voltage that reaches the woofer and the horn driver of
-    one volt at the input, with the subsonic filter in front of both; `impedance` is what the
-    amplifier drives. The Zobel hangs across the woofer and so is part of the load of the low
-    pass; the resistor the pad puts across the horn driver is the load of the high pass, so
-    the transfer of that branch ends in front of the driver itself and not in front of the pad.
-    """
+def _loads(design: Design, f, w, pad: dict, zo: dict, real: bool = True) -> tuple:
+    """The two loads the branches of the crossover are solved against: the impedance of the
+    woofer in its box, with the Zobel across it, and that of the horn driver with its own
+    inductance, with the resistor of the L-pad across it. `pad` and `zo` are those of `parts`;
+    with the ideal parts the pad is the ideal one and with the real ones the resistor that is
+    bought."""
     d = clamp(design)
-    f = np.maximum(np.asarray(freqs, dtype=float), 0.1)
-    w = 2.0 * math.pi * f
-    p = parts(d)
-    pad, zo = p["pad"], p["zobel"]
     bd = box_design(d)
     _ud, _up, _u0, zb = sb.loop_currents(bd, f, 1.0, filtered=False)
     load_w = sb.impedance(sb.elements(bd), bd, f, zb)
@@ -2141,11 +2349,156 @@ def network(freqs, design: Design, real: bool = True) -> dict:
     if pad["db"] > 0:
         load_c = 1.0 / (1.0 / load_c + 1.0 / (pad["parallel_real"] if real
                                              else pad["parallel"]))
-    h_lp, z_lp = ladder(p["lp_real" if real else "lp"], load_w, w)
-    h_hp, z_hp = ladder(p["hp_real" if real else "hp"], load_c, w)
+    return load_w, load_c
+
+
+def network(freqs, design: Design, real: bool = True) -> dict:
+    """The two branches solved as the network they are, at these frequencies.
+
+    `h_lp` and `h_hp` are the complex voltage that reaches the woofer and the horn driver of
+    one volt at the input, with the subsonic filter in front of both; `impedance` is what the
+    amplifier drives. The Zobel hangs across the woofer and so is part of the load of the low
+    pass; the resistor the pad puts across the horn driver is the load of the high pass, so
+    the transfer of that branch ends in front of the driver itself and not in front of the pad.
+    With the real parts on, the resistance of every coil and capacitor is part of the ladder.
+    """
+    d = clamp(design)
+    f = np.maximum(np.asarray(freqs, dtype=float), 0.1)
+    w = 2.0 * math.pi * f
+    p = parts(d)
+    load_w, load_c = _loads(d, f, w, p["pad"], p["zobel"], real)
+    h_lp, z_lp = ladder(p["lp_real" if real else "lp"], load_w, w,
+                        p["lp_real_loss" if real else "lp_loss"])
+    h_hp, z_hp = ladder(p["hp_real" if real else "hp"], load_c, w,
+                        p["hp_real_loss" if real else "hp_loss"])
     pre = prefilter(f, d)
     return {"freqs": f, "h_lp": pre * h_lp, "h_hp": pre * h_hp,
             "impedance": 1.0 / (1.0 / z_lp + 1.0 / z_hp), "z_lp": z_lp, "z_hp": z_hp}
+
+
+def _branch_currents(elems, load, w, vin, loss=None) -> list:
+    """What every element of one branch carries: the current through it and the voltage across
+    it, at every frequency.
+
+    The same chain of two-ports as `ladder`, walked the other way: the current that leaves the
+    amplifier is the drive over the input impedance, a series element carries all of that and
+    drops `I z` of the voltage, and an element in parallel takes `V / z` of the current and
+    leaves the voltage of its node where it was. With that the ladder holds no secret: what
+    every part burns follows from its own resistance.
+    """
+    _h, z = ladder(elems, load, w, loss)
+    vin = np.asarray(vin, dtype=complex)
+    i = vin / z
+    v = vin + 0.0j
+    out = []
+    for k, (pos, kind, value) in enumerate(elems):
+        e = _impedance(kind, value, w, 0.0 if loss is None else loss[k])
+        if pos == "s":
+            drop = i * e
+            out.append({"kind": kind, "pos": pos, "index": k, "value": value,
+                        "amps": i, "volts": drop})
+            v = v - drop
+        else:
+            out.append({"kind": kind, "pos": pos, "index": k, "value": value,
+                        "amps": v / e, "volts": v})
+            i = i - v / e
+    return out
+
+
+def _worst(amps, volts, ohm: float, crest: float, freqs, by: str = "watts") -> dict:
+    """The frequency at which a part is worst off and what it carries there: its current, the
+    voltage over its own terminals, what it burns, and the peak voltage the crest factor puts
+    over the RMS of a capacitor - which is what a capacitor is rated for, while a resistor only
+    cares about the RMS. `by` says which of the two searches the band for.
+    """
+    amps, volts = np.abs(amps), np.abs(volts)
+    watts = amps * amps * ohm if ohm > 0 else np.zeros(volts.shape)
+    k = int(np.argmax(volts if by == "volts" else (watts if ohm > 0 else amps)))
+    return {"freq": float(freqs[k]), "amps": float(amps[k]), "volts": float(volts[k]),
+            "watts": float(watts[k]), "peak": float(volts[k]) * crest}
+
+
+def pink_volts(power: float, ohm: float) -> float:
+    """The RMS volts of the pink spectrum of an amplifier of `power` watt into `ohm` ohm.
+
+    Pink noise is noise with the same power in every octave, so over the band of a top -
+    `PINK_LO` to `PINK_TOP`, about nine octaves - every octave carries `P / n` of the power of
+    the amplifier and stands `sqrt(P R / n)` volts across the load. That is one voltage for the
+    whole band, which is what makes pink the spectrum a crossover is rated with: what is left is
+    to find, of every part, the frequency in that band where it is worst off.
+    """
+    n = max(1.0, math.log2(PINK_TOP / PINK_LO))
+    return math.sqrt(max(0.0, power) * max(0.1, ohm) / n)
+
+
+def part_power(design: Design, freqs=None) -> dict:
+    """What every part of the crossover carries when the amplifier does its worst.
+
+    The two branches hang side by side on the same terminals, so what stands there is one
+    voltage for both: the pink spectrum of an amplifier of the power of the design, on the
+    nominal impedance the top presents (`pink_volts`). With that every current and every voltage
+    of the network follows - `_branch_currents` walks the ladder and `_worst` keeps, of every
+    part, the frequency of the band where it is worst off - and the subsonic filter is left out
+    on purpose, because a coil is bought for the octave that drives it hardest and not for the
+    one the filter saves it in. The crest factor of the design turns the RMS voltage of a
+    capacitor into its peak, which is what a capacitor is rated for.
+
+    `lp` and `hp` are the elements of the two ladders, in their order, with the `index` they have
+    in `parts`; `pad_s` and `pad_p` are the two resistors of the L-pad, `zobel_r` and `zobel_c`
+    the pair across the woofer, and every one of them says `amps`, `volts`, `watts` and `peak`.
+    The wattage of the pad resistors is kept at that of `pad_of`, which puts the whole power of
+    the amplifier in front of the pad: that is what they are bought for, and `elements` is where
+    the dialog reads them.
+    """
+    d = clamp(design)
+    p = parts(d)
+    f = np.maximum(np.asarray(frequencies(97) if freqs is None else freqs, dtype=float), 0.1)
+    w = 2.0 * math.pi * f
+    crest = 10.0 ** (min(CREST_MAX, max(CREST_MIN, _kept(d.crest, CREST_DEFAULT))) / 20.0)
+    pw = max(0.0, d.power_used)
+    out = {"freqs": f, "power": pw, "lp": [], "hp": [], "pad_s": {}, "pad_p": {},
+           "zobel_r": {}, "zobel_c": {}}
+    if pw <= 0.0:
+        return out
+    load_w, load_c = _loads(d, f, w, p["pad"], p["zobel"])
+    branches = (("lp", "lp_real", load_w, p["lp_real_loss"]),
+                ("hp", "hp_real", load_c, p["hp_real_loss"]))
+    solved = {b: ladder(p[k], l, w, ls) for b, k, l, ls in branches}
+    zin = 1.0 / (1.0 / solved["lp"][1] + 1.0 / solved["hp"][1])
+    vin = pink_volts(pw, nominal(float(np.min(np.abs(zin)))))
+    ends = {b: solved[b][0] * vin for b in solved}
+    for b, k, l, ls in branches:
+        for row in _branch_currents(p[k], l, w, vin, ls):
+            kind, loss = row["kind"], ls[row["index"]]
+            if kind == "LR":
+                # the current an arm of the baffle step network takes divides over its coil and
+                # its resistor: what the wire of the coil burns is what runs through the coil
+                amps = (row["volts"] / (loss + 1j * w * row["value"][0])
+                        if loss > 0.0 else np.zeros(w.shape, dtype=complex))
+                ohm = loss
+            else:
+                amps = row["amps"]
+                ohm = row["value"] if kind == "R" else loss
+            got = _worst(amps, row["volts"], ohm, crest, f,
+                         by="volts" if kind == "C" else "watts")
+            got.update({"kind": row["kind"], "pos": row["pos"], "index": row["index"]})
+            out[b].append(got)
+    pad = p["pad"]
+    if pad["db"] > 0:
+        # the current through the pad is the current of the horn branch, which the walk above
+        # already left standing in front of the driver
+        series = [r for r in out["hp"] if r["kind"] == "R"]
+        if series:
+            out["pad_s"] = dict(series[-1])
+        v = ends["hp"]
+        out["pad_p"] = _worst(v / pad["parallel_real"], v, pad["parallel_real"], crest, f)
+    zo = p["zobel"]
+    if zo["uf"] > 0:
+        i = ends["lp"] / (zo["ohm"] - 1j / (w * zo["uf"] * 1e-6))
+        out["zobel_r"] = _worst(i, i * zo["ohm"], zo["ohm"], crest, f)
+        out["zobel_c"] = _worst(i, i / (w * zo["uf"] * 1e-6), esr(d.cap_type), crest, f,
+                                by="volts")
+    return out
 
 
 def _spl(p, distance: float = 1.0):
@@ -2324,6 +2677,30 @@ def warnings(design: Design) -> list:
                       "the biggest rating that is wound; take the level off in the "
                       "amplifier instead.").format(v=round(pad["watts_series"] /
                                                            POWER_MARGIN)))
+    rows = elements(d)
+    peak = max((float(row["volts"]) for row in rows), default=0.0)
+    cap_max = CAP_VOLTAGES.get(d.cap_type, CAP_VOLTAGES["film"])
+    if peak > cap_max:
+        out.append(tr("The voltage over a capacitor of this crossover peaks at {v} V, above the "
+                      "{max} V a capacitor of this kind is made for; two of them in series in "
+                      "that branch divide it.").format(v=round(peak), max=round(cap_max)))
+    hot = max((float(row["watts"]) for row in rows if row["what"] == WHAT_LABELS["L"]),
+              default=0.0)
+    if hot > POWER_RATINGS[-1]:
+        out.append(tr("The wire of a coil burns {v} W, more than the biggest rating that is "
+                      "wound; a thicker wire keeps that coil cool.").format(v=round(hot)))
+    if d.lossy:
+        p = parts(d)
+        dcr = sum(l for (pos, kind, _v), l in zip(p["lp_real"], p["lp_real_loss"])
+                  if pos == "s" and kind in ("L", "LR"))
+        re = p["woofer_ohm"]
+        if dcr > 0.0 and re > 0.0:
+            lost = 20.0 * math.log10(re / (re + dcr))
+            if lost < -COIL_LOSS_WARN:
+                out.append(tr("The wire of the coils in front of the woofer measures {d} ohm, "
+                              "which takes {v} dB off it; a thicker wire or a core of ferrite "
+                              "gives that level back.").format(d=round(dcr, 2),
+                                                               v=round(-lost, 1)))
     return out
 
 

@@ -948,7 +948,9 @@ gets for free.
   material of birch multiplex or MDF and the window braces that follow from the two,
   warnings, a cut list, the parts of the crossover of the top above its wiring diagram -
   which comes on the worksheet next to the panels, and whose list of parts to buy goes on
-  the clipboard - and for a horn a cut through the
+  the clipboard, and which can also be computed with the parts of the shop: coils in the wire
+  and on the core you choose, and capacitors of film or electrolytic, with the wire, the
+  losses and the voltage to hold of every part beside them - and for a horn a cut through the
   middle of the duct;
   the panels go on the worksheet or into the model as an assembled 3D preview with dummy drivers,
   where a top also shows its mounted waveguide and the printed pieces that fit the bed; a

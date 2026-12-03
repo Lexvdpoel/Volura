@@ -5274,6 +5274,19 @@ TRANSLATIONS = {
     'is wound; take the level off in the amplifier instead.':
         'De weerstand in serie van de pad verbrandt {v} W op vol vermogen, meer dan de grootste '
         'uitvoering die gewikkeld wordt; haal het niveau liever van de versterker af.',
+    'The voltage over a capacitor of this crossover peaks at {v} V, above the {max} V a '
+    'capacitor of this kind is made for; two of them in series in that branch divide it.':
+        'De spanning over een condensator van deze filters piekt op {v} V, boven de {max} V die '
+        'een condensator van dit soort aankan; zet er twee in serie in die tak, dan delen ze de '
+        'spanning.',
+    'The wire of a coil burns {v} W, more than the biggest rating that is wound; a thicker wire '
+    'keeps that coil cool.':
+        'Het draad van een spoel verbrandt {v} W, meer dan de grootste uitvoering die gewikkeld '
+        'wordt; een dikker draad houdt die spoel koel.',
+    'The wire of the coils in front of the woofer measures {d} ohm, which takes {v} dB off it; a '
+    'thicker wire or a core of ferrite gives that level back.':
+        'Het draad van de spoelen vóór de woofer meet {d} ohm, wat {v} dB van het niveau afpakt; '
+        'een dikker draad of een kern van ferriet geeft dat niveau terug.',
     'the waveguide is not a valid volume': 'de hoorn is geen geldig volume',
     'the waveguide has no mouth to cut': 'de hoorn heeft geen monding om uit te snijden',
     'The print bed needs three numbers.': 'Het printbed heeft drie getallen nodig.',
@@ -5377,6 +5390,36 @@ TRANSLATIONS = {
     'across the driver keep it flat':
         'Een zelfinductie in de spreekspoel tilt het niveau aan de bovenkant van het band op; een '
         'weerstand en een condensator over de luidspreker houden het vlak',
+    'compute the crossover with coils and capacitors of the shop':
+        'de filters doorrekenen met spoelen en condensatoren van de winkel',
+    'A coil has a winding resistance and a capacitor an internal loss; both take a little of the '
+    'level off, and both have to be bought for what runs through them':
+        'Een spoel heeft een draadweerstand en een condensator een intern verlies; beide kosten '
+        'een beetje niveau, en beide koop je op wat erdoor loopt',
+    'Wire diameter': 'Diameter van het draad',
+    'The diameter of the wire the coils are wound in; a thicker wire loses less but does not '
+    'always find room on the bobbin':
+        'De diameter van het draad waarin de spoelen gewonden zijn; een dikker draad verliest '
+        'minder maar is niet altijd kwijt op de spoelvorm',
+    'Coil core': 'Kern van de spoel',
+    'air core': 'luchtkern',
+    'ferrite or iron powder core': 'kern van ferriet of ijzerpoeder',
+    'Ferrite or iron powder needs far less turns, so the wire is shorter and the coil loses much '
+    'less; it costs a little at the top of the band':
+        'Ferriet of ijzerpoeder heeft veel minder windingen nodig, zodat het draad korter is en '
+        'de spoel veel minder verliest; aan de bovenkant van het band kost dat een beetje',
+    'Capacitors': 'Condensatoren',
+    'film': 'folie',
+    'electrolytic': 'elektrolytisch',
+    'Film capacitors hardly lose anything and are what belongs in a crossover; electrolytic ones '
+    'are cheaper and lose more':
+        'Foliecondensatoren verliezen bijna niets en horen in een filter; elektrolytische zijn '
+        'goedkoper en verliezen meer',
+    'Crest factor': 'Crestfactor',
+    'How much louder the peaks of the music are than its average; 6 dB is the usual figure of '
+    'pink noise, and it is the peak a capacitor has to hold':
+        'Hoe luider de pieken van de muziek zijn dan het gemiddelde; 6 dB is de gebruikelijke '
+        'waarde van roze ruis, en die piek moet een condensator kunnen hebben',
     'flush': 'op het vlak',
     'How far the mouth of the horn driver stands behind that of the woofer; the two branches '
     'have to arrive together':
