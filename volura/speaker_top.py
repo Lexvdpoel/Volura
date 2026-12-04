@@ -225,6 +225,15 @@ def _kept(value, default: float) -> float:
     return v if math.isfinite(v) else default
 
 
+def _kept_parts(value) -> dict:
+    """The answer of the search a design carries, as a dict; anything else is no answer at all.
+
+    `Design` and `with_` both go through here, so that handing a design `None` - which is what the
+    dialog passes when there is nothing to remember - means the same as handing it nothing.
+    """
+    return dict(value) if isinstance(value, dict) else {}
+
+
 # --------------------------------------------------------------------------
 #  the compression driver
 # --------------------------------------------------------------------------
@@ -849,11 +858,28 @@ _WAVEGUIDES: dict = {}
 _TOP_PIECES: dict = {}
 
 
+def _driver_key(cd) -> tuple:
+    """The driver of a horn, as a key: the numbers a printed waveguide is milled from."""
+    return (cd.name, cd.brand, cd.exit_mm, cd.re, cd.le, cd.fs, cd.sens, cd.f_min,
+            cd.f_top, cd.power, cd.bolts, cd.bolt_circle, cd.bolt_d, cd.body_d, cd.depth)
+
+
+def _flare_key(design: Design, wall: float, segments: int) -> tuple:
+    """What the printed flare is lofted from: the throat, the pattern, the wall and the mesh."""
+    return ((_driver_key(design.cd),
+             (design.th_h, design.th_v, design.f_ctrl, design.length, design.fx,
+              getattr(design, "wg_roll", 0.0))),
+            float(wall), int(segments))
+
+
 def _solid_key(design: Design, wall: float, segments: int) -> tuple:
-    """What the printed waveguide depends on: the driver, the flare and the wall."""
-    cd = design.cd
-    return (((cd.name, cd.brand, cd.exit_mm, cd.re, cd.le, cd.fs, cd.sens, cd.f_min,
-              cd.f_top, cd.power, cd.bolts, cd.bolt_circle, cd.bolt_d, cd.body_d, cd.depth),
+    """What the printed waveguide depends on: the driver, the flare and the wall.
+
+    The wide cousin of `_flare_key`, and wider on purpose: a dialog compares two designs with it
+    to decide whether a place on the bed was already searched, and it is safer to look at every
+    setting of the top than to argue about which of them may one day reach the print.
+    """
+    return ((_driver_key(design.cd),
              tuple(getattr(design, key) for key in _DESIGN_FIELDS)),
             float(wall), int(segments))
 
@@ -867,12 +893,14 @@ def waveguide_solid(design: Design, wall: float = WALL_DEFAULT,
     carries the bolts and at the mouth a 5 mm rim carries the screws that hold the guide to
     its front. The result is one volume, ready to split for the printer bed.
 
-    The answer is remembered for the design and the wall it came from, like the cabinets of
-    part 1.
+    The answer is remembered for the driver, the pattern and the wall it was lofted from, like the
+    cabinets of part 1: the box around the guide is not in that key, because it is not in the
+    printed object either, and the search of a compact top asks for the same flare a dozen times
+    while it only moves the box.
     """
     wall = min(WALL_MAX, max(WALL_MIN, _num(wall, tr("Wall thickness"))))
     seg = max(16, int(segments))
-    key = _solid_key(design, wall, seg)
+    key = _flare_key(design, wall, seg)
     got = _WAVEGUIDES.get(key)
     if got is not None:
         return got
@@ -1249,6 +1277,15 @@ class Design:
     `core` the core it is wound on, `cap_type` the kind of capacitor and `crest` the crest
     factor in dB the program is played at; all four only mean something with `lossy` on, and
     `part_power` is where they are used.
+
+    `custom_parts` is the answer of ``speaker_optimize`` for exactly this crossover: the values
+    to buy instead of the ones of the book, next to a key of the settings those values were
+    found for. It is empty by default, and `parts` uses it only while that key still says the
+    same crossover frequency, the same order, the same resistance behind both branches and the
+    same attenuation; the optimized parts of another crossover are no parts at all, and then the
+    values of the book come back. It is deliberately not in `_DESIGN_FIELDS`: the geometry of
+    the cabinet does not depend on it, and the keys of the caches of `waveguide_pieces` and
+    `cabinet` are made of those fields and have to stay hashable.
     """
 
     def __init__(self, driver: Driver, cd: CompressionDriver, count: int = 1,
@@ -1268,7 +1305,8 @@ class Design:
                  recess: float = 0.0, air: sa.Air = None, added_mass: float = 0.0,
                  distance: float = sb.R_MIC, r_source: float = 0.0,
                  lossy: bool = False, wire: float = WIRE_DEFAULT, core: str = "air",
-                 cap_type: str = "film", crest: float = CREST_DEFAULT):
+                 cap_type: str = "film", crest: float = CREST_DEFAULT,
+                 custom_parts: dict = None):
         self.driver = driver
         self.cd = cd
         self.count = int(count)
@@ -1318,6 +1356,7 @@ class Design:
         self.added_mass = max(0.0, _num(added_mass, tr("Extra cone mass")))
         self.distance = _num(distance, tr("Listening distance"))
         self.r_source = max(0.0, _num(r_source, tr("Cable resistance")))
+        self.custom_parts = _kept_parts(custom_parts)
 
     # ------------------------------------------------------------- the settings
 
@@ -1373,6 +1412,8 @@ class Design:
         out = Design(self.driver, self.cd, **{k: getattr(self, k) for k in _DESIGN_FIELDS})
         for key, value in changes.items():
             setattr(out, key, value)
+        # not a field - the shape of the box ignores it - and through the same rule as above
+        out.custom_parts = _kept_parts(changes.get("custom_parts", self.custom_parts))
         return out
 
 
@@ -1536,8 +1577,17 @@ def box_design(design: Design, aligned: bool = True, fit: bool = True) -> sb.Des
     front of the top: the waveguide and the bed make that one bigger, so the edges of the front
     are modelled for the top alone and part 1 only learns whether the top stands on the floor or
     not.
+
+    An alignment is not a cheap thing to work out and one curve asks for the same box from five
+    sides at once, so the answer is remembered for the drivers and the settings, as the cabinet of
+    part 1 and the cabinet of the top remember theirs.
     """
     d = clamp(design)
+    tkey = _top_key(d)
+    key = (tkey, bool(aligned), bool(fit))
+    got = _TOP_BOXES.get(key)
+    if got is not None:
+        return got
     out = sb.Design(d.driver.with_qts(), count=d.count, wiring=d.wiring, kind="bass",
                     box=d.box, alignment=d.alignment, qtc=d.qtc, vb=d.vb, fb=d.fb,
                     port_kind=d.port_kind, port_count=d.port_count, port_area=d.port_area,
@@ -1552,15 +1602,17 @@ def box_design(design: Design, aligned: bool = True, fit: bool = True) -> sb.Des
     if aligned and fit and out.box == "vented" and out.alignment == "compact":
         # the compact alignment tunes the box of part 1 until its port is built; the woofer
         # box of a top has the front the waveguide asks for, so it is tuned against that one
-        key = _top_key(d)
-        fb = _TOP_TUNED.get(key)
+        fb = _TOP_TUNED.get(tkey)
         if fb is None:
             fb = _compact_top_tuning(d, out)
             if len(_TOP_TUNED) > 64:
                 _TOP_TUNED.clear()
-            _TOP_TUNED[key] = fb
+            _TOP_TUNED[tkey] = fb
         if fb != out.fb:
             out = out.with_(fb=fb)                  # the port keeps the area it was tried with
+    if len(_TOP_BOXES) > 64:
+        _TOP_BOXES.clear()
+    _TOP_BOXES[key] = out
     return out
 
 
@@ -1572,6 +1624,9 @@ def box_design(design: Design, aligned: bool = True, fit: bool = True) -> sb.Des
 _TOP_CABINETS: dict = {}
 #: the tuning of the compact woofer box of a top, worked out against the top's own cabinet
 _TOP_TUNED: dict = {}
+#: the box of part 1 of every top worked out so far: its alignment is the expensive part of it
+#: and every curve of the top asks for that same box again
+_TOP_BOXES: dict = {}
 
 
 def _top_key(design: Design) -> tuple:
@@ -2054,6 +2109,25 @@ def esr(cap_type: str = "film") -> float:
     return ESR.get(cap_type, ESR["film"])
 
 
+def element_losses(design: Design, elems) -> list:
+    """the ohm every element of this ladder adds in series with itself: the wire of a coil and
+    the winding of a capacitor, and nothing at all with the ideal parts, which is the default and
+    has to stay exactly what it is. ``speaker_optimize`` solves ladders of its own making with
+    this, which is why it stands here and not inside `parts`."""
+    d = clamp(design)
+    if not d.lossy:
+        return [0.0] * len(elems)
+    out = []
+    for _pos, kind, value in elems:
+        if kind == "LR":
+            out.append(coil_dcr(value[0], d.wire, d.core))
+        elif kind == "L":
+            out.append(coil_dcr(value, d.wire, d.core))
+        else:
+            out.append(esr(d.cap_type) if kind == "C" else 0.0)
+    return out
+
+
 def v_rating(volts: float) -> float:
     """V, the smallest voltage a capacitor is rated for that stands this peak.
 
@@ -2164,6 +2238,12 @@ def parts(design: Design) -> dict:
     wire of the coil (`coil_dcr`) and the winding of the capacitor (`ESR`). They are all zero
     with the ideal parts, which is the default, and `network` puts them in the ladder when they
     are not.
+
+    The `..._real` lists are what goes into the box: the values of the book rounded to what the
+    shop has, or, when `custom_parts` carries an answer of ``speaker_optimize`` that still fits
+    this crossover, the values that search found. The ideal lists are never touched by that, so
+    the gray curve of the dialog keeps drawing the crossover of the books next to the built one.
+    `tuned` says which of the two it is: the row of the crossover in `summary` reads it.
     """
     d = clamp(design)
     w0 = 2.0 * math.pi * d.fx_used
@@ -2177,22 +2257,6 @@ def parts(design: Design) -> dict:
         real = [(pos, kind, coil(v) if kind == "L" else preferred(v))
                 for pos, kind, v in ideal]
         return ideal, real
-
-    def losses(elems):
-        """the ohm every element of this ladder adds in series with itself: the wire of a coil
-        and the winding of a capacitor, and nothing at all with the ideal parts, which is the
-        default and has to stay exactly what it is"""
-        if not d.lossy:
-            return [0.0] * len(elems)
-        out = []
-        for _pos, kind, value in elems:
-            if kind == "LR":
-                out.append(coil_dcr(value[0], d.wire, d.core))
-            elif kind == "L":
-                out.append(coil_dcr(value, d.wire, d.core))
-            else:
-                out.append(esr(d.cap_type) if kind == "C" else 0.0)
-        return out
 
     lp, lp_real = ladder_of(_LR[d.order]["lp"], rl)
     hp, hp_real = ladder_of(_LR[d.order]["hp"], rh)
@@ -2210,11 +2274,151 @@ def parts(design: Design) -> dict:
     if pad["db"] > 0:
         hp = hp + [("s", "R", pad["series"])]
         hp_real = hp_real + [("s", "R", pad["series_real"])]
+    tuned = tuned_parts(d, lp, hp, pad, rl, rh)
+    if tuned is not None:
+        lp_real, hp_real, pad = tuned
     return {"fx": d.fx_used, "order": d.order, "woofer_ohm": rl, "cd_ohm": rh,
             "lp": lp, "lp_real": lp_real, "hp": hp, "hp_real": hp_real,
-            "lp_loss": losses(lp), "lp_real_loss": losses(lp_real),
-            "hp_loss": losses(hp), "hp_real_loss": losses(hp_real),
-            "pad": pad, "zobel": zobel_of(d)}
+            "lp_loss": element_losses(d, lp), "lp_real_loss": element_losses(d, lp_real),
+            "hp_loss": element_losses(d, hp), "hp_real_loss": element_losses(d, hp_real),
+            "pad": pad, "zobel": zobel_of(d), "tuned": tuned is not None}
+
+
+def tuned_parts(design: Design, lp, hp, pad: dict, rl: float, rh: float) -> tuple:
+    """The values ``speaker_optimize`` found for this ladder, or None when there are none.
+
+    The answer of a search belongs to the crossover it was searched for, so it carries a key of
+    that crossover: its frequency, its order, the resistance of both branches and the
+    attenuation the pad was built for - the five numbers `parts` names in its own dict, which is
+    also where the search takes them from. A hand that turns one of them turns the answer into
+    the past and the values of the book come back; the same happens to an answer that was edited
+    by hand and is a ladder of another shape, because then the two ladders are not the two
+    ladders the search stood on.
+
+    Only the values to buy are replaced, so the ideal lists go on telling what the books said,
+    and with them the gray curve of the dialog. The pad comes along with the two ladders: its
+    resistors are one decision and its dB comes along too, so that the wattage of the resistors
+    and the shop list speak about the pad that is really built and not about the one of the
+    books. Every value is rounded to the shop on the way in, so that a document in which a hand
+    has been does not order a coil of a number that exists on no spool.
+    """
+    raw = getattr(design, "custom_parts", None)
+    if not isinstance(raw, dict) or not isinstance(raw.get("lp"), list) \
+            or not isinstance(raw.get("hp"), list):
+        return None
+    try:
+        key = [float(raw["fx"]), float(raw["woofer_ohm"]), float(raw["cd_ohm"]),
+               float(raw["pad_db"])]
+    except (KeyError, TypeError, ValueError):
+        return None
+    for got, want in zip(key, (design.fx_used, rl, rh, pad["db"])):
+        if not math.isfinite(got) or abs(got - want) > 0.01 + 0.001 * abs(want):
+            return None
+    if str(raw.get("order")) != design.order:
+        return None
+
+    def value_of(kind, got):
+        """the value of one element out of the answer, or None when it is not a number to build
+        with, in which case the value of the book is kept for that one element"""
+        try:
+            if kind == "LR":
+                pair = (float(got[0]), float(got[1]))
+                return pair if pair[0] > 0.0 and pair[1] > 0.0 and all(map(math.isfinite, pair)) \
+                    else None
+            value = float(got)
+            return value if value > 0.0 and math.isfinite(value) else None
+        except (TypeError, ValueError, IndexError, KeyError):
+            return None
+
+    def of_shop(kind, want):
+        """the value of one element as the shop has it: a coil in its steps of 0.01 mH, everything
+        else in the series the parts are bought in"""
+        return ((coil(want[0]), preferred(want[1])) if kind == "LR" else
+                (coil(want) if kind == "L" else preferred(want)))
+
+    def branch(ideal, stored):
+        """the ladder of the book, rounded to what the shop has, with the values of the answer in
+        it; None when the answer is not a ladder of the same shape as this one"""
+        if len(stored) != len(ideal):
+            return None
+        out = []
+        for (pos, kind, want), row in zip(ideal, stored):
+            if not isinstance(row, (list, tuple)) or len(row) != 3 \
+                    or (str(row[0]), str(row[1])) != (pos, kind):
+                return None
+            value = value_of(kind, row[2])
+            # the values of a search are snapped before it reports them, but a document is a place
+            # where a hand has been, and nothing may be ordered that the shop does not have
+            out.append((pos, kind, of_shop(kind, want) if value is None else of_shop(kind, value)))
+        return out
+
+    lp_real, hp_real = branch(lp, raw["lp"]), branch(hp, raw["hp"])
+    if lp_real is None or hp_real is None:
+        return None
+    if pad["db"] > 0.001:
+        try:
+            db, series, parallel = (float(raw["pad"]["db"]), float(raw["pad"]["series"]),
+                                    float(raw["pad"]["parallel"]))
+        except (KeyError, TypeError, ValueError):
+            return None                     # a pad without two resistors is no pad to build
+        if not (0.001 < db <= PAD_MAX and series > 0.0 and parallel > 0.0
+                and math.isfinite(series) and math.isfinite(parallel)):
+            return None
+        n = 10.0 ** (db / 20.0)
+        burn = max(0.0, design.power_used) * POWER_MARGIN
+        pad = dict(pad, tuned_db=db, series_real=preferred(series),
+                   parallel_real=preferred(parallel),
+                   watts_series=burn * (1.0 - 1.0 / n), watts_parallel=burn * (n - 1.0) / (n * n))
+        if hp_real and hp_real[-1][1] == "R":
+            # the series resistor is a part of the ladder as well as of the pad, and the ladder,
+            # the drawing and the shop list have to say the one number
+            hp_real = hp_real[:-1] + [("s", "R", pad["series_real"])]
+    return lp_real, hp_real, pad
+
+
+def optimized_note(design: Design) -> str:
+    """The sentence of a crossover that plays on the values a search found, or `""`.
+
+    Both numbers are the worst deviation of the sum from the flat line, as ``speaker_optimize``
+    measured them for the answer that is in force: what it is with the values of the shop in it
+    and what it was with the ones of the book. Nothing is said when the books are in force, and
+    nothing when the answer came back without its numbers - an old document, an answer somebody
+    trimmed by hand - because a row that promises a flatness the top does not have is worse than
+    a row that says nothing.
+    """
+    raw = getattr(design, "custom_parts", None)
+    if not parts(design)["tuned"]:
+        return ""
+    try:
+        shop, book = float(raw["max"]["shop"]), float(raw["max"]["book"])
+    except (KeyError, TypeError, ValueError):
+        return ""
+    if not (math.isfinite(shop) and math.isfinite(book)):
+        return ""
+    return tr(", optimized: ripple {v} dB (textbook {t} dB)").format(
+        v=f"{shop:.1f}", t=f"{book:.1f}")
+
+
+def pad_watts(design: Design, power: dict = None) -> tuple:
+    """W, the wattage the two resistors of the pad are bought for: `(series, parallel)`.
+
+    With the ideal parts nothing is known of what the crossover does to the power of the
+    amplifier, so a resistor is bought for the worst case of `pad_of`: the whole of that power
+    in front of the pad. With `lossy` on the ladder is solved and `part_power` says what the
+    pink spectrum really burns in the two resistors - the steep flank of the high pass keeps
+    nearly all the power of the woofer out of them, which is why the same pad is bought for a
+    small part of the wattage once the crossover is known. Pass the `power` of `part_power` when
+    it is already there; it is a response calculation and this is called from a table.
+    """
+    d = clamp(design)
+    pad = parts(d)["pad"]
+    if pad["db"] <= 0.001:
+        return 0.0, 0.0
+    if not d.lossy:
+        return pad["watts_series"], pad["watts_parallel"]
+    heat = part_power(d) if power is None else power
+    return (float(heat.get("pad_s", {}).get("watts", 0.0)),
+            float(heat.get("pad_p", {}).get("watts", 0.0)))
 
 
 def elements(design: Design) -> list:
@@ -2225,8 +2429,9 @@ def elements(design: Design) -> list:
     table. A resistor also says what it burns at full volume, with the margin of
     `POWER_MARGIN`, and the rating to order; `watts` is 0 for a coil and a `rating` of 0 says
     that the biggest of `POWER_RATINGS` is not enough and the level had better come off in the
-    amplifier. The resistors of the pad keep the wattage of `pad_of`, which puts the whole
-    power of the amplifier in front of the pad - that is what they are bought for.
+    amplifier. The resistors of the pad are bought for what `pad_watts` says they burn: the
+    whole power of the amplifier with the ideal parts, and what the pink spectrum leaves there
+    once the losses of the shop are known.
 
     A coil also says what it is wound in (`wire`, mm) and what that wire measures (`dcr`), and a
     capacitor what its winding measures (`esr`) and the peak voltage that stands over it
@@ -2239,6 +2444,7 @@ def elements(design: Design) -> list:
     p = parts(d)
     pad = p["pad"]
     power = part_power(d)
+    pad_s, pad_p = pad_watts(d, power)
     rows = []
     for branch, ideal, real, loss, heat in (
             (tr("Woofer"), p["lp"], p["lp_real"], p["lp_real_loss"], power["lp"]),
@@ -2264,12 +2470,12 @@ def elements(design: Design) -> list:
                    "esr": esr_, "volts": volts,
                    "v_rating": v_rating(volts * VOLTAGE_MARGIN) if volts else 0.0}
             if kind == "R" and pad["db"] > 0:
-                row["watts"] = pad["watts_series"]
+                row["watts"] = pad_s
                 row["rating"] = rating(row["watts"])
             rows.append(row)
     zo = p["zobel"]
     if pad["db"] > 0:
-        burn = pad["watts_parallel"]
+        burn = pad_p
         rows.append({"branch": tr("Horn driver"), "pos": tr("Parallel"),
                      "what": tr("Resistor"), "ideal": fmt("R", pad["parallel"]),
                      "value": fmt("R", pad["parallel_real"]),
@@ -2593,9 +2799,10 @@ def part_power(design: Design, freqs=None) -> dict:
     `lp` and `hp` are the elements of the two ladders, in their order, with the `index` they have
     in `parts`; `pad_s` and `pad_p` are the two resistors of the L-pad, `zobel_r` and `zobel_c`
     the pair across the woofer, and every one of them says `amps`, `volts`, `watts` and `peak`.
-    The wattage of the pad resistors is kept at that of `pad_of`, which puts the whole power of
-    the amplifier in front of the pad: that is what they are bought for, and `elements` is where
-    the dialog reads them.
+    `pad_s` and `pad_p` are what the two resistors burn here, which is a small part of the
+    wattage `pad_of` puts in front of the pad because the flank of the high pass keeps the bass
+    out of them; `pad_watts` is where the dialog and the shop list decide which of the two a
+    resistor is bought for.
     """
     d = clamp(design)
     p = parts(d)
@@ -2827,12 +3034,12 @@ def warnings(design: Design) -> list:
         out.append(tr("The amplifier puts {w} W into this top while the horn driver takes "
                       "{p} W: the coil of the diaphragm will not last long.").format(
                           w=round(d.power_used), p=round(d.cd.power)))
-    pad = pad_of(d)
-    if pad["db"] > 0 and not rating(pad["watts_series"]):
+    pad = parts(d)["pad"]
+    series, _parallel = pad_watts(d)
+    if pad["db"] > 0 and not rating(series):
         out.append(tr("The series resistor of the pad burns {v} W at full power, more than "
                       "the biggest rating that is wound; take the level off in the "
-                      "amplifier instead.").format(v=round(pad["watts_series"] /
-                                                           POWER_MARGIN)))
+                      "amplifier instead.").format(v=round(series / POWER_MARGIN)))
     rows = elements(d)
     peak = max((float(row["volts"]) for row in rows), default=0.0)
     cap_max = CAP_VOLTAGES.get(d.cap_type, CAP_VOLTAGES["film"])
@@ -2879,7 +3086,7 @@ def summary(design: Design) -> list:
             (tr("Pattern frequency"), tr("{f} Hz").format(f=round(d.f_ctrl_used))),
             (tr("Cutoff"), tr("{f} Hz").format(f=round(r["cutoff"]))),
             (tr("Crossover"), tr("{f} Hz, {order}").format(
-                f=round(r["fx"]), order=str(ORDER_LABELS[d.order]))),
+                f=round(r["fx"]), order=str(ORDER_LABELS[d.order])) + optimized_note(d)),
             (tr("Attenuation"), tr("{v} dB").format(v=round(r["pad_db"], 1))),
             (tr("Low end -3 dB"), tr("{f} Hz").format(f=round(band["f3"], 1))),
             (tr("Sensitivity"), tr("{v} dB SPL {volts} V / 1 m").format(

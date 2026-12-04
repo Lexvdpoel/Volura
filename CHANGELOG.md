@@ -12,6 +12,15 @@ What changed in each version of Volura. Downloads are on the
   printed in one piece with the waveguide, and the rim, the hole in the front, the print split
   and the polar plots follow it. A rounded mouth diffracts less, so the pattern is smoother off
   axis.
+- **Optimize the crossover**: a new button on the Top cabinet page moves the value of every coil,
+  capacitor and the pad of a two-way top until the summed response follows the ideal
+  Linkwitz-Riley curve on these two drivers as closely as it can, then rounds them to values
+  you can buy and tries the neighbouring shop values. It runs in the background in about a
+  second, is only used when it is really flatter, and the summary says by how much
+  (*optimized: ripple 0.6 dB (textbook 0.8 dB)*). *Reset to textbook* puts the formula values
+  back; changing the drivers, order or crossover frequency does that too. With real crossover
+  parts on, the two pad resistors are now rated for what they really burn behind the high-pass
+  instead of the full amplifier power.
 - **Real crossover parts**: a two-way top can now be computed with the parts as they are
   bought instead of ideal ones. Switch on *compute the crossover with coils and capacitors of the shop* on the Top cabinet page and choose the
   wire the coils are wound in, air or ferrite cores, and film or electrolytic capacitors: every

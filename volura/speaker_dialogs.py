@@ -36,7 +36,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
 
 from . import (background, speaker_air as sa, speaker_box as sb, speaker_baffle,
                speaker_dsp as sdsp, speaker_horn as sh, speaker_hornload as shl,
-               speaker_schematic, speaker_sketch, speaker_top as st, theme)
+               speaker_optimize, speaker_schematic, speaker_sketch, speaker_top as st, theme)
 from .i18n import tr
 from .panels import note, swatch
 from .settings import flag, qsettings
@@ -617,7 +617,9 @@ def _top_design(o: dict, driver) -> st.Design:
     asks for the horn driver, the coverage and the crossover. A length, a crossover frequency,
     a pattern frequency or an attenuation of 0 is left for the rules of ``speaker_top``, and
     the box the woofer lives in is the one chosen on the Top page, not the cabinet type. The
-    waveguide opens on the baffle of the cabinet, so it always radiates into a half space.
+    waveguide opens on the baffle of the cabinet, so it always radiates into a half space. The
+    values a search found ride along in ``custom_parts``: they ask nothing of the fields and only
+    change the values the ladder of the books is built with.
     """
     return st.Design(driver.with_qts(), cd_named(o.get("cd")),
                      count=o.get("count", 1),
@@ -663,6 +665,7 @@ def _top_design(o: dict, driver) -> st.Design:
                      edge=o.get("edge", "square"),
                      edge_r=o.get("edge_r", 18.0),
                      recess=o.get("recess", 0.0),
+                     custom_parts=o.get("custom_parts"),
                      **_extras(o))
 
 
@@ -2778,6 +2781,9 @@ class SpeakerCabinetDialog(QDialog):
         self._pieces_timer.setSingleShot(True)
         self._pieces_timer.setInterval(PIECES_DELAY_MS)
         self._pieces_timer.timeout.connect(self._ask_pieces)
+        self._custom_parts = {}           # the values the search found, when the hand asked
+        self._tuned_at = None             # the fields those values were searched for
+        self._tune_job = None             # the search of the crossover that still runs, if any
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.setInterval(REFRESH_DELAY_MS)
@@ -3212,6 +3218,19 @@ class SpeakerCabinetDialog(QDialog):
                                  "loss; both take a little of the level off, and both have to be "
                                  "bought for what runs through them"))
         self.lossy.toggled.connect(self._changed)
+        self.b_tune = QPushButton(tr("Optimize the crossover"))
+        self.b_tune.setToolTip(tr("Look for the values of the coils, capacitors and pad "
+                                  "resistors that make the sum of the two branches as flat as "
+                                  "these drivers allow; what stands in the ladder stays in the "
+                                  "ladder"))
+        self.b_tune.clicked.connect(self._ask_tune)
+        self.b_untune = QPushButton(tr("Reset to textbook"))
+        self.b_untune.setToolTip(tr("Back to the values of the books: the parts, the drawing and "
+                                    "the shop list speak about the crossover of the tables again"))
+        self.b_untune.setEnabled(False)
+        self.b_untune.clicked.connect(self._reset_tune)
+        self.tune_note = note("")
+        self.tune_note.setWordWrap(True)
         self.wire = self._spin("wire", decimals=2, suffix=" mm")
         self.wire.setToolTip(tr("The diameter of the wire the coils are wound in; a thicker wire "
                                 "loses less but does not always find room on the bobbin"))
@@ -3253,6 +3272,12 @@ class SpeakerCabinetDialog(QDialog):
         lay.addRow(self.zobel)
         lay.addRow(self.bsc)
         lay.addRow(self.lossy)
+        tune_row = QHBoxLayout()
+        tune_row.addWidget(self.b_tune)
+        tune_row.addWidget(self.b_untune)
+        tune_row.addStretch(1)
+        lay.addRow(tune_row)
+        lay.addRow(self.tune_note)
         lay.addRow(tr("Wire diameter"), self.wire)
         lay.addRow(tr("Coil core"), self.core)
         lay.addRow(tr("Capacitors"), self.cap_type)
@@ -3937,6 +3962,12 @@ class SpeakerCabinetDialog(QDialog):
             except (TypeError, ValueError):
                 rate = sdsp.DEFAULT_FS       # "geen" in the file of somebody else
             self.dsp_page.set_sample_rate(rate)
+            # the values a search found belong to the fields of the last time, and those are
+            # exactly the ones that are being filled here, so they stay in force
+            self._custom_parts = speaker_optimize.from_text(
+                str(qsettings().value(SETTING + "custom_parts", "") or ""))
+            self._tuned_at = self._crossover_key() if self._custom_parts else None
+            self._show_tune_note()
         finally:
             self._sync = False
 
@@ -3994,6 +4025,7 @@ class SpeakerCabinetDialog(QDialog):
         q.setValue(SETTING + "port_touched", bool(self._touched_port))
         q.setValue(SETTING + "dsp", json.dumps(self.dsp_page.blocks()))
         q.setValue(SETTING + "dsp_fs", float(self.dsp_page.sample_rate()))
+        q.setValue(SETTING + "custom_parts", speaker_optimize.to_text(self._custom_parts))
         q.sync()
 
     # ------------------------------------------------------------------ what is asked
@@ -4010,6 +4042,10 @@ class SpeakerCabinetDialog(QDialog):
         o["mode"] = self.mode
         o["dsp"] = self.dsp_page.blocks()
         o["dsp_fs"] = self.dsp_page.sample_rate()
+        if self._custom_parts:
+            # the values a search found for this crossover; nothing in the fields changes them,
+            # a field that moves the curve takes them away again
+            o["custom_parts"] = dict(self._custom_parts)
         return o
 
     def design(self):
@@ -4370,6 +4406,11 @@ class SpeakerCabinetDialog(QDialog):
         self.tabs.setTabVisible(self._horn_tab, horn)
         self.tabs.setTabVisible(self._top_tab, top or hl_top)
         self.tabs.setTabVisible(self._hl_top_tab, hl_top)
+        # the search plays the two branches of a two-way top against one another; the crossover
+        # fields on this page also serve the horn-loaded top, whose model is another one
+        self.b_tune.setVisible(top)
+        self.b_untune.setVisible(top)
+        self.tune_note.setVisible(top)
         # the model of the horn-loaded top does not take the air and the cable yet
         self.tabs.setTabVisible(self._room_tab, not hl_top)
         # only the model of the box takes the hot coil so far
@@ -4537,6 +4578,7 @@ class SpeakerCabinetDialog(QDialog):
         if not self._sync and self.sender() in (self.port_kind, self.port_count,
                                                 self.port_area):
             self._touched_port = True
+        self._keep_tuned()
         self._enable_fields()
         self._show_room()
         self._timer.start()
@@ -4779,6 +4821,126 @@ class SpeakerCabinetDialog(QDialog):
 
         self._pieces_job = background.run(
             None, work, text=tr("Building the waveguide…"), can_cancel=False,
+            show_dialog=False, on_done=done, on_error=failed)
+
+    def _crossover_key(self):
+        """What an answer of the search belongs to: everything the curve was worked out from.
+
+        ``speaker_top.parts`` checks the five numbers of the crossover itself a second time, which
+        is what keeps an answer of yesterday out of a ladder of today. This is the key of the
+        dialog, and it is every field but the chain of the DSP, the mode of the dialog and the
+        answer of a search itself - the values that are in force cannot be a reason to drop
+        themselves. The box, its filter and the horn driver move the curve of the sum as much as a
+        coil does, and a search that is not about that curve has no meaning.
+        """
+        skip = ("custom_parts", "dsp", "dsp_fs", "mode")
+        return tuple(sorted((str(k), repr(v)) for k, v in self.options().items()
+                            if k not in skip))
+
+    def _keep_tuned(self):
+        """A field that changes the crossover takes the values of the search away with it.
+
+        The values a search found are the values of one curve; the moment a field moves the box,
+        the filter or the horn driver, that curve is another one and the ladder of the books is
+        the honest answer again. While the fields are filled by the program nothing is dropped:
+        the values and the fields come from the same setting and belong together.
+        """
+        if self._sync or not self._custom_parts:
+            return
+        if self._crossover_key() != self._tuned_at:
+            self._custom_parts = {}
+            self._tuned_at = None
+            self._show_tune_note()
+
+    def _tune_words(self, answer) -> str:
+        """The sentence under the button: how far the sum is off the curve of these drivers, with
+        the values of the books and with the ones the search found."""
+        return tr("off the curve of these drivers: {best} dB at its worst and {rms} dB on "
+                  "average, against {book} and {book_rms} with the values of the books").format(
+                      best=round(answer["max"]["shop"], 1), rms=round(answer["rms"]["shop"], 1),
+                      book=round(answer["max"]["book"], 1),
+                      book_rms=round(answer["rms"]["book"], 1))
+
+    def _show_tune_note(self):
+        """What the note under the button says about the values that are in force now, and which
+        of the two buttons that is worth for: the way back only has a door while the search is
+        what the crossover is built from."""
+        self.tune_note.setText(self._tune_words(self._custom_parts) if self._custom_parts else "")
+        self.b_untune.setEnabled(bool(self._custom_parts))
+
+    def _reset_tune(self):
+        """The hand asks for the values of the books back: forget the answer of the search.
+
+        What is dropped is the answer and nothing else - the fields of the crossover keep what
+        they say - so the parts, the drawing of the schematic and the list of the shop go back to
+        the ladder of the tables with the next recomputation. The answer is not remembered in the
+        settings either, so a dialog that is opened again starts from the books too.
+        """
+        if not self._custom_parts:
+            return                      # nothing to take back; the button is greyed out anyway
+        self._custom_parts, self._tuned_at = {}, None
+        self.b_untune.setEnabled(False)
+        self.tune_note.setText(tr("the values of the books are in the crossover again"))
+        self._changed()
+
+    def _ask_tune(self):
+        """Flatter values for this crossover are worth a second of searching: look in the
+        background.
+
+        The search works on the design of the fields and never on the screen, so an answer is only
+        trusted when the fields still say what they said when it started; a hand that kept moving
+        drops it and the note says what is in force now. An answer that is not worth a bag of new
+        resistors is said so plainly, because a search always finds something: then the values of
+        the books stay, and the one thing the dialog must never do is sell a tenth of a decibel as
+        an improvement.
+        """
+        if self._tune_job is not None and not self._tune_job.done:
+            return                      # one search at a time; the button waits
+        if not is_top(self.box.currentData()):
+            return                      # the search plays two branches; one driver has none
+        design = self._design if isinstance(self._design, st.Design) else None
+        if design is None:
+            return
+        design = design.with_(custom_parts=None)      # from the books, never from an answer
+        key = self._crossover_key()
+        self.b_tune.setEnabled(False)
+        self.b_untune.setEnabled(False)       # one search at a time, and no way back mid-way
+        self.tune_note.setText(tr("looking for flatter values…"))
+
+        def work(_report):
+            return speaker_optimize.tune(design)
+
+        def done(got):
+            self._tune_job = None
+            if not background.alive(self):
+                return
+            self.b_tune.setEnabled(True)
+            self.b_untune.setEnabled(bool(self._custom_parts))
+            if self._crossover_key() != key:
+                self._show_tune_note()           # the hand already went on to another design
+                return
+            if not speaker_optimize.helps(got):
+                self._custom_parts, self._tuned_at = {}, None
+                self.tune_note.setText(tr("the values of the books are already as flat as these "
+                                          "parts can make this crossover: {book} dB at its worst "
+                                          "and {book_rms} dB on average").format(
+                                              book=round(got["max"]["book"], 1),
+                                              book_rms=round(got["rms"]["book"], 1)))
+                return
+            self._custom_parts = got
+            self._tuned_at = key
+            self._show_tune_note()
+            self._changed()
+
+        def failed(exc):
+            self._tune_job = None
+            if background.alive(self):
+                self.b_tune.setEnabled(True)
+                self.b_untune.setEnabled(bool(self._custom_parts))
+                self.tune_note.setText(str(exc))
+
+        self._tune_job = background.run(
+            None, work, text=tr("Searching the crossover…"), can_cancel=False,
             show_dialog=False, on_done=done, on_error=failed)
 
     def _show_parts(self):

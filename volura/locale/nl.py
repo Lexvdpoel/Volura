@@ -5455,6 +5455,31 @@ TRANSLATIONS = {
     'the waveguide fits on the bed whole': 'de hoorn past in één stuk op het bed',
     '{n} pieces on the bed, joined with {joint}': '{n} stukken op het bed, verbonden met {joint}',
     'looking for a place on the bed…': 'ik zoek een plek op het bed…',
+    'Optimize the crossover': 'De crossover optimaliseren',
+    'Look for the values of the coils, capacitors and pad resistors that make the sum of the two '
+    'branches as flat as these drivers allow; what stands in the ladder stays in the ladder':
+        'De waarden van de spoelen, condensatoren en pad-weerstanden zoeken die de som van de '
+        'twee takken zo vlak mogelijk voor deze luidsprekers maken; wat er in de ladder staat, '
+        'blijft erin staan',
+    'looking for flatter values…': 'ik zoek vlakker waarden…',
+    'off the curve of these drivers: {best} dB at its worst and {rms} dB on average, against '
+    '{book} and {book_rms} with the values of the books':
+        'van de curve van deze luidsprekers af: {best} dB op zijn slechtst en {rms} dB in het '
+        'gemiddelde, tegen {book} en {book_rms} met de waarden uit het boek',
+    'the values of the books are already as flat as these parts can make this crossover: {book} '
+    'dB at its worst and {book_rms} dB on average':
+        'de waarden uit het boek zijn al zo vlak als deze onderdelen deze crossover kunnen maken: '
+        '{book} dB op zijn slechtst en {book_rms} dB in het gemiddelde',
+    'Reset to textbook': 'Terug naar het boek',
+    'Back to the values of the books: the parts, the drawing and the shop list speak about the '
+    'crossover of the tables again':
+        'Terug naar de waarden uit het boek: de onderdelen, de tekening en de boodschappenlijst '
+        'gaan weer over de crossover uit de tabellen',
+    'the values of the books are in the crossover again':
+        'de waarden uit het boek staan weer in de crossover',
+    ', optimized: ripple {v} dB (textbook {t} dB)':
+        ', geoptimaliseerd: {v} dB rimpel (boek {t} dB)',
+    'Searching the crossover…': 'De crossover doorzoeken…',
     'Branch': 'Tak',
     'What': 'Wat',
     'Design value': 'Waarde van het ontwerp',

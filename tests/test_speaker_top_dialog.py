@@ -8,6 +8,7 @@ the cabinet in the 3D model - and turning back to a vented box must leave part 1
 Searching a place on the bed for a waveguide takes seconds, so it runs in the background: the
 tests that are about that note ask for it by hand and wait for the answer, and the ones that
 are only about the sentence fake the pieces, so no test waits for geometry it does not need.
+The same is true of the search for a flatter crossover, which these tests also fake.
 
 Run with:  python -m pytest tests/test_speaker_top_dialog.py
 """
@@ -27,8 +28,8 @@ from PySide6.QtWidgets import QApplication, QDialog, QMessageBox  # noqa: E402
 from PySide6.QtGui import QImage  # noqa: E402
 
 import volura.app as app_module  # noqa: E402
-from volura import (speaker_baffle, speaker_box, speaker_dialogs, speaker_schematic,  # noqa: E402
-                    speaker_top, window_sheet)
+from volura import (speaker_baffle, speaker_box, speaker_dialogs,  # noqa: E402
+                    speaker_optimize, speaker_schematic, speaker_top, window_sheet)
 from volura.settings import qsettings  # noqa: E402
 from volura.speaker_top import CompressionDriver  # noqa: E402
 
@@ -393,6 +394,313 @@ def test_one_search_runs_at_a_time(no_speaker_settings, monkeypatch):
         QCoreApplication.processEvents()
         assert len(calls) == 1, "a search that already runs is started no second time"
         assert wait_pieces(dlg) == "the waveguide fits on the bed whole"
+
+
+# ------------------------------------------------------------------ the values of a search
+
+def tune_answer(design, factor: float = 1.1) -> dict:
+    """An answer of the search for this design: the ladder of the books with every value a little
+    off, so a test can see which parts the dialog really built with."""
+    d = speaker_top.clamp(design.with_(custom_parts=None))
+    parts = speaker_top.parts(d)
+
+    def scaled(elems):
+        out = []
+        for pos, kind, value in elems:
+            if kind == "LR":
+                out.append([pos, kind, [value[0] * factor, value[1]]])
+            else:
+                out.append([pos, kind, value * factor])
+        return out
+
+    pad = parts["pad"]
+    return {"fx": parts["fx"], "order": parts["order"], "woofer_ohm": parts["woofer_ohm"],
+            "cd_ohm": parts["cd_ohm"], "pad_db": pad["db"],
+            "lp": scaled(parts["lp"]), "hp": scaled(parts["hp"]),
+            "pad": {"db": pad["db"], "series": pad["series"] * factor,
+                    "parallel": pad["parallel"] * factor},
+            "max": {"book": 2.4, "best": 1.0, "shop": 1.1},
+            "rms": {"book": 1.2, "best": 0.4, "shop": 0.5}, "seconds": 0.7}
+
+
+def fake_search(monkeypatch, answer=None, helps: bool = True, seconds: float = 0.0):
+    """A search that hands out `answer` without solving anything, so a note can be tested in a
+    second; the answer of the design itself comes when none is given."""
+    calls = []
+
+    def tune(design):
+        calls.append(design)
+        if seconds:
+            import time
+            time.sleep(seconds)
+        return tune_answer(design) if answer is None else dict(answer)
+
+    monkeypatch.setattr(speaker_optimize, "tune", tune)
+    monkeypatch.setattr(speaker_optimize, "helps", lambda _answer: helps)
+    return calls
+
+
+def wait_tune(dlg) -> str:
+    """What the note says about the crossover, with the search in the background delivered."""
+    dlg._ask_tune()
+    job = dlg._tune_job
+    assert job is not None, "the search for flatter values did not start"
+    assert job.wait(), "the search for flatter values did not finish"
+    QCoreApplication.processEvents()
+    dlg._recompute()                            # the timer of the dialog has to have run
+    return dlg.tune_note.text()
+
+
+def ladder(dlg, tuned: bool = True) -> list:
+    """The parts of the crossover the fields of the dialog build now; without the values a search
+    found when `tuned` is False, so that a test sees the difference an answer makes."""
+    o = dlg.options()
+    if not tuned:
+        o = {k: v for k, v in o.items() if k != "custom_parts"}
+    return speaker_top.parts(speaker_dialogs.design_from_options(o))["lp_real"]
+
+
+def test_the_crossover_is_searched_in_the_background(no_speaker_settings, monkeypatch):
+    calls = fake_search(monkeypatch, seconds=0.3)
+    with speaker_dialog() as dlg:
+        top_fields(dlg)
+        dlg._recompute()
+        assert not dlg.b_tune.isHidden(), "a two-way top has two branches to balance"
+        assert not dlg.tune_note.isHidden()
+        dlg._ask_tune()
+        first = dlg._tune_job
+        assert first is not None
+        assert dlg.tune_note.text() == "looking for flatter values…"
+        assert not dlg.b_tune.isEnabled(), "one search at a time"
+        assert not dlg.b_untune.isEnabled(), "no way back while the search is still running"
+        dlg._ask_tune()
+        assert dlg._tune_job is first
+        assert first.wait() and calls, "the search ran in the background"
+        QCoreApplication.processEvents()
+        assert dlg.b_tune.isEnabled()
+        assert len(calls) == 1, "a search that already runs is started no second time"
+
+
+def test_an_answer_of_a_search_comes_into_the_ladder(no_speaker_settings, monkeypatch):
+    fake_search(monkeypatch)
+    with speaker_dialog() as dlg:
+        top_fields(dlg)
+        dlg._recompute()
+        books = speaker_top.parts(dlg.design())
+        note = wait_tune(dlg)
+        assert "off the curve of these drivers: 1.1 dB" in note
+        assert "against 2.4 and 1.2 with the values of the books" in note
+        assert dlg._custom_parts, "the values are in force now"
+        parts = speaker_top.parts(dlg.design())
+        assert ladder(dlg) != ladder(dlg, False), "the ladder is built with other values"
+        assert parts["lp"] == books["lp"], "the ladder of the books stays on the gray curve"
+        assert parts["hp_real"][-1][2] == pytest.approx(
+            speaker_top.preferred(dlg._custom_parts["pad"]["series"])), \
+            "the series resistor is one number everywhere"
+        got = speaker_schematic.bom(dlg.design())
+        want = speaker_schematic.bom(dlg.design().with_(custom_parts=None))
+        assert [r["value"] for r in got] != [r["value"] for r in want]
+
+
+def test_the_values_of_a_search_go_back_to_the_book_when_asked(no_speaker_settings, monkeypatch):
+    """An answer that does not please is no reason to keep the shop list that comes with it: the
+    button next to the search takes the values of the tables back into the crossover, the drawing
+    and the list. The door is only open while there is something to take back."""
+    fake_search(monkeypatch)
+    with speaker_dialog() as dlg:
+        top_fields(dlg)
+        dlg._recompute()
+        plain = ladder(dlg)
+        assert dlg.b_untune.text() == "Reset to textbook"
+        assert not dlg.b_untune.isEnabled(), "the books are already in force"
+        wait_tune(dlg)
+        assert ladder(dlg) != plain
+        assert not dlg.b_untune.isHidden() and dlg.b_untune.isEnabled()
+        dlg.b_untune.click()
+        assert dlg.tune_note.text() == "the values of the books are in the crossover again"
+        assert dlg._custom_parts == {} and dlg._tuned_at is None
+        assert "custom_parts" not in dlg.options()
+        assert ladder(dlg) == plain, "the ladder of the tables is built again"
+        assert not dlg.b_untune.isEnabled(), "nothing left to take back"
+        dlg._recompute()
+        assert dlg.design().custom_parts == {}, "the drawing and the list speak of the books"
+        got = speaker_schematic.bom(dlg.design())
+        want = speaker_schematic.bom(dlg.design().with_(custom_parts=None))
+        assert [r["value"] for r in got] == [r["value"] for r in want]
+        # and a button that is pressed while there is nothing to reset changes no word
+        note = dlg.tune_note.text()
+        dlg._reset_tune()
+        assert dlg.tune_note.text() == note
+        dlg.remember()
+    with speaker_dialog() as other:
+        assert other._custom_parts == {}, "a way back is not looked up again next time"
+        assert not other.b_untune.isEnabled()
+
+
+def test_the_answer_of_a_search_is_kept_in_the_document(no_speaker_settings, monkeypatch):
+    fake_search(monkeypatch)
+    with speaker_dialog() as dlg:
+        top_fields(dlg)
+        dlg._recompute()
+        wait_tune(dlg)
+        o = dlg.options()
+        assert o["custom_parts"]["fx"] == pytest.approx(dlg.design().fx_used)
+        d = speaker_dialogs.design_from_options(o)
+        assert speaker_top.parts(d)["lp_real"] == speaker_top.parts(dlg.design())["lp_real"]
+        # and a document without them is the top of the books again
+        plain = speaker_dialogs.design_from_options({k: v for k, v in o.items()
+                                                     if k != "custom_parts"})
+        assert speaker_top.parts(plain)["lp_real"] == ladder(dlg, False)
+
+
+def test_a_field_that_moves_the_curve_takes_the_values_of_the_books_back(
+        no_speaker_settings, monkeypatch):
+    fake_search(monkeypatch)
+    with speaker_dialog() as dlg:
+        top_fields(dlg)
+        dlg._recompute()
+        plain, fx = ladder(dlg), dlg.fx.value()
+        wait_tune(dlg)
+        assert ladder(dlg) != plain
+        dlg.fx.setValue(5000.0)                 # another crossover is another answer
+        assert dlg._custom_parts == {}
+        assert "custom_parts" not in dlg.options()
+        assert dlg.tune_note.text() == ""
+        dlg._recompute()
+        assert dlg.design().custom_parts == {}
+        assert dlg._tuned_at is None
+        dlg.fx.setValue(fx)                     # back to the crossover the search was about
+        assert ladder(dlg) == plain, "and the values of the books are back"
+
+
+def test_a_field_that_moves_no_ladder_still_takes_the_answer_away(
+        no_speaker_settings, monkeypatch):
+    fake_search(monkeypatch)
+    with speaker_dialog() as dlg:
+        top_fields(dlg)
+        dlg._recompute()
+        plain, vb = ladder(dlg), dlg.vb.value()
+        wait_tune(dlg)
+        assert ladder(dlg) != plain
+        dlg.vb.setValue(24.0)                   # the box moves, and with it the curve of the woofer
+        assert dlg._custom_parts == {}, "the search played against another curve"
+        dlg.vb.setValue(vb)
+        assert dlg._custom_parts == {}, "the answer is not looked back up in a drawer"
+        assert dlg.options().get("custom_parts") is None
+        assert ladder(dlg) == plain
+
+
+def test_a_search_that_finds_nothing_worth_ordering_says_so(no_speaker_settings, monkeypatch):
+    fake_search(monkeypatch, helps=False)
+    with speaker_dialog() as dlg:
+        top_fields(dlg)
+        dlg._recompute()
+        plain = ladder(dlg)
+        note = wait_tune(dlg)
+        assert "already as flat as these parts can make this crossover" in note
+        assert "2.4 dB at its worst and 1.2 dB on average" in note
+        assert dlg._custom_parts == {}
+        assert "custom_parts" not in dlg.options()
+        assert ladder(dlg) == plain, "the ladder of the books stays in force"
+
+
+def test_the_answer_of_another_design_does_not_come_back(no_speaker_settings, monkeypatch):
+    fake_search(monkeypatch, seconds=0.4)
+    with speaker_dialog() as dlg:
+        top_fields(dlg)
+        dlg._recompute()
+        plain, fx = ladder(dlg), dlg.fx.value()
+        dlg._ask_tune()
+        stale = dlg._tune_job
+        assert stale is not None
+        dlg.fx.setValue(5000.0)                 # the hand went on while it was searching
+        dlg._recompute()
+        assert stale.wait()
+        QCoreApplication.processEvents()
+        assert dlg._custom_parts == {}, "an answer of another crossover is no answer"
+        assert dlg.tune_note.text() == ""
+        assert dlg.b_tune.isEnabled()
+        dlg.fx.setValue(fx)
+        assert ladder(dlg) == plain, "the answer never came into the ladder"
+
+
+def test_a_search_that_cannot_finish_leaves_the_books_alone(no_speaker_settings, monkeypatch):
+    def broken(_design):
+        raise ZeroDivisionError("no curve to play against")
+
+    monkeypatch.setattr(speaker_optimize, "tune", broken)
+    with speaker_dialog() as dlg:
+        top_fields(dlg)
+        dlg._recompute()
+        plain = ladder(dlg)
+        dlg._ask_tune()
+        job = dlg._tune_job
+        assert job is not None and job.wait()
+        QCoreApplication.processEvents()
+        assert "no curve to play against" in dlg.tune_note.text()
+        assert dlg._custom_parts == {}
+        assert dlg.b_tune.isEnabled(), "a search that failed may be asked again"
+        assert ladder(dlg) == plain
+
+
+def test_the_values_of_a_search_are_kept_for_the_next_cabinet(no_speaker_settings, monkeypatch):
+    fake_search(monkeypatch)
+    with speaker_dialog() as dlg:
+        top_fields(dlg)
+        dlg._recompute()
+        plain = ladder(dlg)
+        wait_tune(dlg)
+        want, built = dict(dlg._custom_parts), ladder(dlg)
+        assert built != plain
+        dlg.remember()
+    with speaker_dialog() as other:
+        assert other._custom_parts == want, "the same top starts where this one stopped"
+        assert other._tuned_at is not None
+        assert "off the curve of these drivers" in other.tune_note.text()
+        other._recompute()
+        assert ladder(other) == built
+        other.fx.setValue(5000.0)               # but the fields of that other top decide
+        assert other._custom_parts == {}
+        assert ladder(other) == ladder(other, False)
+
+
+def test_a_cabinet_without_two_branches_offers_no_search(no_speaker_settings):
+    with speaker_dialog() as dlg:
+        dlg._set_data(dlg.box, "sealed")
+        dlg._enable_fields()
+        assert dlg.b_tune.isHidden(), "one driver has nothing to balance"
+        assert dlg.tune_note.isHidden()
+        dlg._set_data(dlg.box, "top")
+        dlg._enable_fields()
+        assert not dlg.b_tune.isHidden()
+        assert not dlg.tune_note.isHidden()
+
+
+def test_a_horn_loaded_top_offers_no_search_of_its_own(no_speaker_settings):
+    with speaker_dialog() as dlg:
+        top_fields(dlg)
+        dlg._set_data(dlg.box, "hl_top")
+        dlg._enable_fields()
+        assert dlg.b_tune.isHidden(), "the model of a horn is another one"
+        assert dlg.tune_note.isHidden()
+
+
+def test_a_search_is_only_asked_of_a_two_way_top(no_speaker_settings, monkeypatch):
+    """The button stands away for every other cabinet, and the search guards for it too: a cabinet
+    with one branch has no sum to flatten, and a search would play against nothing."""
+    asked = fake_search(monkeypatch)
+    with speaker_dialog() as dlg:
+        for kind in ("sealed", "vented", "hl_top"):
+            dlg._set_data(dlg.box, kind)
+            dlg._enable_fields()
+            dlg._recompute()
+            dlg._ask_tune()
+            assert dlg._tune_job is None, kind
+        assert asked == [], "nothing was searched for a cabinet without two branches"
+        top_fields(dlg)
+        dlg._recompute()
+        assert wait_tune(dlg) != ""
+        assert len(asked) == 1
 
 
 # ------------------------------------------------------------------ the answers

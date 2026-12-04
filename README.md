@@ -952,7 +952,14 @@ gets for free.
   which comes on the worksheet next to the panels, and whose list of parts to buy goes on
   the clipboard, and which can also be computed with the parts of the shop: coils in the wire
   and on the core you choose, and capacitors of film or electrolytic, with the wire, the
-  losses and the voltage to hold of every part beside them - and for a horn a cut through the
+  losses and the voltage to hold of every part beside them - and of which the values can be
+  searched for flatter ones, which moves the parts of both ladders, and the attenuation of the pad
+  with them, no further than a factor four from the values of the books and never out of the values
+  of the shop, against the curves of the two drivers themselves, and says in the same breath when
+  the difference is not worth a bag of new resistors; the found values walk over the values of the
+  shop until the curve is as flat as they can make it, a <b>Reset to textbook</b> button takes the
+  values of the books back, and the summary says beside the crossover which values are in force -
+  and for a horn a cut through the
   middle of the duct;
   the panels go on the worksheet or into the model as an assembled 3D preview with dummy drivers,
   where a top also shows its mounted waveguide and the printed pieces that fit the bed; a

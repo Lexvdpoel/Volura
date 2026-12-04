@@ -636,6 +636,40 @@ def test_a_pad_that_burns_more_than_a_resistor_is_wound_for_is_still_on_the_list
     assert set(symbols(ss.schematic(hot, labels=False))) == {p["ref"] for p in net} | {"amp"}
 
 
+def test_the_pad_is_bought_for_what_the_ladder_burns_in_it():
+    """With the losses of the shop on the ladder is solved, and the two resistors of the pad are
+    bought for what the pink spectrum really burns in them: the steep flank of the high pass keeps
+    nearly all the power out of them, so the same pad comes back for a small part of the wattage.
+    With the ideal parts nothing is known of the ladder and the worst case of the pad stands."""
+    hot = st.Design(DRV, CD, box="sealed", alignment="manual", vb=35.0, qtc=0.7, filters=False,
+                    power=120.0, order="LR4", pad=12.0, wire=1.0)
+    solved = {p["ref"]: p for p in ss.netlist(hot.with_(lossy=True))}
+    pads = [ref for ref, p in solved.items() if str(p["role"]).startswith("pad")]
+    assert len(pads) == 2, "a pad of 12 dB is two resistors"
+    ideal = {r["ref"]: r for r in ss.bom(hot)}
+    lossy = {r["ref"]: r for r in ss.bom(hot.with_(lossy=True))}
+    series, parallel = (st.pad_watts(hot),
+                        st.pad_watts(hot.with_(lossy=True), st.part_power(hot.with_(lossy=True))))
+    assert [ideal[ref]["watts"] for ref in pads] == [series[0], series[1]]
+    assert [lossy[ref]["watts"] for ref in pads] == pytest.approx([parallel[0], parallel[1]])
+    for ref in pads:
+        assert lossy[ref]["watts"] < ideal[ref]["watts"], "the ladder keeps power out of the pad"
+        assert 0.0 < lossy[ref]["watts"] <= st.POWER_RATINGS[-1]
+        assert lossy[ref]["rating"] in st.POWER_RATINGS
+    # the worst case of the series resistor is bigger than anything the shop winds, so the ideal
+    # list asks for a resistor that does not exist while the solved ladder comes away with one
+    assert ideal[pads[0]]["watts"] > st.POWER_RATINGS[-1] and ideal[pads[0]]["rating"] == 0.0
+    # every other part of the ladder is bought exactly as before, and a top without a pad has
+    # nothing to buy a wattage for at all
+    other = [ref for ref in ideal if ref not in pads]
+    assert [(ideal[ref]["rating"], ideal[ref]["watts"]) for ref in other] == \
+        [(lossy[ref]["rating"], lossy[ref]["watts"]) for ref in other]
+    quiet = FLAT.with_(power=120.0, lossy=True)
+    assert st.parts(quiet)["pad"]["db"] <= 0.001, "these drivers need no pad"
+    assert ss.bom(quiet) and all(row["watts"] == 0.0 for row in ss.bom(quiet))
+    assert st.pad_watts(quiet) == st.pad_watts(quiet.with_(lossy=False)) == (0.0, 0.0)
+
+
 @pytest.mark.parametrize("design,name", VARIANTS, ids=[n for _d, n in VARIANTS])
 def test_the_shop_list_shops_for_parts_and_not_for_drivers(design, name):
     """one row per part in the order of the signal, nothing for the two drivers, and the value
@@ -656,14 +690,25 @@ def test_the_shop_list_shops_for_parts_and_not_for_drivers(design, name):
 @pytest.mark.parametrize("design,name", VARIANTS, ids=[n for _d, n in VARIANTS])
 def test_the_shop_list_of_real_parts_adds_wire_and_voltage(design, name):
     """A coil says in what wire it is wound and a capacitor what voltage it has to hold; the
-    value, the rating and the watts of the row keep saying what they always said, and with the
-    ideal parts of the default neither of the two new numbers is said at all."""
+    value, the rating and the watts of the row keep saying what they always said - except for the
+    two resistors of the pad, whose wattage the solved ladder knows better than the worst case of
+    the pad alone - and with the ideal parts of the default neither of the two new numbers is
+    said at all."""
     ideal = ss.bom(design.with_(power=120.0))
     assert all(row["wire"] == 0.0 and row["v_rating"] == 0.0 for row in ideal)
     lossy = ss.bom(design.with_(lossy=True, wire=1.0, power=120.0))
     assert [row["ref"] for row in lossy] == [row["ref"] for row in ideal]
-    assert [(row["value"], row["rating"], row["watts"]) for row in lossy] == \
-        [(row["value"], row["rating"], row["watts"]) for row in ideal]
+    solved = ss.netlist(design.with_(lossy=True, wire=1.0, power=120.0))
+    pads = {p["ref"] for p in solved if str(p["role"]).startswith("pad")}
+    for want, got in zip(ideal, lossy):
+        assert got["value"] == want["value"]
+        if want["ref"] in pads:
+            # the ladder keeps nearly all the power out of the pad, and a smaller burn fits a
+            # size the shop really has
+            assert got["watts"] <= want["watts"]
+            assert got["rating"] == (st.rating(got["watts"]) if got["watts"] > 0.0 else 0.0)
+        else:
+            assert (got["rating"], got["watts"]) == (want["rating"], want["watts"])
     coils = [row for row in lossy if row["kind"] == "L"]
     caps = [row for row in lossy if row["kind"] == "C"]
     assert coils and caps, name

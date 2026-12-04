@@ -113,6 +113,9 @@ def netlist(design: st.Design) -> list:
     d = st.clamp(design)
     p = st.parts(d)
     pad, zo = p["pad"], p["zobel"]
+    # the wattage the two resistors of the pad are bought for: with the losses of the ladder on,
+    # that is what the crossover burns in them and not the worst case of the pad alone
+    series_w, parallel_w = st.pad_watts(d) if pad["db"] > 0.001 else (0.0, 0.0)
     nodes = {0: IN_P, 1: IN_M}            # the amplifier is there before anything is wired
     free = [2]
     counted: dict = {}
@@ -155,7 +158,7 @@ def netlist(design: st.Design) -> list:
                 add("R", r, top, down, "bsc_r", branch, "s")
             else:
                 role = "pad_s" if i == pad_at else "filter"
-                watts = pad["watts_series"] if i == pad_at else 0.0
+                watts = series_w if i == pad_at else 0.0
                 add(kind, value, top, down, role, branch, "s",
                     st.rating(watts) if watts > 0.0 else 0.0)
             top = down
@@ -177,7 +180,7 @@ def netlist(design: st.Design) -> list:
         # the resistor the pad puts across the horn driver: with the one in series it takes the
         # dB off, and it is the load of the high pass, exactly as in `speaker_top.network`
         add("R", pad["parallel_real"], t, 1, "pad_p", "hp", "p",
-            st.rating(pad["watts_parallel"]) if pad["watts_parallel"] > 0.0 else 0.0)
+            st.rating(parallel_w) if parallel_w > 0.0 else 0.0)
     # an LR2 plays its horn branch in reverse (`speaker_top.ORDERS`): the + of the horn driver
     # goes to the return and its - to the line, or the two branches cancel at the crossover
     add("horn", p["cd_ohm"], t, 1, "driver", "hp", "", le=1e3 * d.cd.le)["reverse"] = (
@@ -233,13 +236,17 @@ def bom(design: st.Design) -> list:
     is the W a resistor is bought for - 0 when nothing burns enough to ask for one, which is
     also what `speaker_top.elements` says. `watts` is what the part burns at the power of the
     design, with the margin of `speaker_top.POWER_MARGIN` that `speaker_top.pad_of` already
-    carries. With the lossy parts of `speaker_top` on, a coil also knows the wire it is wound in
+    carries; for the two resistors of the pad it is `speaker_top.pad_watts`, which is that worst
+    case with the ideal parts and what the ladder really burns with the losses of the shop on.
+    With the lossy parts of `speaker_top` on, a coil also knows the wire it is wound in
     (`wire`) and a capacitor the voltage it has to hold (`v_rating`), which is what a capacitor
     is bought for; both stay 0 when the parts are the ideal ones.
     """
     d = st.clamp(design)
-    pad = st.parts(d)["pad"]
     power = st.part_power(d)
+    # the W the two resistors of the pad are bought for; what `part_power` just gave is exactly
+    # what `pad_watts` needs when the losses of the ladder are on, so nothing is solved twice
+    series_w, parallel_w = st.pad_watts(d, power)
     caps = {b: [r for r in power.get(b, []) if r["kind"] == "C"] for b in ("lp", "hp")}
     used = {"lp": 0, "hp": 0}
     rows = []
@@ -247,8 +254,7 @@ def bom(design: st.Design) -> list:
         if part["kind"] in DRIVERS:
             continue
         role = part["role"]
-        watts = pad["watts_series"] if role == "pad_s" else (
-            pad["watts_parallel"] if role == "pad_p" else 0.0)
+        watts = series_w if role == "pad_s" else (parallel_w if role == "pad_p" else 0.0)
         wire = peak = 0.0
         if d.lossy and part["kind"] == "L":
             wire = d.wire

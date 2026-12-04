@@ -19,6 +19,10 @@ the subsonic filter of the box stands in front of both branches.
 the model of part 1; the offset of the horn driver is a delay without a change in level; the
 finished curve stays finite, also for a driver whose numbers are all blank.
 
+*The values of a search.* ``speaker_optimize`` may hand the builder better values for the very
+same ladder; they come into the parts of the shop and into the curve that is built, never into
+the gray curve of the books, and an answer that is not about this exact crossover is dropped.
+
 Run with:  python -m pytest tests/test_speaker_top.py
 """
 import math
@@ -448,12 +452,23 @@ def test_the_rating_of_a_capacitor_is_the_smallest_that_holds():
 
 
 def test_the_pad_resistors_are_bought_for_what_the_amplifier_puts_in_them():
+    """With the ideal parts the worst case of `pad_of` is all one knows about the power in front
+    of the pad; with the losses of the shop on the ladder is solved and the two resistors are
+    bought for what really burns in them, which is a small part of that."""
     for d in (BASE.with_(pad=6.0), BASE.with_(pad=6.0, lossy=True, wire=0.4, power=120.0)):
-        pad = st.pad_of(d)
         rows = [row for row in st.elements(d) if row["what"] == st.WHAT_LABELS["R"]]
-        assert [row["watts"] for row in rows] == [pad["watts_series"], pad["watts_parallel"]]
-        assert [row["rating"] for row in rows] == [st.rating(pad["watts_series"]),
-                                                  st.rating(pad["watts_parallel"])]
+        assert [row["watts"] for row in rows] == list(st.pad_watts(d))
+        assert [row["rating"] for row in rows] == [st.rating(w) for w in st.pad_watts(d)]
+    real = BASE.with_(pad=6.0, lossy=True, wire=0.4, power=120.0)
+    worst = [st.pad_of(real)["watts_series"], st.pad_of(real)["watts_parallel"]]
+    assert list(st.pad_watts(real.with_(lossy=False))) == worst
+    burn = st.pad_watts(real)
+    assert burn[0] < worst[0] and burn[1] < worst[1]
+    # the heat of `part_power` is taken as it is when it is already there
+    assert st.pad_watts(real, st.part_power(real)) == pytest.approx(burn)
+    # and a top without a pad has no resistor to buy a wattage for, lossy or not
+    assert st.pad_watts(FLAT) == (0.0, 0.0)
+    assert st.pad_watts(FLAT.with_(lossy=True)) == (0.0, 0.0)
 
 
 def test_a_higher_crest_factor_asks_for_a_higher_capacitor():
@@ -562,6 +577,33 @@ def test_the_box_of_the_woofer_carries_the_crossover_instead_of_its_own_filters(
     assert bd.lowpass_used == 0.0
     assert bd.hipass_used == 0.0
     assert bd.count == BASE.count
+
+
+def test_the_box_of_the_woofer_is_worked_out_once_for_one_design(monkeypatch):
+    """Part 1 has to search for the volume and the tuning a design does not carry, and one curve of
+    the top asks for that same box from five sides at once. The answer is remembered, so that the
+    search behind a button costs one alignment and not five - and a design that does carry its
+    volume gets its box from that one instead."""
+    calls = []
+    real = sb.align
+
+    def counting(design):
+        calls.append(design)
+        return real(design)
+
+    monkeypatch.setattr(sb, "align", counting)
+    st._TOP_BOXES.clear()
+    empty = BASE.with_(vb=0.0)
+    first = st.box_design(empty)
+    assert calls, "a design without a volume lets part 1 look for one"
+    for _ in range(4):
+        assert st.box_design(empty) is first, "the box of a design is the same box"
+    assert len(calls) == 1, "remembered, not searched again"
+    assert st.box_design(empty, aligned=False) is not first, "another question, another answer"
+    assert st.box_design(BASE).vb == pytest.approx(BASE.vb)
+    assert len(calls) == 1, "a design that carries its volume is never aligned at all"
+    assert st.box_design(empty.with_(vb=12.0)) is not first, "another volume, another box"
+    assert len(calls) == 1, "and that one carries its volume too"
 
 
 # ---------------------------------------------------------------------- the two branches
@@ -1425,3 +1467,213 @@ def test_a_compact_top_builds_the_port_of_its_woofer_box(kind):
     assert cab["port"] is not None and cab["port_layout"] != "refused", kind
     assert st.box_design(d).fb <= 1.6 * find_driver("PA460-8").fs + 0.5
     assert not [w for w in st.warnings(d) if "nothing of it is built" in w]
+
+
+# ------------------------------------------------------------------ the values of a search
+
+def answer_of(design, **changes) -> dict:
+    """The shape of an answer of ``speaker_optimize`` for this design, with the values of the
+    books in it; a test then changes one number of it to see what the builder makes of that."""
+    p = st.parts(st.clamp(design))
+    raw = {"fx": p["fx"], "order": p["order"], "woofer_ohm": p["woofer_ohm"],
+           "cd_ohm": p["cd_ohm"], "pad_db": p["pad"]["db"],
+           "lp": [list(e) for e in p["lp"]], "hp": [list(e) for e in p["hp"]],
+           "pad": {"db": p["pad"]["db"], "series": p["pad"]["series"],
+                   "parallel": p["pad"]["parallel"]}}
+    raw.update(changes)
+    return raw
+
+
+def of_shop(kind, value):
+    """one value as the builder rounds it: a coil in its steps of 0.01 mH, everything else in the
+    series the parts are bought in"""
+    if kind == "LR":
+        return (st.coil(value[0]), st.preferred(value[1]))
+    return st.coil(value) if kind == "L" else st.preferred(value)
+
+
+def test_the_values_of_a_search_come_into_the_ladder_of_the_shop():
+    d = BASE.with_(lossy=True)
+    books = st.parts(d)
+    ans = answer_of(d)
+    ans["lp"][0][2] = books["lp"][0][2] * 1.2
+    ans["hp"][0][2] = books["hp"][0][2] * 0.9
+    got = st.parts(d.with_(custom_parts=ans))
+    assert got["lp_real"][0][2] == pytest.approx(of_shop(books["lp"][0][1],
+                                                         books["lp"][0][2] * 1.2))
+    assert got["hp_real"][0][2] == pytest.approx(of_shop(books["hp"][0][1],
+                                                         books["hp"][0][2] * 0.9))
+    assert got["lp_real"][1:] == books["lp_real"][1:], "the rest of the ladder is what it was"
+    assert got["lp"] == books["lp"] and got["hp"] == books["hp"], \
+        "the ladder of the books goes on telling what the books said"
+    assert got["hp_real"][-1] == ("s", "R", st.preferred(books["pad"]["series"])), \
+        "the series resistor of the pad is one number in the ladder and in the shop list"
+
+
+def test_the_summary_says_when_the_crossover_plays_on_optimized_values():
+    """The row of the crossover is the one place of a printed document that tells the builder the
+    ladder is not the ladder of the tables: the sentence is there while an answer of a search is in
+    force and carries the numbers of that answer, and it is gone for the books, for an answer of an
+    older document that has no numbers, and for numbers that are no numbers."""
+    d = BASE.with_(lossy=True)
+    row = dict(st.summary(d))["Crossover"]
+    assert "optimized" not in row and st.optimized_note(d) == ""
+    assert not st.parts(d)["tuned"], "the books are in force"
+    ans = answer_of(d, max={"book": 0.8, "best": 0.6, "shop": 0.61},
+                    rms={"book": 0.4, "best": 0.3, "shop": 0.3})
+    tuned = d.with_(custom_parts=ans)
+    assert st.parts(tuned)["tuned"], "the answer is what the top is built from"
+    assert st.optimized_note(tuned) == ", optimized: ripple 0.6 dB (textbook 0.8 dB)"
+    got = dict(st.summary(tuned))["Crossover"]
+    assert got.startswith(row) and got.endswith(st.optimized_note(tuned))
+    for junk in (answer_of(d), answer_of(d, max={"book": 0.8}),
+                 answer_of(d, max={"book": "eight", "shop": 0.6}),
+                 answer_of(d, max={"book": float("nan"), "shop": 0.6}),
+                 answer_of(d, max={"book": 0.8, "shop": None}),
+                 answer_of(d, max={"book": 0.8, "shop": float("inf")})):
+        assert st.optimized_note(d.with_(custom_parts=junk)) == "", junk
+
+
+def test_the_values_of_a_search_move_the_sum_and_not_the_gray_curve():
+    d = BASE.with_(lossy=True)
+    ans = answer_of(d)
+    ans["lp"][0][2] = st.parts(d)["lp"][0][2] * 1.3
+    f = np.geomspace(80.0, 16000.0, 240)
+    plain = st.response(d, freqs=f)
+    tuned = st.response(d.with_(custom_parts=ans), freqs=f)
+    assert np.allclose(tuned["spl_ideal"], plain["spl_ideal"]), "the target curve is the books'"
+    assert not np.allclose(tuned["spl"], plain["spl"]), "the curve that is built is another one"
+    assert st.parts(d.with_(custom_parts=ans))["fx"] == st.parts(d)["fx"], \
+        "an answer never moves the crossover it was searched for"
+
+
+def test_an_answer_of_another_crossover_leaves_the_books_in_place():
+    d = BASE.with_(lossy=True)
+    books = st.parts(d)
+    other_order = "LR2" if books["order"] == "LR4" else "LR4"
+    for key, junk in (("fx", books["fx"] * 1.02), ("order", other_order),
+                      ("woofer_ohm", books["woofer_ohm"] + 0.5),
+                      ("cd_ohm", books["cd_ohm"] + 0.5),
+                      ("pad_db", books["pad"]["db"] + 0.5),
+                      ("fx", float("nan")), ("fx", "four thousand"), ("fx", None)):
+        ans = answer_of(d, **{key: junk})
+        got = st.parts(d.with_(custom_parts=ans))
+        assert got["lp_real"] == books["lp_real"], (key, junk)
+        assert got["pad"] == books["pad"], (key, junk)
+    ans = answer_of(d)
+    del ans["fx"]
+    assert st.parts(d.with_(custom_parts=ans))["lp_real"] == books["lp_real"], "a key must be all"
+
+
+def test_an_answer_of_another_ladder_leaves_the_books_in_place():
+    d = BASE.with_(lossy=True)
+    books = st.parts(d)
+    broken = [("hp", books["hp"][:-1]), ("lp", books["lp"][:-1]),
+              ("hp", [list(e) for e in books["hp"]][::-1]),
+              ("lp", [["s", "C", 4.0]] + [list(e) for e in books["lp"][1:]])]
+    for key, rows in broken:
+        ans = answer_of(d, **{key: rows})
+        assert st.parts(d.with_(custom_parts=ans))["lp_real"] == books["lp_real"], (key, rows)
+    for junk in (0.0, -3.0, float("nan"), "copper", None, []):
+        ans = answer_of(d)
+        ans["lp"][0][2] = books["lp"][0][2] * 1.2       # a value that is good
+        ans["lp"][1][2] = junk                          # and one that is not
+        got = st.parts(d.with_(custom_parts=ans))
+        assert got["lp_real"][0][2] == pytest.approx(of_shop(books["lp"][0][1],
+                                                            books["lp"][0][2] * 1.2)), \
+            "the answer is not dropped for one element"
+        assert got["lp_real"][1] == books["lp_real"][1], junk
+
+
+def test_a_pad_without_two_resistors_is_no_pad_to_build():
+    d = BASE.with_(lossy=True)
+    books = st.parts(d)
+    assert books["pad"]["db"] > 0.001, "these drivers have a pad, or this test says nothing"
+    for pad in ({"db": books["pad"]["db"], "series": books["pad"]["series"]},
+                {"db": books["pad"]["db"], "series": 0.0, "parallel": 30.0},
+                {"db": books["pad"]["db"], "series": float("nan"), "parallel": 30.0},
+                {"db": 0.0, "series": 30.0, "parallel": 30.0},
+                {}):
+        ans = answer_of(d, pad=pad)
+        got = st.parts(d.with_(custom_parts=ans))
+        assert got["lp_real"] == books["lp_real"], pad
+        assert got["pad"] == books["pad"], pad
+
+
+def test_a_pad_of_a_search_keeps_the_attenuation_it_was_built_for():
+    d = BASE.with_(lossy=True)
+    books = st.parts(d)
+    ans = answer_of(d)
+    got = st.parts(d.with_(custom_parts=ans))["pad"]
+    assert got["tuned_db"] == pytest.approx(books["pad"]["db"])
+    assert got["db"] == pytest.approx(books["pad"]["db"]), "the key of the pad stays the books'"
+    assert got["series_real"] == st.preferred(books["pad"]["series"])
+    assert got["parallel_real"] == st.preferred(books["pad"]["parallel"])
+    assert got["watts_series"] == pytest.approx(books["pad"]["watts_series"])
+    assert got["watts_parallel"] == pytest.approx(books["pad"]["watts_parallel"])
+
+
+def test_a_top_without_a_pad_carries_an_answer_without_resistors():
+    d = FLAT.with_(lossy=True)
+    books = st.parts(d)
+    assert books["pad"]["db"] <= 0.001, "these drivers need no pad"
+    assert books["hp"][-1][1] != "R", "and so the high pass ends without one"
+    ans = answer_of(d, pad={"db": 0.0, "series": 0.0, "parallel": 0.0})
+    ans["lp"][0][2] = books["lp"][0][2] * 1.1
+    got = st.parts(d.with_(custom_parts=ans))
+    assert got["lp_real"][0][2] == pytest.approx(of_shop(books["lp"][0][1],
+                                                         books["lp"][0][2] * 1.1))
+    assert got["hp_real"][-1][1] != "R"
+    assert got["pad"]["watts_series"] == 0.0 == got["pad"]["watts_parallel"]
+    assert st.pad_watts(d.with_(custom_parts=ans)) == (0.0, 0.0)
+
+
+@pytest.mark.parametrize("junk", (None, {}, [], "coils", 4.0, {"lp": "no"},
+                                 {"lp": [], "hp": []}, {"lp": [[]], "hp": [[]]}))
+def test_junk_in_the_values_of_a_search_is_no_answer(junk):
+    d = BASE.with_(lossy=True)
+    books = st.parts(d)
+    got = st.parts(d.with_(custom_parts=junk))
+    assert got["lp_real"] == books["lp_real"]
+    assert got["hp_real"] == books["hp_real"]
+    assert "tuned_db" not in got["pad"]
+
+
+def test_what_comes_out_of_a_search_is_what_the_shop_has():
+    """A search snaps its values before it reports them, but a document is a place where a hand
+    has been: the builder rounds every value it takes, so that nothing is ordered that no spool
+    and no box of the series carries."""
+    def odd(design):
+        ans = answer_of(design)
+        for row in ans["lp"] + ans["hp"]:
+            if row[1] == "LR":
+                row[2] = [row[2][0] * 1.037, row[2][1] * 0.913]
+            else:
+                row[2] = row[2] * 1.037
+        return ans
+
+    for d in (BASE.with_(lossy=True), BASE.with_(lossy=True, bsc=True, space="edges")):
+        got = st.parts(d.with_(custom_parts=odd(d)))
+        for _pos, kind, value in got["lp_real"] + got["hp_real"]:
+            assert value == pytest.approx(of_shop(kind, value), rel=1e-9), \
+                "a part is a value the shop has"
+        pad = got["pad"]
+        assert pad["series_real"] == pytest.approx(st.preferred(pad["series_real"]), rel=1e-9)
+        assert pad["parallel_real"] == pytest.approx(st.preferred(pad["parallel_real"]), rel=1e-9)
+        assert got["hp_real"][-1][2] == pytest.approx(pad["series_real"], rel=1e-9)
+
+
+def test_the_answer_of_a_search_does_not_make_another_top():
+    """The values are not a field of the shape of the box: a design that carries them is the same
+    design as the one that does not, so every comparison and every cache of the program keeps
+    working, and only the parts of the shop are another ones."""
+    d = BASE.with_(lossy=True)
+    ans = answer_of(d)
+    held = d.with_(custom_parts=ans)
+    assert st._top_key(held) == st._top_key(d)
+    assert st.pad_need(held) == st.pad_need(d) and st.pad_of(held)["db"] == st.pad_of(d)["db"]
+    assert st.clamp(held).custom_parts == ans, "and it survives the clamp on the way in"
+    assert st.Design(d.driver, d.cd, **{k: getattr(d, k) for k in st._DESIGN_FIELDS}
+                     ).custom_parts == {}, "a design starts without an answer"
+    assert d.with_(custom_parts=None).custom_parts == {}
+    assert d.with_(custom_parts="nothing").custom_parts == {}
