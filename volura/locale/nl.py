@@ -5069,14 +5069,55 @@ TRANSLATIONS = {
         'bekleed de achterwand, het deksel en één zijwand met {mm} mm vilt of schuim, {a} m2; houd de poort en de ruimte aan zijn einde vrij',
     'line the back, the lid and one side with {mm} mm of felt or foam, {a} m2; keep the radiator and the room around it free':
         'bekleed de achterwand, het deksel en één zijwand met {mm} mm vilt of schuim, {a} m2; houd de radiator en de ruimte eromheen vrij',
-    'The air inside rings at {f} Hz over the {axis}, where the low-pass of {lp} Hz has only begun to cut, and the port lets it out: line the walls ({a} m2) or lower the low-pass.':
-        'De lucht binnenin resoneert op {f} Hz over de {axis}, waar het laagdoorlaatfilter van {lp} Hz pas net begint te snijden, en de poort laat het naar buiten: bekleed de wanden ({a} m2) of zet het laagdoorlaatfilter lager.',
+    'The air inside rings at {f} Hz over the {axis}, where the low-pass of {lp} Hz has only begun to cut, and {way} lets it out: damp the walls ({a} m2) or lower the low-pass.':
+        'De lucht binnenin resoneert op {f} Hz over de {axis}, waar het laagdoorlaatfilter van {lp} Hz pas net begint te snijden, en {way} laat het naar buiten: demp de wanden ({a} m2) of zet het laagdoorlaatfilter lager.',
     'line the first third of the path from the closed end, floor and ceiling, with {mm} mm of felt: {a} m2':
         'bekleed het eerste derde van het pad vanaf het gesloten einde, vloer en plafond, met {mm} mm vilt: {a} m2',
     'fill the chamber behind the cone loosely, about {v} litre; leave the horn bare':
         'vul de kamer achter de conus losjes, ongeveer {v} liter; laat de hoorn zelf kaal',
     'line the back, the lid and one side with {mm} mm of felt or foam, {a} m2; keep the port and the waveguide free':
         'bekleed de achterwand, het deksel en één zijwand met {mm} mm vilt of schuim, {a} m2; houd de poort en de golfgeleider vrij',
+    'the two side walls': 'de twee zijwanden',
+    'the front and the back': 'de voorwand en de achterwand',
+    'the bottom and the top': 'de bodem en het deksel',
+    'the walls on all sides': 'de wanden rondom',
+    'axial': 'axiaal',
+    'tangential': 'tangentaal',
+    'oblique': 'schuin',
+    'the middle of the {axis} ({mm} mm from either wall)':
+        'het midden van de {axis} ({mm} mm van beide wanden)',
+    '{mm} from the wall over the {axis}':
+        '{mm} vanaf de wand over de {axis}',
+    'the mouth of the box': 'de mond van de kast',
+    'the cone of the driver itself': 'de kegel van de luidspreker zelf',
+    'The note {n} at {f} Hz is the one that comes out the most: the cone drives it for {d} and {way} lets {p} of it out, so damp {where} first.':
+        'De toon {n} van {f} Hz komt het hardst naar buiten: de kegel drijft hem voor {d} aan en {way} laat er {p} van uit, dus demp {where} eerst.',
+    'The air of the note {n} of {f} Hz moves fastest at {where}: a free-hanging layer of felt or foam there does more than the same material against the walls, and those walls only work from {hz} Hz.':
+        'De lucht van de toon {n} van {f} Hz beweegt het snelst bij {where}: daar doet een vrijhangende laag vilt of schuim meer dan dezelfde stof tegen de wanden, en die wanden werken pas vanaf {hz} Hz.',
+    'The cone drives the note {n} of this box for {d} and {way} lets {p} of it out, but {f} Hz stands above the {top} Hz this box plays: the filter already has it, so the damping of the summary is enough.':
+        'De kegel drijft de toon {n} van deze kast voor {d} aan en {way} laat er {p} van uit, maar {f} Hz ligt boven de {top} Hz die deze kast speelt: het filter pakt hem al, dus de demping uit het overzicht volstaat.',
+    'the cone and the mouth of this box lie where the notes of its air have their nodes: it drives none of them and lets none of them out, so the damping of the summary is enough as it is':
+        'de kegel en de mond van deze kast liggen waar de tonen van haar lucht een knoop hebben: geen van ze wordt aangedreven of naar buiten gelaten, dus de demping uit het overzicht is al goed zoals ze is',
+    'A box without a mouth lets its notes out through the cone of its own driver, so the advice above holds for it just as much: {fill}':
+        'Een kast zonder mond laat zijn tonen door de kegel van zijn eigen luidspreker naar buiten, dus het advies hierboven geldt er net zo goed voor: {fill}',
+    '{mm} mm of felt or foam only reaches the notes of {f} Hz and up, where a quarter of the wavelength fits in it; for the note of {low} Hz that quarter is {need} mm of material: what works better is a box whose note falls out of the band, or a filter that cuts it.':
+        '{mm} mm vilt of schuim reikt alleen tot tonen van {f} Hz en hoger, waar een kwart van de golflengte erin past; voor de toon van {low} Hz is dat kwart {need} mm materiaal: wat beter werkt is een kast waarvan de toon buiten de band valt, of een filter die hem afsnijdt.',
+    'Standing waves': 'Staande golven',
+    'Hz': 'Hz',
+    'Numbers': 'Getallen',
+    'Axis': 'As',
+    'Out': 'Naar buiten',
+    'In the band': 'In de band',
+    'Heard': 'Te horen',
+    'how much of this note the cone of the driver drives':
+        'hoeveel van deze toon de kegel van de luidspreker aandrijft',
+    'how much of it the mouth of the box lets out': 'hoeveel ervan de mond van de kast uitlaat',
+    'the widest way out the note has: the mouth of the box where it has one that couples, and the cone of the driver always':
+        'de breedste weg naar buiten die de toon heeft: de mond van de kast als hij er een heeft die meespeelt, en altijd de kegel van de luidspreker',
+    'the two of them multiplied: what the box really rings with':
+        'die twee vermenigvuldigd: waar de kast echt van klinkt',
+    'The standing waves could not be worked out: {error}':
+        'De staande golven konden niet worden berekend: {error}',
     'Brace {n}': 'Versteviging {n}',
     'window brace at {z} mm from the bottom, rim {r} mm':
         'raamschot op {z} mm van de bodem, rand {r} mm',

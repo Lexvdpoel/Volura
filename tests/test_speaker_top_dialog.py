@@ -28,7 +28,7 @@ from PySide6.QtWidgets import QApplication, QDialog, QMessageBox  # noqa: E402
 from PySide6.QtGui import QImage  # noqa: E402
 
 import volura.app as app_module  # noqa: E402
-from volura import (speaker_baffle, speaker_box, speaker_dialogs,  # noqa: E402
+from volura import (speaker_baffle, speaker_box, speaker_dialogs, speaker_modes,  # noqa: E402
                     speaker_optimize, speaker_schematic, speaker_top, window_sheet)
 from volura.settings import qsettings  # noqa: E402
 from volura.speaker_top import CompressionDriver  # noqa: E402
@@ -788,6 +788,20 @@ def test_a_box_has_no_parts_to_copy(no_speaker_settings):
         assert dlg.parts.rowCount() == 0
         assert not dlg.b_copy_parts.isEnabled()
         assert dlg.parts_note.text() == "there is nothing to copy yet"
+
+
+def test_the_top_lists_the_standing_waves_of_the_woofer_box(no_speaker_settings):
+    """Two ways is no excuse: the air of the box round the woofer rings exactly as it does in a
+    one-way cabinet, so the page of the notes is there with the numbers of that box."""
+    with speaker_dialog() as dlg:
+        top_fields(dlg)
+        dlg._recompute()
+        assert dlg.result_tabs.isTabVisible(dlg._modes_tab)
+        found = speaker_modes.heard_modes(dlg.design())
+        assert found and dlg.modes.rowCount() == len(found)
+        assert [dlg.modes.item(r, 1).text() for r in range(dlg.modes.rowCount())] == [
+            speaker_modes.trio(m) for m in found]
+        assert dlg.modes_note.text() != ""
 
 
 def test_the_text_of_the_parts_list_is_the_table(no_speaker_settings):

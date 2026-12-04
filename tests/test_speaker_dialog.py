@@ -33,13 +33,14 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import manifold3d as mf  # noqa: E402
 import numpy as np  # noqa: E402
 import pytest  # noqa: E402
-from PySide6.QtCore import QCoreApplication  # noqa: E402
-from PySide6.QtGui import QImage  # noqa: E402
+from PySide6.QtCore import QCoreApplication, Qt  # noqa: E402
+from PySide6.QtGui import QColor, QImage  # noqa: E402
 from PySide6.QtWidgets import (QApplication, QDialog, QMessageBox)  # noqa: E402
 
 import volura.app as app_module  # noqa: E402
 from volura import (nesting, speaker_air as sa, speaker_baffle, speaker_box,  # noqa: E402
-                    speaker_dialogs, speaker_hornload, window_sheet)
+                    speaker_dialogs, speaker_hornload, speaker_modes, theme,  # noqa: E402
+                    window_sheet)
 from volura.settings import qsettings  # noqa: E402
 from volura.speaker_dialogs import driver_named, user_drivers  # noqa: E402
 from volura.speaker_drivers import SETTING_DRIVERS, Driver, derived_parameters  # noqa: E402
@@ -1200,3 +1201,109 @@ def test_a_cabinet_without_engraved_names_still_keeps_its_holes_on_the_panel(win
         src = int(p.src)
         if src in panel:
             assert lies_within(p.pts, panel[src]), f"src {src} lies off its own panel"
+
+
+# ------------------------------------------------------- the standing waves inside the box
+
+def modes_rows(dlg) -> list:
+    """The table of standing waves as plain text, so a test can put it beside what the model
+    knows without depending on the order of the tabs."""
+    return [[dlg.modes.item(r, c).text() for c in range(dlg.modes.columnCount())]
+            for r in range(dlg.modes.rowCount())]
+
+
+def test_the_standing_waves_table_shows_what_the_model_knows(no_speaker_settings):
+    """The page is not a picture of a room: every line is a note the model worked out, with the
+    cone and the way out of this very cabinet on it, and the line under it is their advice."""
+    with speaker_dialog() as dlg:
+        dlg._set_data(dlg.box, "vented")
+        dlg._recompute()
+        assert dlg.result_tabs.isTabVisible(dlg._modes_tab)
+        assert dlg.modes.columnCount() == 9
+        assert [dlg.modes.horizontalHeaderItem(c).text() for c in (4, 5, 6, 7)] == [
+            speaker_dialogs.tr("Cone"), speaker_dialogs.tr("Mouth"),
+            speaker_dialogs.tr("Out"), speaker_dialogs.tr("Heard")]
+        found = speaker_modes.heard_modes(dlg.design())
+        assert found, "a box of a metre has notes"
+        assert dlg.modes.rowCount() == len(found)
+        assert modes_rows(dlg) == [[str(round(m["f"])), speaker_modes.trio(m),
+                                    speaker_modes.kind_name(m), m["axis"],
+                                    f"{m['driver']:.2f}", f"{m['port']:.2f}",
+                                    f"{m['out']:.2f}", f"{m['heard']:.2f}",
+                                    speaker_dialogs.tr("yes") if m["in_band"]
+                                    else speaker_dialogs.tr("no")] for m in found]
+        assert dlg.modes_note.text() == " ".join(
+            speaker_modes.damping_advice(dlg.design(), found))
+
+
+def test_a_note_the_box_does_not_ring_with_is_muted(no_speaker_settings):
+    """The cone of a driver in the middle of the baffle lies on the node of the note over the
+    width, and a box does not ring with a note it neither drives nor lets out: those lines are
+    muted so that the ones that matter stand out."""
+    with speaker_dialog() as dlg:
+        dlg._set_data(dlg.box, "vented")
+        dlg._recompute()
+        found = speaker_modes.heard_modes(dlg.design())
+        quiet = [r for r, m in enumerate(found) if m["heard"] < speaker_modes.HEARD_MODE]
+        loud = [r for r, m in enumerate(found) if m["heard"] >= speaker_modes.HEARD_MODE]
+        assert quiet, "the note over the width dies on a cone in the middle of the baffle"
+        assert loud, "and the box rings with other notes"
+        muted = QColor(theme.color("muted"))
+        for r in range(dlg.modes.rowCount()):
+            brush = dlg.modes.item(r, 0).foreground()
+            if r in quiet:
+                assert brush.style() == Qt.SolidPattern and brush.color() == muted
+            else:
+                assert brush.style() != Qt.SolidPattern
+
+
+def test_a_sealed_box_is_filled_and_still_damped(no_speaker_settings):
+    """A sealed cabinet has no mouth, so its mouth column is empty of numbers, but its notes come
+    out through the cone of its own driver: the way out column repeats the cone column, and the
+    advice under the table is the advice for the notes the box rings with, ending with the loose
+    fill of the summary."""
+    with speaker_dialog() as dlg:
+        dlg._set_data(dlg.box, "sealed")
+        dlg._recompute()
+        assert dlg.result_tabs.isTabVisible(dlg._modes_tab)
+        assert dlg.modes.rowCount() > 0
+        for r in range(dlg.modes.rowCount()):
+            assert dlg.modes.item(r, 5).text() == "0.00", "a sealed box has no mouth"
+            assert dlg.modes.item(r, 6).text() == dlg.modes.item(r, 4).text(), \
+                "its cone is the only way out it has"
+        heard = [float(dlg.modes.item(r, 7).text()) for r in range(dlg.modes.rowCount())]
+        assert max(heard) >= speaker_modes.HEARD_MODE, "a sealed box is not silent"
+        found = speaker_modes.heard_modes(dlg.design())
+        note = dlg.modes_note.text()
+        assert note == " ".join(speaker_modes.damping_advice(dlg.design(), found))
+        assert speaker_box.damping(dlg.design(), speaker_box.cabinet(dlg.design()))["text"] in note
+        assert speaker_dialogs.tr("the cone of the driver itself") in note
+
+
+@pytest.mark.parametrize("box", ("front_horn", "tapped_horn", speaker_dialogs.HORN_TOP_BOX))
+def test_a_horn_has_no_standing_waves_page(no_speaker_settings, box):
+    """A driver on a flare has no box of its own to ring in, so the page would promise notes
+    that were never worked out; the plain top does keep it, for the box of its woofer."""
+    with speaker_dialog() as dlg:
+        dlg._set_data(dlg.box, box)
+        dlg._recompute()
+        assert not dlg.result_tabs.isTabVisible(dlg._modes_tab)
+
+
+def test_a_box_that_cannot_be_worked_out_says_so_rather_than_crash(no_speaker_settings,
+                                                                   monkeypatch):
+    """The table is rebuilt while the user turns the fields; a cabinet that is being changed
+    under its hands may not take the dialog with it, and an older answer may not stay on screen."""
+    with speaker_dialog() as dlg:
+        dlg._set_data(dlg.box, "vented")
+        dlg._recompute()
+        assert dlg.modes.rowCount() > 0
+
+        def refuse(design):
+            raise ValueError("no inside at all")
+
+        monkeypatch.setattr(speaker_modes, "heard_modes", refuse)
+        dlg._recompute()
+        assert dlg.modes.rowCount() == 0
+        assert "no inside at all" in dlg.modes_note.text()
+        assert dlg.summary.rowCount() > 0, "the rest of the page keeps its numbers"

@@ -6,6 +6,12 @@ What changed in each version of Volura. Downloads are on the
 ## Unreleased
 
 ### New
+- **Standing waves**: a new *Standing waves* tab under the results of every box and top lists
+  the notes the air inside the cabinet can ring with, how strongly the cone drives each one and
+  how much of it gets out - through the port or passive radiator, and always through the cone
+  itself, so a sealed box is no longer treated as silent. Notes that are really heard get a
+  warning, and the advice says which pair of walls to damp first and where a free-hanging layer
+  of felt or foam does most (where the air of that note moves fastest, not against the wall).
 - **Rolled waveguide mouth**: the printed waveguide of a top can end in a roll-back - a
   quarter round that turns its wall flat onto the front instead of stopping on a sharp edge.
   Set the radius under *Mouth roll-back* on the Top cabinet page (0 = off, as before); it is

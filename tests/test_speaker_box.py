@@ -41,6 +41,7 @@ from volura import boxgen  # noqa: E402
 from volura import speaker_baffle as bs  # noqa: E402
 from volura import speaker_box as sb  # noqa: E402
 from volura import speaker_dsp as sd  # noqa: E402
+from volura import speaker_modes as sm  # noqa: E402
 from volura.speaker_drivers import KNOWN, Driver, find_driver  # noqa: E402
 from volura.vector2d import default_layer_names, polygon_area  # noqa: E402
 
@@ -1380,16 +1381,33 @@ def test_a_sealed_box_is_filled_and_a_vented_one_lined_on_three_walls():
         f=round(f0), axis=axis)
 
 
-def test_a_standing_wave_the_low_pass_lets_through_the_port_is_named():
+def test_a_standing_wave_the_low_pass_lets_out_is_named():
+    """The warning follows the way out of the note: the port of a vented box and the cone of a
+    sealed one, and the low-pass decides how far up it still reaches."""
     tall = next(x for x in KNOWN if x.name == "18LW2400")
     d = sb.align(sb.Design(tall, box="vented", alignment="flat", port_kind="slot"))
     f0, _axis = sb.box_modes(sb.cabinet(d)["inner"])[0]
     said = lambda lp: [s for s in sb.warnings(d.with_(lowpass=lp))  # noqa: E731
                        if "rings at" in s and "over the" in s]
     near, far = f0 / (0.9 * sb.MODE_LOWPASS), f0 / (1.1 * sb.MODE_LOWPASS)
-    assert said(near), "close above the low-pass: heard through the port"
+    assert said(near), "close above the low-pass: out through the port"
+    assert sb.tr("the mouth of the box") in said(near)[0]
     assert not said(far), "further above it: cut by the filter"
-    assert not [s for s in sb.warnings(SEALED) if "rings at" in s], "a sealed box has no port"
+    # a sealed box has no port, but its cone is a way out of its own
+    for box in ("sealed", "passive"):
+        cand = d.with_(box=box)
+        cab = sb.cabinet(cand)
+        heard = sm.coupling(cab, sm.lowest(cab["inner"], cand.c))["heard"]
+        got = [s for s in sb.warnings(cand.with_(lowpass=near)) if "rings at" in s]
+        assert bool(got) == (heard >= sm.HEARD_MODE)
+    # and where a sealed box really does ring with its lowest note, the cone is named as the way
+    # out: a deep box of 450 mm wide panels rings over its depth, and its cone lies against the
+    # front wall
+    deep = sb.Design(tall, box="sealed", alignment="manual", vb=190.0, shape="lock",
+                     lock_width=450.0, lock_height=450.0).with_(lowpass=sb.LOWPASS_MAX)
+    got = [s for s in sb.warnings(deep) if "rings at" in s and "over the" in s]
+    assert got, "the cone of a sealed box is a way out of its own"
+    assert sb.tr("the cone of the driver itself") in got[0]
 
 
 def test_the_butt_panels_close_the_box_and_do_not_overlap():

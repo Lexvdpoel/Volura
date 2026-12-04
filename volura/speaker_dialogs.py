@@ -36,7 +36,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
 
 from . import (background, speaker_air as sa, speaker_box as sb, speaker_baffle,
                speaker_dsp as sdsp, speaker_horn as sh, speaker_hornload as shl,
-               speaker_optimize, speaker_schematic, speaker_sketch, speaker_top as st, theme)
+               speaker_modes as sm, speaker_optimize, speaker_schematic, speaker_sketch,
+               speaker_top as st, theme)
 from .i18n import tr
 from .panels import note, swatch
 from .settings import flag, qsettings
@@ -3817,6 +3818,34 @@ class SpeakerCabinetDialog(QDialog):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.addWidget(self.summary)
         tabs.addTab(page, tr("Summary"))
+        self.modes = QTableWidget(0, 9)
+        self.modes.setHorizontalHeaderLabels((tr("Hz"), tr("Numbers"), tr("Kind"), tr("Axis"),
+                                             tr("Cone"), tr("Mouth"), tr("Out"), tr("Heard"),
+                                             tr("In the band")))
+        self.modes.verticalHeader().setVisible(False)
+        self.modes.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.modes.setEditTriggers(QTableWidget.NoEditTriggers)
+        for col, width in enumerate((58, 66, 80, 74, 56, 58, 56, 60, 82)):
+            self.modes.setColumnWidth(col, width)
+        for col in range(9):
+            if col != 3:
+                self.modes.horizontalHeader().setSectionResizeMode(col, QHeaderView.ResizeToContents)
+        self.modes.horizontalHeader().setSectionResizeMode(3, QHeaderView.Stretch)
+        for col, tip in ((4, tr("how much of this note the cone of the driver drives")),
+                         (5, tr("how much of it the mouth of the box lets out")),
+                         (6, tr("the widest way out the note has: the mouth of the box where it "
+                                "has one that couples, and the cone of the driver always")),
+                         (7, tr("the two of them multiplied: what the box really rings with"))):
+            head = self.modes.horizontalHeaderItem(col)
+            if head is not None:
+                head.setToolTip(tip)
+        self.modes_note = note("")
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(self.modes, 1)
+        lay.addWidget(self.modes_note)
+        self._modes_tab = tabs.addTab(page, tr("Standing waves"))
         self.cuts = QTableWidget(0, 6)
         self.cuts.setHorizontalHeaderLabels((tr("Panel"), tr("Width"), tr("Height"),
                                             tr("Thickness"), tr("Qty"), tr("Note")))
@@ -4469,6 +4498,7 @@ class SpeakerCabinetDialog(QDialog):
             self.fb.setEnabled(False)
             self.top_box.setEnabled(False)
         self.result_tabs.setTabVisible(self._section_tab, horn)
+        self.result_tabs.setTabVisible(self._modes_tab, not horn and not hl_top)
         self.result_tabs.setTabVisible(self._parts_tab, top or hl_top)
         self.result_tabs.setTabVisible(self._diagram_tab, top)
         # the wiring diagram is drawn to be read and sits above the list of the parts, so a top
@@ -4679,6 +4709,7 @@ class SpeakerCabinetDialog(QDialog):
         self._error = ""
         self._compare = compare_rows(options, (curves, ""))
         self._show_summary(rows)
+        self._show_modes(built)
         self._show_cuts(cuts)
         self._show_compare()
         self._show_parts()
@@ -5011,6 +5042,7 @@ class SpeakerCabinetDialog(QDialog):
         self._error = message
         self._compare = [(line, message) for line in COMPARE_ROWS]
         self._show_summary([])
+        self._show_modes(None)
         self._show_cuts([])
         self._show_compare()
         self._show_parts()
@@ -5035,6 +5067,41 @@ class SpeakerCabinetDialog(QDialog):
             self.summary.insertRow(r)
             self.summary.setItem(r, 0, QTableWidgetItem(str(name)))
             self.summary.setItem(r, 1, QTableWidgetItem(str(value)))
+
+    def _show_modes(self, design):
+        """One line per standing wave of the air inside the box, with the cone and the way out on
+        it.
+
+        A note that neither the cone drives nor any way out lets go is muted, so the notes the box
+        really rings with stand out; what to do about those is the line under the table.  A sealed
+        box has no mouth, but its cone is a way out all the same, so its notes are heard too.  A
+        horn and a horn-loaded top have no box of their own to ring in and get no page at all.
+        """
+        self.modes.setRowCount(0)
+        self.modes_note.setText("")
+        if not isinstance(design, (sb.Design, st.Design)):
+            return
+        try:
+            found = sm.heard_modes(design)
+            advice = sm.damping_advice(design, found)
+        except Exception as e:                    # a box that changed under our hands
+            self.modes_note.setText(tr("The standing waves could not be worked out: {error}")
+                                    .format(error=e))
+            return
+        for mode in found:
+            r = self.modes.rowCount()
+            self.modes.insertRow(r)
+            heard = float(mode["heard"])
+            for col, text in enumerate((round(mode["f"]), sm.trio(mode), sm.kind_name(mode),
+                                        mode["axis"], f"{mode['driver']:.2f}",
+                                        f"{mode['port']:.2f}", f"{mode['out']:.2f}",
+                                        f"{heard:.2f}",
+                                        tr("yes") if mode["in_band"] else tr("no"))):
+                item = QTableWidgetItem(str(text))
+                if heard < sm.HEARD_MODE:
+                    item.setForeground(QColor(theme.color("muted")))
+                self.modes.setItem(r, col, item)
+        self.modes_note.setText(" ".join(advice))
 
     def _show_cuts(self, rows):
         """One line per panel, with what is sawn out of it in the note."""

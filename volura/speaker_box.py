@@ -96,7 +96,8 @@ import math
 import numpy as np
 import manifold3d as mf
 
-from . import boxgen, speaker_air as sa, speaker_baffle, speaker_dsp as sdsp
+from . import (boxgen, speaker_air as sa, speaker_baffle, speaker_dsp as sdsp,
+               speaker_modes as sm)
 from .i18n import tr
 from .speaker_drivers import Driver, holes_note
 from .vector2d import Drawing, default_layer_names, polygon_area, VPath
@@ -4395,34 +4396,34 @@ def warnings(design: Design) -> list:
                           "{db} dB and does not last; lower the power or take a driver that "
                           "takes more.").format(t=round(comp["temp_c"]), max=round(COIL_MAX),
                                                 db=round(comp["db"], 1)))
-    if d.box == "vented" and lp > 0.0:
-        f0, axis = box_modes(cab["inner"], d.c)[0]
-        if f0 < MODE_LOWPASS * lp:
+    if d.box in ("vented", "sealed", "passive") and lp > 0.0:
+        low = sm.lowest(cab["inner"], d.c)
+        pair = sm.coupling(cab, low)
+        if low["f"] < MODE_LOWPASS * lp and pair["heard"] >= sm.HEARD_MODE:
             out.append(tr("The air inside rings at {f} Hz over the {axis}, where the low-pass "
-                          "of {lp} Hz has only begun to cut, and the port lets it out: line "
-                          "the walls ({a} m2) or lower the low-pass.").format(
-                              f=round(f0), axis=axis, lp=round(lp),
-                              a=f"{lining_area(cab['inner']):.2f}"))
+                          "of {lp} Hz has only begun to cut, and {way} lets it out: damp the "
+                          "walls ({a} m2) or lower the low-pass.").format(
+                              f=round(low["f"]), axis=low["axis"], lp=round(lp),
+                              way=sm.way_out(pair), a=f"{lining_area(cab['inner']):.2f}"))
     return out
 
 
 #: the part of the net air a sealed box is filled with, loosely: polyester or wool makes it act
 #: a little larger and damps the air that rings inside it
 FILL_PART = 0.75
-#: mm, the lining of a vented box and of a top: thick enough to damp the midrange that rings
-#: between the walls, thin enough to leave the air of the box alone
-LINING_MM = 25.0
-#: a standing wave of the box below this multiple of the low-pass is still heard through the
-#: port: an LR4 low-pass takes only some 10 dB off there, and the lining in the summary does
-#: the rest; further up the filter has it
-MODE_LOWPASS = 1.25
+#: mm, the lining of a vented box and of a top, and how far past the top of the band a standing
+#: wave is still heard out of the box, through its mouth or through its cone: both are numbers of
+#: the standing waves themselves, which live in `speaker_modes`, and are named here too because the
+#: damping and the warnings of this file work on them
+LINING_MM, MODE_LOWPASS = sm.LINING_MM, sm.MODE_LOWPASS
 
 
 def box_modes(inner, c: float = C_AIR) -> list:
     """(Hz, axis) of the first standing wave between every pair of walls, lowest first: half a
-    wavelength over the inside width, depth and height."""
+    wavelength over the inside width, depth and height, which are the three axial notes of
+    `speaker_modes.modes`."""
     names = (tr("width"), tr("depth"), tr("height"))
-    out = [(c / (2.0 * max(1e-3, float(v)) * 1e-3), n) for v, n in zip(inner, names)]
+    out = [(sm.fundamental(v, c), n) for v, n in zip(inner, names)]
     return sorted(out)
 
 

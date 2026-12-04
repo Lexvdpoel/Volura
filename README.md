@@ -947,7 +947,10 @@ gets for free.
   Xmax beside the cone of the driver - port or mouth velocity and impedance, the
   watts, volt-amperes and current that one amplifier voltage asks of the box together with the
   EPDR that follows from them, and the force with which the cone loads the baffle, the panel
-  material of birch multiplex or MDF and the window braces that follow from the two,
+  material of birch multiplex or MDF and the window braces that follow from the two, the standing
+  waves of the air inside the box with the note as far as the cone drives it, the way out it has -
+  the mouth of the box where there is one that couples, and the cone of the driver always - and what
+  is left of the two, and the place in the box where a layer does most,
   warnings, a cut list, the parts of the crossover of the top above its wiring diagram -
   which comes on the worksheet next to the panels, and whose list of parts to buy goes on
   the clipboard, and which can also be computed with the parts of the shop: coils in the wire
