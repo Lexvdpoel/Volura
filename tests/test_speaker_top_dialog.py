@@ -737,6 +737,24 @@ def test_the_fields_of_the_page_turn_over_into_a_design(no_speaker_settings):
         assert built.vb > 0.0, "the box of the woofer is resolved before the answers"
 
 
+def test_the_mouth_roll_stays_on_the_page_and_in_the_design(no_speaker_settings):
+    with speaker_dialog() as first:
+        top_fields(first, wg_roll=12.5)
+        assert first.wg_roll.value() == pytest.approx(12.5)
+        assert first.wg_roll.specialValueText() == speaker_dialogs.tr("none")
+        assert first.options()["wg_roll"] == pytest.approx(12.5)
+        assert "rolled back" in first.wg_roll.toolTip()
+        assert "prints as one piece" in first.wg_roll.toolTip()
+        design = speaker_dialogs.design_from_options(first.options())
+        assert design.wg_roll == pytest.approx(12.5)
+        rows = dict(speaker_top.summary(design))
+        assert "Mouth roll-back" not in rows
+        assert "rolled 12.5 mm" in rows["Waveguide"]
+        first.remember()
+    with speaker_dialog() as second:
+        assert second.wg_roll.value() == pytest.approx(12.5)
+
+
 # ------------------------------------------------------------------ the settings
 
 def test_the_dialog_remembers_every_top_field(no_speaker_settings):

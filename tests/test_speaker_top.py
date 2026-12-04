@@ -837,6 +837,164 @@ def test_the_key_of_the_waveguide_follows_what_is_printed():
         assert st.waveguide_key(BASE) != st.waveguide_key(other)
 
 
+def _roll_mouth_axes(design: st.Design, roll: float) -> tuple:
+    """The half axes of a rolled mouth, worked out on paper and not with the module's helpers.
+
+    The wall of a plane opens from the throat `r0` at `tan(theta / 2)`, so its half axis is
+    `f(z) = sqrt(r0^2 + (z tan_h)^2)` and its wall makes `alpha(z) = atan(z tan_h^2 / f(z))`
+    with the axis. The roll-back is the arc of `roll` mm that touches that wall at `zs` and
+    ends in the mouth plane `L` with its tangent radial, which runs
+    `roll (1 - sin alpha(zs))` millimetres on the axis; the mouth half axis is the point where
+    that arc has turned from `alpha(zs)` to 90 degrees, `f(zs) + roll cos alpha(zs)`.
+    """
+    d = st.clamp(design)
+    length, r0 = st._printed_length(d)
+    axes = []
+    for th in (d.th_h, d.th_v):
+        t = math.tan(math.radians(0.5 * th))
+        lo, hi = 0.0, length
+        for _ in range(80):
+            mid = 0.5 * (lo + hi)
+            end = mid + roll * (1.0 - math.sin(math.atan(mid * t * t / math.hypot(r0, mid * t))))
+            lo, hi = (lo, mid) if end > length else (mid, hi)
+        zs = 0.5 * (lo + hi)
+        axes.append(math.hypot(r0, zs * t) + roll * math.cos(
+            math.atan(zs * t * t / math.hypot(r0, zs * t))))
+    return axes[0], axes[1]
+
+
+def _roll_wall_angle(design: st.Design) -> float:
+    """Degrees the wall of the last two rings makes with the axis, at the flat sides."""
+    d = st.clamp(design)
+    inner, _outer, zs, _length, _r0 = st._waveguide_rings(d, st.WALL_DEFAULT, 96)
+    k = len(zs) - 1
+    angles = []
+    for i in (0, len(inner[0]) // 4, len(inner[0]) // 2, 3 * len(inner[0]) // 4):
+        dr = math.hypot(float(inner[k][i, 0] - inner[k - 1][i, 0]),
+                        float(inner[k][i, 1] - inner[k - 1][i, 1]))
+        angles.append(math.degrees(math.atan2(dr, float(zs[k] - zs[k - 1]))))
+    return min(angles)
+
+
+def _roll_surface_angle(design: st.Design) -> float:
+    """Degrees between neighbouring tangent directions of the rolled part of the wall.
+
+    Only the rolled part: the rings of the flare itself stand 1.5 mm apart, and near the throat
+    that is a wider turn than the arc makes, roll or no roll.
+    """
+    d = st.clamp(design)
+    inner, _outer, zs, length, r0 = st._waveguide_rings(d, st.WALL_DEFAULT, 96)
+    start = min(arc[0] for arc in st._roll_arcs(d, length, r0) if arc is not None)
+    worst = 0.0
+    for k in range(len(zs) - 2):
+        if zs[k] < start - 1e-9:
+            continue
+        for i in (0, len(inner[0]) // 4, len(inner[0]) // 2, 3 * len(inner[0]) // 4):
+            v1 = np.array([inner[k + 1][i, 0] - inner[k][i, 0],
+                           inner[k + 1][i, 1] - inner[k][i, 1],
+                           zs[k + 1] - zs[k]], dtype=float)
+            v2 = np.array([inner[k + 2][i, 0] - inner[k + 1][i, 0],
+                           inner[k + 2][i, 1] - inner[k + 1][i, 1],
+                           zs[k + 2] - zs[k + 1]], dtype=float)
+            n1, n2 = np.linalg.norm(v1), np.linalg.norm(v2)
+            if n1 > 1e-9 and n2 > 1e-9:
+                worst = max(worst, math.degrees(math.acos(
+                    max(-1.0, min(1.0, float(np.dot(v1, v2) / (n1 * n2)))))))
+    return worst
+
+
+def test_a_mouth_roll_turns_the_wall_flat_onto_the_front():
+    plain = st.waveguide(BASE.with_(wg_roll=0.0))
+    flat = {round(row[0], 9): row for row in plain["table"]}
+    for roll in (10.0, 20.0, 30.0):
+        rolled = st.waveguide(BASE.with_(wg_roll=roll))
+        assert rolled["L"] == pytest.approx(plain["L"])
+        assert rolled["rule_w"] == pytest.approx(plain["rule_w"])
+        assert rolled["rule_h"] == pytest.approx(plain["rule_h"])
+        ah, bh = _roll_mouth_axes(BASE, roll)
+        assert rolled["mouth_w"] == pytest.approx(2.0 * ah, abs=0.1)
+        assert rolled["mouth_h"] == pytest.approx(2.0 * bh, abs=0.1)
+        # the arc gives part of its radius back in length, so the mouth grows by less than 2r
+        assert plain["mouth_w"] < rolled["mouth_w"] < plain["mouth_w"] + 2.0 * roll
+        assert plain["mouth_h"] < rolled["mouth_h"] < plain["mouth_h"] + 2.0 * roll
+        assert rolled["mouth_area"] > plain["mouth_area"]
+        # the arc is sampled in its own angle, so the table gains rows at the end
+        assert len(rolled["table"]) > len(plain["table"])
+        assert rolled["table"][-1][0] == pytest.approx(plain["L"])
+        # and everything before the arc is the flare it was
+        start = min(arc[0] for arc in st._roll_arcs(st.clamp(BASE.with_(wg_roll=roll)),
+                                                    plain["L"], plain["r0"]) if arc is not None)
+        for row in rolled["table"]:
+            if row[0] < start - 1e-9 and round(row[0], 9) in flat:
+                assert row[1] == pytest.approx(flat[round(row[0], 9)][1])
+                assert row[2] == pytest.approx(flat[round(row[0], 9)][2])
+        assert _roll_wall_angle(BASE.with_(wg_roll=roll)) > 85.0
+        assert _roll_surface_angle(BASE.with_(wg_roll=roll)) < 5.0
+
+
+def test_a_mouth_roll_keeps_the_print_one_closed_piece_and_the_front_with_it():
+    plain = BASE.with_(wg_roll=0.0)
+    rolled = BASE.with_(wg_roll=15.0)
+    zero = BASE.with_(wg_roll=0.0)
+    before, after = st.waveguide_solid(plain), st.waveguide_solid(rolled)
+    same = st.waveguide_solid(zero)
+    assert same == before
+    assert same.volume() == pytest.approx(before.volume(), abs=0.0)
+    assert st.waveguide(zero)["table"] == st.waveguide(plain)["table"]
+    assert after.status() == mf.Error.NoError and not after.is_empty()
+    assert after.volume() > before.volume()
+    # the bore, the bolts of the driver and the screws of the rim: the roll adds no hole and
+    # loses none, and the flat wall joins its rim without a hairline tunnel left in it
+    _inner, outer, _zs, _l, _r0 = st._waveguide_rings(st.clamp(rolled), st.WALL_DEFAULT, 96)
+    holes = 1 + len(st._bolt_angles(CD)) + len(
+        st._mouth_screws(st._offset_ring(outer[-1], 0.5 * st.MOUTH_RIM)))
+    assert after.genus() == holes == st.waveguide_solid(BASE.with_(wg_roll=1e-3)).genus()
+    assert len(after.decompose()) == 1
+    old, new = _dims(before), _dims(after)
+    wg0, wg1 = st.waveguide(plain), st.waveguide(rolled)
+    assert new[0] == pytest.approx(old[0] + wg1["mouth_w"] - wg0["mouth_w"])
+    assert new[1] == pytest.approx(old[1] + wg1["mouth_h"] - wg0["mouth_h"])
+    assert new[2] == pytest.approx(old[2])
+    assert st.cabinet(rolled)
+    assert st._top_front_loop(rolled)[1] > st._top_front_loop(plain)[1]
+    assert st.waveguide_key(plain) != st.waveguide_key(rolled)
+    small_rolled = TINY.with_(wg_roll=15.0)
+    whole = st.waveguide_solid(small_rolled)
+    _inner, outer, _zs, _l, _r0 = st._waveguide_rings(st.clamp(small_rolled), st.WALL_DEFAULT, 96)
+    holes = 1 + len(st._bolt_angles(CD)) + len(
+        st._mouth_screws(st._offset_ring(outer[-1], 0.5 * st.MOUTH_RIM)))
+    assert whole.genus() == holes and whole.status() == mf.Error.NoError
+    for bed in ((80.0, 120.0, 50.0), (90.0, 90.0, 50.0)):
+        pieces = st.waveguide_pieces(small_rolled, bed, "geen")
+        assert 1 <= len(pieces) <= 4
+        assert all(_is_valid_piece(m) for _name, m in pieces)
+        assert all(_fits_piece(m, bed) for _name, m in pieces)
+        assert joints.union_all([m for _name, m in pieces]).volume() == pytest.approx(
+            whole.volume(), rel=1e-9)
+
+
+def test_a_mouth_roll_is_clamped_shown_and_warned_about():
+    assert st.clamp(BASE.with_(wg_roll=-5.0)).wg_roll == 0.0
+    assert st.clamp(BASE.with_(wg_roll=st.WG_ROLL_MAX + 10.0)).wg_roll == st.WG_ROLL_MAX
+    assert st.clamp(BASE.with_(wg_roll=float("nan"))).wg_roll == st.WG_ROLL_DEFAULT
+    plain_rows = dict(st.summary(BASE))
+    rolled_rows = dict(st.summary(BASE.with_(wg_roll=12.5)))
+    assert "Mouth roll-back" not in plain_rows
+    assert "Mouth roll-back" not in rolled_rows
+    assert "rolled" not in plain_rows["Waveguide"]
+    assert "rolled 12.5 mm" in rolled_rows["Waveguide"]
+    assert "rolled" in st.top_panel_holes(BASE.with_(wg_roll=12.5))["front"]["note"]
+    assert any("mouth roll" in s.lower() for s in st.warnings(BASE.with_(wg_roll=60.0)))
+    assert not any("mouth roll" in s.lower() for s in st.warnings(BASE))
+    # a roll that does not fit the waveguide at all is shortened, and said so
+    assert not any("as long as the waveguide" in s for s in st.warnings(TINY.with_(wg_roll=15.0)))
+    assert any("as long as the waveguide" in s
+               for s in st.warnings(TINY.with_(wg_roll=st.WG_ROLL_MAX)))
+    assert st._roll_arcs(st.clamp(TINY.with_(wg_roll=st.WG_ROLL_MAX)),
+                         st._printed_length(st.clamp(TINY))[0],
+                         0.5 * CD.exit_mm)[0][3] == st._printed_length(st.clamp(TINY))[0]
+
+
 def test_a_small_waveguide_is_printed_whole_when_the_bed_is_big_enough():
     solid = st.waveguide_solid(TINY)
     bed = (200.0, 200.0, 200.0)

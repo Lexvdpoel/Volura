@@ -6,6 +6,12 @@ What changed in each version of Volura. Downloads are on the
 ## Unreleased
 
 ### New
+- **Rolled waveguide mouth**: the printed waveguide of a top can end in a roll-back - a
+  quarter round that turns its wall flat onto the front instead of stopping on a sharp edge.
+  Set the radius under *Mouth roll-back* on the Top cabinet page (0 = off, as before); it is
+  printed in one piece with the waveguide, and the rim, the hole in the front, the print split
+  and the polar plots follow it. A rounded mouth diffracts less, so the pattern is smoother off
+  axis.
 - **Real crossover parts**: a two-way top can now be computed with the parts as they are
   bought instead of ideal ones. Switch on *compute the crossover with coils and capacitors of the shop* on the Top cabinet page and choose the
   wire the coils are wound in, air or ferrite cores, and film or electrolytic capacitors: every

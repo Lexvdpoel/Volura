@@ -22,6 +22,9 @@ outer size in metres) radiates in front of that front only, and behind it the
 direct wave is replaced by the ring of edge sources of `speaker_baffle` - half
 the level far below the step of the front, and little left far above it.  A
 source without a front stays in the infinite baffle the patterns above describe.
+A waveguide source can also carry a ``roll``, the radius in metres of the
+quarter round that turns its mouth back; that radius is the roundover of its
+edge and is used the way `speaker_baffle` uses a router roundover.
 
 `top_sources` builds those sources from a `speaker_top.Design` and `lobe_tilt`
 reads the angle of the resulting lobe; both know about `speaker_top`, nothing
@@ -224,6 +227,10 @@ def _ring_behind(source, freqs, distance, angles_deg):
     same way in every direction - and far above it only the ring of the edges is left.  The
     ring keeps the phase of its own way round the box, so it is not shifted by the phase of
     the direct ray it stands in for.
+
+    A rounded waveguide mouth gets a ``roll``: the ring fades above ``c / (2 pi r)`` by the
+    same `speaker_baffle` weighting from Vanderkooy's ring of edge sources (JAES 39-6,
+    1991) that softens the diffraction of a router roundover on the front.
     """
     from volura import speaker_baffle as baffle
 
@@ -239,7 +246,8 @@ def _ring_behind(source, freqs, distance, angles_deg):
     y = float(source.get("z") or 0.0) + float(front.get("z") or 0.0)
     y = min(max(1000.0 * y, -0.5 * h), 0.5 * h)
     a = 1000.0 * _edge_piston(source)
-    edge = 1000.0 * float(front.get("edge") or 0.0)
+    edge = max(1000.0 * float(front.get("edge") or 0.0),
+               1000.0 * float(source.get("roll") or 0.0))
     return baffle.rear(w, h, x, y, a, freqs, distance, angles_deg, edge) / LF_BELOW_STEP
 
 
@@ -377,7 +385,8 @@ def top_sources(design, freqs=None, volts=1.0):
     That delay is in the pressure and not in the places: both acoustic centres are put in
     the plane of the front, the woofer as deep behind it as the recess of the design.
     Every source also carries the front of the box under ``front``, so that `field`,
-    `power` and `di` hear the cabinet stop the direct wave behind it.
+    `power` and `di` hear the cabinet stop the direct wave behind it.  The waveguide
+    carries its mouth roll under ``roll``, in metres, for the rounded edge of that mouth.
     """
     from volura import speaker_top as st
 
@@ -396,6 +405,7 @@ def top_sources(design, freqs=None, volts=1.0):
     front = front_of_top(d)
     out = [{"kind": "waveguide", "w": wg["mouth_w"] / 1000.0, "h": wg["mouth_h"] / 1000.0,
             "coverage_h": d.th_h, "coverage_v": d.th_v, "f_control": d.f_ctrl_used,
+            "roll": max(0.0, float(d.wg_roll)) / 1000.0,
             "x": (cx - 0.5 * bw) / 1000.0, "z": 0.0, "front": front, "pressure": hi}]
     places = [tuple(float(t) for t in place) for place in (cab["layout"].get("drivers") or [])]
     if not places:                                # a box that came without a place

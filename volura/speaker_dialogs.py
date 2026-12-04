@@ -187,6 +187,7 @@ FIELDS = {"count": (1, 1, 4, 1),
           "th_v": (st.TH_V, st.TH_V_MIN, st.TH_V_MAX, 1.0),
           "f_ctrl": (0.0, 0.0, st.FREQ_TOP, 10.0),
           "wg_length": (0.0, 0.0, st.LENGTH_MAX, 5.0),
+          "wg_roll": (st.WG_ROLL_DEFAULT, st.WG_ROLL_MIN, st.WG_ROLL_MAX, 1.0),
           "fx": (0.0, 0.0, st.FX_MAX, 10.0),
           "pad": (0.0, 0.0, st.PAD_MAX, 0.5),
           # the parts of the crossover of the shop: the wire a coil is wound in and the peak the
@@ -288,7 +289,7 @@ NUMBER_BOXES = ("count", "qtc", "vb", "fb", "thickness", "lock_width", "lock_hei
                 "pr_sd_cm2", "pr_mms", "pr_vas", "pr_qms", "pr_xmax", "pr_count", "pr_added",
                 "fc", "size", "compression", "tap", "st_cm2", "sm_cm2", "length", "vrc", "vtc",
                 "horn_width", "horn_depth", "horn_height",
-                "th_h", "th_v", "f_ctrl", "wg_length", "fx", "pad", "cd_offset",
+                "th_h", "th_v", "f_ctrl", "wg_length", "wg_roll", "fx", "pad", "cd_offset",
                 "wire", "crest",
                 "hl_fc", "hl_compression", "hl_length", "hl_vtc", "hl_vrc",
                 "bed_w", "bed_d", "bed_h", "edge_r", "recess",
@@ -647,6 +648,7 @@ def _top_design(o: dict, driver) -> st.Design:
                      th_v=o.get("th_v", st.TH_V),
                      f_ctrl=o.get("f_ctrl", 0.0),
                      length=o.get("wg_length", 0.0),
+                     wg_roll=o.get("wg_roll", 0.0),
                      fx=o.get("fx", 0.0),
                      order=o.get("order", "LR4"),
                      pad=o.get("pad", 0.0),
@@ -3176,6 +3178,11 @@ class SpeakerCabinetDialog(QDialog):
         self.wg_length.setSpecialValueText(tr("rule"))
         self.wg_length.setToolTip(tr("How deep the waveguide is milled; the rule of Keele "
                                       "decides it when you leave it"))
+        self.wg_roll = self._spin("wg_roll", decimals=1, suffix=" mm")
+        self.wg_roll.setSpecialValueText(tr("none"))
+        self.wg_roll.setToolTip(tr("How far the mouth of the printed waveguide is rolled back at "
+                                   "its end; the hole in the front and the rim grow with it, and "
+                                   "the waveguide still prints as one piece"))
         self.wg_note = note("")
         self.wg_note.setWordWrap(True)
         self.order = self._combo("order")
@@ -3238,6 +3245,7 @@ class SpeakerCabinetDialog(QDialog):
         lay.addRow(tr("Vertical coverage"), self.th_v)
         lay.addRow(tr("Pattern frequency"), self.f_ctrl)
         lay.addRow(tr("Waveguide length"), self.wg_length)
+        lay.addRow(tr("Mouth roll-back"), self.wg_roll)
         lay.addRow(self.wg_note)
         lay.addRow(tr("Crossover"), self.order)
         lay.addRow(tr("Crossover frequency"), self.fx)

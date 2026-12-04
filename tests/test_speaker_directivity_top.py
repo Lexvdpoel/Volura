@@ -95,6 +95,22 @@ def test_a_top_of_no_volts_is_silent():
     assert sd.lobe_tilt(BASE, freq=1000.0, sources=src) == 0.0
 
 
+def test_the_waveguide_source_carries_its_mouth_roll():
+    for r, want in ((0.0, 0.0), (12.5, 0.0125), (st.WG_ROLL_MAX, st.WG_ROLL_MAX / 1000.0)):
+        guide = sd.top_sources(BASE.with_(wg_roll=r), [1000.0])[0]
+        assert guide.get("roll", 0.0) == pytest.approx(want)
+
+
+def test_the_roll_of_the_mouth_softens_the_ring_behind_the_front():
+    src = {"kind": "point", "radius": 0.02, "x": 0.0, "z": 0.0,
+           "front": {"width": 0.30, "height": 0.40, "z": 0.0, "edge": 0.0}}
+    f = [6000.0, 12000.0]
+    plain = np.abs(sd._ring_behind(src, f, 1.0, [180.0]))
+    rolled = np.abs(sd._ring_behind(dict(src, roll=0.020), f, 1.0, [180.0]))
+    assert np.all(np.isfinite(plain)) and np.all(np.isfinite(rolled))
+    assert np.all(rolled < plain)
+
+
 # ------------------------------------------------------------------- the curves
 
 @pytest.mark.parametrize("grid", ["third octave", "sixty one points"])
@@ -129,6 +145,40 @@ def test_the_mouth_holds_its_coverage_above_the_pattern_frequency():
         under = np.nonzero(level < level[0] - 6.0206)[0]
         assert under.size, "the beam never closes"
         assert abs(ang[int(under[0])] - coverage / 2.0) < 1.5
+
+
+def _ripple(db, freqs):
+    """dB between the highest and lowest point round a slow trend of the curve."""
+    trend = np.polyval(np.polyfit(np.log10(freqs), np.asarray(db, dtype=float), 2),
+                       np.log10(freqs))
+    dev = np.asarray(db, dtype=float) - trend
+    return float(np.max(dev) - np.min(dev))
+
+
+def test_a_rolled_mouth_calms_the_roughness_of_the_high_notes():
+    """The wall that lies flat on the front moves the mouth's own reflection to its last few
+    millimetres, which the Webster chain of `speaker_horn` weighs as a sharper end: the curve
+    of the top stays smooth, and what the roll really calms is the ring behind the front
+    (`test_the_roll_of_the_mouth_softens_the_ring_behind_the_front`).
+    """
+    f = np.logspace(np.log10(1000.0), np.log10(8000.0), 201)
+    plain, rolled = BASE.with_(wg_roll=0.0), BASE.with_(wg_roll=20.0)
+
+    def on_axis(d):
+        level = spl_of(sd.top_sources(d, f), f, [0.0], "h", d.distance_used)[0]
+        return _ripple(level, f)
+
+    plain_on = on_axis(plain)
+    for r in (1.0, 2.0, 5.0, 10.0, 15.0, 20.0, 30.0, 50.0):
+        rolled_on = on_axis(BASE.with_(wg_roll=r))
+        assert rolled_on <= plain_on + 0.7, f"a roll of {r} mm roughens the curve too much"
+
+    ang = np.arange(0.0, 89.0, 1.0)
+    for d in (plain, rolled):
+        level = spl_of(sd.top_sources(d, [8000.0]), [8000.0], ang, "h")[:, 0]
+        under = np.nonzero(level < level[0] - 6.0206)[0]
+        assert under.size, "the beam never closes"
+        assert abs(ang[int(under[0])] - d.th_h / 2.0) < 1.5
 
 
 def test_the_front_of_the_box_blocks_the_direct_wave_behind_it():

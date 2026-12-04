@@ -120,8 +120,16 @@ WALL_DEFAULT, WALL_MIN, WALL_MAX = 3.0, 1.0, 12.0
 THROAT_PLATE, THROAT_EDGE = 6.0, 8.0
 #: mm, the rim round the mouth and the screws that hold a printed horn to its front
 MOUTH_PLATE, MOUTH_RIM, SCREW_D, SCREW_SPACING = 5.0, 15.0, 3.5, 120.0
+#: mm, the overlap the rim is given where it meets the wall, so that the boolean does not
+#: read a shared edge as a handle
+RIM_JOIN = 1e-3
 #: mm, the play between the mouth of the waveguide and the hole in the front
 MOUTH_PLAY = 1.0
+#: mm, how far the mouth of a printed waveguide may be rolled back, and that range
+WG_ROLL_DEFAULT, WG_ROLL_MIN, WG_ROLL_MAX = 0.0, 0.0, 50.0
+#: rad, the step of the angle of that roll that gets a ring of its own: steps of `z` would
+#: put one huge step where the wall turns flat onto the front and runs radially
+ROLL_PHI_STEP = math.radians(3.0)
 #: mm, the print bed the dialog splits a waveguide for when it has no bed of its own
 BED_DEFAULT = (220.0, 220.0, 250.0)
 #: mm, the bed `warnings` uses: a waveguide is a printed part, not a board cut for a small bed
@@ -426,12 +434,17 @@ def waveguide(design: Design) -> dict:
     plane that stopped opening would narrow its coverage, so the wider mouth is the price of
     keeping both angles. A `length` on the design
     overrides the rule - that is how a waveguide that has to fit in an existing front is
-    shortened, and the mouth then ends smaller than the rule wanted.
+    shortened, and the mouth then ends smaller than the rule wanted. A `wg_roll` does not
+    shorten anything: it ends the flare in the quarter round of `_roll_arc`, tangent to the
+    wall at its own `zs` and radial at the mouth plane, so that the wall lies flat on the
+    front. That opens each half axis by `wg_roll cos(alpha(zs))`, a little less than the roll
+    itself, and the rim, the hole in the front and the screws follow.
 
     The sections are the superellipse of the exponent `2 + (N_MOUTH - 2) (z/L)^2`, so it starts
-    as a circle and ends with flat sides; the table is `TABLE_ROWS` rows of
-    `(z mm, a mm, b mm, n, area m2)` and `points` is the same table as `(z mm, area m2)`, the
-    form `speaker_horn.segments_of_table` reads. `mouth_w` and `mouth_h` are the full sizes of
+    as a circle and ends with flat sides; the table is `TABLE_ROWS` rows over the flare of
+    `(z mm, a mm, b mm, n, area m2)`, with the rows of the roll's angle steps added where there
+    is a roll, and `points` is the same table as `(z mm, area m2)`, the form
+    `speaker_horn.segments_of_table` reads. `mouth_w` and `mouth_h` are the full sizes of
     the mouth, so the front of the top can be built round them.
     """
     d = clamp(design)
@@ -442,14 +455,15 @@ def waveguide(design: Design) -> dict:
     if d.length > 0:
         length = d.length
     length = min(LENGTH_MAX, max(LENGTH_MIN, length))
-    th, tv = tan_half(d.th_h), tan_half(d.th_v)
+    arcs = _roll_arcs(d, length, r0)
     ah, av = max(500.0 * wh, r0), max(500.0 * wv, r0)       # mm, the half widths of the rule
+    zs = [length * i / (TABLE_ROWS - 1) for i in range(int(TABLE_ROWS))]
+    for arc in arcs:
+        if arc is not None:
+            zs.extend(_roll_zs(arc, length))
     table = []
-    for i in range(int(TABLE_ROWS)):
-        z = length * i / (TABLE_ROWS - 1)
-        a = math.sqrt(r0 * r0 + (z * th) ** 2)
-        b = math.sqrt(r0 * r0 + (z * tv) ** 2)
-        n = 2.0 + (N_MOUTH - 2.0) * (z / length) ** 2
+    for z in _ring_zs(zs):
+        a, b, n = _waveguide_axes(d, z, length, r0, arcs)
         table.append((z, a, b, n, superellipse_area(a, b, n) * 1e-6))
     return {"L": length, "r0": r0, "f_ctrl": fc, "th_h": d.th_h, "th_v": d.th_v,
             "space": d.space, "mouth_w": table[-1][1] * 2.0, "mouth_h": table[-1][2] * 2.0,
@@ -594,6 +608,119 @@ def _printed_length(d: Design) -> tuple:
     return min(LENGTH_MAX, max(LENGTH_MIN, length)), r0
 
 
+def _flare_axis(z: float, r0: float, tan_h: float) -> float:
+    """mm, the half axis at `z` of a flare that opens at `tan_h` from a throat of `r0`."""
+    return math.sqrt(r0 * r0 + (float(z) * tan_h) ** 2)
+
+
+def _flare_angle(z: float, r0: float, tan_h: float) -> float:
+    """rad, the angle the wall of that flare makes with the axis at `z`.
+
+    The tangent of that angle is the slope of the half axis, `z tan_h^2 / f(z)`; it is 0 at
+    the throat and grows to `atan(tan_h)` far out, so the wall never becomes radial by itself.
+    """
+    f = _flare_axis(z, r0, tan_h)
+    return math.atan(float(z) * tan_h * tan_h / max(f, 1e-9))
+
+
+def _roll_arc(r0: float, tan_h: float, length: float, radius: float) -> tuple:
+    """The roll-back of one plane, as `(zs, alpha, f(zs), radius)`.
+
+    The wall of the flare ends on a sharp edge at the mouth plane `z = length`; the roll-back
+    is the circular arc of `radius` mm that is tangent to that wall at `zs` and ends at the
+    mouth plane with its tangent radial, so that the wall lies flat on the front there. An
+    arc that turns from the wall angle `alpha` to 90 degrees runs `radius (1 - sin alpha)`
+    millimetres on the axis, which makes `zs` the root of
+    `z + radius (1 - sin alpha(z)) = length`. The slope of that left side is
+    `1 - radius tan_h^2 r0^2 cos(alpha) / f(z)^3`, which only rises with `z`, so the function
+    falls and then rises once and bisection between the throat and the mouth finds that one
+    root; there is no SciPy here either, and 60 halvings are less than a nanometre. A radius
+    longer than the waveguide cannot turn flat onto the front inside it and is made as long
+    as the guide.
+    """
+    length = max(0.0, float(length))
+    radius = min(max(0.0, float(radius)), length)
+    if radius <= 0.0 or length <= 0.0:
+        return None
+
+    def end(z: float) -> float:
+        return z + radius * (1.0 - math.sin(_flare_angle(z, r0, tan_h)))
+
+    lo, hi = 0.0, length                        # end(0) = radius <= length < end(length)
+    for _ in range(60):
+        mid = 0.5 * (lo + hi)
+        if end(mid) > length:
+            hi = mid
+        else:
+            lo = mid
+    zs = 0.5 * (lo + hi)
+    alpha = _flare_angle(zs, r0, tan_h)
+    return zs, alpha, _flare_axis(zs, r0, tan_h), radius
+
+
+def _roll_arcs(d: Design, length: float, r0: float) -> tuple:
+    """The roll-back of the two planes of a clamped design, `(None, None)` when there is none.
+
+    The two planes open at their own angles, so each gets its own `zs`; a ring still stands
+    at one `z`, and the plane whose arc has not started yet keeps following its flare there.
+    """
+    roll = min(WG_ROLL_MAX, max(WG_ROLL_MIN, float(getattr(d, "wg_roll", 0.0) or 0.0)))
+    if roll <= 0.0 or length <= 0.0:
+        return None, None
+    return (_roll_arc(r0, tan_half(d.th_h), length, roll),
+            _roll_arc(r0, tan_half(d.th_v), length, roll))
+
+
+def _rolled_axis(z: float, r0: float, tan_h: float, arc: tuple) -> float:
+    """mm, the half axis at `z` of a plane whose roll-back is `arc`, or `None` for the flare.
+
+    On the arc the angle `phi` of the wall runs from `alpha` at `zs` to 90 degrees at the
+    mouth, and `z = zs + radius (sin phi - sin alpha)`, so the half axis is
+    `f(zs) + radius (cos alpha - cos phi)`: the same slope `tan phi` as the wall, the flare
+    before `zs` and `f(zs) + radius cos alpha` at the mouth plane.
+    """
+    if arc is None:
+        return _flare_axis(z, r0, tan_h)
+    zs, alpha, fs, radius = arc
+    z = float(z)
+    if z <= zs:
+        return _flare_axis(z, r0, tan_h)
+    s = min(1.0, math.sin(alpha) + (z - zs) / radius)
+    return fs + radius * (math.cos(alpha) - math.sqrt(max(0.0, 1.0 - s * s)))
+
+
+def _roll_zs(arc: tuple, length: float) -> list:
+    """mm, one `z` for every equal step of the arc's angle, the mouth plane as the last one.
+
+    The wall runs radially at its end, so rings spaced in `z` would miss the whole turn; the
+    rings of equal steps of `phi` are spaced along the arc itself.
+    """
+    zs, alpha, _fs, radius = arc
+    steps = max(2, int(math.ceil((0.5 * math.pi - alpha) / ROLL_PHI_STEP)))
+    out = [zs + radius * (math.sin(alpha + (0.5 * math.pi - alpha) * k / steps) - math.sin(alpha))
+           for k in range(1, steps + 1)]
+    out[-1] = float(length)                    # the last step lands on the mouth plane
+    return out
+
+
+def _ring_zs(zs: list) -> list:
+    """The `z` of the rings, sorted, with the ones that fall together dropped."""
+    out = []
+    for z in sorted(float(v) for v in zs):
+        if not out or z - out[-1] > 1e-6:
+            out.append(z)
+    return out
+
+
+def _waveguide_axes(d: Design, z: float, length: float, r0: float,
+                    arcs: tuple = (None, None)) -> tuple:
+    """The half axes and the exponent of the waveguide at `z`, the mouth roll included."""
+    a = _rolled_axis(z, r0, tan_half(d.th_h), arcs[0])
+    b = _rolled_axis(z, r0, tan_half(d.th_v), arcs[1])
+    n = 2.0 + (N_MOUTH - 2.0) * (z / max(length, 1e-6)) ** 2
+    return a, b, n
+
+
 def _cd_dummy(d: Design) -> tuple:
     """(body diameter, length) in mm of the horn driver as the preview stands it behind the throat."""
     cd = d.cd
@@ -614,11 +741,10 @@ def _waveguide_depth(d: Design) -> float:
             + sb.DRIVER_CLEAR)
 
 
-def _inner_ring(d: Design, z: float, length: float, r0: float, segments: int) -> np.ndarray:
+def _inner_ring(d: Design, z: float, length: float, r0: float, segments: int,
+                arcs: tuple = (None, None)) -> np.ndarray:
     """The inside of the printed waveguide at `z` mm from its throat."""
-    a = math.sqrt(r0 * r0 + (z * tan_half(d.th_h)) ** 2)
-    b = math.sqrt(r0 * r0 + (z * tan_half(d.th_v)) ** 2)
-    n = 2.0 + (N_MOUTH - 2.0) * (z / max(length, 1e-6)) ** 2
+    a, b, n = _waveguide_axes(d, z, length, r0, arcs)
     return _ring(a, b, n, segments)
 
 
@@ -627,9 +753,15 @@ def _waveguide_rings(design: Design, wall: float, segments: int):
     d = clamp(design)
     length, r0 = _printed_length(d)
     rows = max(33, min(256, int(math.ceil(length / 1.5)) + 1))
-    inner, outer, zs = [], [], np.linspace(0.0, length, rows)
+    arcs = _roll_arcs(d, length, r0)
+    zs = [float(z) for z in np.linspace(0.0, length, rows)]
+    for arc in arcs:
+        if arc is not None:
+            zs.extend(_roll_zs(arc, length))
+    zs = np.asarray(_ring_zs(zs), dtype=float)
+    inner, outer = [], []
     for z in zs:
-        q = _inner_ring(d, z, length, r0, segments)
+        q = _inner_ring(d, z, length, r0, segments, arcs)
         inner.append(q)
         outer.append(_offset_ring(q, wall))
     return inner, outer, zs, length, r0
@@ -705,7 +837,8 @@ def waveguide_outer_mouth(design: Design, wall: float = WALL_DEFAULT,
     segments = max(16, int(segments))
     d = clamp(design)
     length, r0 = _printed_length(d)
-    q = _offset_ring(_inner_ring(d, length, length, r0, segments), wall)
+    q = _offset_ring(_inner_ring(d, length, length, r0, segments,
+                                 _roll_arcs(d, length, r0)), wall)
     return np.vstack([q, q[:1]])
 
 
@@ -754,8 +887,12 @@ def waveguide_solid(design: Design, wall: float = WALL_DEFAULT,
     flange = _prism(_circle(0.0, 0.0, fd), _circle(0.0, 0.0, 2.0 * r0),
                     -THROAT_PLATE, THROAT_PLATE + 0.2)
     mouth_outer = _offset_ring(outer[-1], MOUTH_RIM)
-    # the rim lies behind the mouth, its front flush with it, so it lies flat on the front
-    rim = _prism(mouth_outer, outer[-1], length - MOUTH_PLATE, MOUTH_PLATE)
+    # the rim lies behind the mouth, its front flush with it, so it lies flat on the front;
+    # the wall of a rolled mouth reaches that rim tangentially, so its rim is hung on the
+    # mouth of the bore instead and overlaps the wall over the whole last part of the roll,
+    # while a flat rim stays exactly as it is
+    rim_inner = outer[-1] if d.wg_roll <= 0.0 else _offset_ring(inner[-1], -RIM_JOIN)
+    rim = _prism(mouth_outer, rim_inner, length - MOUTH_PLATE, MOUTH_PLATE)
     m = joints.union_all([shell, flange, rim])
 
     cutters = []
@@ -1090,7 +1227,8 @@ class Design:
     are those of part 1 and mean the same thing there: a volume, a tuning or a power of 0 is
     left for the alignment and for the datasheet. Of the top itself: an `fx` of 0 is the
     recommendation of the horn driver, an `f_ctrl` of 0 keeps the coverage down to the
-    crossover and a `length` of 0 follows the rule of `waveguide`, while a `pad` of 0 is the
+    crossover and a `length` of 0 follows the rule of `waveguide`, while a `wg_roll` widens the
+    mouth of the printed guide without making it longer and a `pad` of 0 is the
     attenuation that brings the horn driver to the level of the woofer. A top of 0 everywhere
     is therefore a complete cabinet. Millimetres, litres, hertz, ohm, millihenry and watt as
     everywhere in Volura; the areas of the waveguide are m2 because that is what the Webster
@@ -1123,7 +1261,8 @@ class Design:
                  terminal: float = 70.0, free_space: bool = False, power: float = 0.0,
                  filters: bool = True, hipass: float = 0.0,
                  th_h: float = TH_H, th_v: float = TH_V, f_ctrl: float = 0.0,
-                 length: float = 0.0, fx: float = 0.0, order: str = "LR4", pad: float = 0.0,
+                 length: float = 0.0, wg_roll: float = WG_ROLL_DEFAULT, fx: float = 0.0,
+                 order: str = "LR4", pad: float = 0.0,
                  zobel: bool = True, cd_offset: float = 0.0, space: str = "half",
                  bsc: bool = False, edge: str = "square", edge_r: float = 18.0,
                  recess: float = 0.0, air: sa.Air = None, added_mass: float = 0.0,
@@ -1163,6 +1302,7 @@ class Design:
         self.th_v = _angle(th_v, TH_V, TH_V_MIN, TH_V_MAX)
         self.f_ctrl = _num(f_ctrl, tr("Pattern frequency"))
         self.length = _num(length, tr("Waveguide length"))
+        self.wg_roll = _num(wg_roll, tr("Mouth roll-back"))
         self.fx = _num(fx, tr("Crossover frequency"))
         self.order = order if order in ORDERS else "LR4"
         self.pad = _num(pad, tr("Attenuation"))
@@ -1240,8 +1380,8 @@ _DESIGN_FIELDS = (
     "count", "wiring", "box", "alignment", "qtc", "vb", "fb", "port_kind", "port_count",
     "port_area", "port_side", "printed_port", "thickness", "joints", "shape", "lock_width",
     "lock_height", "extra", "terminal", "free_space", "power", "filters", "hipass",
-    "th_h", "th_v", "f_ctrl", "length", "fx", "order", "pad", "zobel", "lossy", "wire",
-    "core", "cap_type", "crest", "cd_offset", "space",
+    "th_h", "th_v", "f_ctrl", "length", "wg_roll", "fx", "order", "pad", "zobel", "lossy",
+    "wire", "core", "cap_type", "crest", "cd_offset", "space",
     "bsc", "edge", "edge_r", "recess",
     "air", "added_mass", "distance", "r_source",
 )
@@ -1283,6 +1423,9 @@ def clamp(design: Design) -> Design:
     out.thickness = min(sb.THICKNESS_MAX, max(sb.THICKNESS_MIN, design.thickness))
     out.f_ctrl = 0.0 if design.f_ctrl <= 0 else min(FREQ_TOP, max(F_CTRL_MIN, design.f_ctrl))
     out.length = 0.0 if design.length <= 0 else min(LENGTH_MAX, max(LENGTH_MIN, design.length))
+    roll = float(getattr(design, "wg_roll", 0.0) or 0.0)
+    out.wg_roll = (WG_ROLL_DEFAULT if not math.isfinite(roll)
+                   else min(WG_ROLL_MAX, max(WG_ROLL_MIN, roll)))
     out.fx = 0.0 if design.fx <= 0 else min(FX_MAX, max(FX_MIN, design.fx))
     out.pad = min(PAD_MAX, max(0.0, design.pad))
     out.cd_offset = min(OFFSET_MAX, max(0.0, design.cd_offset))
@@ -1334,6 +1477,7 @@ def defaults() -> dict:
         "th_v": TH_V,
         "f_ctrl": 0.0,
         "length": 0.0,
+        "wg_roll": WG_ROLL_DEFAULT,
         "fx": 0.0,
         "order": "LR4",
         "pad": 0.0,
@@ -1651,8 +1795,11 @@ def top_panel_holes(design: Design, cab: dict = None) -> dict:
     q, _cw, _ch = _top_front_loop(d)
     cx, cy = cab["cd_center"]
     out["front"]["loops"].append(q + np.array([cx, cy], dtype=float))
-    notes["front"].append(tr("waveguide {w} x {h} mm").format(
-        w=round(cab["cd_cutout"][0]), h=round(cab["cd_cutout"][1])))
+    notes["front"].append(
+        (tr("waveguide {w} x {h} mm, rolled {r} mm") if d.wg_roll > 0.0 else
+         tr("waveguide {w} x {h} mm")).format(
+             w=round(cab["cd_cutout"][0]), h=round(cab["cd_cutout"][1]),
+             r=round(d.wg_roll, 1)))
     out["front"]["loops"].extend(edge)
     for key, parts in notes.items():
         if parts:
@@ -2647,6 +2794,15 @@ def warnings(design: Design) -> list:
         out.append(tr("The crossover is at {f} Hz while the horn driver is not made to play "
                       "below {min} Hz; the resonance of its diaphragm will be heard.").format(
                           f=round(d.fx_used), min=round(d.cd.f_min)))
+    raw_roll = float(getattr(design, "wg_roll", 0.0) or 0.0)
+    if math.isfinite(raw_roll) and raw_roll > WG_ROLL_MAX:
+        out.append(tr("The mouth roll is {v} mm, more than the {max} mm Volura can build; the "
+                      "waveguide is made with {max} mm.").format(
+                          v=round(raw_roll), max=round(WG_ROLL_MAX)))
+    if math.isfinite(raw_roll) and 0.0 < raw_roll > _printed_length(d)[0]:
+        out.append(tr("The mouth roll is {v} mm on a waveguide of {l} mm; that roll is made as "
+                      "long as the waveguide itself.").format(
+                          v=round(raw_roll), l=round(_printed_length(d)[0])))
     if r["cutoff"] > d.fx_used:
         out.append(tr("The waveguide only starts loading the driver at {f} Hz, above the "
                       "crossover of {fx} Hz: a longer waveguide or a higher crossover fixes "
@@ -2713,8 +2869,13 @@ def summary(design: Design) -> list:
             (tr("Drivers"), str(d.count)),
             (tr("Horn driver"), d.cd.label or tr("unknown")),
             (tr("Coverage"), tr("{h:g} x {v:g} degrees").format(h=d.th_h, v=d.th_v)),
-            (tr("Waveguide"), tr("{w} x {h} mm mouth, {l} mm long").format(
-                w=round(wg["mouth_w"]), h=round(wg["mouth_h"]), l=round(wg["L"]))),
+            (tr("Waveguide"),
+             (tr("{w} x {h} mm mouth, {l} mm long, rolled {r} mm") if d.wg_roll > 0.0 else
+              tr("{w} x {h} mm mouth, {l} mm long")).format(
+                  w=round(wg["mouth_w"]), h=round(wg["mouth_h"]), l=round(wg["L"]),
+                  r=round(d.wg_roll, 1))),
+            ]
+    rows.extend([
             (tr("Pattern frequency"), tr("{f} Hz").format(f=round(d.f_ctrl_used))),
             (tr("Cutoff"), tr("{f} Hz").format(f=round(r["cutoff"]))),
             (tr("Crossover"), tr("{f} Hz, {order}").format(
@@ -2724,7 +2885,7 @@ def summary(design: Design) -> list:
             (tr("Sensitivity"), tr("{v} dB SPL {volts} V / 1 m").format(
                 v=round(r["sensitivity"], 1), volts=f"{r['volts']:g}")),
             (tr("Impedance"), tr("{nom} ohm nominal, {min} ohm minimum").format(
-                nom=round(r["z_nominal"]), min=round(r["z_min"], 1)))]
+                nom=round(r["z_nominal"]), min=round(r["z_min"], 1)))])
     step = tr("{f} Hz").format(f=round(front_step(d)))
     if d.space == "edges":
         step += " " + (tr("- the edges of the front do it, and the network keeps the level")

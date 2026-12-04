@@ -5218,7 +5218,10 @@ TRANSLATIONS = {
     '{h:g} x {v:g} degrees': '{h:g} x {v:g} graden',
     'Waveguide': 'Hoorn',
     'Waveguide length': 'Lengte van de hoorn',
+    'Mouth roll-back': 'Teruggerolde monding',
     '{w} x {h} mm mouth, {l} mm long': 'monding {w} x {h} mm, {l} mm lang',
+    '{w} x {h} mm mouth, {l} mm long, rolled {r} mm':
+        'monding {w} x {h} mm, {l} mm lang, {r} mm teruggerold',
     'Pattern frequency': 'Frequentie van de spreidingshoek',
     'Cutoff': 'Ondergrens',
     'Crossover': 'Crossover',
@@ -5246,6 +5249,14 @@ TRANSLATIONS = {
     'that depth to fit inside it.':
         'De kast is {v} liter groter dan de afstemming vroeg, want de hoorn heeft die diepte '
         'nodig om erin te passen.',
+    'The mouth roll is {v} mm, more than the {max} mm Volura can build; the waveguide is made '
+    'with {max} mm.':
+        'De teruggerolde monding is {v} mm, meer dan de {max} mm die Volura kan bouwen; de hoorn '
+        'wordt met {max} mm gemaakt.',
+    'The mouth roll is {v} mm on a waveguide of {l} mm; that roll is made as long as the '
+    'waveguide itself.':
+        'De teruggerolde monding is {v} mm op een hoorn van {l} mm; die rol wordt zo lang als de '
+        'hoorn zelf gemaakt.',
     'The waveguide only starts loading the driver at {f} Hz, above the crossover of {fx} Hz: a '
     'longer waveguide or a higher crossover fixes it.':
         'De hoorn gaat de luidspreker pas bij {f} Hz laden, boven de crossover van {fx} Hz: een '
@@ -5298,6 +5309,7 @@ TRANSLATIONS = {
     'The waveguide does not fit in {w} x {d} x {h} mm; it needs at least {rw} x {rd} x {rh} mm.':
         'De hoorn past niet in {w} x {d} x {h} mm; hij heeft minstens {rw} x {rd} x {rh} mm nodig.',
     'waveguide {w} x {h} mm': 'hoorn {w} x {h} mm',
+    'waveguide {w} x {h} mm, rolled {r} mm': 'hoorn {w} x {h} mm, {r} mm teruggerold',
     # The wiring diagram and the shop list of the crossover (volura/speaker_schematic.py)
     'reversed: + to the return': 'omgekeerd: + aan de retour',
     'in series with the woofer': 'in serie met de woofer',
@@ -5372,6 +5384,10 @@ TRANSLATIONS = {
     'rule': 'regel',
     'How deep the waveguide is milled; the rule of Keele decides it when you leave it':
         'Hoe diep de hoorn gefreesd wordt; de regel van Keele bepaalt het als je het overlaat',
+    'How far the mouth of the printed waveguide is rolled back at its end; the hole in the '
+    'front and the rim grow with it, and the waveguide still prints as one piece':
+        'Hoe ver de monding van de geprinte hoorn aan zijn eind teruggerold wordt; het gat in '
+        'het front en de rand groeien mee, en de hoorn print nog steeds in één stuk',
     '24 dB is the usual Linkwitz-Riley crossover; 12 dB is one coil less but plays the horn '
     'driver the other way round':
         '24 dB is de gewone Linkwitz-Riley crossover; 12 dB is één spoel minder maar speelt de '

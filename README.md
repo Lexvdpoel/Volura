@@ -918,7 +918,9 @@ gets for free.
   over 120 pro drivers of eighteen brands to choose from, by brand, or one of your own -
   sealed, vented or with a passive radiator, a front loaded horn, a tapped horn, a box for the
   woofer with a printed
-  waveguide and a compression driver, or a horn-loaded top whose midbass screws on the back of
+  waveguide and a compression driver, whose mouth can be rolled back at its end, its wall
+  turning flat onto the front, so that the
+  mouth, rim and front hole grow with it, or a horn-loaded top whose midbass screws on the back of
   the throat plate of a flare of its own and fires through it, standing in a sealed rear chamber
   of its own that is really built - four boards around the motor, back in the cut list, the
   drawing and the 3D model - never smaller than the litres the horn is tuned for and never smaller
