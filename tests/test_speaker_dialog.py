@@ -1050,6 +1050,64 @@ def test_the_material_of_the_panel_is_the_material_of_the_cabinet(no_speaker_set
         assert len(soft["braces"]) > len(stiff["braces"]), "here the softer board asks for more"
 
 
+# ------------------------------------------------------------- the air in the port
+
+def cheap_vented_cabinet(dlg):
+    """An 8" woofer in ten litres tuned to a hundred and forty hertz with a port of sixty square
+    centimetres: a cabinet whose port is a run a test can wait for."""
+    dlg._set_data(dlg.driver, "8PS21")
+    dlg._set_data(dlg.box, "vented")
+    dlg._set_data(dlg.alignment, "manual")
+    dlg._set_data(dlg.port_kind, "round")
+    dlg.vb.setValue(10.0)
+    dlg.fb.setValue(140.0)
+    dlg.port_area.setValue(6000.0)
+    dlg.power.setValue(50.0)
+    dlg._recompute()
+
+
+def test_the_port_flow_button_is_only_for_a_box_with_a_port(no_speaker_settings):
+    """The air of a port is only worth watching where there is a port. A sealed box, a horn and a
+    box with a radiator keep the button on the port page closed and say why, and an open one gets
+    the window."""
+    with speaker_dialog() as dlg:
+        cheap_vented_cabinet(dlg)
+        assert dlg.tabs.isTabVisible(dlg._port_tab)
+        assert dlg.b_port_flow.isEnabled()
+        open_tip = dlg.b_port_flow.toolTip()
+        dlg._set_data(dlg.box, "sealed")
+        dlg._recompute()
+        assert not dlg.tabs.isTabVisible(dlg._port_tab)
+        assert not dlg.b_port_flow.isEnabled()
+        assert dlg.b_port_flow.toolTip() != open_tip and dlg.b_port_flow.toolTip()
+        dlg._set_data(dlg.box, "vented")
+        dlg._recompute()
+        assert dlg.b_port_flow.isEnabled()
+        assert dlg.b_port_flow.toolTip() == open_tip
+
+
+def test_the_port_flow_button_opens_a_window_with_the_air_of_the_port(no_speaker_settings):
+    """The window is modeless: the dialog that opened it stays open and alive while the port is
+    worked out and while it moves. One at a time, and the last one asked for is the one that
+    stays."""
+    with speaker_dialog() as dlg:
+        cheap_vented_cabinet(dlg)
+        opened = []
+        try:
+            dlg.b_port_flow.click()
+            window = dlg._port_flow
+            opened.append(window)
+            assert window is not None and window.isVisible() and not window.isModal()
+            assert window.design is dlg.design()
+            dlg.b_port_flow.click()
+            assert dlg._port_flow is not window
+            opened.append(dlg._port_flow)
+            assert not window.isVisible()
+        finally:
+            for one in opened:
+                one.reject()
+
+
 # ------------------------------------------------------------------ dialog to document
 
 def pick_flat_18(dlg):

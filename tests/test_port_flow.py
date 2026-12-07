@@ -9,6 +9,10 @@ and in phase for a slow and for a fast swing, that a closed box keeps its air an
 carries out what it is fed, and that a run that cannot work is refused in words instead of
 turning into numbers that are not numbers.
 
+The last part leaves the lattice units and takes a port of a cabinet: a grid built from the port
+of a design, driven at its tuning with the force that makes the air move as fast as it moves at
+the power of the design, and the pictures that run makes of itself.
+
 Most of it runs in lattice units - cells of a metre, steps of a second - because the closed
 forms are then read straight off the grid and no rounding of a unit is mixed into the error.
 
@@ -19,6 +23,7 @@ import math
 import os
 import sys
 import time
+from dataclasses import replace
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -26,6 +31,9 @@ import numpy as np  # noqa: E402
 import pytest  # noqa: E402
 
 from volura import port_flow as pf  # noqa: E402
+from volura import port_flow_run as pfr  # noqa: E402
+from volura import speaker_box as sb  # noqa: E402
+from volura.speaker_drivers import Driver  # noqa: E402
 
 #: the timing test is as generous as the other timing tests when the suite runs in parallel
 SLACK = 2.0 if os.environ.get("PYTEST_XDIST_WORKER") else 1.0
@@ -428,3 +436,117 @@ def test_a_grid_of_forty_thousand_cells_steps_faster_than_a_hundred_and_fifty_ti
     # seventy five on the machine this is developed on, and the floor is set under that so that
     # it catches a step that lost a pass rather than a machine that is busier than usual.
     assert rate > 150.0 / MEMORY_SLACK, f"a step of forty thousand cells took {60.0 / rate * 1e3:.1f} ms"
+
+
+# ------------------------------------------------------------- the air of a cabinet
+
+
+#: an 8" woofer with the numbers of a datasheet, so that the cabinet below has the port of a real
+#: one and not of a driver made up for the test
+DRV = Driver(name="Test 8", brand="Tested", size_inch=8.0, fs=73.0, qts=0.33, qes=0.36,
+             qms=4.2, vas=14.0, sd=220.0, xmax=5.0, re=5.4, le=0.5, pe=200.0, spl=0.0,
+             cutout=187.0, frame=225.0, depth=91.0, bolts=8, bolt_circle=210.0, bolt_d=6.5)
+
+
+def cabinet(**changes) -> sb.Design:
+    """Ten litres tuned to seventy hertz around that woofer, with a port of eighty square
+    centimetres: a port that runs at five metres per second at thirty watt."""
+    asked = dict(box="vented", alignment="manual", vb=10.0, fb=70.0, port_kind="round",
+                 port_count=1, port_area=8000.0, power=30.0, thickness=18.0)
+    asked.update(changes)
+    return sb.Design(DRV, **asked)
+
+
+def end_vorticity(run, samples=12):
+    """1/s, the largest vorticity a run makes at the two ends of its bore: a window of cells
+    round the column where the bore begins and the one where it ends, read `samples` times over a
+    period of the swing. The ends of a port are where the air lets go of the wall, and how much it
+    twists there is what the flare of a port is for."""
+    grid = run.grid
+    windows = [(max(0, run.col0 - 6), min(grid.nx, run.col0 + 7)),
+               (max(0, run.col1 - 6), min(grid.nx, run.col1 + 7))]
+    chunk = max(1, run.period // samples)
+    worst = [0.0, 0.0]
+    for _ in range(max(1, run.period // chunk)):
+        grid.step(chunk)
+        vorticity = grid.fields()[3]
+        for which, (lo, hi) in enumerate(windows):
+            worst[which] = max(worst[which], float(np.abs(vorticity[:, lo:hi]).max()))
+    return tuple(worst)
+
+
+@pytest.fixture(scope="module")
+def ports():
+    """A straight port and the flared one of the same cabinet, each calibrated to the speed of
+    the cabinet. Calibrating is the slow part of a run, so the two are made once for the whole
+    file; the test that reads the ends of their bore comes before the one that steps a run on."""
+    straight = pfr.PortRun(cabinet(printed_port=False))
+    flared = pfr.PortRun(cabinet(printed_port=True))
+    straight.calibrate()
+    flared.calibrate()
+    return straight, flared
+
+
+def test_a_port_of_a_cabinet_is_the_grid_of_that_port():
+    straight = pfr.PortRun(cabinet(printed_port=False))
+    flared = pfr.PortRun(cabinet(printed_port=True))
+    slot = pfr.PortRun(cabinet(port_kind="slot", port_area=4000.0))
+    for run in (straight, flared, slot):
+        assert run.grid.units.tau == pytest.approx(pf.TAU_ANIM, rel=1e-9)
+        assert not run.grid.solid[run.axis].any()           # the axis of the port is air
+        assert run.grid.solid.any()                         # the walls of the bore are walls
+        assert 0 < run.col0 < run.col1 < run.grid.nx - 1    # a box before it and a room after it
+        assert run.target == pytest.approx(run.shape["velocity"], rel=1e-12)
+    assert straight.flare == 0.0 and flared.flare > 0.0
+    assert flared.length < straight.length      # the flare takes its length out of the bore
+    assert slot.flare == 0.0                    # a slot has no flare of its own
+    assert slot.diameter == pytest.approx(63.2, rel=0.01)   # the gap of it, not the long side
+
+
+def test_a_port_that_moves_no_air_at_its_power_is_refused():
+    quiet = sb.Design(replace(DRV, pe=0.0), box="vented", alignment="manual", vb=10.0,
+                      fb=70.0, port_area=8000.0, power=0.0)
+    with pytest.raises(ValueError) as err:
+        pfr.PortRun(quiet)
+    assert "no air" in str(err.value)
+
+
+def test_the_air_of_a_port_runs_at_the_speed_of_its_cabinet(ports):
+    straight, flared = ports
+    for run in (straight, flared):
+        assert run.calibrated, f"{run!r} never reached the speed of the cabinet"
+        assert run.peak == pytest.approx(run.target, rel=pfr.TOLERANCE), f"{run!r}"
+        assert 1 <= run.attempts <= pfr.ATTEMPTS
+
+
+def test_the_flare_of_a_port_keeps_the_air_at_its_ends_from_twisting(ports):
+    straight, flared = ports
+    assert straight.target == pytest.approx(flared.target, rel=1e-9)   # the same speed
+    back, room = end_vorticity(straight)
+    wide_back, wide_room = end_vorticity(flared)
+    # this port twists the air at 348 and 428 1/s at its ends, a straight one of the same speed
+    # at 552 and 619: the widening gives the air room to let go of the wall instead of tearing
+    # past it, which is what the flare of a port is for
+    assert wide_back < back
+    assert wide_room < room
+
+
+def test_the_pictures_of_a_run_carry_their_time_and_the_phase_of_the_swing():
+    run = pfr.PortRun(cabinet(printed_port=False))
+    run.swing(run.target * run.omega / pfr.GUESS)
+    frames = list(run.frames(every=max(1, run.period // 8), count=8))
+    assert [f.time_ms for f in frames] == sorted(f.time_ms for f in frames)
+    assert all(0.0 <= f.phase < 2.0 * math.pi for f in frames)
+    for frame in frames:
+        assert frame.speed.shape == frame.vorticity.shape == (run.grid.ny, run.grid.nx)
+        assert np.isfinite(frame.speed).all() and np.isfinite(frame.vorticity).all()
+        assert frame.speed.max() > 0.0
+
+
+def test_a_port_forced_past_what_the_lattice_carries_says_so_in_words():
+    run = pfr.PortRun(cabinet(printed_port=False))
+    run.swing(run.target * run.omega / pfr.GUESS * 100.0)   # a force no cabinet puts on a port
+    with pytest.raises(RuntimeError) as err:
+        for _ in run.frames(every=8, count=200):
+            pass
+    assert "unstable" in str(err.value)

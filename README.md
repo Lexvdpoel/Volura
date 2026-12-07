@@ -976,6 +976,10 @@ gets for free.
   and for a top both branches beside them, as FRD and ZMA for the programs that measure -
   and for a horn a cut through the
   middle of the duct;
+  and on the *Port* tab a button that opens the air of that port in a window of its own - the grid
+  of the flow solver with the bore of this cabinet in it, driven at the tuning of the box and at the
+  speed the port really runs at the power of the design, in the speed of the air or in its
+  vorticity, with Play and Pause and the numbers of the port beside it;
   the panels go on the worksheet or into the model as an assembled 3D preview with dummy drivers,
   where a top also shows its mounted waveguide and the printed pieces that fit the bed; a
   waveguide longer than the box is deep makes the box deeper instead of standing through the

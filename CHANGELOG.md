@@ -6,6 +6,11 @@ What changed in each version of Volura. Downloads are on the
 ## Unreleased
 
 ### New
+- **Watch the air in the port**: a button on the Port tab of a vented box opens a window that
+  animates the air in the port at the tuning frequency, driven as fast as the port runs at the
+  power of the design: the speed of the air or how much it swirls. Where it lets go of the wall
+  at the ends is where a port starts to chuff, and rounded ends visibly calm it. The flow is
+  solved with a 2D lattice Boltzmann model of a slot through the axis of the port.
 - **Pressure map of a standing wave**: under the table on the *Standing waves* tab, the note of
   the selected row is drawn as a front and a side section of the inside of the box: where the
   pressure is high (red, blue) and nil (the nodal lines), where the cone and the port sit in it,

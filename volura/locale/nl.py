@@ -5967,4 +5967,58 @@ TRANSLATIONS = {
     'm2': 'm2',
     'Unit': 'Eenheid',
     'Unit price': 'Prijs per stuk',
+
+    'The port of this cabinet moves no air at its power, so there is no flow to watch.':
+        'Deze poort van deze kast beweegt geen lucht bij zijn vermogen, dus er is geen stroom '
+        'om naar te kijken.',
+    'Calibrating the air in the port…':
+        'De lucht in de poort afstellen…',
+    'The air of this port does not move at all, so there is nothing to calibrate the force to.':
+        'De lucht van deze poort beweegt niet, dus er is niets om de kracht op af te stellen.',
+    'The air in the port':
+        'De lucht in de poort',
+    'The air along the plane through the axis of the port: the box on the left, the bore through '
+    'the middle and the room on the right, with the walls of the grid dark and the air in colour':
+        'De lucht langs het vlak door de as van de poort: de kast links, de boring in het midden '
+        'en de kamer rechts, met de wanden van het raster donker en de lucht in kleur',
+    'Hold the run and let it go again':
+        'De run vasthouden en weer loslaten',
+    'Speed of the air':
+        'De snelheid van de lucht',
+    'Vorticity of the air':
+        'De werveling van de lucht',
+    'What the colours of the picture are of: how fast the air moves, or how much it turns - the '
+    'turning is what the flare of a port takes away':
+        'Waar de kleuren van de beeld naar zijn: hoe snel de lucht beweegt, of hoe sterk ze '
+        'draait - draaien is wat de uitloping van een poort wegneemt',
+    'Working out the air in the port…':
+        'De lucht in de poort aan het berekenen…',
+    'Target peak (m/s)':
+        'Doelpiek (m/s)',
+    'Reached peak (m/s)':
+        'Behaalde piek (m/s)',
+    'Steps per second':
+        'Stappen per seconde',
+    'The port':
+        'De poort',
+    'Working out…':
+        'Bezig…',
+    "{time:.0f} ms at {fb:.0f} Hz, {peak:.1f} m/s peak, {target:.1f} m/s at the design's maximum SPL":
+        '{time:.0f} ms bij {fb:.0f} Hz, {peak:.1f} m/s piek, {target:.1f} m/s bij de maximale '
+        'SPL van het ontwerp',
+    'The air of this port could not be run: {error}':
+        'De lucht van deze poort kon niet gedraaid worden: {error}',
+    'Watch the air in the port':
+        'De lucht in de poort bekijken',
+    'See the air of this port move on the grid the solver works on, at the speed the port runs at '
+    'the power of this cabinet':
+        'Zien hoe de lucht van deze poort beweegt op het raster waarop de solver rekent, met de '
+        'snelheid die de poort bij dit vermogen van deze kast haalt',
+    'A sealed box, a horn and a box with a radiator have no port, so there is no air in a port to '
+    'watch':
+        'Een gesloten box, een hoorn en een box met een radiateur hebben geen poort, dus er is '
+        'geen lucht in een poort om naar te kijken',
+    # the note under the picture of the air in a port (volura/port_flow_window.py)
+    'The air swings in and out of the port at the tuning of the box. Where it is brightest at the ends of the port it lets go of the wall, and that is where a port starts to chuff; rounded ends make those spots smaller. The picture is a flat slot through the axis of the port: a round port has more wall around its air, so the real friction is a little higher.':
+        'De lucht slingert op de afstemfrequentie van de kast de poort in en uit. Waar hij aan de uiteinden het felst is, laat hij de wand los, en daar begint een poort te blazen; afgeronde uiteinden maken die plekken kleiner. Het beeld is een platte sleuf door de as van de poort: een ronde poort heeft meer wand rond zijn lucht, dus de echte wrijving is iets hoger.',
 }

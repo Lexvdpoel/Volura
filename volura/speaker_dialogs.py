@@ -35,10 +35,11 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
                                QSizePolicy, QSpinBox, QTabBar, QTableWidget, QTableWidgetItem,
                                QTabWidget, QVBoxLayout, QWidget)
 
-from . import (background, speaker_air as sa, speaker_array as sarr, speaker_box as sb,
-               speaker_baffle, speaker_dsp as sdsp, speaker_horn as sh,
-               speaker_hornload as shl, speaker_measure as smeas, speaker_modes as sm,
-               speaker_optimize, speaker_schematic, speaker_sketch, speaker_top as st, theme)
+from . import (background, port_flow_run as pfr, port_flow_window, speaker_air as sa,
+               speaker_array as sarr, speaker_box as sb, speaker_baffle, speaker_dsp as sdsp,
+               speaker_horn as sh, speaker_hornload as shl, speaker_measure as smeas,
+               speaker_modes as sm, speaker_optimize, speaker_schematic, speaker_sketch,
+               speaker_top as st, theme)
 from .i18n import tr
 from .panels import note, swatch
 from .settings import flag, qsettings
@@ -3591,6 +3592,8 @@ class SpeakerCabinetDialog(QDialog):
                                         "widens at both ends, so it chuffs later and may "
                                         "be a little narrower; only a round tube can be "
                                         "printed"))
+        self.b_port_flow = QPushButton(tr("Watch the air in the port"))
+        self.b_port_flow.clicked.connect(self._watch_port)
         self.port_note = note("")
         lay.addRow(tr("Port"), self.port_kind)
         lay.addRow(self.port_note)
@@ -3598,6 +3601,7 @@ class SpeakerCabinetDialog(QDialog):
         lay.addRow(tr("Port area"), self.port_area)
         lay.addRow(tr("Mouth at"), self.port_side)
         lay.addRow(self.printed_port)
+        lay.addRow(self.b_port_flow)
         return page
 
     def _passive_page(self) -> QWidget:
@@ -5253,6 +5257,31 @@ class SpeakerCabinetDialog(QDialog):
         self.port_note.setText(str(entry["note"]))
         self._enable_fields()
 
+    def _watch_port(self):
+        """Open the window with the air of the port of this cabinet, or say why there is none.
+
+        A top has no port of its own: the air to watch is the air of the box its woofer lives in,
+        so that is the design the window is given. The window is modeless and keeps its run in a
+        thread of its own, so this dialog stays open and alive while the port is worked out and
+        while it moves; one at a time, and the last one asked for is the one that stays.
+        """
+        try:
+            design = self.design()
+            if isinstance(design, st.Design):
+                design = st.box_design(design)
+            pfr.port_shape(design)               # says in words whether there is a port to run
+        except ValueError as e:
+            QMessageBox.warning(self, tr("The air in the port"), str(e))
+            return
+        old = getattr(self, "_port_flow", None)
+        if old is not None:
+            old.reject()                         # stops the run of the window that goes
+            old.deleteLater()
+        self._port_flow = window = port_flow_window.PortFlowDialog(self, design)
+        window.show()
+        window.raise_()
+        window.activateWindow()
+
     def _enable_fields(self):
         """Only what the chosen box and alignment can use is open for the hand."""
         box = str(self.box.currentData())
@@ -5270,8 +5299,14 @@ class SpeakerCabinetDialog(QDialog):
         # the port page only for a box that has a port: not for a sealed box, a box with a
         # radiator, a horn or a top whose woofer box is sealed, and never for a top whose
         # midbass stands on a horn
-        self.tabs.setTabVisible(self._port_tab,
-                                not horn and not hl_top and not sealed and not passive)
+        ported = not horn and not hl_top and not sealed and not passive
+        self.tabs.setTabVisible(self._port_tab, ported)
+        self.b_port_flow.setEnabled(ported)
+        self.b_port_flow.setToolTip(
+            tr("See the air of this port move on the grid the solver works on, at the speed the "
+               "port runs at the power of this cabinet") if ported else
+            tr("A sealed box, a horn and a box with a radiator have no port, so there is no air "
+               "in a port to watch"))
         self.tabs.setTabVisible(self._passive_tab, passive)
         # a box takes one signal to the amplifier, so the chain of blocks belongs there; a horn
         # and a top filter their two branches their own way and have no room for a third chain
