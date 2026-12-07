@@ -316,6 +316,7 @@ def test_extrusion_scales_with_the_flow_on_the_real_engine(tmp_path):
     assert ratio == pytest.approx(110.0 / 90.0, rel=0.03), per
 
 
+@needs_engine
 def test_only_per_mesh_settings_pass():
     st = _stacks()
     got = slicer.per_mesh_settings(st, {"material_flow": 97.5})
@@ -326,6 +327,7 @@ def test_only_per_mesh_settings_pass():
     assert set(got) <= derived | {"material_flow"}, "a setting that has nothing to do with it"
 
 
+@needs_engine
 def test_a_value_the_print_uses_anyway_adds_nothing():
     """A part that overrides a setting with the value the print has anyway needs no derived values
     either: the whole print already works out to them."""
@@ -335,6 +337,7 @@ def test_a_value_the_print_uses_anyway_adds_nothing():
         {"infill_sparse_density": 20}
 
 
+@needs_engine
 def test_the_line_distance_a_density_works_out_to_goes_with_it():
     """CuraEngine spaces the infill by `infill_line_distance` and does not look at the density, so
     a part with its own density has to hand over the distance that follows from it."""
@@ -345,6 +348,7 @@ def test_the_line_distance_a_density_works_out_to_goes_with_it():
     assert got["infill_sparse_density"] == 40.0
 
 
+@needs_engine
 def test_a_pattern_takes_what_follows_from_it_along():
     st = _stacks()
     got = slicer.per_mesh_settings(st, {"infill_pattern": "gyroid"})
@@ -352,6 +356,7 @@ def test_a_pattern_takes_what_follows_from_it_along():
     assert got["infill_line_distance"] == pytest.approx(2.0), "the gyroid needs more lines per mm"
 
 
+@needs_engine
 def test_a_count_that_changes_nothing_derives_nothing():
     """A formula can work out differently by a rounding error alone; that is no reason to hand the
     engine a setting of its own."""
@@ -359,6 +364,7 @@ def test_a_count_that_changes_nothing_derives_nothing():
     assert slicer.per_mesh_settings(st, {"top_layers": 4}) == {"top_layers": 4}
 
 
+@needs_engine
 def test_worked_out_from_walks_the_formulas():
     st = _stacks()
     definition = st.printer.definition.settings
@@ -378,6 +384,7 @@ def test_a_setting_that_is_no_number_and_a_list_reach_the_engine_as_words():
     assert slicer.command_value("gyroid") == "gyroid"
 
 
+@needs_engine
 def test_a_global_only_key_is_dropped_with_a_warning(caplog):
     st = _stacks()
     with caplog.at_level(logging.WARNING, logger="volura.slicer"):
@@ -386,6 +393,7 @@ def test_a_global_only_key_is_dropped_with_a_warning(caplog):
     assert any("infill_extruder_nr" in r.getMessage() for r in caplog.records)
 
 
+@needs_engine
 def test_a_key_the_definition_does_not_know_is_dropped(caplog):
     st = _stacks()
     with caplog.at_level(logging.WARNING, logger="volura.slicer"):
@@ -393,6 +401,7 @@ def test_a_key_the_definition_does_not_know_is_dropped(caplog):
     assert any("not_a_cura_setting" in r.getMessage() for r in caplog.records)
 
 
+@needs_engine
 @pytest.mark.parametrize("bad", (float("nan"), float("inf"), None, "plenty", "90", {}, [1, 2], True))
 def test_a_value_that_fits_no_setting_is_dropped(caplog, bad):
     """A file can hold anything under a key, and CuraEngine ends a whole print on a value it cannot
@@ -404,6 +413,7 @@ def test_a_value_that_fits_no_setting_is_dropped(caplog, bad):
     assert any("infill_sparse_density" in r.getMessage() for r in caplog.records)
 
 
+@needs_engine
 def test_every_kind_of_setting_wants_its_own_kind_of_value():
     st = _stacks()
     assert slicer.per_mesh_settings(st, {"infill_pattern": 42}) == {}, "a number is no pattern"
@@ -412,6 +422,7 @@ def test_every_kind_of_setting_wants_its_own_kind_of_value():
     assert slicer.per_mesh_settings(st, {"infill_angles": [0, 90]}) == {"infill_angles": [0, 90]}
 
 
+@needs_engine
 def test_no_settings_is_nothing_to_do():
     st = _stacks()
     assert slicer.per_mesh_settings(st, None) == {}

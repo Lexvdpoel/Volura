@@ -136,6 +136,21 @@ def graph_tab(dlg, key: str) -> int:
     return next(i for i, (k, _label, _unit) in enumerate(speaker_dialogs.GRAPHS) if k == key)
 
 
+def graph_tab_gaps(dlg) -> list:
+    """The stretches of empty space in the row of the graphs: for every tab that is shown, the
+    space between its right edge and the tab that follows it. A tab that is hidden must not keep
+    the width it had, or it leaves a stretch as wide as itself in the middle of the row."""
+    bar = dlg.graph_tabs
+    shown = [i for i in range(bar.count()) if bar.isTabVisible(i)]
+    gaps = []
+    for before, after in zip(shown, shown[1:]):
+        left = bar.tabRect(before)
+        gap = bar.tabRect(after).x() - (left.x() + left.width())
+        if gap > 2:
+            gaps.append((speaker_dialogs.GRAPHS[before][0], speaker_dialogs.GRAPHS[after][0], gap))
+    return gaps
+
+
 def top_options(**changes):
     """A small top of the 8 inch woofer: a waveguide that fits a normal bed and builds quickly."""
     o = speaker_dialogs.defaults()
@@ -279,6 +294,29 @@ def test_turning_back_to_a_box_leaves_part_1_as_it_was(no_speaker_settings):
         assert dlg.wg_note.text() == "" and dlg.wg_pieces_note.text() == ""
         box = speaker_dialogs.design_from_options(dlg.options())
         assert not isinstance(box, speaker_top.Design) and box.box == "vented"
+
+
+def test_the_row_of_graphs_closes_up_when_a_top_hides_some_of_them(no_speaker_settings):
+    """A top has fewer curves than a box and hides the tabs of the ones it has not. A tab that is
+    hidden but keeps its width leaves an empty stretch in the middle of the row, as wide as the
+    tabs that are no longer there, so every tab that is shown has to start behind the one before
+    it - and turning back to a vented box has to bring the row back as it was."""
+    with speaker_dialog() as dlg:
+        dlg.show()
+        QCoreApplication.processEvents()
+        assert graph_tab_gaps(dlg) == []
+        top_fields(dlg)
+        dlg._recompute()
+        QCoreApplication.processEvents()
+        shown = [speaker_dialogs.GRAPHS[i][0] for i in range(dlg.graph_tabs.count())
+                 if dlg.graph_tabs.isTabVisible(i)]
+        assert shown == [key for key, *_rest in speaker_dialogs.GRAPHS
+                         if key in speaker_dialogs.TOP_GRAPHS and key != "baffle_db"]
+        assert graph_tab_gaps(dlg) == [], "the graphs a top has not leave a gap in the row"
+        dlg._set_data(dlg.box, "vented")
+        dlg._recompute()
+        QCoreApplication.processEvents()
+        assert graph_tab_gaps(dlg) == []
 
 
 def test_the_box_of_the_woofer_is_not_the_type_of_cabinet(no_speaker_settings):

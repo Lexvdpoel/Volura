@@ -5601,8 +5601,14 @@ class SpeakerCabinetDialog(QDialog):
         floor = room and self.floor_bounce.isChecked()
         only = TOP_GRAPHS if (top or hl_top) else (HORN_GRAPHS if horn else None)
         for n, (name, _label, _unit) in enumerate(GRAPHS):
-            self.graph_tabs.setTabVisible(n, (only is None or name in only)
-                                             and (name != "baffle_db" or standing or floor))
+            show = (only is None or name in only) and (name != "baffle_db" or standing or floor)
+            # only a tab that changes is said to the bar: Qt keeps the wish to lay the tabs out
+            # again in one flag, and setTabVisible() on a tab that is as it already is takes that
+            # wish away, so the pass that changes nothing - and there is one after every field of
+            # the page - leaves the tabs behind the ones that went away where they were, and the
+            # tabs that are gone hold an empty stretch in the row as wide as themselves
+            if self.graph_tabs.isTabVisible(n) != show:
+                self.graph_tabs.setTabVisible(n, show)
         if only is not None and key not in only:
             self.graph_tabs.setCurrentIndex(0)        # a top has no curve of part 1 to show
             key = GRAPHS[0][0]

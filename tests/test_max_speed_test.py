@@ -491,6 +491,7 @@ def test_a_part_reads_its_plan_and_settings_back_from_its_meta():
     assert parts[0].mesh_settings == max_speed_test.mesh_settings()
 
 
+@needs_engine
 def test_the_single_wall_and_the_base_speed_reach_the_engine_as_mesh_settings():
     st = _stacks()
     got = slicer.per_mesh_settings(st, max_speed_test.mesh_settings())
@@ -503,6 +504,7 @@ def test_the_single_wall_and_the_base_speed_reach_the_engine_as_mesh_settings():
     assert got["top_layers"] == 0
 
 
+@needs_engine
 def test_vase_mode_is_no_setting_a_mesh_can_ask_for():
     """`magic_spiralize` is global, so the test spirals by other means; a part that asks for it
     anyway is dropped like any other global-only key."""
