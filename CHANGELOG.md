@@ -3,7 +3,7 @@
 What changed in each version of Volura. Downloads are on the
 [releases page](https://github.com/Lexvdpoel/Volura/releases).
 
-## Unreleased
+## 0.2.92 — 2026-12-07
 
 ### New
 - **Print hardware for a cabinet**: *Print hardware...* in the cabinet dialog puts corner
