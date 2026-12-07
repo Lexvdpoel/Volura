@@ -316,7 +316,9 @@ def test_a_box_in_a_hollow_box_is_checked_in_seconds():
     assert (mi == (room < 0.3)).all(), "the block is tight wherever the box is close"
     assert (mo == (np.sqrt((off * off).sum(axis=1)) < 0.3)).all(), "and so is the box"
     assert mo.any() and mo.sum() < len(mo), "the inside of the walls, and not the outside"
-    assert took < 5.0, f"the check took {took:.1f} s"
+    # a parallel run shares the machine with every other worker, as tests/test_perf.py allows for
+    limit = 10.0 if os.environ.get("PYTEST_XDIST_WORKER") else 5.0
+    assert took < limit, f"the check took {took:.1f} s"
 
 
 # ------------------------------------------------------------------ the window

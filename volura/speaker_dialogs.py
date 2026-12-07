@@ -25,8 +25,9 @@ import math
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import QPointF, QRect, QSize, Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPalette, QPen, QPolygonF
+from PySide6.QtCore import QPointF, QRect, QRectF, QSize, Qt, QTimer
+from PySide6.QtGui import (QColor, QFont, QImage, QPainter, QPainterPath, QPalette, QPen,
+                           QPolygonF)
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog,
                                QDialogButtonBox, QDoubleSpinBox, QFileDialog, QFormLayout,
                                QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget,
@@ -63,6 +64,9 @@ PIECES_DELAY_MS = 900
 #: the height of the tab with the numbers of the cabinet: a top has the wiring diagram of its
 #: crossover above the list of its parts, and that diagram carries numbers that have to be read
 RESULT_TAB_H, DIAGRAM_TAB_H, ARRANGE_TAB_H = 240, 440, 320
+#: the height of the Standing waves tab, which carries the pressure map of the note that is
+#: selected under its table: two sections of a box need room to be read on
+MODES_TAB_H = 460
 #: the two ways out of the dialog
 SHEET, MODEL = "sheet", "model"
 
@@ -1883,6 +1887,316 @@ class HornSectionGraph(QWidget):
         p.setPen(QPen(QColor("#1565c0"), 1.2, Qt.DashLine))
         p.setBrush(Qt.NoBrush)
         p.drawEllipse(c, r, r)
+
+
+def _mm3(value) -> tuple:
+    """Three millimetres of the inside, and nothing at all when they are not three finite
+    numbers: a map is no reason to fall over a field that holds letters."""
+    try:
+        out = tuple(float(v) for v in tuple(value)[:3])
+    except (TypeError, ValueError):
+        return ()
+    return out if all(math.isfinite(v) for v in out) else ()
+
+
+def _points(rows) -> list:
+    """The points of the inside of a list, and nothing of what is not a point."""
+    out = []
+    for row in rows or ():
+        got = _mm3(row)
+        if got:
+            out.append(got)
+    return out
+
+
+def _cones(rows) -> list:
+    """The cones of the baffle as (x, z, radius), and nothing of what is not a cone of a size the
+    air of the box can be pressed by."""
+    out = []
+    for row in rows or ():
+        got = _mm3(row)
+        if len(got) == 3 and got[2] > 0.0:
+            out.append(got)
+    return out
+
+
+def _axes(peaks) -> tuple:
+    """The places where the air moves fastest, as one tuple per axis and always three of them,
+    whatever comes in."""
+    out = []
+    for axis in list(peaks or ())[:3]:
+        spots = []
+        for spot in axis or ():
+            try:
+                value = float(spot)
+            except (TypeError, ValueError):
+                continue
+            if math.isfinite(value):
+                spots.append(value)
+        out.append(tuple(spots))
+    while len(out) < 3:
+        out.append(())
+    return tuple(out)
+
+
+def _finite(value) -> float:
+    """A number of a note as a finite float, and 0.0 for what is not one."""
+    try:
+        out = float(value or 0.0)
+    except (TypeError, ValueError):
+        return 0.0
+    return out if math.isfinite(out) else 0.0
+
+
+def _mode_cones(cab: dict) -> list:
+    """The cones of a cabinet for the pressure map, as (x, z, radius) in millimetres of baffle:
+    every place a driver stands on it, with the radius the coupling is taken over - the cone of
+    the driver, cut down where it would reach past a wall."""
+    bw, _bd, bh = (float(v) for v in cab["inner"])
+    places = (cab.get("layout") or {}).get("drivers")
+    if not places:
+        port = cab.get("mouth_port")
+        places = sb.driver_layout(cab["design"], bw, bh, port, cab["inner"],
+                                  port is not None)["drivers"]
+    radius = sm.cone_radius(cab["design"])
+    out = []
+    for x, z in places or ():
+        r = min(radius, float(x), bw - float(x), float(z), bh - float(z))
+        if r > 0.0:
+            out.append((float(x), float(z), r))
+    return out
+
+
+class ModeMapWidget(QWidget):
+    """The pressure of one note of the box over two cuts of it, painted with the painter.
+
+    The front section is the width over the height on the plane of the baffle, seen from the
+    front; the side section is the depth over the height through the centre of the cone, with the
+    baffle on the left.  Those are the two cuts ``speaker_modes.section`` answers, and both are
+    drawn on one scale so that the box does not change shape between them.
+
+    The pressure of the note fills every cell of the grid from blue through white to red, so the
+    two halves of a note are as far apart as the scale goes and the white is where it is nil.
+    Those nodes - where a cone or a mouth hears nothing of the note - are thin dark lines; the
+    cone is a circle on the front, where it sweeps the air of the box, and a thick line on the
+    baffle edge of the side, where it stands; the mouths of the box are squares; and the places
+    where its air moves fastest, and so where a layer of felt or foam does most, are dashed.
+
+    The two sections are a sheet and stay light in every theme, like the other plots of this
+    dialog; the letters over the sheet are dark for the same reason, while the title and the
+    captions stand on the widget itself and follow the palette.
+    """
+
+    CELLS = 40                                     # the cells of a section along each axis
+    MIN_H = 180                                    # a map of two sections needs room to be read
+    MARGIN, TITLE, CAPTION, GAP = 10, 16, 14, 22   # around it, the title, the captions, between
+    LO, MID, HI = "#2a6bb5", "#ffffff", "#c0392b"  # the pressure at -1, at 0 and at +1
+    NODE = "#15181c"                               # where the pressure of the note is nil
+    CONE, PORT, PEAK = "#6a1b9a", "#101010", "#2e7d32"   # the cone, the mouths, the moving air
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setMinimumHeight(self.MIN_H)
+        self.setSizePolicy(QSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding))
+        self.mode = None
+        self.inner = (0.0, 0.0, 0.0)
+        self.cones, self.mouth, self.peaks = (), (), ((), (), ())
+        self.message = ""
+
+    def set_mode(self, mode, inner_mm=(), cone_mm=(), mouth_mm=(), peaks=(), message=""):
+        """Show the pressure of one note over the two cuts of the box; `message` says why there
+        is none.
+
+        `mode` is a row of ``speaker_modes.heard_modes``, `inner_mm` the inside of the box in
+        millimetres, `cone_mm` its cones on the baffle as ``(x, z, radius)``, `mouth_mm` the
+        points where the air gets out as ``speaker_modes.mouth_points`` gives them, and `peaks`
+        the millimetres where the air of the note moves fastest, one list per axis.
+        """
+        self.mode = mode if isinstance(mode, dict) and mode.get("n") else None
+        self.inner = _mm3(inner_mm) or (0.0, 0.0, 0.0)
+        self.cones = _cones(cone_mm)
+        self.mouth = _points(mouth_mm)
+        self.peaks = _axes(peaks)
+        self.message = str(message or "")
+        self.update()
+
+    def sizeHint(self):
+        return QSize(520, 210)
+
+    # ------------------------------------------------------------------ painting
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        pal = self.palette()
+        p.fillRect(self.rect(), pal.color(QPalette.Base))
+        ink = pal.color(QPalette.Text)
+        bw, bd, bh = self.inner
+        area = self.rect().adjusted(self.MARGIN, self.MARGIN + self.TITLE + self.CAPTION,
+                                    -self.MARGIN, -self.MARGIN)
+        if (self.mode is None or min(bw, bd, bh) <= 0.0
+                or area.width() < 60 or area.height() < 40):
+            p.setPen(pal.color(QPalette.PlaceholderText))
+            p.drawText(self.rect(), Qt.AlignCenter,
+                       self.message or tr("Nothing to draw yet."))
+            return
+        # one scale for both sections, so the box keeps its shape between them
+        scale = min((area.width() - self.GAP) / (bw + bd), area.height() / bh)
+        wf, ws, h = (int(round(bw * scale)), int(round(bd * scale)), int(round(bh * scale)))
+        left = int(round(area.left() + 0.5 * (area.width() - (wf + self.GAP + ws))))
+        top = int(round(area.bottom() - h))
+        self._title(p, ink)
+        self._caption(p, ink, left, wf, tr("front view"))
+        self._caption(p, ink, left + wf + self.GAP, ws, tr("side view"))
+        self._section(p, ink, left, top, wf, h, scale, "front", bw)
+        self._section(p, ink, left + wf + self.GAP, top, ws, h, scale, "side", bd)
+
+    def _title(self, p, ink):
+        """What the map is of: the trio of the note, its frequency and what is heard of it."""
+        title = tr("{n}   {f} Hz   heard {h}").format(
+            n=sm.trio(self.mode), f=round(_finite(self.mode.get("f"))),
+            h=f"{_finite(self.mode.get('heard')):.2f}")
+        p.setPen(ink)
+        p.drawText(QRect(self.MARGIN, self.MARGIN, self.width() - 2 * self.MARGIN, self.TITLE),
+                   Qt.AlignLeft | Qt.AlignVCenter, title)
+
+    def _caption(self, p, ink, x, w, text):
+        """The word above one section: which cut of the box it is."""
+        p.setFont(self._small())
+        p.setPen(ink)
+        p.drawText(QRect(int(x), self.MARGIN + self.TITLE, int(w), self.CAPTION),
+                   Qt.AlignCenter, text)
+
+    def _small(self) -> QFont:
+        """The font of the letters of the map: one point under the one the widget has, as on
+        every other drawing of this dialog.  It is read from the widget and not from the painter,
+        because the painter already carries the small font by the time the second word of a
+        section is drawn."""
+        font = QFont(self.font())
+        font.setPointSizeF(max(6.5, float(self.font().pointSizeF()) - 1.0))
+        return font
+
+    def _section(self, p, ink, x, y, w, h, scale, plane, span):
+        """One cut of the box: the pressure of the note over it, and everything that stands in it.
+
+        `span` is the millimetres along the horizontal axis of this cut - the width on the front
+        and the depth on the side - and the height is the one of the box for both of them.
+        """
+        sec = sm.section(self.mode, self.inner, plane, self.CELLS,
+                         cut_mm=None if plane == "front" else self._cut())
+        box = QRect(x, y, max(1, w), max(1, h))
+
+        def px(u):
+            return x + (u / span) * w
+
+        def py(v):
+            return y + h - (v / self.inner[2]) * h
+
+        p.drawImage(box, self._sheet(sec["p"]).scaled(box.size(), Qt.IgnoreAspectRatio,
+                                                      Qt.SmoothTransformation))
+        p.setPen(QPen(QColor(self.NODE), 1.0))
+        for u in sec["nodes"].get("u") or ():
+            p.drawLine(QPointF(px(u), y), QPointF(px(u), y + h))
+        for v in sec["nodes"].get("v") or ():
+            p.drawLine(QPointF(x, py(v)), QPointF(x + w, py(v)))
+        p.setPen(QPen(QColor(self.PEAK), 1.2, Qt.DashLine))
+        for u in self.peaks[1 if plane == "side" else 0]:
+            p.drawLine(QPointF(px(u), y), QPointF(px(u), y + h))
+        for v in self.peaks[2]:
+            p.drawLine(QPointF(x, py(v)), QPointF(x + w, py(v)))
+        self._cone(p, px, py, plane, scale)
+        self._mouth(p, px, py, plane)
+        p.setPen(QPen(ink, 1.0))
+        p.setBrush(Qt.NoBrush)
+        p.drawRect(box)
+        self._tags(p, box, px, py, plane)
+
+    def _cut(self) -> float:
+        """The x the side section is cut at: the middle of the cones of the box, and the middle
+        of its width when there is no cone to take."""
+        if not self.cones:
+            return 0.5 * self.inner[0]
+        return sum(c[0] for c in self.cones) / len(self.cones)
+
+    def _cone(self, p, px, py, plane, scale):
+        """The cone of the driver: a circle on the front and a thick line on the baffle edge of
+        the side, where it stands against the front wall."""
+        if not self.cones:
+            return
+        p.setBrush(Qt.NoBrush)
+        if plane == "front":
+            p.setPen(QPen(QColor(self.CONE), 1.8))
+            for cx, cz, r in self.cones:
+                p.drawEllipse(QRectF(px(cx - r), py(cz + r), 2 * r * scale, 2 * r * scale))
+        else:
+            p.setPen(QPen(QColor(self.CONE), 3.0))
+            for _cx, cz, r in self.cones:
+                p.drawLine(QPointF(px(0.0) + 1.5, py(cz - r)), QPointF(px(0.0) + 1.5, py(cz + r)))
+
+    def _mouth(self, p, px, py, plane):
+        """The places where the air of the box gets out: on the baffle in the front section, and
+        at the depth they stand at in the side one.  A mouth in the side or in the back is not on
+        the front at all, so the front leaves it out."""
+        p.setPen(QPen(QColor("#ffffff"), 1.0))
+        p.setBrush(QColor(self.PORT))
+        for mx, my, mz in self.mouth:
+            if plane == "front":
+                if abs(my) > 1e-6:
+                    continue
+                u, v = mx, mz
+            else:
+                u, v = my, mz
+            p.drawRect(QRectF(px(u) - 3.0, py(v) - 3.0, 6.0, 6.0))
+
+    def _tags(self, p, box, px, py, plane):
+        """The words of the map, over the thing they name."""
+        if plane == "front":
+            if self.cones:
+                cx, cz, r = self.cones[0]
+                self._tag(p, box, px(cx), py(cz - r) + 9.0, tr("cone"))
+            on = [m for m in self.mouth if abs(m[1]) <= 1e-6]
+            if on:
+                self._tag(p, box, px(on[0][0]), py(on[0][2]) - 10.0, tr("port"))
+        elif self.mouth:
+            self._tag(p, box, px(self.mouth[0][1]), py(self.mouth[0][2]) - 10.0, tr("port"))
+
+    def _tag(self, p, box, x, y, text):
+        """One word of the map on the sheet it names, on a patch of white so that it reads over
+        the pressure colours as well."""
+        p.setFont(self._small())
+        wide = p.fontMetrics().horizontalAdvance(text)
+        high = p.fontMetrics().height()
+        x = max(min(x - wide / 2, box.right() - wide - 1.0), box.left() + 1.0)
+        y = max(min(y - high / 2, box.bottom() - high - 1.0), box.top() + 1.0)
+        p.fillRect(QRect(int(x) - 2, int(y) - 1, wide + 4, high + 2), QColor(255, 255, 255, 225))
+        p.setPen(QColor(self.NODE))
+        p.drawText(QRect(int(x), int(y), wide, high), Qt.AlignCenter, text)
+
+    def _sheet(self, rows) -> QImage:
+        """The pressure of one section as an image of cells; the first row of the answer is the
+        bottom of the box, so it comes last in the image, where the top is."""
+        count = max(1, len(rows))
+        wide = max([len(row) for row in rows] + [1])
+        image = QImage(wide, count, QImage.Format_RGB32)
+        image.fill(QColor(self.MID).rgb())
+        for i, row in enumerate(rows):
+            for j, value in enumerate(row):
+                image.setPixel(j, count - 1 - i, self._colour(value).rgb())
+        return image
+
+    def _colour(self, value) -> QColor:
+        """The colour of one cell of the map: the pressure of a note from -1 to +1 as blue, white
+        and red, so that the two halves of the box are as far apart as the scale goes."""
+        try:
+            t = float(value)
+        except (TypeError, ValueError):
+            t = 0.0
+        if not math.isfinite(t):
+            t = 0.0
+        target = QColor(self.HI if t >= 0.0 else self.LO)
+        k = min(1.0, abs(t))
+        return QColor(int(255 + (target.red() - 255) * k),
+                      int(255 + (target.green() - 255) * k),
+                      int(255 + (target.blue() - 255) * k))
 
 
 class CrossoverDiagram(QWidget):
@@ -4155,6 +4469,7 @@ class SpeakerCabinetDialog(QDialog):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.addWidget(self.summary)
         tabs.addTab(page, tr("Summary"))
+        self._mode_cab = None            # the cabinet the table of notes was worked out for
         self.modes = QTableWidget(0, 9)
         self.modes.setHorizontalHeaderLabels((tr("Hz"), tr("Numbers"), tr("Kind"), tr("Axis"),
                                              tr("Cone"), tr("Mouth"), tr("Out"), tr("Heard"),
@@ -4177,10 +4492,16 @@ class SpeakerCabinetDialog(QDialog):
             if head is not None:
                 head.setToolTip(tip)
         self.modes_note = note("")
+        self.mode_map = ModeMapWidget()
+        self.mode_map.setToolTip(tr("The pressure of the note that is selected in the table: the "
+                                    "two cuts of the box, the nodes where it is nil, the cone, "
+                                    "the mouths and the places where its air moves fastest"))
+        self.modes.itemSelectionChanged.connect(self._show_mode_map)
         page = QWidget()
         lay = QVBoxLayout(page)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.addWidget(self.modes, 1)
+        lay.addWidget(self.mode_map)
         lay.addWidget(self.modes_note)
         self._modes_tab = tabs.addTab(page, tr("Standing waves"))
         self._arrangement_tab = tabs.addTab(self._arrangement_page(), tr("Arrangement"))
@@ -5024,7 +5345,8 @@ class SpeakerCabinetDialog(QDialog):
             self.fb.setEnabled(False)
             self.top_box.setEnabled(False)
         self.result_tabs.setTabVisible(self._section_tab, horn)
-        self.result_tabs.setTabVisible(self._modes_tab, not horn and not hl_top)
+        waves = not horn and not hl_top
+        self.result_tabs.setTabVisible(self._modes_tab, waves)
         # a two-way top has one box per branch and no stack to place; a sub, a horn and a box of
         # either of them stand on a stage and are placed as a stack
         arrange = not top and not hl_top
@@ -5032,9 +5354,11 @@ class SpeakerCabinetDialog(QDialog):
         self.result_tabs.setTabVisible(self._parts_tab, top or hl_top)
         self.result_tabs.setTabVisible(self._diagram_tab, top)
         # the wiring diagram is drawn to be read and sits above the list of the parts, so a top
-        # gets more room in the tab than the tables of a box do
-        self.result_tabs.setMaximumHeight(DIAGRAM_TAB_H if top
-                                          else (ARRANGE_TAB_H if arrange else RESULT_TAB_H))
+        # gets more room in the tab than the tables of a box do; the standing waves page carries
+        # the pressure map of the note that is selected under its table, which needs room too
+        self.result_tabs.setMaximumHeight(
+            DIAGRAM_TAB_H if top else
+            (MODES_TAB_H if waves else (ARRANGE_TAB_H if arrange else RESULT_TAB_H)))
         # a top has curves to show too, but only those its response carries: no cone and no
         # port; its sum comes on the graph that draws both branches, the rest as a single line
         key = self._graph_key()
@@ -5610,14 +5934,21 @@ class SpeakerCabinetDialog(QDialog):
         really rings with stand out; what to do about those is the line under the table.  A sealed
         box has no mouth, but its cone is a way out all the same, so its notes are heard too.  A
         horn and a horn-loaded top have no box of their own to ring in and get no page at all.
+
+        The map under the table draws the note that is selected: the two cuts of the box of this
+        cabinet, so that where a node falls under a cone or under a mouth can be seen and not only
+        read in the two columns.  The note that comes out the most is the one it starts with.
         """
         self.modes.setRowCount(0)
         self.modes_note.setText("")
+        self._mode_cab = None
+        self.mode_map.set_mode(None, message=tr("No standing waves to draw."))
         if not isinstance(design, (sb.Design, st.Design)):
             return
         try:
             found = sm.heard_modes(design)
             advice = sm.damping_advice(design, found)
+            cab = st.cabinet(design) if isinstance(design, st.Design) else sb.cabinet(design)
         except Exception as e:                    # a box that changed under our hands
             self.modes_note.setText(tr("The standing waves could not be worked out: {error}")
                                     .format(error=e))
@@ -5634,8 +5965,31 @@ class SpeakerCabinetDialog(QDialog):
                 item = QTableWidgetItem(str(text))
                 if heard < sm.HEARD_MODE:
                     item.setForeground(QColor(theme.color("muted")))
+                if col == 0:
+                    item.setData(Qt.UserRole, mode)   # the note the map of this row draws
                 self.modes.setItem(r, col, item)
         self.modes_note.setText(" ".join(advice))
+        self._mode_cab = cab
+        if found:
+            # the note that comes out the most is the one worth looking at first
+            self.modes.selectRow(max(range(len(found)), key=lambda r: float(found[r]["heard"])))
+
+    def _show_mode_map(self, *_args):
+        """The pressure map of the note that is selected in the table: the two cuts of the box of
+        this very cabinet, with the cone and the mouths on them."""
+        row = self.modes.currentRow()
+        if row < 0:
+            chosen = self.modes.selectedItems()
+            row = chosen[0].row() if chosen else -1
+        item = self.modes.item(row, 0) if row >= 0 else None
+        mode = item.data(Qt.UserRole) if item is not None else None
+        cab = self._mode_cab
+        if not isinstance(mode, dict) or not isinstance(cab, dict):
+            self.mode_map.set_mode(None, message=tr("No standing waves to draw."))
+            return
+        inner = cab["inner"]
+        self.mode_map.set_mode(mode, inner, _mode_cones(cab), sm.mouth_points(cab),
+                               sm.velocity_peaks(mode, inner))
 
     def _show_arrangement(self):
         """The Arrangement page: the boxes of the stack, the curve of the front to the back over

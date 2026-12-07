@@ -9,6 +9,10 @@ of the module; what is checked is how a wave behaves:
 trios of those halves, the diagonal ones come higher and are weaker kinds, and a wall that has
 gone to nothing cannot hold a wave.
 
+*The cuts.*  A note over a box has its pressure nil along a plane of it, and the map of the dialog
+is that pressure over two of those planes: every cell taken at its own middle, so a node is where
+the numbers say it is.
+
 *The coupling.*  A cone that lies across a pressure node of a note drives nothing, a cone against
 a wall drives it completely, and the same for every way out; four corner mouths cancel every note
 over the height.  A cone bigger than its baffle only moves the air up to the walls, and a sealed
@@ -156,6 +160,71 @@ def test_the_shape_of_a_note_is_greatest_at_its_walls_and_zero_in_the_middle():
     both = note((1, 0, 1))
     assert sm.shape(both, (0.0, 0.0, 0.0), BOX) == pytest.approx(1.0, abs=1e-12)
     assert sm.shape(both, (300.0, 0.0, 150.0), BOX) == pytest.approx(0.0, abs=1e-12)
+
+
+# ------------------------------------------------------------- the cuts of a note
+
+def test_the_section_of_a_note_has_a_node_where_its_pressure_is_nil():
+    """The two cuts the map of the dialog draws: the width over the height on the plane of the
+    baffle, and the depth over the height through the centre of the cone.  A node is where the
+    pressure of the note is nil, so the first note over a span has one in its middle and the two
+    halves of the box are of opposite sign either side of it."""
+    front = sm.section(note((1, 0, 0)), BOX, "front", 40)
+    assert front["nodes"] == {"u": [300.0], "v": []}
+    row = front["p"][len(front["v"]) // 2]
+    low = [p for u, p in zip(front["u"], row) if u < 300.0]
+    high = [p for u, p in zip(front["u"], row) if u > 300.0]
+    assert low and high
+    assert min(low) > 0.0 and max(high) < 0.0, "the two halves of the note push the other way"
+    # the second note over the same span has two of them, at a quarter and at three quarters
+    assert sm.section(note((2, 0, 0)), BOX, "front", 40)["nodes"]["u"] == \
+        pytest.approx([150.0, 450.0])
+    # an axis that does not take part in the note has no node along it
+    assert sm.section(note((0, 0, 1)), BOX, "front", 8)["nodes"] == {"u": [], "v": [150.0]}
+    # and the side section is the depth over the height, cut through the cone
+    side = sm.section(note((0, 1, 0)), BOX, "side", 40, cut_mm=300.0)
+    assert side["nodes"] == {"u": [200.0], "v": []}
+    assert len(side["u"]) == 40 and len(side["p"]) == 40
+    assert len(side["p"][0]) == 40
+
+
+def test_every_cell_of_the_section_is_taken_at_its_own_middle():
+    """The pressure of a cell is the shape of the note at the middle of the cell and not at its
+    wall, so a node that falls between two cells is not lost and no wall is drawn where there is
+    none."""
+    mode = note((1, 2, 1))
+    for plane, cut in (("front", None), ("side", 250.0)):
+        got = sm.section(mode, BOX, plane, 6, cut_mm=cut)
+        span = BOX[1] if plane == "side" else BOX[0]
+        assert got["u"] == pytest.approx([(j + 0.5) * span / 6 for j in range(6)])
+        assert got["v"] == pytest.approx([(j + 0.5) * BOX[2] / 6 for j in range(6)])
+        for i, v in enumerate(got["v"]):
+            for j, u in enumerate(got["u"]):
+                point = (cut, u, v) if plane == "side" else (u, 0.0, v)
+                assert got["p"][i][j] == pytest.approx(sm.shape(mode, point, BOX), abs=1e-12)
+    # a pair of cells asks for its own number along each axis
+    pair = sm.section(mode, BOX, "front", (4, 6))
+    assert len(pair["u"]) == 4 and len(pair["p"]) == 6 and len(pair["p"][0]) == 4
+
+
+def test_a_section_of_what_is_not_there_is_still_an_answer():
+    """The map asks for a grid of a box that may have collapsed, of a note that may be a bare
+    trio, of cells that may be letters and of a cut that is not a number: every one of those is a
+    grid the widget can draw or a message it can say, and none of them is an exception."""
+    flat = sm.section(note((1, 0, 0)), (0.0, 0.0, 0.0), "front", 8)
+    assert flat["u"] == [0.0] * 8 and flat["nodes"] == {"u": [], "v": []}
+    assert all(p == pytest.approx(1.0) for row in flat["p"] for p in row)
+    assert sm.section((1, 0, 0), BOX, "front", 8)["nodes"]["u"] == [300.0], \
+        "a bare trio is enough for a note"
+    assert sm.section(note((1, 0, 0)), BOX, "nowhere", 8)["nodes"]["u"] == [300.0], \
+        "a plane that is not the side is the front"
+    assert len(sm.section(note((1, 0, 0)), BOX, "front", "eight")["p"]) == 8, \
+        "cells that are not a number fall back on a grid of eight"
+    mode = note((1, 1, 0))
+    wild = sm.section(mode, BOX, "side", 4, cut_mm="middle")
+    assert wild["p"][0][0] == pytest.approx(
+        sm.shape(mode, (0.5 * BOX[0], wild["u"][0], wild["v"][0]), BOX)), \
+        "a cut that is not a number is the middle of the width"
 
 
 # ---------------------------------------------------------------------- the coupling

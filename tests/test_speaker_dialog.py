@@ -1288,6 +1288,7 @@ def test_a_horn_has_no_standing_waves_page(no_speaker_settings, box):
         dlg._set_data(dlg.box, box)
         dlg._recompute()
         assert not dlg.result_tabs.isTabVisible(dlg._modes_tab)
+        assert dlg.mode_map.mode is None, "and no map of notes that were never worked out"
 
 
 def test_a_box_that_cannot_be_worked_out_says_so_rather_than_crash(no_speaker_settings,
@@ -1307,6 +1308,109 @@ def test_a_box_that_cannot_be_worked_out_says_so_rather_than_crash(no_speaker_se
         assert dlg.modes.rowCount() == 0
         assert "no inside at all" in dlg.modes_note.text()
         assert dlg.summary.rowCount() > 0, "the rest of the page keeps its numbers"
+
+
+def map_trio(dlg) -> str:
+    """The note the pressure map of the dialog draws, as the trio of it, and "" when it draws
+    none."""
+    mode = dlg.mode_map.mode
+    return "" if mode is None else speaker_modes.trio(mode)
+
+
+def map_colours(dlg) -> set:
+    """The colours the map is painted with, sampled over the whole widget: a map that is really
+    there carries the blue and the red of the pressure, the white where it is nil, the purple of
+    the cone and the dark of the nodes, and a blank sheet carries none of them."""
+    px = _pixels(dlg.mode_map)[::3, ::3, :3].reshape(-1, 3)
+    return {tuple(int(v) for v in row) for row in px}
+
+
+def test_the_map_draws_the_note_that_is_selected(no_speaker_settings):
+    """The map under the table is the note of the row that is selected, over the two cuts of this
+    very cabinet with the cone on them.  It starts with the note the box rings loudest with, and
+    another row draws another note."""
+    for box in ("sealed", "vented"):
+        with speaker_dialog() as dlg:
+            dlg._set_data(dlg.box, box)
+            dlg._recompute()
+            found = speaker_modes.heard_modes(dlg.design())
+            cab = speaker_box.cabinet(dlg.design())
+            assert dlg.modes.rowCount() == len(found) > 1
+            best = max(range(len(found)), key=lambda r: float(found[r]["heard"]))
+            assert dlg.modes.currentRow() == best, \
+                f"a {box} box starts with the note that comes out the most"
+            assert map_trio(dlg) == speaker_modes.trio(found[best])
+            assert dlg.mode_map.inner == tuple(float(v) for v in cab["inner"])
+            assert dlg.mode_map.cones, "the cone of the driver is on the map"
+            assert any(dlg.mode_map.peaks), "and so are the places where its air moves"
+            other = next(r for r in range(len(found)) if r != best)
+            dlg.modes.selectRow(other)
+            assert map_trio(dlg) == speaker_modes.trio(found[other])
+            assert dlg.mode_map.mode["n"] == found[other]["n"]
+
+
+def test_the_map_of_two_notes_is_two_pictures(no_speaker_settings):
+    """The map is a picture and not a label: it is painted with the pressure of the note over the
+    two cuts of the box, and two notes that are not the same do not paint the same pixels."""
+    with speaker_dialog() as dlg:
+        dlg._set_data(dlg.box, "vented")
+        dlg._recompute()
+        dlg.mode_map.resize(520, 210)
+        assert dlg.modes.rowCount() > 1
+        assert len(map_colours(dlg)) > 8, "a blank sheet has no blue, no red and no white in it"
+        first = 0
+        second = next(r for r in range(dlg.modes.rowCount())
+                      if dlg.modes.item(r, 1).text() != dlg.modes.item(first, 1).text())
+        dlg.modes.selectRow(first)
+        one = _pixels(dlg.mode_map)
+        dlg.modes.selectRow(second)
+        two = _pixels(dlg.mode_map)
+        assert one.shape == two.shape
+        changed = int(np.count_nonzero(np.any(one != two, axis=-1)))
+        assert changed > 0.02 * one.shape[0] * one.shape[1], \
+            f"rows {first} and {second} paint the same picture: {changed} pixels differ"
+
+
+def test_a_box_without_notes_to_draw_says_so_rather_than_paint_one(no_speaker_settings,
+                                                                   monkeypatch):
+    """An empty table has no note to draw the pressure of, and the widget says so in words instead
+    of painting a box of nothing."""
+    with speaker_dialog() as dlg:
+        dlg._set_data(dlg.box, "vented")
+        dlg._recompute()
+        dlg.mode_map.resize(520, 210)
+        assert map_trio(dlg) != ""
+        monkeypatch.setattr(speaker_modes, "heard_modes", lambda design: [])
+        dlg._recompute()
+        assert dlg.modes.rowCount() == 0
+        assert dlg.mode_map.mode is None
+        assert dlg.mode_map.message == speaker_dialogs.tr("No standing waves to draw.")
+        assert not dlg.mode_map.grab().isNull()
+        rgb = _pixels(dlg.mode_map)[..., :3].astype(int)
+        assert int(np.count_nonzero(rgb.max(axis=-1) - rgb.min(axis=-1) > 40)) == 0, \
+            "no pressure colour without a note to draw"
+
+
+def test_the_map_of_what_is_not_there_is_no_reason_to_fall_over(no_speaker_settings):
+    """A widget of the map is asked for a note, a box, the cones, the mouths and the places where
+    the air moves; what is not there, is letters, a cone of no size or a box that has collapsed is
+    left out instead of breaking the page."""
+    w = speaker_dialogs.ModeMapWidget()
+    w.resize(420, 200)
+    w.set_mode({"n": (1, 0, 0), "f": 100.0, "heard": 0.5}, (600.0, 400.0, 300.0),
+               [(300.0, 150.0, 80.0)], [(300.0, 0.0, 20.0)], [[300.0], [], []])
+    assert w.mode["n"] == (1, 0, 0) and w.inner == (600.0, 400.0, 300.0)
+    assert w.cones == [(300.0, 150.0, 80.0)] and w.mouth == [(300.0, 0.0, 20.0)]
+    assert w.peaks == ((300.0,), (), ())
+    assert not w.grab().isNull()
+    w.set_mode({"n": (1, 0, 0)}, (0.0, 0.0, 0.0), [(1.0, 2.0)], ["a"], [[], [None, 3.0], []],
+               message="nothing to draw")
+    assert w.inner == (0.0, 0.0, 0.0), "a box that has collapsed is a box of nothing"
+    assert w.cones == [] and w.mouth == [] and w.peaks == ((), (3.0,), ())
+    assert not w.grab().isNull()
+    w.set_mode({"f": 100.0})
+    assert w.mode is None, "a note without numbers is no note"
+    assert not w.grab().isNull()
 # ------------------------------------------------------- several subs together
 
 def set_arrangement(dlg, layout, boxes=2, spacing=0, target=63):

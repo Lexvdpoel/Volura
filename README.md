@@ -950,7 +950,9 @@ gets for free.
   material of birch multiplex or MDF and the window braces that follow from the two, the standing
   waves of the air inside the box with the note as far as the cone drives it, the way out it has -
   the mouth of the box where there is one that couples, and the cone of the driver always - and what
-  is left of the two, and the place in the box where a layer does most, and on the tab
+  is left of the two, and the place in the box where a layer does most, and under the table the
+  note that is selected drawn as the pressure of it over the front and the side of the box, with
+  its nodes, its cone, its mouths and the places where its air moves fastest on them, and on the tab
   Arrangement several subs together - one box on its own, a broadside row, an end-fire row or a
   cardioid - with the curve of the front to the back over the band, the pattern of the stack in
   the horizontal plane and the table of the delay, the polarity and the gain the DSP has to give

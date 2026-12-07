@@ -5154,6 +5154,14 @@ TRANSLATIONS = {
         'die twee vermenigvuldigd: waar de kast echt van klinkt',
     'The standing waves could not be worked out: {error}':
         'De staande golven konden niet worden berekend: {error}',
+    'front view': 'vooraanzicht',
+    'side view': 'zijaanzicht',
+    'cone': 'kegel',
+    'port': 'poort',
+    '{n}   {f} Hz   heard {h}': '{n}   {f} Hz   te horen {h}',
+    'No standing waves to draw.': 'Geen staande golven om te tekenen.',
+    'The pressure of the note that is selected in the table: the two cuts of the box, the nodes where it is nil, the cone, the mouths and the places where its air moves fastest':
+        'De druk van de toon die in de tabel is geselecteerd: de twee doorsneden van de kast, de knopen waar hij nul is, de kegel, de mondingen en de plaatsen waar zijn lucht het snelst beweegt',
     'Brace {n}': 'Versteviging {n}',
     'window brace at {z} mm from the bottom, rim {r} mm':
         'raamschot op {z} mm van de bodem, rand {r} mm',

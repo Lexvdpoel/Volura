@@ -444,6 +444,57 @@ def heard_modes(design, limit: int = MODE_LIMIT) -> list:
     return out
 
 
+def section(mode, inner_mm, plane, cells, cut_mm=None) -> dict:
+    """The pressure of one note over a cut plane of the box, as a grid the map can draw.
+
+    `plane` is "front" or "side": the front section is the width over the height on the plane of
+    the baffle (y = 0), seen from the front; the side section is the depth over the height through
+    the centre of the cone, with the baffle on the left.  `cells` are the cells along each axis -
+    a pair, or one number for both - and every cell is taken at its own middle, so `p` equals
+    `shape` at those middles and not at the walls.  `cut_mm` is the x of the cut for the side
+    section, the centre of the cone, and the middle of the width when nothing is given.  The
+    answer is the two axes in millimetres (`u` and `v`), the pressure of the note over every cell
+    (`p`), and where the pressure is nil along each axis (`nodes`): a node is where a cone or a
+    mouth hears nothing of this note, and an axis that does not take part in the note has none.
+    """
+    n = mode["n"] if isinstance(mode, dict) else mode
+    dims = _inside(inner_mm if isinstance(inner_mm, (list, tuple)) else ())
+    side = str(plane) == "side"
+    axes = (1, 2) if side else (0, 2)
+    try:
+        if isinstance(cells, (list, tuple)):
+            nu = max(1, int(cells[0]))
+            nv = max(1, int(cells[1]))
+        else:
+            nu = nv = max(1, int(cells))
+    except (TypeError, ValueError, IndexError):
+        nu = nv = 8                            # no cells given: a plain grid of eight
+    if cut_mm is None:
+        cut = 0.5 * dims[0]
+    else:
+        try:
+            cut = float(cut_mm)
+        except (TypeError, ValueError):
+            cut = 0.5 * dims[0]                # a cut that is not a number is no cut
+    span = [dims[i] for i in axes]
+    u = [(j + 0.5) * span[0] / nu for j in range(nu)]
+    v = [(j + 0.5) * span[1] / nv for j in range(nv)]
+    p = []
+    for i in range(nv):
+        row = []
+        for j in range(nu):
+            point = (cut, u[j], v[i]) if side else (u[j], 0.0, v[i])
+            row.append(shape(mode, point, inner_mm))
+        p.append(row)
+    nodes = {}
+    for name, axis in (("u", axes[0]), ("v", axes[1])):
+        k = int(n[axis]) if axis < len(n) else 0
+        d = dims[axis] if axis < len(dims) else 0.0
+        nodes[name] = ([(2 * j + 1) * d / (2 * k) for j in range(k)]
+                     if k and d > 0.0 else [])
+    return {"u": u, "v": v, "p": p, "nodes": nodes}
+
+
 def quarter_wave_hz(thickness_mm: float, c: float) -> float:
     """Hz, the lowest note a porous layer of `thickness_mm` calms: the one whose quarter
     wavelength fits in it (Cox & D'Antonio)."""
