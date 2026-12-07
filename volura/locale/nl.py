@@ -5852,4 +5852,62 @@ TRANSLATIONS = {
         'crossover',
     'Folder for the curves': 'Map voor de curves',
     '{n} files are written to {folder}.': '{n} bestanden zijn naar {folder} geschreven.',
+
+    # the flow solver of a port: its cells, its lattice and its boundaries
+    # (volura/port_flow.py)
+    'The cell size must be a real number of metres, larger than 0.':
+        'De celgrootte moet een echt getal in meters zijn, groter dan 0.',
+    'The kinematic viscosity must be a real number, larger than 0.':
+        'De kinematische viscositeit moet een echt getal zijn, groter dan 0.',
+    'The reference speed must be a real number of m/s, larger than 0.':
+        'De referentiesnelheid moet een echt getal in m/s zijn, groter dan 0.',
+    'The density of the air must be a real number, larger than 0.':
+        'De dichtheid van de lucht moet een echt getal zijn, groter dan 0.',
+    'The Mach number of the lattice must be between 0 and {ma}.':
+        'Het Mach-getal van het rooster moet tussen 0 en {ma} liggen.',
+    'Air with this viscosity on cells of {dx} m would relax at tau = {tau}, which '
+    'is under the stability limit of the solver. Make the grid finer than {dx} m, '
+    'or let it carry a lower reference speed.':
+        'Lucht met deze viscositeit op cellen van {dx} m zou relaxeren op tau = {tau}, wat '
+        'onder de stabiliteitsgrens van de solver ligt. Maak het rooster fijner dan {dx} m, '
+        'of laat het een lagere referentiesnelheid dragen.',
+    'Air with this viscosity on cells of {dx} m would relax at tau = {tau}, which '
+    'is so viscous that there is nothing left to calculate. Make the grid coarser '
+    'than {dx} m, or let it carry a higher reference speed.':
+        'Lucht met deze viscositeit op cellen van {dx} m zou relaxeren op tau = {tau}, wat zo '
+        'stroperig is dat er niets te berekenen overblijft. Maak het rooster grover dan {dx} m, '
+        'of laat het een hogere referentiesnelheid dragen.',
+    'The relaxation time must be between {lo} and {hi}.':
+        'De relaxatietijd moet tussen {lo} en {hi} liggen.',
+    'A flow grid needs at least three cells in every direction.':
+        'Een stroomrooster heeft in elke richting minstens drie cellen nodig.',
+    'A flow grid of {n} cells is too large to step; make the cells larger.':
+        'Een stroomrooster van {n} cellen is te groot om te stappen; maak de cellen groter.',
+    'The solid mask must be a grid of {shape} cells.':
+        'Het vaste masker moet een rooster van {shape} cellen zijn.',
+    'A flow boundary cannot hand in air at {speed} m/s: that is '
+    'faster than the lattice of this grid carries it.':
+        'Een stroomrand kan geen lucht aanvoeren met {speed} m/s: dat is sneller dan het '
+        'rooster van dit raster aankan.',
+    'An open side at {p} Pa would stand the air of this grid on '
+    'its head.':
+        'Een open zijde bij {p} Pa zou de lucht van dit raster op zijn kop zetten.',
+    'A flow boundary is on the left, the right, the bottom or '
+    'the top of the grid.':
+        'Een stroomrand zit links, rechts, onder of boven het rooster.',
+    'The {side} side cannot be opened because the grid wraps '
+    'around there.':
+        'De kant {side} kan niet open omdat het rooster daar omloopt.',
+    'The flow in this grid became unstable and stopped being numbers. Use a finer grid or a lower reference speed.':
+        'De stroom in dit rooster werd instabiel en hield op een getal te zijn. Gebruik een '
+        'fijner rooster of een lagere referentiesnelheid.',
+    'A port has a diameter of more than 0 mm.':
+        'Een poort heeft een diameter van meer dan 0 mm.',
+    'A port has a length of 0 mm or more.':
+        'Een poort heeft een lengte van 0 mm of meer.',
+    'A port wants between 8 and 1024 cells across its diameter.':
+        'Een poort wil tussen de 8 en 1024 cellen door zijn diameter.',
+    'The air in front of a port and the air behind it are both real numbers of millimetres.':
+        'De lucht vóór een poort en de lucht achter de poort zijn allebei echte getallen in '
+        'millimeters.',
 }
