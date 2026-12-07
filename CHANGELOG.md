@@ -6,6 +6,12 @@ What changed in each version of Volura. Downloads are on the
 ## Unreleased
 
 ### New
+- **Measured curves (FRD / ZMA)**: on the Top cabinet page, *Load FRD...* and *Load ZMA...*
+  read the measured response and impedance of the woofer and the horn driver as REW, ARTA,
+  VituixCAD and others write them. A measured curve replaces the model of that driver in the
+  response, the crossover and *Optimize the crossover*; the graph shows it as a dashed line and
+  it is saved with the design. *Export FRD/ZMA...* in every cabinet dialog writes the simulated
+  response and impedance (for a top also its woofer and horn branches) for other programs.
 - **Standing waves**: a new *Standing waves* tab under the results of every box and top lists
   the notes the air inside the cabinet can ring with, how strongly the cone drives each one and
   how much of it gets out - through the port or passive radiator, and always through the cone
