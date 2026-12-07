@@ -25,6 +25,8 @@ What changed in each version of Volura. Downloads are on the
   per box the position, facing, delay, polarity and gain to type into the DSP (*Copy* puts the
   table on the clipboard).
 
+### Fixed
+- The graph tabs of a two-way top no longer leave an empty gap where the tabs it does not use are hidden.
 ## 0.2.91 — 2026-12-07
 
 ### New
