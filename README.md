@@ -962,6 +962,12 @@ gets for free.
   the difference is not worth a bag of new resistors; the found values walk over the values of the
   shop until the curve is as flat as they can make it, a <b>Reset to textbook</b> button takes the
   values of the books back, and the summary says beside the crossover which values are in force -
+  a driver that was measured goes on with its measurement: the FRD and the ZMA of the woofer and
+  of the horn driver, from any measurement program, load into the top, and it plays and loads as
+  those files say with the model of each curve standing back when there is none, the raw
+  measurement drawn beside the branch it rules and the summary saying what is in force - and
+  every cabinet dialog writes its curves, the level on axis and the impedance at the terminals
+  and for a top both branches beside them, as FRD and ZMA for the programs that measure -
   and for a horn a cut through the
   middle of the duct;
   the panels go on the worksheet or into the model as an assembled 3D preview with dummy drivers,

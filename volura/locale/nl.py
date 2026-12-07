@@ -5794,4 +5794,62 @@ TRANSLATIONS = {
     'room does, and that is not part of the response of the cabinet.':
         'De blauwe lijn is wat de randen van het front doen; de bruine lijn is wat de vloer van '
         'de kamer doet, en dat hoort niet bij de respons van de kast.',
+
+    # de gemeten curves van de luidsprekers van een top, en de bestanden die ervoor
+    # geladen en geschreven worden (volura/speaker_measure.py, volura/speaker_top.py en de dialoog)
+    'Measured': 'Gemeten',
+    'woofer FRD': 'FRD van de woofer',
+    'woofer ZMA': 'ZMA van de woofer',
+    'horn driver FRD': 'FRD van de hoornluidspreker',
+    'horn driver ZMA': 'ZMA van de hoornluidspreker',
+    'Measured woofer': 'Gemeten woofer',
+    'Measured horn driver': 'Gemeten hoornluidspreker',
+    'Measured response': 'Gemeten respons',
+    'Measured impedance': 'Gemeten impedantie',
+    'Measured curve': 'Gemeten curve',
+    'Load FRD…': 'FRD laden…',
+    'Load ZMA…': 'ZMA laden…',
+    'Clear': 'Wissen',
+    'The response of the woofer as it was measured, in an FRD file; from then on the curves of '
+    'the top play that measurement instead of what Volura models':
+        'De respons van de woofer zoals hij gemeten is, in een FRD-bestand; vanaf nu spelen de '
+        'curves van de top die meting in plaats van wat Volura berekent',
+    'The impedance of the woofer as it was measured, in a ZMA file; the crossover is built on '
+    'that curve instead of on the box it stands in':
+        'De impedantie van de woofer zoals hij gemeten is, in een ZMA-bestand; de crossover wordt '
+        'op die curve berekend in plaats van op de kast waarin hij staat',
+    'Back to the values of the driver and of the box':
+        'Terug naar de waarden van de luidspreker en van de kast',
+    'The response of the horn driver as it was measured, on its waveguide; the measurement is '
+    'the finished thing, so the waveguide and the offset no longer add anything to it':
+        'De respons van de hoornluidspreker zoals hij gemeten is, op zijn hoorn; de meting is het '
+        'afgemaakte geheel, dus hoorn en verspringing hoeven er niets meer aan toe te voegen',
+    'The impedance of the horn driver as it was measured; the L-pad of the branch is worked out '
+    'on that curve':
+        'De impedantie van de hoornluidspreker zoals hij gemeten is; de L-pad van die tak wordt '
+        'erop berekend',
+    'Back to the values of the horn driver': 'Terug naar de waarden van de hoornluidspreker',
+    'Measurement files': 'Meetbestanden',
+    'All files': 'Alle bestanden',
+    '{file} is not a measurement file: no rows with a frequency and a value were found.':
+        '{file} is geen meetbestand: er zijn geen regels met een frequentie en een waarde '
+        'gevonden.',
+    '{file} has only {n} rows with numbers; a measured curve needs at least {min}.':
+        '{file} heeft maar {n} regels met cijfers; een gemeten curve heeft er minstens {min} '
+        'nodig.',
+    '{file} has a phase on some of its rows and none on the others; save the measurement again, '
+    'with the phase of every point.':
+        '{file} heeft op sommige regels een fase en op de andere niet; sla de meting opnieuw op, '
+        'met de fase van elk punt.',
+    'this file': 'dit bestand',
+    'The curve could not be written: {n} frequencies and {m} values.':
+        'De curve kon niet geschreven worden: {n} frequenties en {m} waarden.',
+    'Export FRD/ZMA…': 'FRD/ZMA exporteren…',
+    'Write the curves of this cabinet to the files a simulator wants: the level on axis and the '
+    'impedance at the terminals, and for a top also both branches of the crossover':
+        'De curves van deze kast schrijven naar de bestanden die een programma wil: het niveau op '
+        'de as en de impedantie aan de aansluitingen, en voor een top ook beide takken van de '
+        'crossover',
+    'Folder for the curves': 'Map voor de curves',
+    '{n} files are written to {folder}.': '{n} bestanden zijn naar {folder} geschreven.',
 }

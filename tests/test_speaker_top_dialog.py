@@ -28,8 +28,9 @@ from PySide6.QtWidgets import QApplication, QDialog, QMessageBox  # noqa: E402
 from PySide6.QtGui import QImage  # noqa: E402
 
 import volura.app as app_module  # noqa: E402
-from volura import (speaker_baffle, speaker_box, speaker_dialogs, speaker_modes,  # noqa: E402
-                    speaker_optimize, speaker_schematic, speaker_top, window_sheet)
+from volura import (speaker_baffle, speaker_box, speaker_dialogs,  # noqa: E402
+                    speaker_measure as smeas, speaker_modes, speaker_optimize,
+                    speaker_schematic, speaker_top, window_sheet)
 from volura.settings import qsettings  # noqa: E402
 from volura.speaker_top import CompressionDriver  # noqa: E402
 
@@ -1475,3 +1476,182 @@ def test_the_top_starts_with_its_zobel_and_asks_for_the_step_and_the_edges():
     design = speaker_dialogs.design_from_options(dict(top_options(), bsc=True,
                                                       edge="round", edge_r=12.0))
     assert design.bsc and design.edge == "round" and design.edge_r == 12.0
+
+
+# --------------------------------------------------------- the measured curves of the drivers
+
+MEAS_F = np.geomspace(100.0, 8000.0, 60)
+
+
+def meas_files(tmp_path):
+    """An FRD and a ZMA of a driver on disk, as a measurement program would write them: a flat
+    88 dB at one metre of 2.83 V and a flat 8 ohm."""
+    frd = smeas.write_frd(tmp_path / "woofer.frd", MEAS_F, [88.0] * MEAS_F.size,
+                          [0.0] * MEAS_F.size, curve="on-axis SPL at 1 m")
+    zma = smeas.write_zma(tmp_path / "woofer.zma", MEAS_F, [8.0] * MEAS_F.size,
+                          curve="input impedance")
+    return str(frd), str(zma)
+
+
+def test_a_measured_curve_loads_with_its_file_name_and_clears_again(no_speaker_settings,
+                                                                    monkeypatch, tmp_path):
+    frd, zma = meas_files(tmp_path)
+    asked = {"path": frd}
+    monkeypatch.setattr(speaker_dialogs.QFileDialog, "getOpenFileName",
+                        staticmethod(lambda *a, **k: (asked["path"], "")))
+    with speaker_dialog() as dlg:
+        top_fields(dlg)
+        dlg.b_w_frd.click()
+        assert "woofer FRD: woofer.frd" in dlg.w_meas_note.text()
+        assert dlg.b_w_clear.isEnabled(), "something is loaded: the clear button works"
+        asked["path"] = zma
+        dlg.b_w_zma.click()
+        assert "woofer ZMA: woofer.zma" in dlg.w_meas_note.text()
+        assert dlg.b_w_clear.isEnabled()
+        o = dlg.options()
+        assert smeas.curve_from_json(o["woofer_frd"])["db"][0] == pytest.approx(88.0)
+        assert smeas.curve_from_json(o["woofer_zma"])["ohm"][0] == pytest.approx(8.0)
+        assert "cd_frd" not in o and "cd_zma" not in o
+        design = speaker_dialogs.design_from_options(o)
+        assert isinstance(design, speaker_top.Design)
+        assert design.woofer_frd and design.woofer_zma and not design.cd_frd
+        dlg.b_w_clear.click()
+        assert dlg.w_meas_note.text() == ""
+        assert not dlg.b_w_clear.isEnabled()
+        assert "woofer_frd" not in dlg.options()
+        assert not speaker_dialogs.design_from_options(dlg.options()).woofer_frd
+
+
+def test_a_file_that_is_no_curve_is_said_and_changes_nothing(no_speaker_settings, monkeypatch,
+                                                             tmp_path):
+    bad = tmp_path / "broken.frd"
+    bad.write_text("hello\nworld\n", encoding="utf-8")
+    warned = []
+    monkeypatch.setattr(speaker_dialogs.QFileDialog, "getOpenFileName",
+                        staticmethod(lambda *a, **k: (str(bad), "")))
+
+    class FakeBox:
+        @staticmethod
+        def warning(*args):
+            warned.append(args)
+
+    monkeypatch.setattr(speaker_dialogs, "QMessageBox", FakeBox)
+    with speaker_dialog() as dlg:
+        top_fields(dlg)
+        dlg.b_w_frd.click()
+        assert warned and "broken.frd" in str(warned[0])
+        assert dlg.w_meas_note.text() == ""
+        assert "woofer_frd" not in dlg.options()
+
+
+def test_the_measured_curves_are_remembered_as_data_and_come_back(no_speaker_settings):
+    """The setting holds the curve itself and the name of its file - never a path, because a
+    design is self-contained and a measurement belongs to the drivers that were chosen."""
+    text = smeas.curve_to_json({"f": list(MEAS_F), "db": [91.0] * MEAS_F.size,
+                                "phase_deg": None})
+    with speaker_dialog() as first:
+        top_fields(first)
+        first._set_measured("woofer_frd", "my woofer.frd", text)
+        first.remember()
+        kept = str(qsettings().value(speaker_dialogs.SETTING_MEASURED, "") or "")
+        assert "my woofer.frd" in kept
+        back = speaker_dialogs.measured_from_json(kept)
+        assert smeas.curve_from_json(back["woofer_frd"][1])["db"][0] == pytest.approx(91.0)
+    with speaker_dialog() as second:
+        assert "my woofer.frd" in second.w_meas_note.text()
+        assert smeas.curve_from_json(second.options()["woofer_frd"])["db"][0] \
+            == pytest.approx(91.0)
+        assert second.b_w_clear.isEnabled()
+        assert not second.c_meas_note.text()
+
+
+def test_the_response_shows_the_measured_curve_beside_its_branch(no_speaker_settings,
+                                                                 monkeypatch, tmp_path):
+    frd, _zma = meas_files(tmp_path)
+    monkeypatch.setattr(speaker_dialogs.QFileDialog, "getOpenFileName",
+                        staticmethod(lambda *a, **k: (frd, "")))
+    with speaker_dialog() as dlg:
+        top_fields(dlg)
+        dlg.b_w_frd.click()
+        dlg._recompute()
+        curves = dlg.curves()
+        f = np.asarray(curves["freqs"], dtype=float)
+        mw = np.asarray(curves["measured_woofer"], dtype=float)
+        mc = np.asarray(curves["measured_cd"], dtype=float)
+        assert np.nanmedian(mw) == pytest.approx(88.0, abs=0.05)
+        assert np.all(np.isnan(mw[(f < 100.0) | (f > 8000.0)])), "nothing outside the band"
+        assert np.all(np.isnan(mc))
+        dlg.top_graph.resize(600, 320)
+        assert not dlg.top_graph.grab().isNull(), "the graph paints with the line in it"
+
+
+def test_the_export_writes_the_top_as_four_files(no_speaker_settings, monkeypatch, tmp_path):
+    monkeypatch.setattr(speaker_dialogs.QFileDialog, "getExistingDirectory",
+                        staticmethod(lambda *a, **k: str(tmp_path)))
+    with speaker_dialog() as dlg:
+        top_fields(dlg)
+        dlg._recompute()
+        dlg.b_export.click()
+        stem = speaker_dialogs.curve_stem(dlg._reference_name(dlg.options()))
+        assert sorted(p.name for p in tmp_path.iterdir()) == sorted(
+            [stem + ".frd", stem + "-woofer.frd", stem + "-horn.frd", stem + ".zma"])
+        back = smeas.read_frd(tmp_path / (stem + ".frd"))
+        assert len(back["f"]) > 100 and back["phase_deg"] is not None
+        z = smeas.read_zma(tmp_path / (stem + ".zma"))
+        assert np.min(z["ohm"]) > 0.5 and z["phase_deg"] is not None
+        assert "written" in dlg.export_note.text()
+
+
+def test_the_export_of_a_box_writes_one_frd_and_one_zma(no_speaker_settings, monkeypatch,
+                                                        tmp_path):
+    monkeypatch.setattr(speaker_dialogs.QFileDialog, "getExistingDirectory",
+                        staticmethod(lambda *a, **k: str(tmp_path)))
+    with speaker_dialog() as dlg:
+        top_fields(dlg)
+        dlg._set_data(dlg.box, "vented")
+        dlg._recompute()
+        assert dlg.curves() is not None, "the box of the fields builds"
+        monkeypatch.setattr(speaker_dialogs.QFileDialog, "getExistingDirectory",
+                            staticmethod(lambda *a, **k: ""))
+        dlg.b_export.click()
+        assert not list(tmp_path.iterdir()), "a cancelled picker writes nothing"
+        monkeypatch.setattr(speaker_dialogs.QFileDialog, "getExistingDirectory",
+                            staticmethod(lambda *a, **k: str(tmp_path)))
+        dlg.b_export.click()
+        stem = speaker_dialogs.curve_stem(dlg._reference_name(dlg.options()))
+        assert sorted(p.name for p in tmp_path.iterdir()) == sorted([stem + ".frd", stem + ".zma"])
+        assert smeas.read_frd(tmp_path / (stem + ".frd"))["phase_deg"] is None
+
+
+def test_the_export_of_a_horn_loaded_top_has_its_two_branches(no_speaker_settings, monkeypatch,
+                                                              tmp_path):
+    monkeypatch.setattr(speaker_dialogs.QFileDialog, "getExistingDirectory",
+                        staticmethod(lambda *a, **k: str(tmp_path)))
+    with speaker_dialog() as dlg:
+        top_fields(dlg)
+        dlg._set_data(dlg.box, "hl_top")
+        dlg._enable_fields()
+        dlg._recompute()
+        assert dlg.curves() is not None, "the horn-loaded top of the fields builds"
+        dlg.b_export.click()
+        stem = speaker_dialogs.curve_stem(dlg._reference_name(dlg.options()))
+        assert sorted(p.name for p in tmp_path.iterdir()) == sorted(
+            [stem + ".frd", stem + "-mid.frd", stem + "-horn.frd", stem + ".zma"])
+        assert smeas.read_frd(tmp_path / (stem + "-mid.frd"))["phase_deg"] is None
+        back = smeas.read_frd(tmp_path / (stem + ".frd"))
+        assert len(back["f"]) > 100 and np.all(np.isfinite(back["db"]))
+
+
+def test_the_measured_settings_and_the_file_name_are_strict():
+    assert speaker_dialogs.measured_to_json({}) == "{}"
+    assert speaker_dialogs.measured_to_json({"woofer_frd": None,
+                                             "cd_zma": ("a.frd", "{}")}) \
+        == speaker_dialogs.measured_to_json({"cd_zma": ("a.frd", "{}")})
+    for junk in ("", "{not json", "[]", "null", '{"woofer_frd": 5}',
+                 '{"woofer_frd": {"name": "x", "curve": "junk"}}'):
+        assert speaker_dialogs.measured_from_json(junk) == {}
+    assert speaker_dialogs.curve_of({"cd_frd": {"f": [1.0]}}, "cd_frd") == {"f": [1.0]}
+    assert speaker_dialogs.curve_of({}, "cd_frd") == {}
+    assert speaker_dialogs.curve_of(None, "cd_frd") == {}
+    assert speaker_dialogs.curve_stem("8PS21 - Top: v2/8") == "8PS21-Top-v2-8"
+    assert speaker_dialogs.curve_stem("   ") == "volura"

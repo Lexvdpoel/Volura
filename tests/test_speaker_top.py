@@ -23,6 +23,11 @@ finished curve stays finite, also for a driver whose numbers are all blank.
 same ladder; they come into the parts of the shop and into the curve that is built, never into
 the gray curve of the books, and an answer that is not about this exact crossover is dropped.
 
+*The measurements.* A driver whose FRD and ZMA were loaded plays and loads as the file says: the
+measurement replaces the model of that driver, box and waveguide included, it rides along every
+copy of the design without touching the keys of the geometry caches, and the search of a crossover
+works on it like on anything else.
+
 Run with:  python -m pytest tests/test_speaker_top.py
 """
 import math
@@ -40,6 +45,8 @@ from volura import joints  # noqa: E402
 from volura import speaker_baffle  # noqa: E402
 from volura import speaker_box as sb  # noqa: E402
 from volura import speaker_horn as sh  # noqa: E402
+from volura import speaker_measure as smeas  # noqa: E402
+from volura import speaker_optimize as so  # noqa: E402
 from volura import speaker_top as st  # noqa: E402
 from volura.speaker_drivers import Driver, find_driver  # noqa: E402
 from volura.vector2d import polygon_area  # noqa: E402
@@ -1677,3 +1684,160 @@ def test_the_answer_of_a_search_does_not_make_another_top():
                      ).custom_parts == {}, "a design starts without an answer"
     assert d.with_(custom_parts=None).custom_parts == {}
     assert d.with_(custom_parts="nothing").custom_parts == {}
+
+
+# --------------------------------------------------------- the measured curves of the drivers
+
+F_GRID = st.frequencies()
+
+
+def flat_curve(key: str, level: float) -> dict:
+    """A measurement flat at `level` over the whole grid of the curves: 90 dB of an FRD or 8 ohm
+    of a ZMA - the simplest curve a real measurement can be, and the one that says the network is
+    the only thing left of a top."""
+    return {"f": list(F_GRID), key: [float(level)] * F_GRID.size,
+            "phase_deg": [0.0] * F_GRID.size if key == "db" else None}
+
+
+def curve_of_level(p) -> dict:
+    """An FRD of a branch pressure: its dB and its phase at one metre of 2.83 V, as a file holds
+    them - the curve a measurement of that very driver would be."""
+    h = np.asarray(p) * st.SENS_VOLTS / st.P_REF
+    return {"f": list(F_GRID), "db": list(20.0 * np.log10(np.abs(h))),
+            "phase_deg": list(np.degrees(np.unwrap(np.angle(h))))}
+
+
+def curve_of_ohm(z) -> dict:
+    """A ZMA of a complex load: its ohm and its phase, as a file holds them."""
+    z = np.asarray(z)
+    return {"f": list(F_GRID), "ohm": list(np.abs(z)),
+            "phase_deg": list(np.degrees(np.unwrap(np.angle(z))))}
+
+
+def test_a_measured_level_is_the_answer_and_nothing_is_added_to_it():
+    """The measurement is of the driver in its box or on its waveguide, so it *replaces* the model
+    of that driver: not the box, not the horn, not the delay of the horn driver standing behind
+    the baffle - all of it is in what the microphone heard already."""
+    want = st.P_REF * 10.0 ** (90.0 / 20.0) / st.SENS_VOLTS
+    for field, fn in (("woofer_frd", st.woofer_pressure), ("cd_frd", st.cd_pressure)):
+        p = fn(BASE.with_(**{field: flat_curve("db", 90.0)}), F_GRID)
+        assert np.max(np.abs(np.abs(p) - want)) < 1e-9 * want, field
+    p = st.cd_pressure(BASE.with_(cd_frd=flat_curve("db", 96.0)), F_GRID)
+    assert np.max(np.abs(np.angle(p))) < 1e-12, "the offset of the horn driver is not added"
+
+
+def test_a_measured_impedance_is_the_load_of_its_branch():
+    """A ZMA that was loaded is the impedance of the driver, box or horn included: the network is
+    solved against it and against nothing else."""
+    d = FLAT.with_(zobel=False, woofer_zma=flat_curve("ohm", 8.0), cd_zma=flat_curve("ohm", 6.0))
+    load_w, load_c = st._loads(d, F_GRID, 2.0 * np.pi * F_GRID, st.pad_of(d),
+                               st.parts(d)["zobel"])
+    assert np.allclose(load_w, 8.0)
+    assert np.allclose(load_c, 6.0)
+
+
+def test_measured_flat_curves_are_the_network_times_their_level():
+    """With a flat 90 dB FRD and a flat 8 ohm ZMA on both branches the top is the network and
+    nothing else: the sum is the transfer of the ladder at 90 dB and every branch its own."""
+    d = BASE.with_(woofer_frd=flat_curve("db", 90.0), woofer_zma=flat_curve("ohm", 8.0),
+                   cd_frd=flat_curve("db", 90.0), cd_zma=flat_curve("ohm", 8.0))
+    r = st.response(d)
+    net = st.network(r["freqs"], d)
+    sign = -1.0 if d.order == "LR2" else 1.0
+    want = 90.0 + 20.0 * np.log10(np.abs(net["h_lp"] + sign * net["h_hp"]))
+    assert np.max(np.abs(r["spl"] - want)) < 1e-6
+    assert np.max(np.abs(r["woofer"] - (90.0 + 20.0 * np.log10(np.abs(net["h_lp"]))))) < 1e-6
+    assert np.max(np.abs(r["cd"] - (90.0 + 20.0 * np.log10(np.abs(net["h_hp"]))) )) < 1e-6
+
+
+def test_a_measurement_of_the_model_itself_changes_nothing():
+    """What the model of the two drivers answers, written down as a measurement and loaded back,
+    is that measurement: the response of the top may not move, also when the pad, the Zobel and
+    the real parts are in it."""
+    d0 = BASE.with_(pad=6.0)
+    bd = st.box_design(d0)
+    _ud, _up, _u0, zb = sb.loop_currents(bd, F_GRID, 1.0, filtered=False)
+    d1 = d0.with_(woofer_frd=curve_of_level(st.woofer_pressure(d0, F_GRID)),
+                  woofer_zma=curve_of_ohm(sb.impedance(sb.elements(bd), bd, F_GRID, zb)),
+                  cd_frd=curve_of_level(st.cd_pressure(d0, F_GRID)),
+                  cd_zma=curve_of_ohm(st.cd_impedance(d0, F_GRID)))
+    r0, r1 = st.response(d0), st.response(d1)
+    for key in ("spl", "woofer", "cd"):
+        assert np.max(np.abs(r1[key] - r0[key])) < 0.05, key
+    assert np.max(np.abs(np.abs(r1["impedance"]) - np.abs(r0["impedance"]))) < 0.05
+
+
+def test_the_response_carries_the_measured_curves_as_they_were_written():
+    """The dialog draws the file next to the branch it rules: the response hands those curves
+    over as they were written, NaN where the microphone never saw anything."""
+    d = BASE.with_(woofer_frd=flat_curve("db", 90.0), cd_frd=flat_curve("db", 96.0))
+    r = st.response(d)
+    assert np.nanmedian(r["measured_woofer"]) == pytest.approx(90.0, abs=1e-6)
+    assert np.nanmedian(r["measured_cd"]) == pytest.approx(96.0, abs=1e-6)
+    assert np.all(np.isnan(st.response(BASE)["measured_woofer"]))
+    narrow = {"f": [200.0, 400.0, 800.0, 1600.0, 3200.0], "db": [88.0] * 5, "phase_deg": None}
+    r = st.response(BASE.with_(woofer_frd=narrow))
+    f = r["freqs"]
+    inside = (f >= 200.0) & (f <= 3200.0)
+    assert inside.any() and (~inside).any()
+    assert np.all(np.isfinite(r["measured_woofer"][inside]))
+    assert np.all(np.isnan(r["measured_woofer"][~inside]))
+
+
+def test_the_summary_says_what_was_measured():
+    d = BASE.with_(woofer_frd=flat_curve("db", 90.0), cd_zma=flat_curve("ohm", 8.0))
+    assert st.measured_note(d) == "woofer FRD, horn driver ZMA"
+    assert dict(st.summary(d))["Measured"] == "woofer FRD, horn driver ZMA"
+    assert "Measured" not in dict(st.summary(BASE))
+
+
+def test_measured_curves_ride_along_and_stay_out_of_the_keys():
+    """The same treatment as the values of a search: a measurement is not a field of the design,
+    so the caches of the geometry keep their keys, and it survives every copy of the design -
+    while a curve that is not a curve, or a level offered as a load, is no measurement at all."""
+    d = BASE.with_(lossy=True, woofer_frd=flat_curve("db", 90.0), cd_frd=flat_curve("db", 96.0),
+                   woofer_zma=flat_curve("ohm", 8.0), cd_zma=flat_curve("ohm", 6.0))
+    assert st._top_key(d) == st._top_key(BASE.with_(lossy=True))
+    assert st.clamp(d).cd_zma, "the clamp keeps what was measured"
+    again = d.with_(vb=40.0)
+    for field in ("woofer_frd", "woofer_zma", "cd_frd", "cd_zma"):
+        assert getattr(again, field) == getattr(d, field), field
+    assert not d.with_(woofer_frd=None).woofer_frd
+    assert not st.Design(d.driver, d.cd, **{k: getattr(d, k) for k in st._DESIGN_FIELDS}
+                         ).woofer_frd, "a design starts without a measurement"
+    assert not d.with_(woofer_zma=flat_curve("db", 90.0)).woofer_zma, \
+        "a level offered as a load is no load"
+    assert not d.with_(woofer_frd={"f": [1.0, 2.0], "db": [3.0, 4.0]}).woofer_frd, \
+        "two rows are no curve"
+
+
+def test_the_search_works_on_measured_curves():
+    """The search of a crossover is solved against what the drivers really do; with measurements
+    loaded it is solved against those, and its answer rides in the design like anywhere else."""
+    d = BASE.with_(lossy=True, woofer_frd=flat_curve("db", 90.0), cd_frd=flat_curve("db", 96.0),
+                   woofer_zma=flat_curve("ohm", 8.0), cd_zma=flat_curve("ohm", 8.0))
+    model = so.Model(d)
+    assert np.allclose(model.pw, st.P_REF * 10.0 ** (90.0 / 20.0) / st.SENS_VOLTS)
+    assert np.allclose(model.z_cd, 8.0)
+    ans = so.tune(d)
+    assert ans["lp"] and ans["hp"], "the search answers on a measured crossover too"
+    assert np.all(np.isfinite(st.response(d.with_(custom_parts=ans))["spl"]))
+
+
+def test_export_curves_are_the_curves_of_the_dialog(tmp_path):
+    """What the export writes is the response of the dialog at its volts and its distance, phase
+    and level alike; and a file written from it reads back as that curve."""
+    d = BASE.with_(pad=6.0)
+    got = st.export_curves(d)
+    r = st.response(d)
+    for key in ("spl", "woofer", "cd"):
+        assert got[key]["db"] == pytest.approx(r[key], abs=1e-9), key
+    assert got["impedance"]["ohm"] == pytest.approx(np.abs(r["impedance"]), abs=1e-9)
+    path = smeas.write_frd(tmp_path / "top.frd", got["freqs"], got["spl"]["db"],
+                           got["spl"]["phase_deg"])
+    back = smeas.read_frd(path)
+    assert back["db"] == pytest.approx(got["spl"]["db"], abs=1e-4)
+    assert back["phase_deg"] == pytest.approx(got["spl"]["phase_deg"], abs=0.05)
+    zma = smeas.write_zma(tmp_path / "top.zma", got["freqs"], got["impedance"]["ohm"],
+                          got["impedance"]["phase_deg"])
+    assert smeas.read_zma(zma)["ohm"] == pytest.approx(got["impedance"]["ohm"], abs=1e-4)

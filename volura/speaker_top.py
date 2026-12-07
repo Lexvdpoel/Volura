@@ -81,6 +81,7 @@ from . import speaker_air as sa
 from . import speaker_baffle
 from . import speaker_box as sb
 from . import speaker_horn as sh
+from . import speaker_measure as sm
 from .i18n import tr
 from .speaker_drivers import Driver, _num as json_num, holes_note, known_drivers
 from .vector2d import Drawing, default_layer_names, polygon_area, VPath
@@ -232,6 +233,31 @@ def _kept_parts(value) -> dict:
     dialog passes when there is nothing to remember - means the same as handing it nothing.
     """
     return dict(value) if isinstance(value, dict) else {}
+
+
+# the measured curves a design can carry, with the kind of value each one holds; they are not
+# fields of a design - see `Design` - but they do have to survive `with_` like `custom_parts`
+MEASURED_FIELDS = {"woofer_frd": "db", "woofer_zma": "ohm", "cd_frd": "db", "cd_zma": "ohm"}
+#: the word for one of those curves, as the summary and the dialog name it
+MEASURED_WORDS = {"woofer_frd": tr("woofer FRD"), "woofer_zma": tr("woofer ZMA"),
+                  "cd_frd": tr("horn driver FRD"), "cd_zma": tr("horn driver ZMA")}
+
+
+def _kept_curve(value, unit: str) -> dict:
+    """A measurement a design carries, as a curve; anything else is no measurement at all.
+
+    `Design` and `with_` both go through here, so that handing a design `None` - which is what the
+    dialog passes when nothing is loaded - means the same as handing it nothing. A level without a
+    phase is stored with the phase that belongs to it, once, so that a redraw does not guess it
+    again; a measurement of an impedance has none to guess. A curve that is already a curve is kept
+    as it is, because a design is copied on every redraw and a measurement is long.
+    """
+    if sm.is_curve(value, unit):
+        return value
+    curve = sm.normalize(value)
+    if curve and sm.value_key(curve) != unit:
+        return {}          # a level offered as a load and the other way round is no measurement
+    return sm.with_phase(curve) if unit == "db" and curve.get("phase_deg") is None else curve
 
 
 # --------------------------------------------------------------------------
@@ -1286,6 +1312,18 @@ class Design:
     values of the book come back. It is deliberately not in `_DESIGN_FIELDS`: the geometry of
     the cabinet does not depend on it, and the keys of the caches of `waveguide_pieces` and
     `cabinet` are made of those fields and have to stay hashable.
+
+    The four measurements do what `custom_parts` does for the parts and for the same reason: a
+    woofer whose FRD and ZMA were loaded plays and loads as the file says instead of as the model
+    of its box works out, and so does the horn driver with its own two. `woofer_frd` and `cd_frd`
+    are dB SPL at one metre of 2.83 V - which is what a driver is measured at, 2.83 V being one
+    watt into eight ohm - and `woofer_zma` and `cd_zma` are the ohm at the terminals; see
+    `speaker_measure`. A measured curve is the finished thing: the box, the front of the cabinet
+    and the horn are in it, so nothing of the model is put on top of it, not even the offset of
+    the horn driver - which means that a driver measured outside its cabinet has to be given that
+    offset by measuring it where it will stand. They are not in `_DESIGN_FIELDS` either, and so
+    invisible to the geometry caches, which is right: a measurement changes the sound and the
+    load, never the cabinet.
     """
 
     def __init__(self, driver: Driver, cd: CompressionDriver, count: int = 1,
@@ -1306,7 +1344,8 @@ class Design:
                  distance: float = sb.R_MIC, r_source: float = 0.0,
                  lossy: bool = False, wire: float = WIRE_DEFAULT, core: str = "air",
                  cap_type: str = "film", crest: float = CREST_DEFAULT,
-                 custom_parts: dict = None):
+                 custom_parts: dict = None, woofer_frd: dict = None, woofer_zma: dict = None,
+                 cd_frd: dict = None, cd_zma: dict = None):
         self.driver = driver
         self.cd = cd
         self.count = int(count)
@@ -1357,6 +1396,10 @@ class Design:
         self.distance = _num(distance, tr("Listening distance"))
         self.r_source = max(0.0, _num(r_source, tr("Cable resistance")))
         self.custom_parts = _kept_parts(custom_parts)
+        self.woofer_frd = _kept_curve(woofer_frd, MEASURED_FIELDS["woofer_frd"])
+        self.woofer_zma = _kept_curve(woofer_zma, MEASURED_FIELDS["woofer_zma"])
+        self.cd_frd = _kept_curve(cd_frd, MEASURED_FIELDS["cd_frd"])
+        self.cd_zma = _kept_curve(cd_zma, MEASURED_FIELDS["cd_zma"])
 
     # ------------------------------------------------------------- the settings
 
@@ -1414,6 +1457,8 @@ class Design:
             setattr(out, key, value)
         # not a field - the shape of the box ignores it - and through the same rule as above
         out.custom_parts = _kept_parts(changes.get("custom_parts", self.custom_parts))
+        for field, unit in MEASURED_FIELDS.items():
+            setattr(out, field, _kept_curve(changes.get(field, getattr(self, field)), unit))
         return out
 
 
@@ -2163,19 +2208,31 @@ def fmt(kind: str, value: float) -> str:
 
 
 def pad_need(design: Design) -> float:
-    """dB the horn driver is above the woofer, also when that is more than a pad can take."""
+    """dB the horn driver is above the woofer, also when that is more than a pad can take.
+
+    A measurement brings its own level: of the horn driver it is the middle of its FRD, and the
+    woofer follows its own measurement when it has one. That level is the one of 2.83 V at one
+    metre, which is what the model of the box answers too - see `woofer_pressure`.
+    """
     d = clamp(design)
     if d.pad > 0:
         return d.pad
-    if d.cd.sens <= 0:
+    if d.cd_frd:
+        cd = plateau(d.cd_frd["f"], d.cd_frd["db"], d)
+    elif d.cd.sens > 0:
+        cd = d.cd.sens
+    else:
         return 0.0
     # the two branches meet far above the baffle step, where the front holds the woofer's
     # sound in front of it whether the top stands free or not; a baffle step network takes
     # that step off there, and the horn driver has to come down as far
-    woofer = sb.model_sensitivity(box_design(d).with_(free_space=False))
+    if d.woofer_frd:
+        woofer = plateau(d.woofer_frd["f"], d.woofer_frd["db"], d)
+    else:
+        woofer = sb.model_sensitivity(box_design(d).with_(free_space=False))
     if d.bsc:
         woofer -= bsc_db(d)
-    return d.cd.sens - woofer
+    return cd - woofer
 
 
 def pad_db(design: Design) -> float:
@@ -2631,11 +2688,19 @@ def woofer_pressure(design: Design, freqs) -> np.ndarray:
     crossover, which sets the voltage that reaches these terminals. The pressure of that volume
     velocity is the formula of `speaker_box.pressure_spl`, here without the absolute sign so
     that the two branches can be added as waves and not as levels.
+
+    A loaded FRD of the woofer replaces all of this: its dB are the level at one metre of 2.83 V,
+    one watt into eight ohm, and what that microphone heard is the box, the front of the cabinet
+    and the resonance of the cone together - so the curve is the answer and nothing of the model
+    is added to it.
     """
     d = clamp(design)
+    f = np.maximum(np.asarray(freqs, dtype=float), 0.1)
+    if d.woofer_frd:
+        h, _mask = sm.complex_of(d.woofer_frd, f)
+        return P_REF * h / SENS_VOLTS
     bd = box_design(d)
     e = sb.elements(bd)
-    f = np.maximum(np.asarray(freqs, dtype=float), 0.1)
     _ud, _up, u0, _zb = sb.loop_currents(bd, f, 1.0, filtered=False)
     u = u0 / math.sqrt(max(e["re_amp"], 1e-3))
     # on the floor the floor holds the sound in front at every frequency; standing free the
@@ -2668,9 +2733,17 @@ def cd_pressure(design: Design, freqs) -> np.ndarray:
     band the driver plays, so the figure of the datasheet is kept where it was measured and
     only the *shape* of the flare is added. `fs` and `f_top` are the diaphragm, and
     `cd_offset` is the delay of the horn driver standing behind the baffle of the woofer.
+
+    A loaded FRD of the horn driver replaces all of this, as it does for the woofer: the
+    microphone that heard the driver on its horn heard the flare, the diaphragm and the depth it
+    stood at, so nothing is added - which is why a driver measured outside the cabinet has to be
+    measured at the depth it will play from.
     """
     d = clamp(design)
     f = np.maximum(np.asarray(freqs, dtype=float), 0.1)
+    if d.cd_frd:
+        h, _mask = sm.complex_of(d.cd_frd, f)
+        return P_REF * h / SENS_VOLTS
     out = (P_REF * 10.0 ** (max(d.cd.sens, 0.0) / 20.0) / math.sqrt(max(d.cd.re, 1.0))
            * qsec("hp", d.cd.fs, f, Q_CD) * qsec("lp", d.cd.f_top, f, Q_CD))
     wg = waveguide(d)
@@ -2685,20 +2758,42 @@ def cd_pressure(design: Design, freqs) -> np.ndarray:
     return out * z * np.exp(-2j * math.pi * f * d.cd_offset / (1000.0 * d.c))
 
 
+def cd_impedance(design: Design, f, w=None) -> np.ndarray:
+    """ohm (complex) the horn driver presents to the high pass at these frequencies.
+
+    The coil of a diaphragm is a wire on a former and nothing more, so `re` and `le` of the
+    datasheet describe it well - until a ZMA of the real driver says otherwise. Then the
+    measurement is the load, and that is the whole point of loading one: the resonance of the
+    diaphragm and the bite the horn takes on the coil are exactly what a crossover has to be
+    solved against, and neither is in two numbers of a datasheet.
+    """
+    d = clamp(design)
+    f = np.maximum(np.asarray(f, dtype=float), 0.1)
+    if d.cd_zma:
+        z, _mask = sm.complex_of(d.cd_zma, f)
+        return z
+    if w is None:
+        w = 2.0 * math.pi * f
+    return max(1.0, d.cd.re) + 1j * w * d.cd.le * 1e-3
+
+
 def _loads(design: Design, f, w, pad: dict, zo: dict, real: bool = True) -> tuple:
     """The two loads the branches of the crossover are solved against: the impedance of the
     woofer in its box, with the Zobel across it, and that of the horn driver with its own
     inductance, with the resistor of the L-pad across it. `pad` and `zo` are those of `parts`;
     with the ideal parts the pad is the ideal one and with the real ones the resistor that is
-    bought."""
+    bought. A ZMA that was loaded is the impedance of its driver, box or horn included."""
     d = clamp(design)
-    bd = box_design(d)
-    _ud, _up, _u0, zb = sb.loop_currents(bd, f, 1.0, filtered=False)
-    load_w = sb.impedance(sb.elements(bd), bd, f, zb)
+    if d.woofer_zma:
+        load_w, _mask = sm.complex_of(d.woofer_zma, f)
+    else:
+        bd = box_design(d)
+        _ud, _up, _u0, zb = sb.loop_currents(bd, f, 1.0, filtered=False)
+        load_w = sb.impedance(sb.elements(bd), bd, f, zb)
     if zo["uf"] > 0:
         zp = zo["ohm"] - 1j / (w * zo["uf"] * 1e-6)
         load_w = 1.0 / (1.0 / load_w + 1.0 / zp)
-    load_c = max(1.0, d.cd.re) + 1j * w * d.cd.le * 1e-3
+    load_c = cd_impedance(d, f, w)
     if pad["db"] > 0:
         load_c = 1.0 / (1.0 / load_c + 1.0 / (pad["parallel_real"] if real
                                              else pad["parallel"]))
@@ -2943,6 +3038,9 @@ def response(design: Design, freqs=None, volts: float = SENS_VOLTS) -> dict:
     branches together and `delay_ms` the group delay they give. `baffle_db` is what the front of
     the top does to its woofer on its own: nothing on the floor, the shelf of `baffle_shelf`
     standing free, and the edges of the front itself for a top that stands free with them modelled.
+    `measured_woofer` and `measured_cd` are the loaded measurements of the two drivers as they were
+    written, so that the dialog can draw the file next to the branch it rules; without a
+    measurement they are NaN everywhere.
     """
     d = clamp(design)
     f = frequencies() if freqs is None else np.asarray(freqs, dtype=float)
@@ -2974,10 +3072,54 @@ def response(design: Design, freqs=None, volts: float = SENS_VOLTS) -> dict:
          "sensitivity": plateau(f, out[True]["spl"], d)
          + 20.0 * math.log10(max(0.01, d.distance_used)), "pad_db": pad_db(d),
          "pad_need": pad_need(d), "fx": d.fx_used, "order": d.order,
-         "cutoff": waveguide_cutoff(d), "baffle_db": baffle_db(d, f)}
+         "cutoff": waveguide_cutoff(d), "baffle_db": baffle_db(d, f),
+         "measured_woofer": _measured_curve(d.woofer_frd, f),
+         "measured_cd": _measured_curve(d.cd_frd, f)}
     r.update(_max_spl(d, f, out[True]["spl"], net, v))
     r["phase_deg"], r["delay_ms"] = sb.phase_delay(summed, f)
     return r
+
+
+def _measured_curve(curve: dict, freqs) -> np.ndarray:
+    """dB SPL 2.83 V / 1 m of a loaded measurement, as it was written, NaN outside its band.
+
+    The dialog draws this beside the branch it came from, which is how a user sees that the curve
+    of the cabinet really is the curve of the file; outside the band that was measured there is no
+    line at all, because there is nothing there to show.
+    """
+    f = np.maximum(np.asarray(freqs, dtype=float), 0.1)
+    if not curve:
+        return np.full(f.shape, np.nan)
+    h, mask = sm.complex_of(curve, f)
+    db = 20.0 * np.log10(np.maximum(np.abs(h), 1e-30))
+    return np.where(mask, db, np.nan)
+
+
+def export_curves(design: Design, volts: float = SENS_VOLTS, freqs=None) -> dict:
+    """The curves of this top as a loudspeaker program takes them, to be written as FRD and ZMA.
+
+    `spl` is the top itself on axis, `woofer` and `cd` are its two branches and `impedance` is the
+    load the amplifier sees; every one of them is a level and the phase that belongs to it, over
+    the same frequencies, so that a program that equalises on these curves sees a minimum-phase
+    system and not a pile of magnitudes. The level is that of `volts` volts at the listening
+    distance of the design - the very curves the dialog shows, which is what the user measured
+    when they held the microphone there - and the phase is unwrapped, so that it can be plotted.
+    """
+    d = clamp(design)
+    f = frequencies() if freqs is None else np.maximum(np.asarray(freqs, dtype=float), 0.1)
+    v = SENS_VOLTS if volts is None else max(0.0, _num(volts, tr("Voltage")))
+    net = network(f, d, True)
+    pw, pc = woofer_pressure(d, f), cd_pressure(d, f)
+    lo, hi = pw * net["h_lp"] * v, pc * net["h_hp"] * v
+    if d.order == "LR2":
+        hi = -hi
+    out = {"freqs": f, "volts": v, "distance": max(0.01, d.distance_used)}
+    for key, p in (("spl", lo + hi), ("woofer", lo), ("cd", hi)):
+        out[key] = {"db": _spl(p, out["distance"]),
+                    "phase_deg": np.degrees(np.unwrap(np.angle(p)))}
+    z = net["impedance"]
+    out["impedance"] = {"ohm": np.abs(z), "phase_deg": np.degrees(np.unwrap(np.angle(z)))}
+    return out
 
 
 def warnings(design: Design) -> list:
@@ -3067,6 +3209,22 @@ def warnings(design: Design) -> list:
     return out
 
 
+def measured_word(field: str) -> str:
+    """The word for one measured curve, as the summary and the dialog name it."""
+    return MEASURED_WORDS.get(str(field), str(field))
+
+
+def measured_note(design: Design) -> str:
+    """Which measurements this top works with instead of its models, or `""` when it has none.
+
+    The row is short on purpose: the dialog has the names of the files next to the fields the
+    curves were loaded from, and what matters here is that a level or a load of the datasheet was
+    not used.
+    """
+    d = clamp(design)
+    return ", ".join(measured_word(field) for field in MEASURED_FIELDS if getattr(d, field))
+
+
 def summary(design: Design) -> list:
     """The top as rows for the dialog: (name, value), both ready to show."""
     d = clamp(design)
@@ -3093,6 +3251,9 @@ def summary(design: Design) -> list:
                 v=round(r["sensitivity"], 1), volts=f"{r['volts']:g}")),
             (tr("Impedance"), tr("{nom} ohm nominal, {min} ohm minimum").format(
                 nom=round(r["z_nominal"]), min=round(r["z_min"], 1)))])
+    measured = measured_note(d)
+    if measured:
+        rows.append((tr("Measured"), measured))
     step = tr("{f} Hz").format(f=round(front_step(d)))
     if d.space == "edges":
         step += " " + (tr("- the edges of the front do it, and the network keeps the level")

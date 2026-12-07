@@ -157,7 +157,7 @@ class Model:
         self.pc = st.cd_pressure(d, self.f)
         self.pre = st.prefilter(self.f, d)
         self.load_w, _load_c = st._loads(d, self.f, self.w, self.p["pad"], self.p["zobel"])
-        self.z_cd = max(1.0, d.cd.re) + 1j * self.w * d.cd.le * 1e-3
+        self.z_cd = st.cd_impedance(d, self.f, self.w)
         self.sign = -1.0 if d.order == "LR2" else 1.0
         self.pad_db = float(self.p["pad"]["db"])
         self.band = (self.f >= st.PAD_LO) & (self.f <= st.PAD_TOP)

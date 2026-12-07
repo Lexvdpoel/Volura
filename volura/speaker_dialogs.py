@@ -36,7 +36,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
 
 from . import (background, speaker_air as sa, speaker_box as sb, speaker_baffle,
                speaker_dsp as sdsp, speaker_horn as sh, speaker_hornload as shl,
-               speaker_modes as sm, speaker_optimize, speaker_schematic, speaker_sketch,
+               speaker_measure as smeas, speaker_modes as sm, speaker_optimize,
+               speaker_schematic, speaker_sketch,
                speaker_top as st, theme)
 from .i18n import tr
 from .panels import note, swatch
@@ -53,6 +54,8 @@ from .speaker_top import CompressionDriver
 
 #: setting prefix of the choices of this dialog
 SETTING = "speaker_"
+#: the setting that keeps what was measured of the drivers of a two-way top
+SETTING_MEASURED = SETTING + "measured"
 #: ms between the last change of a field and the recomputation of the curves
 REFRESH_DELAY_MS = 250
 #: ms before the search for a place on the bed of the waveguide starts; that search is the
@@ -611,6 +614,101 @@ def _passive(o: dict) -> dict:
     return out
 
 
+#: the measured curves a two-way top can be loaded with: the field they ride in and the kind of
+#: file they came from
+MEASURED = (("woofer_frd", "frd"), ("woofer_zma", "zma"),
+            ("cd_frd", "frd"), ("cd_zma", "zma"))
+#: per kind of measurement the words of the picker, the files it shows and the reader
+MEASURED_KINDS = {"frd": (tr("Measured response"), "*.frd", smeas.read_frd),
+                  "zma": (tr("Measured impedance"), "*.zma", smeas.read_zma)}
+#: per driver of a two-way top the curves of it and the note that names the files
+MEASURED_DRIVERS = {"woofer": ("woofer_frd", "woofer_zma"), "cd": ("cd_frd", "cd_zma")}
+
+
+def curve_of(options: dict, field: str) -> dict:
+    """The measured curve an options dict carries under `field`; nothing when it carries none.
+
+    What the fields of the dialog and a setting hold is the compact text of ``speaker_measure``;
+    a curve that is already a dict - one a document kept that way - is taken as it is.
+    """
+    raw = (options or {}).get(field)
+    if isinstance(raw, dict):
+        return raw
+    return smeas.curve_from_json(raw) if raw else {}
+
+
+def measured_to_json(measured: dict) -> str:
+    """What was measured, as the text of a setting; nothing measured is nothing at all."""
+    return json.dumps({field: {"name": got[0], "curve": got[1]}
+                       for field, got in (measured or {}).items() if got},
+                      separators=(",", ":"))
+
+
+def measured_from_json(text: str) -> dict:
+    """What was measured, back out of the text of the setting; rubbish is nothing measured.
+
+    The curve is read through ``speaker_measure``, so a setting that was edited by hand - or one
+    that a newer version wrote in another shape - gives nothing rather than a curve of nonsense.
+    The name of the file comes with it, because the hand wants to see what is in force.
+    """
+    try:
+        data = json.loads(str(text or ""))
+    except (ValueError, TypeError):
+        return {}
+    out = {}
+    if not isinstance(data, dict):
+        return {}
+    for field, _kind in MEASURED:
+        got = data.get(field)
+        if not isinstance(got, dict):
+            continue
+        curve = smeas.curve_from_json(got.get("curve"))
+        if curve:
+            out[field] = (str(got.get("name") or ""), smeas.curve_to_json(curve))
+    return out
+
+
+def curve_stem(name: str) -> str:
+    """The name of a cabinet as a file may be called: no path and no character a disk refuses."""
+    text = str(name or "").strip()
+    for bad in '\\/:*?"<>|':
+        text = text.replace(bad, "-")
+    text = text.replace(" ", "-")
+    while "--" in text:
+        text = text.replace("--", "-")
+    return text.strip("-.") or "volura"
+
+
+def curve_files(options: dict, stem: str) -> dict:
+    """The files the curves of a design are written as: per name its kind and its columns.
+
+    A loudspeaker program wants the level on axis as an FRD and the load of the amplifier as a ZMA;
+    a two-way top has the two branches of its crossover beside them, because that is where a
+    crossover is judged. The impedance is written as its absolute value with the phase that belongs
+    to it; a box and a horn are modelled without a phase, so their level is a magnitude without one.
+    """
+    _design, built, curves = design_and_response(options)
+    f = np.asarray(curves["freqs"], dtype=float)
+    if isinstance(built, st.Design):
+        got = st.export_curves(built)
+        return {f"{stem}.frd": ("frd", f, got["spl"]["db"], got["spl"]["phase_deg"]),
+                f"{stem}-woofer.frd": ("frd", f, got["woofer"]["db"], got["woofer"]["phase_deg"]),
+                f"{stem}-horn.frd": ("frd", f, got["cd"]["db"], got["cd"]["phase_deg"]),
+                f"{stem}.zma": ("zma", f, got["impedance"]["ohm"],
+                                got["impedance"]["phase_deg"])}
+    z = np.asarray(curves["impedance"], dtype=complex)
+    files = {f"{stem}.frd": ("frd", f, np.asarray(curves["spl"], dtype=float), None),
+             f"{stem}.zma": ("zma", f, np.abs(z), np.degrees(np.angle(z)))}
+    if isinstance(built, shl.Design):
+        # a horn-loaded top has two branches of its own, the midbass on its horn and the
+        # horn driver on its waveguide; they are levels without a phase, as the graphs
+        # show them
+        for key, name in (("mid", "-mid"), ("cd", "-horn")):
+            files[f"{stem}{name}.frd"] = ("frd", f, np.asarray(curves[key],
+                                                               dtype=float), None)
+    return files
+
+
 def _top_design(o: dict, driver) -> st.Design:
     """The Design of a two-way top from the options dict.
 
@@ -620,7 +718,8 @@ def _top_design(o: dict, driver) -> st.Design:
     the box the woofer lives in is the one chosen on the Top page, not the cabinet type. The
     waveguide opens on the baffle of the cabinet, so it always radiates into a half space. The
     values a search found ride along in ``custom_parts``: they ask nothing of the fields and only
-    change the values the ladder of the books is built with.
+    change the values the ladder of the books is built with. A curve that was measured replaces
+    the model of the driver it belongs to, level, phase and impedance alike.
     """
     return st.Design(driver.with_qts(), cd_named(o.get("cd")),
                      count=o.get("count", 1),
@@ -667,6 +766,10 @@ def _top_design(o: dict, driver) -> st.Design:
                      edge_r=o.get("edge_r", 18.0),
                      recess=o.get("recess", 0.0),
                      custom_parts=o.get("custom_parts"),
+                     woofer_frd=curve_of(o, "woofer_frd"),
+                     woofer_zma=curve_of(o, "woofer_zma"),
+                     cd_frd=curve_of(o, "cd_frd"),
+                     cd_zma=curve_of(o, "cd_zma"),
                      **_extras(o))
 
 
@@ -1787,7 +1890,8 @@ class TopResponseGraph(QWidget):
             return
         refs = self._ref_curves()
         lo, hi = self._limits(spl, [self._curve(freqs, key) for key in
-                                    ("spl_ideal", "woofer", "cd")] + [r[3] for r in refs])
+                                    ("spl_ideal", "woofer", "cd",
+                                     "measured_woofer", "measured_cd")] + [r[3] for r in refs])
         zlo, zhi = self._z_limits(z)
         self._draw_grid(p, area, lo, hi, zlo, zhi)
         fx = float(self.curves.get("fx") or 0.0)
@@ -1798,6 +1902,10 @@ class TopResponseGraph(QWidget):
                 ("woofer", self.WOOFER, 1.1, False),
                 ("cd", self.DRIVER, 1.1, False)):
             self._draw_points(p, area, lo, hi, *self._pair(freqs, key), colour, width, dashed)
+        # a curve that was measured is the same kind of line as the branch it belongs to, only
+        # thinner and dashed: it is what that branch would have to play
+        for key, colour in (("measured_woofer", self.WOOFER), ("measured_cd", self.DRIVER)):
+            self._draw_points(p, area, lo, hi, *self._pair(freqs, key), colour, 1.0, True)
         for _name, colour, f, v in refs:
             self._draw_points(p, area, lo, hi, f, v, colour, 1.0, False)
         self._draw_points(p, area, lo, hi, fs, spl, self.SPL, 2.0, False)
@@ -1971,11 +2079,23 @@ class TopResponseGraph(QWidget):
         p.drawText(QRect(area.right() + 2, area.bottom() + 2, self.RIGHT - 2, 16),
                    Qt.AlignRight | Qt.AlignTop, tr("ohm"))
 
+    def _has_curve(self, key: str) -> bool:
+        """Whether the response carries a curve here with anything on it."""
+        try:
+            values = np.asarray(self.curves.get(key), dtype=float)
+        except (AttributeError, TypeError, ValueError):
+            return False
+        return bool(values.size) and bool(np.isfinite(values).any())
+
     def _draw_legend(self, p, area):
         """What every line is, in the corner where the curves are least in the way."""
-        rows = ((tr("Total"), self.SPL), (tr("Woofer"), self.WOOFER),
+        rows = [(tr("Total"), self.SPL), (tr("Woofer"), self.WOOFER),
                 (tr("Horn driver"), self.DRIVER), (tr("Ideal values"), self.IDEAL),
-                (tr("Impedance"), self.Z))
+                (tr("Impedance"), self.Z)]
+        for key, label, colour in (("measured_woofer", tr("Measured woofer"), self.WOOFER),
+                                   ("measured_cd", tr("Measured horn driver"), self.DRIVER)):
+            if self._has_curve(key):
+                rows.append((label, colour))
         p.setFont(self._small(p))
         x, y = area.left() + 8, area.top() + 6
         for label, colour in rows:
@@ -2785,6 +2905,8 @@ class SpeakerCabinetDialog(QDialog):
         self._custom_parts = {}           # the values the search found, when the hand asked
         self._tuned_at = None             # the fields those values were searched for
         self._tune_job = None             # the search of the crossover that still runs, if any
+        # what was measured: per curve the name of its file and the curve itself, or nothing
+        self._measured = {field: None for field, _kind in MEASURED}
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.setInterval(REFRESH_DELAY_MS)
@@ -3167,6 +3289,35 @@ class SpeakerCabinetDialog(QDialog):
             row.addWidget(button)
         self.cd_note = note("")
         self.cd_note.setWordWrap(True)
+        self.b_w_frd = QPushButton(tr("Load FRD…"))
+        self.b_w_frd.setToolTip(tr("The response of the woofer as it was measured, in an FRD "
+                                   "file; from then on the curves of the top play that "
+                                   "measurement instead of what Volura models"))
+        self.b_w_zma = QPushButton(tr("Load ZMA…"))
+        self.b_w_zma.setToolTip(tr("The impedance of the woofer as it was measured, in a ZMA "
+                                   "file; the crossover is built on that curve instead of on the "
+                                   "box it stands in"))
+        self.b_w_clear = QPushButton(tr("Clear"))
+        self.b_w_clear.setToolTip(tr("Back to the values of the driver and of the box"))
+        self.w_meas_note = note("")
+        self.w_meas_note.setWordWrap(True)
+        self.b_c_frd = QPushButton(tr("Load FRD…"))
+        self.b_c_frd.setToolTip(tr("The response of the horn driver as it was measured, on its "
+                                   "waveguide; the measurement is the finished thing, so the "
+                                   "waveguide and the offset no longer add anything to it"))
+        self.b_c_zma = QPushButton(tr("Load ZMA…"))
+        self.b_c_zma.setToolTip(tr("The impedance of the horn driver as it was measured; the "
+                                   "L-pad of the branch is worked out on that curve"))
+        self.b_c_clear = QPushButton(tr("Clear"))
+        self.b_c_clear.setToolTip(tr("Back to the values of the horn driver"))
+        self.c_meas_note = note("")
+        self.c_meas_note.setWordWrap(True)
+        self.b_w_frd.clicked.connect(lambda checked=False: self._load_measured("woofer_frd"))
+        self.b_w_zma.clicked.connect(lambda checked=False: self._load_measured("woofer_zma"))
+        self.b_w_clear.clicked.connect(lambda checked=False: self._clear_measured("woofer"))
+        self.b_c_frd.clicked.connect(lambda checked=False: self._load_measured("cd_frd"))
+        self.b_c_zma.clicked.connect(lambda checked=False: self._load_measured("cd_zma"))
+        self.b_c_clear.clicked.connect(lambda checked=False: self._clear_measured("cd"))
         self.top_box = self._combo("top_box")
         self.top_box.setToolTip(tr("The box the woofer of the top lives in; the waveguide goes "
                                    "on the front of that box"))
@@ -3260,6 +3411,18 @@ class SpeakerCabinetDialog(QDialog):
         lay.addRow(tr("Horn driver"), self.cd)
         lay.addRow(row)
         lay.addRow(self.cd_note)
+        w_row = QHBoxLayout()
+        for button in (self.b_w_frd, self.b_w_zma, self.b_w_clear):
+            w_row.addWidget(button)
+        w_row.addStretch(1)
+        c_row = QHBoxLayout()
+        for button in (self.b_c_frd, self.b_c_zma, self.b_c_clear):
+            c_row.addWidget(button)
+        c_row.addStretch(1)
+        lay.addRow(tr("Measured woofer"), w_row)
+        lay.addRow(self.w_meas_note)
+        lay.addRow(tr("Measured horn driver"), c_row)
+        lay.addRow(self.c_meas_note)
         lay.addRow(tr("Woofer box"), self.top_box)
         lay.addRow(tr("Horizontal coverage"), self.th_h)
         lay.addRow(tr("Vertical coverage"), self.th_v)
@@ -3541,6 +3704,17 @@ class SpeakerCabinetDialog(QDialog):
         col.addWidget(self.top_curve, 1)
         self.graph_note = note("")
         col.addWidget(self.graph_note)
+        out_row = QHBoxLayout()
+        self.b_export = QPushButton(tr("Export FRD/ZMA…"))
+        self.b_export.setToolTip(tr("Write the curves of this cabinet to the files a simulator "
+                                    "wants: the level on axis and the impedance at the terminals, "
+                                    "and for a top also both branches of the crossover"))
+        self.b_export.clicked.connect(self._export_curves)
+        self.export_note = note("")
+        self.export_note.setWordWrap(True)
+        out_row.addWidget(self.b_export)
+        out_row.addWidget(self.export_note, 1)
+        col.addLayout(out_row)
         col.addWidget(self._reference_box())
         col.addWidget(self._advice_box())
         self.warn_note = note("")
@@ -3761,6 +3935,14 @@ class SpeakerCabinetDialog(QDialog):
             for field in NUMBER_BOXES:
                 if field in o:
                     _set_number(getattr(self, field), o[field])
+            self._measured = {field: None for field, _kind in MEASURED}
+            for field, _kind in MEASURED:
+                # what was measured belongs to the design as much as the driver does; the name of
+                # the file is not kept with a reference, only the curve itself
+                curve = curve_of(o, field)
+                if curve:
+                    self._measured[field] = ("", smeas.curve_to_json(curve))
+            self._show_measured()
             self._port_kind_changed()
         finally:
             self._sync = False
@@ -3995,6 +4177,12 @@ class SpeakerCabinetDialog(QDialog):
             # exactly the ones that are being filled here, so they stay in force
             self._custom_parts = speaker_optimize.from_text(
                 str(qsettings().value(SETTING + "custom_parts", "") or ""))
+            # the curves that were measured belong to the drivers that are chosen here, so they
+            # come back with them; one that is no curve any more is dropped by the reader. They
+            # belong to the curve a search was about, so they are in before its key is taken
+            self._measured.update(measured_from_json(
+                str(qsettings().value(SETTING_MEASURED, "") or "")))
+            self._show_measured()
             self._tuned_at = self._crossover_key() if self._custom_parts else None
             self._show_tune_note()
         finally:
@@ -4055,6 +4243,7 @@ class SpeakerCabinetDialog(QDialog):
         q.setValue(SETTING + "dsp", json.dumps(self.dsp_page.blocks()))
         q.setValue(SETTING + "dsp_fs", float(self.dsp_page.sample_rate()))
         q.setValue(SETTING + "custom_parts", speaker_optimize.to_text(self._custom_parts))
+        q.setValue(SETTING_MEASURED, measured_to_json(self._measured))
         q.sync()
 
     # ------------------------------------------------------------------ what is asked
@@ -4075,6 +4264,12 @@ class SpeakerCabinetDialog(QDialog):
             # the values a search found for this crossover; nothing in the fields changes them,
             # a field that moves the curve takes them away again
             o["custom_parts"] = dict(self._custom_parts)
+        for field, _kind in MEASURED:
+            # what was measured of a driver replaces the model of it; what rides along is the
+            # compact text of the curve, so a kept design keeps the measurement with it
+            got = self._measured.get(field)
+            if got:
+                o[field] = got[1]
         return o
 
     def design(self):
@@ -4383,6 +4578,82 @@ class SpeakerCabinetDialog(QDialog):
         save_user_cds(keep)
         self.fill_cds(st.default_cd().name)
         self._changed()
+
+    # ------------------------------------------------------------------ the measurements
+    def _load_measured(self, field: str):
+        """One curve that was measured off the disk: the file, the curve in it and its name.
+
+        What a file says replaces what Volura models of that driver - the level, the phase and the
+        load of the crossover alike - so this is the one door through which the measurement of
+        somebody else comes into the model. A file that holds no curve is said and changes nothing.
+        """
+        title, pattern, reader = MEASURED_KINDS[dict(MEASURED)[field]]
+        path, _filter = QFileDialog.getOpenFileName(
+            self, title, "", tr("Measurement files") + f" ({pattern});;"
+            + tr("All files") + " (*)")
+        if not path:
+            return
+        try:
+            curve = reader(Path(path))
+        except (OSError, ValueError) as e:       # a file that is not there, rows that are no curve
+            QMessageBox.warning(self, tr("Measured curve"), str(e))
+            return
+        self._set_measured(field, Path(path).name, smeas.curve_to_json(curve))
+
+    def _set_measured(self, field: str, name: str = "", text: str = ""):
+        """One measured curve in the list, with the file it came from; empty text is none."""
+        self._measured[field] = (str(name), str(text)) if text else None
+        self._show_measured()
+        self._changed()
+
+    def _clear_measured(self, side: str):
+        """The models of one driver back: everything that was measured of it is forgotten."""
+        for field in MEASURED_DRIVERS[side]:
+            self._measured[field] = None
+        self._show_measured()
+        self._changed()
+
+    def _show_measured(self):
+        """The names of what was measured, under the buttons that loaded them."""
+        for line, side in ((self.w_meas_note, "woofer"), (self.c_meas_note, "cd")):
+            words = []
+            for field in MEASURED_DRIVERS[side]:
+                got = self._measured.get(field)
+                if got:
+                    word = st.measured_word(field)
+                    words.append(f"{word}: {got[0]}" if got[0] else word)
+            line.setText(", ".join(words))
+        self.b_w_clear.setEnabled(any(self._measured.get(field)
+                                      for field in MEASURED_DRIVERS["woofer"]))
+        self.b_c_clear.setEnabled(any(self._measured.get(field)
+                                      for field in MEASURED_DRIVERS["cd"]))
+
+    def _export_curves(self):
+        """The curves of this cabinet as the files a loudspeaker program reads.
+
+        The hand chooses the folder and the names follow the cabinet, so the files of the cabinets
+        of a project keep apart in one folder. A cabinet that cannot be computed writes nothing.
+        """
+        folder = QFileDialog.getExistingDirectory(self, tr("Folder for the curves"))
+        if not folder:
+            return
+        options = self.options()
+        try:
+            files = curve_files(options, curve_stem(self._reference_name(options)))
+        except ValueError as e:               # the cabinet of the fields cannot be built
+            self.export_note.setText(str(e))
+            return
+        written = []
+        try:
+            for name, (kind, f, values, phase) in files.items():
+                writer = smeas.write_frd if kind == "frd" else smeas.write_zma
+                writer(Path(folder) / name, f, values, phase)
+                written.append(name)
+        except (OSError, ValueError) as e:    # a folder that cannot be written, a curve of nonsense
+            self.export_note.setText(str(e))
+            return
+        self.export_note.setText(tr("{n} files are written to {folder}.").format(
+            n=len(written), folder=Path(folder).name or folder))
 
     # ------------------------------------------------------------------ the fields
     def _set_data(self, box, data):
