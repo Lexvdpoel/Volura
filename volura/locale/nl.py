@@ -5954,4 +5954,17 @@ TRANSLATIONS = {
     'The air in front of a port and the air behind it are both real numbers of millimetres.':
         'De lucht vóór een poort en de lucht achter de poort zijn allebei echte getallen in '
         'millimeters.',
+    'The panel {w} x {h} mm is larger than the sheet.':
+        'Het paneel van {w} x {h} mm is groter dan de plaat.',
+    '{material} board, sheet {sheet} mm': '{material} plaat, formaat {sheet} mm',
+    'sheet': 'plaat',
+    'piece': 'stuk',
+    'Wood glue': 'Houtlijm',
+    'bottle of 100 ml': 'fles van 100 ml',
+    'Damping fill': 'Dempingsvulling',
+    'litre': 'liter',
+    'Lining': 'Bekleding (vilt of schuim)',
+    'm2': 'm2',
+    'Unit': 'Eenheid',
+    'Unit price': 'Prijs per stuk',
 }
