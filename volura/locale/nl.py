@@ -6021,4 +6021,24 @@ TRANSLATIONS = {
     # the note under the picture of the air in a port (volura/port_flow_window.py)
     'The air swings in and out of the port at the tuning of the box. Where it is brightest at the ends of the port it lets go of the wall, and that is where a port starts to chuff; rounded ends make those spots smaller. The picture is a flat slot through the axis of the port: a round port has more wall around its air, so the real friction is a little higher.':
         'De lucht slingert op de afstemfrequentie van de kast de poort in en uit. Waar hij aan de uiteinden het felst is, laat hij de wand los, en daar begint een poort te blazen; afgeronde uiteinden maken die plekken kleiner. Het beeld is een platte sleuf door de as van de poort: een ronde poort heeft meer wand rond zijn lucht, dus de echte wrijving is iets hoger.',
+
+    'Costs': 'Kosten',
+    'Reset prices': 'Prijzen terugzetten',
+    'Take the prices back to the ones Volura starts with':
+        'Zet de prijzen terug naar degene waarmee Volura begint',
+    'The boards the shop sells that the panels are laid out on':
+        'De platen die de winkel verkoopt waarop de panelen worden gelegd',
+    'Put the shopping list on the clipboard, with a tab between the columns, so it is a table '
+    'in a spreadsheet':
+        'Zet de inkooplijst op het klembord, met een tab tussen de kolommen, zodat het een '
+        'tabel is in een spreadsheet',
+    'The costs of the cabinet are on the clipboard.': 'De kosten van de kast staan op het klembord.',
+    'The costs could not be worked out: {error}':
+        'De kosten konden niet worden uitgerekend: {error}',
+    'There are no costs to show for this cabinet.':
+        'Er zijn geen kosten te tonen voor deze kast.',
+    '{n} sheet(s) of {t} mm {material}, {w} % waste':
+        '{n} plaat(en) van {t} mm {material}, {w} % afval',
+    'Total {money} (drivers not priced)': 'Totaal {money} (luidsprekers niet geprijsd)',
+    'Total {money}': 'Totaal {money}',
 }

@@ -957,6 +957,10 @@ gets for free.
   cardioid - with the curve of the front to the back over the band, the pattern of the stack in
   the horizontal plane and the table of the delay, the polarity and the gain the DSP has to give
   every box, the spacing a field of its own in which 0 takes the spacing of the rule;
+  on the *Costs* tab stands what the cabinet is bought with - the boards packed on the sheet
+  you choose, the screws, the glue, the damping, the terminal plate and the drivers - with the
+  unit prices you can type over, the sheets and the waste per thickness and the total, and the
+  whole list on the clipboard;
   warnings, a cut list, the parts of the crossover of the top above its wiring diagram -
   which comes on the worksheet next to the panels, and whose list of parts to buy goes on
   the clipboard, and which can also be computed with the parts of the shop: coils in the wire

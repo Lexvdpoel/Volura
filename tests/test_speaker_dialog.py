@@ -39,8 +39,8 @@ from PySide6.QtWidgets import (QApplication, QDialog, QMessageBox)  # noqa: E402
 
 import volura.app as app_module  # noqa: E402
 from volura import (nesting, speaker_air as sa, speaker_array, speaker_baffle,  # noqa: E402
-                    speaker_box, speaker_dialogs, speaker_hornload, speaker_modes,  # noqa: E402
-                    theme, window_sheet)
+                    speaker_box, speaker_dialogs, speaker_hornload, speaker_kit,  # noqa: E402
+                    speaker_modes, speaker_top, theme, window_sheet)
 from volura.settings import qsettings  # noqa: E402
 from volura.speaker_dialogs import driver_named, user_drivers  # noqa: E402
 from volura.speaker_drivers import SETTING_DRIVERS, Driver, derived_parameters  # noqa: E402
@@ -1636,3 +1636,167 @@ def test_a_cabinet_that_cannot_be_built_clears_the_arrangement_too(no_speaker_se
         assert dlg.arr_note.text() == ""
         assert not dlg.b_arr_copy.isEnabled()
         assert dlg.arr_graph.curves is None and dlg.arr_polar.series == ()
+
+
+# ------------------------------------------------------- what it costs to build
+
+def cost_rows(dlg) -> list:
+    """The shopping table as plain text, so a test can put it beside what the module says."""
+    return [[dlg.costs.item(r, c).text() for c in range(dlg.costs.columnCount())]
+            for r in range(dlg.costs.rowCount())]
+
+
+def set_sheet(dlg, key):
+    """The Costs page on another board: the panels are laid out on this one from now on."""
+    for i in range(dlg.kit_sheet.count()):
+        if dlg.kit_sheet.itemData(i) == key:
+            dlg.kit_sheet.setCurrentIndex(i)
+    dlg._recompute()
+
+
+@pytest.mark.parametrize("box, priced", (("sealed", True), ("vented", True),
+                                         ("front_horn", False),
+                                         (speaker_dialogs.TOP_BOX, True),
+                                         (speaker_dialogs.HORN_TOP_BOX, False)))
+def test_every_kind_gets_a_costs_page(no_speaker_settings, box, priced):
+    """A cabinet of any kind is built from boards, screws, glue and damping, so the page is
+    there for all of them.  A box is priced as it stands and a top as the woofer box it stands
+    on; a horn is no box of one board and `speaker_kit` has no design to price for it, so the
+    page says so instead of showing a wrong list."""
+    with speaker_dialog() as dlg:
+        dlg._set_data(dlg.box, box)
+        dlg._recompute()
+        assert dlg.result_tabs.isTabVisible(dlg._costs_tab)
+        if priced:
+            assert dlg.costs.rowCount() > 0
+            assert dlg.b_kit_copy.isEnabled()
+        else:
+            assert dlg.kit_note.text() == speaker_dialogs.tr(
+                "There are no costs to show for this cabinet.")
+            assert dlg.costs.rowCount() == 0
+            assert not dlg.b_kit_copy.isEnabled()
+
+
+def test_the_costs_of_a_top_are_the_woofer_box_it_stands_on(no_speaker_settings):
+    """A two-way top is a woofer box with a waveguide on it, and the waveguide is printed and
+    the crossover electronics; the wood of the top is the box, so the page prices the woofer
+    box - which is what `speaker_kit` can price - and not the top itself."""
+    with speaker_dialog() as dlg:
+        dlg._set_data(dlg.box, speaker_dialogs.TOP_BOX)
+        dlg._recompute()
+        rows = speaker_kit.shopping(speaker_top.box_design(dlg.design()))
+        assert cost_rows(dlg) == [[str(row["item"]), f"{row['qty']:g}", str(row["unit"]),
+                                   f"€ {row['unit_price']:.2f}", f"€ {row['total']:.2f}"]
+                                  for row in rows]
+        assert dlg.kit_total.text() == speaker_dialogs.tr(
+            "Total {money} (drivers not priced)").format(
+                money=f"€ {speaker_kit.total(rows):.2f}")
+
+
+def test_the_costs_page_is_the_shopping_list_at_the_prices_that_stand(no_speaker_settings):
+    """One row per thing `speaker_kit.shopping` says, at the price of that thing, the boards
+    under the table per thickness and the total - with the drivers left out of the money
+    because their price is 0 until the hand fills one in."""
+    with speaker_dialog() as dlg:
+        dlg._set_data(dlg.box, "vented")
+        dlg._recompute()
+        rows = speaker_kit.shopping(dlg.design())
+        assert cost_rows(dlg) == [[str(row["item"]), f"{row['qty']:g}", str(row["unit"]),
+                                   f"€ {row['unit_price']:.2f}", f"€ {row['total']:.2f}"]
+                                  for row in rows]
+        words = [speaker_dialogs.tr("{n} sheet(s) of {t} mm {material}, {w} % waste").format(
+                     n=g["sheets"], t=f"{g['thickness']:g}", material=g["material"],
+                     w=round(g["waste_pct"]))
+                 for g in speaker_kit.sheets(dlg.design())]
+        assert dlg.kit_note.text() == "\n".join(words)
+        assert dlg.kit_total.text() == speaker_dialogs.tr(
+            "Total {money} (drivers not priced)").format(
+                money=f"€ {speaker_kit.total(rows):.2f}")
+
+
+def test_a_typed_price_prices_the_list_again_and_stays(no_speaker_settings):
+    """The board price is typed over in the table: from then on the list is priced with it,
+    the total on the page follows, and the price stays in the settings when the dialog closes
+    and comes back."""
+    with speaker_dialog() as dlg:
+        dlg._set_data(dlg.box, "vented")
+        dlg._recompute()
+        before = speaker_kit.total(speaker_kit.shopping(dlg.design()))
+        dlg.costs.item(0, 3).setText("€ 120.00")
+        assert dlg._kit_prices["sheet_birch"] == 120.0
+        after = speaker_kit.total(speaker_kit.shopping(dlg.design(), dlg._kit_prices))
+        assert after > before
+        assert dlg.kit_total.text() == speaker_dialogs.tr(
+            "Total {money} (drivers not priced)").format(money=f"€ {after:.2f}")
+        dlg.reject()
+    with speaker_dialog() as dlg:
+        assert dlg._kit_prices["sheet_birch"] == 120.0
+        dlg._set_data(dlg.box, "vented")
+        dlg._recompute()
+        assert dlg.costs.item(0, 3).text() == "€ 120.00"
+
+
+def test_a_price_that_is_no_price_leaves_the_old_one_standing(no_speaker_settings):
+    with speaker_dialog() as dlg:
+        dlg._set_data(dlg.box, "vented")
+        dlg._recompute()
+        dlg.costs.item(0, 3).setText("€ approx")
+        assert dlg.costs.item(0, 3).text() == f"€ {speaker_kit.DEFAULT_PRICES['sheet_birch']:.2f}"
+        assert dlg._kit_prices["sheet_birch"] == speaker_kit.DEFAULT_PRICES["sheet_birch"]
+
+
+def test_a_smaller_board_needs_more_of_them(no_speaker_settings):
+    """The panels are the same on every board, so the half sheet of 1220 x 610 needs more
+    boards than the full one, and the page says so."""
+    with speaker_dialog() as dlg:
+        dlg._set_data(dlg.box, "vented")
+        dlg._recompute()
+        big = int(dlg.kit_note.text().split("\n")[0].split(" ")[0])
+        assert big > 0
+        set_sheet(dlg, "1220x610")
+        small = int(dlg.kit_note.text().split("\n")[0].split(" ")[0])
+        assert small > big
+
+
+def test_reset_prices_takes_the_defaults_back(no_speaker_settings):
+    with speaker_dialog() as dlg:
+        dlg._set_data(dlg.box, "vented")
+        dlg._recompute()
+        dlg.costs.item(0, 3).setText("€ 120.00")
+        assert dlg._kit_prices["sheet_birch"] == 120.0
+        dlg.b_kit_reset.click()
+        assert dlg._kit_prices == dict(speaker_kit.DEFAULT_PRICES)
+        assert dlg.costs.item(0, 3).text() == f"€ {speaker_kit.DEFAULT_PRICES['sheet_birch']:.2f}"
+        rows = speaker_kit.shopping(dlg.design())
+        assert dlg.kit_total.text() == speaker_dialogs.tr(
+            "Total {money} (drivers not priced)").format(
+                money=f"€ {speaker_kit.total(rows):.2f}")
+
+
+def test_copy_puts_the_shopping_list_on_the_clipboard(no_speaker_settings):
+    """The list goes to the shop or into a mail as a table, with a tab between the columns."""
+    with speaker_dialog() as dlg:
+        dlg._set_data(dlg.box, "vented")
+        dlg._recompute()
+        rows = speaker_kit.shopping(dlg.design(), dlg._kit_prices)
+        QApplication.clipboard().clear()
+        dlg.b_kit_copy.click()
+        assert QApplication.clipboard().text() == speaker_kit.as_text(rows)
+
+
+def test_a_cabinet_that_cannot_be_built_clears_the_costs_too(no_speaker_settings, monkeypatch):
+    """No cabinet, no shopping list: a page of prices for a cabinet that was never worked out
+    would be an answer to a question nobody asked."""
+    with speaker_dialog() as dlg:
+        dlg._set_data(dlg.box, "vented")
+        dlg._recompute()
+        assert dlg.costs.rowCount() > 0
+
+        def refuse(_options):
+            raise ValueError("no cabinet at all")
+
+        monkeypatch.setattr(speaker_dialogs, "design_and_response", refuse)
+        dlg._recompute()
+        assert dlg.costs.rowCount() == 0
+        assert dlg.kit_note.text() == "" and dlg.kit_total.text() == ""
+        assert not dlg.b_kit_copy.isEnabled()

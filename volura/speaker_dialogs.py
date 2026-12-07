@@ -37,9 +37,9 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
 
 from . import (background, port_flow_run as pfr, port_flow_window, speaker_air as sa,
                speaker_array as sarr, speaker_box as sb, speaker_baffle, speaker_dsp as sdsp,
-               speaker_horn as sh, speaker_hornload as shl, speaker_measure as smeas,
-               speaker_modes as sm, speaker_optimize, speaker_schematic, speaker_sketch,
-               speaker_top as st, theme)
+               speaker_horn as sh, speaker_hornload as shl, speaker_kit,
+               speaker_measure as smeas, speaker_modes as sm, speaker_optimize,
+               speaker_schematic, speaker_sketch, speaker_top as st, theme)
 from .i18n import tr
 from .panels import note, swatch
 from .settings import flag, qsettings
@@ -279,7 +279,10 @@ CHOICES = {"wiring": ("parallel", (("parallel", tr("parallel")), ("series", tr("
            # how the subs of a stack stand; `speaker_array` works out what that does in front of
            # them and behind
            "arr_layout": ("cardioid", tuple((key, str(sarr.LAYOUT_LABELS[key]))
-                                            for key in sarr.LAYOUTS))}
+                                            for key in sarr.LAYOUTS)),
+           # the boards the Costs page lays the panels out on
+           "kit_sheet": ("2440x1220", tuple((key, f"{w} x {h} mm")
+                                            for key, (w, h) in speaker_kit.SHEETS.items()))}
 
 #: the check boxes, with the state they start in
 FLAGS = {"printed_port": True, "free_space": False, "filters": True, "zobel": True,
@@ -316,7 +319,7 @@ NUMBER_BOXES = ("count", "qtc", "vb", "fb", "thickness", "lock_width", "lock_hei
 CHOICE_BOXES = ("wiring", "isobaric", "kind", "box", "alignment", "hl_alignment", "joints",
                 "material", "shape", "port_kind", "port_side", "pr_side", "flare", "hl_flare",
                 "space", "cabinet_space", "top_box", "order", "wg_joint", "edge",
-                "core", "cap_type", "arr_layout")
+                "core", "cap_type", "arr_layout", "kit_sheet")
 
 
 #: the blocks of the chain, in the words of the page; the kinds themselves are those of
@@ -1210,6 +1213,24 @@ def _choice(field, table):
         if str(data) == want:
             return data
     return CHOICES[field][0]
+
+
+def _kit_prices() -> dict:
+    """The prices of the Costs page: the defaults of `speaker_kit`, with the prices the hand
+    typed stored as JSON; a price that is no number is left at its default."""
+    prices = dict(speaker_kit.DEFAULT_PRICES)
+    try:
+        saved = json.loads(str(qsettings().value(SETTING + "kit_prices", "") or ""))
+    except (TypeError, ValueError):
+        saved = {}
+    if isinstance(saved, dict):
+        for key, value in saved.items():
+            if key in prices:
+                try:
+                    prices[key] = max(0.0, float(value))
+                except (TypeError, ValueError):
+                    pass
+    return prices
 
 
 def _port_entry(kind: str) -> dict:
@@ -3355,6 +3376,7 @@ class SpeakerCabinetDialog(QDialog):
         self._curves = None
         self._box_pair = None           # the fc and the Qtc of the sealed box of the fields
         self._shop = []                 # what to buy for the crossover, from its netlist
+        self._kit_prices = dict(speaker_kit.DEFAULT_PRICES)   # the prices of the Costs page
         self._cuts = []
         self._parts = []
         self._compare = []              # the numbers of the cabinet of the fields
@@ -4509,6 +4531,7 @@ class SpeakerCabinetDialog(QDialog):
         lay.addWidget(self.modes_note)
         self._modes_tab = tabs.addTab(page, tr("Standing waves"))
         self._arrangement_tab = tabs.addTab(self._arrangement_page(), tr("Arrangement"))
+        self._costs_tab = tabs.addTab(self._costs_page(), tr("Costs"))
         self.cuts = QTableWidget(0, 6)
         self.cuts.setHorizontalHeaderLabels((tr("Panel"), tr("Width"), tr("Height"),
                                             tr("Thickness"), tr("Qty"), tr("Note")))
@@ -4721,6 +4744,170 @@ class SpeakerCabinetDialog(QDialog):
         QApplication.clipboard().setText(sarr.settings_text(sarr.settings(boxes)))
         self._hint(tr("The arrangement of the subs is on the clipboard."))
 
+    def _costs_page(self) -> QWidget:
+        """The Costs page: what the cabinet is bought with - the boards, the screws, the glue,
+        the damping, the terminal plate and the drivers - at the prices the hand fills in.
+
+        The rows are the ones `speaker_kit.shopping` works out for this cabinet; the unit
+        prices can be typed over, and what is typed replaces the price of that thing in the
+        settings of the dialog, so the next cabinet starts at these prices too.
+        """
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(0, 0, 0, 0)
+        row = QHBoxLayout()
+        self.kit_sheet = self._combo("kit_sheet")
+        self.kit_sheet.setToolTip(tr("The boards the shop sells that the panels are laid out "
+                                     "on"))
+        self.b_kit_reset = QPushButton(tr("Reset prices"))
+        self.b_kit_reset.setToolTip(tr("Take the prices back to the ones Volura starts with"))
+        self.b_kit_reset.clicked.connect(self._kit_reset)
+        row.addWidget(QLabel(tr("Board")))
+        row.addWidget(self.kit_sheet)
+        row.addStretch(1)
+        row.addWidget(self.b_kit_reset)
+        lay.addLayout(row)
+        self.costs = QTableWidget(0, 5)
+        self.costs.setHorizontalHeaderLabels((tr("Item"), tr("Qty"), tr("Unit"),
+                                              tr("Unit price"), tr("Total")))
+        self.costs.verticalHeader().setVisible(False)
+        self.costs.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.costs.cellChanged.connect(self._kit_price_edited)
+        head = self.costs.horizontalHeader()
+        for col in range(5):                # as wide as the longest text, the header included
+            head.setSectionResizeMode(col, QHeaderView.ResizeToContents)
+        head.setSectionResizeMode(0, QHeaderView.Stretch)
+        self.b_kit_copy = QPushButton(tr("Copy"))
+        self.b_kit_copy.setToolTip(tr("Put the shopping list on the clipboard, with a tab "
+                                      "between the columns, so it is a table in a spreadsheet"))
+        self.b_kit_copy.clicked.connect(self._kit_copy)
+        bottom = QHBoxLayout()
+        bottom.addWidget(self.b_kit_copy)
+        self.kit_note = note("")
+        bottom.addWidget(self.kit_note, 1)
+        self.kit_total = note("")
+        bottom.addWidget(self.kit_total)
+        lay.addWidget(self.costs, 1)
+        lay.addLayout(bottom)
+        return page
+
+    def _kit_design(self):
+        """The design `speaker_kit` prices for this cabinet: a box is its own design, and a top
+        is the woofer box it stands on - that is the wood of a top, the waveguide being printed
+        and the crossover electronics.  A horn is no box of one board and has no design for
+        `speaker_kit` to price, so this gives None for it and the page has nothing to show."""
+        design = self._design
+        if isinstance(design, sb.Design):
+            return design
+        if isinstance(design, st.Design):
+            return st.box_design(design)
+        return None
+
+    def _kit_price_keys(self, design, rows) -> list:
+        """The key in `speaker_kit.DEFAULT_PRICES` of every row of the shopping list, in its
+        own order: the boards of the material of the design first, then the screws, the glue,
+        the damping the box asks for, the terminal plate and the drivers."""
+        board = ("sheet_mdf" if str(getattr(design, "material", "") or "birch") == "mdf"
+                 else "sheet_birch")
+        keys = [board] * len(speaker_kit.sheets(design, str(self.kit_sheet.currentData())))
+        keys += ["screw", "glue_100ml"]
+        damp = sb.damping(design)
+        if damp["kind"] == "fill":
+            keys.append("fill_litre")
+        elif float(damp["area"]) > 0.0:
+            keys.append("lining_m2")
+        keys += ["terminal", "driver"]
+        return (keys + [""] * len(rows))[:len(rows)]
+
+    def _show_costs(self):
+        """The Costs page: one row per thing to buy at the prices that stand in the dict, and
+        under it the boards the panels are packed on and what the list costs.  A horn is no box
+        of one board and `speaker_kit` has no design to price for it, so the page says so; when
+        the fields ask for no cabinet there is no list and the page is cleared, like the rest of
+        them."""
+        self.costs.setRowCount(0)
+        self.kit_note.setText("")
+        self.kit_total.setText("")
+        if self._design is None:
+            self.b_kit_copy.setEnabled(False)
+            return
+        sheet = str(self.kit_sheet.currentData())
+        try:
+            design = self._kit_design()           # a top is priced as its woofer box
+            if design is None:                    # a horn is no box of one board
+                self.kit_note.setText(tr("There are no costs to show for this cabinet."))
+                self.b_kit_copy.setEnabled(False)
+                return
+            rows = speaker_kit.shopping(design, self._kit_prices, sheet)
+            keys = self._kit_price_keys(design, rows)
+            groups = speaker_kit.sheets(design, sheet)
+        except Exception as e:                    # the model must never crash the dialog
+            self.kit_note.setText(tr("The costs could not be worked out: {error}")
+                                  .format(error=e))
+            self.b_kit_copy.setEnabled(False)
+            return
+        self.costs.blockSignals(True)
+        for row, key in zip(rows, keys):
+            r = self.costs.rowCount()
+            self.costs.insertRow(r)
+            for col, text in enumerate((str(row["item"]), f"{row['qty']:g}", str(row["unit"]))):
+                item = QTableWidgetItem(str(text))
+                item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+                self.costs.setItem(r, col, item)
+            price = QTableWidgetItem(f"€ {float(row['unit_price']):.2f}")
+            price.setData(Qt.UserRole, key)
+            self.costs.setItem(r, 3, price)
+            item = QTableWidgetItem(f"€ {float(row['total']):.2f}")
+            item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+            self.costs.setItem(r, 4, item)
+        self.costs.blockSignals(False)
+        words = [tr("{n} sheet(s) of {t} mm {material}, {w} % waste").format(
+                     n=group["sheets"], t=f"{group['thickness']:g}",
+                     material=group["material"], w=round(group["waste_pct"]))
+                 for group in groups]
+        self.kit_note.setText("\n".join(words))
+        money = f"€ {speaker_kit.total(rows):.2f}"
+        if float(self._kit_prices.get("driver", 0.0)) == 0.0:
+            self.kit_total.setText(tr("Total {money} (drivers not priced)").format(money=money))
+        else:
+            self.kit_total.setText(tr("Total {money}").format(money=money))
+        self.b_kit_copy.setEnabled(bool(rows))
+
+    def _kit_price_edited(self, row: int, col: int):
+        """The hand typed a price into the table: it takes the place of the price of that
+        thing from now on, and the list is priced again with it."""
+        if col != 3:
+            return
+        item = self.costs.item(row, 3)
+        key = str(item.data(Qt.UserRole) or "") if item is not None else ""
+        if key not in speaker_kit.DEFAULT_PRICES:
+            return
+        try:
+            price = max(0.0, float(item.text().replace("€", "").replace(",", ".").strip()))
+        except ValueError:                    # not a price: the old one stands again
+            text = f"€ {float(self._kit_prices.get(key, 0.0)):.2f}"
+            self.costs.blockSignals(True)
+            item.setText(text)
+            self.costs.blockSignals(False)
+            return
+        self._kit_prices[key] = price
+        self._recompute()
+
+    def _kit_reset(self):
+        """Reset prices: the defaults back into the list, and into the settings when the
+        dialog closes."""
+        self._kit_prices = dict(speaker_kit.DEFAULT_PRICES)
+        self._recompute()
+
+    def _kit_copy(self):
+        """Copy: the shopping list on the clipboard, a tab between the columns."""
+        design = self._kit_design()
+        if design is None:
+            return
+        rows = speaker_kit.shopping(design, self._kit_prices, str(self.kit_sheet.currentData()))
+        QApplication.clipboard().setText(speaker_kit.as_text(rows))
+        self._hint(tr("The costs of the cabinet are on the clipboard."))
+
     # ------------------------------------------------------------------ remembering
     def _restore(self):
         """What was chosen the last time this dialog was open."""
@@ -4740,6 +4927,7 @@ class SpeakerCabinetDialog(QDialog):
                     0, self.cabinet_space.findData(
                         "free" if flag(SETTING + "free_space", False) else "floor")))
             self._touched_port = flag(SETTING + "port_touched", False)
+            self._kit_prices = _kit_prices()
             self.fill_drivers(str(qsettings().value(SETTING + "driver", "") or ""))
             self.fill_cds(str(qsettings().value(SETTING + "cd", "") or ""))
             self.fill_radiators(str(qsettings().value(SETTING + "pr_radiator", "") or ""))
@@ -4821,6 +5009,7 @@ class SpeakerCabinetDialog(QDialog):
         q.setValue(SETTING + "pr_radiator", str(o["pr_radiator"]))
         q.setValue(SETTING + "port_touched", bool(self._touched_port))
         q.setValue(SETTING + "dsp", json.dumps(self.dsp_page.blocks()))
+        q.setValue(SETTING + "kit_prices", json.dumps(self._kit_prices))
         q.setValue(SETTING + "dsp_fs", float(self.dsp_page.sample_rate()))
         q.setValue(SETTING + "custom_parts", speaker_optimize.to_text(self._custom_parts))
         q.setValue(SETTING_MEASURED, measured_to_json(self._measured))
@@ -4840,6 +5029,7 @@ class SpeakerCabinetDialog(QDialog):
         o["mode"] = self.mode
         o["dsp"] = self.dsp_page.blocks()
         o["dsp_fs"] = self.dsp_page.sample_rate()
+        o["kit_prices"] = dict(self._kit_prices)
         if self._custom_parts:
             # the values a search found for this crossover; nothing in the fields changes them,
             # a field that moves the curve takes them away again
@@ -5602,6 +5792,7 @@ class SpeakerCabinetDialog(QDialog):
         self._show_modes(built)
         if not isinstance(design, (st.Design, shl.Design)):
             self._show_arrangement()      # a top has one box per branch and no stack to place
+        self._show_costs()                # every kind is built from boards that cost something
         self._show_cuts(cuts)
         self._show_compare()
         self._show_parts()
@@ -5751,12 +5942,13 @@ class SpeakerCabinetDialog(QDialog):
 
         ``speaker_top.parts`` checks the five numbers of the crossover itself a second time, which
         is what keeps an answer of yesterday out of a ladder of today. This is the key of the
-        dialog, and it is every field but the chain of the DSP, the mode of the dialog and the
-        answer of a search itself - the values that are in force cannot be a reason to drop
-        themselves. The box, its filter and the horn driver move the curve of the sum as much as a
+        dialog, and it is every field but the chain of the DSP, the mode of the dialog, the prices
+        of the Costs page and the answer of a search itself - the values that are in force cannot be
+        a reason to drop themselves, and a price is what a thing costs and never touches the curve.
+        The box, its filter and the horn driver move the curve of the sum as much as a
         coil does, and a search that is not about that curve has no meaning.
         """
-        skip = ("custom_parts", "dsp", "dsp_fs", "mode")
+        skip = ("custom_parts", "dsp", "dsp_fs", "mode", "kit_prices")
         return tuple(sorted((str(k), repr(v)) for k, v in self.options().items()
                             if k not in skip))
 
@@ -5936,6 +6128,7 @@ class SpeakerCabinetDialog(QDialog):
         self._show_summary([])
         self._show_modes(None)
         self._show_arrangement()
+        self._show_costs()
         self._show_cuts([])
         self._show_compare()
         self._show_parts()
