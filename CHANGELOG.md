@@ -6,6 +6,10 @@ What changed in each version of Volura. Downloads are on the
 ## Unreleased
 
 ### New
+- **Print hardware for a cabinet**: *Print hardware...* in the cabinet dialog puts corner
+  protectors and feet on the print bed, sized as you choose (leg length, wall, diameter, height),
+  with countersunk screw holes and a recess for a felt pad. They print without support; one undo
+  takes them all away again.
 - **Costs**: a new *Costs* tab under the results of a box or a two-way top lists what to buy -
   the sheets of board (packed per thickness, with the waste), screws, glue, damping, a terminal
   plate and the drivers - with prices you can change, a total and a *Copy* button. Horns are not
