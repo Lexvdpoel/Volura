@@ -6,6 +6,10 @@ What changed in each version of Volura. Downloads are on the
 ## Unreleased
 
 ### New
+- **Costs**: a new *Costs* tab under the results of a box or a two-way top lists what to buy -
+  the sheets of board (packed per thickness, with the waste), screws, glue, damping, a terminal
+  plate and the drivers - with prices you can change, a total and a *Copy* button. Horns are not
+  priced yet.
 - **Watch the air in the port**: a button on the Port tab of a vented box opens a window that
   animates the air in the port at the tuning frequency, driven as fast as the port runs at the
   power of the design: the speed of the air or how much it swirls. Where it lets go of the wall
