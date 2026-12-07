@@ -3,7 +3,7 @@
 What changed in each version of Volura. Downloads are on the
 [releases page](https://github.com/Lexvdpoel/Volura/releases).
 
-## Unreleased
+## 0.2.91 — 2026-12-07
 
 ### New
 - **Measured curves (FRD / ZMA)**: on the Top cabinet page, *Load FRD...* and *Load ZMA...*
