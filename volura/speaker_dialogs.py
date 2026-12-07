@@ -3354,6 +3354,84 @@ class DspPage(QWidget):
             n=len(chain), file=Path(path).name, rate=f"{self.sample_rate():g} Hz"))
 
 
+#: the fields of the hardware dialog: the default and the lower and upper bound, the sizes in
+#: millimetres and the counts as whole numbers
+HW_RANGES = {"corners": (8.0, 0.0, 8.0), "edge": (40.0, 10.0, 300.0), "wall": (3.0, 1.0, 10.0),
+             "feet": (4.0, 0.0, 8.0), "foot_d": (40.0, 10.0, 300.0), "foot_h": (12.0, 2.0, 100.0)}
+
+
+def hardware_options() -> dict:
+    """The last hardware values from the settings, with the defaults where nothing stands."""
+    q = qsettings()
+    out = {}
+    for key, (default, _lo, _hi) in HW_RANGES.items():
+        try:
+            out[key] = float(q.value(SETTING + "hw_" + key, default))
+        except (TypeError, ValueError):
+            out[key] = default
+    return out
+
+
+class CabinetHardwareDialog(QDialog):
+    """"Print hardware…" of the cabinet dialog: how much hardware, and how big.
+
+    A small window over the fields of the cabinet dialog: the counts run from 0 to 8, the leg of
+    a corner protector is the edge of the box corner that it caps, and a foot is the puck that
+    the cabinet stands on. The values come back from the settings under the ``speaker_`` prefix,
+    so they stay with the choices of the cabinet dialog itself.
+    """
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        o = hardware_options()
+        self.setWindowTitle(tr("Print cabinet hardware"))
+        form = QFormLayout()
+        self.corners = QSpinBox()
+        self.corners.setRange(int(HW_RANGES["corners"][1]), int(HW_RANGES["corners"][2]))
+        self.corners.setValue(int(o["corners"]))
+        self.corners.setToolTip(tr("How many corner protectors to print, up to eight"))
+        self.edge = self._mm("edge", o["edge"])
+        self.edge.setToolTip(tr("The edge of the box corner that the protector caps"))
+        self.wall = self._mm("wall", o["wall"])
+        self.wall.setToolTip(tr("The thickness of the wall of the protector"))
+        self.feet = QSpinBox()
+        self.feet.setRange(int(HW_RANGES["feet"][1]), int(HW_RANGES["feet"][2]))
+        self.feet.setValue(int(o["feet"]))
+        self.feet.setToolTip(tr("How many feet to print, up to eight"))
+        self.foot_d = self._mm("foot_d", o["foot_d"])
+        self.foot_d.setToolTip(tr("The diameter of a foot"))
+        self.foot_h = self._mm("foot_h", o["foot_h"])
+        self.foot_h.setToolTip(tr("The height of a foot"))
+        form.addRow(tr("Corner protectors"), self.corners)
+        form.addRow(tr("Leg length"), self.edge)
+        form.addRow(tr("Wall"), self.wall)
+        form.addRow(tr("Feet"), self.feet)
+        form.addRow(tr("Diameter"), self.foot_d)
+        form.addRow(tr("Height"), self.foot_h)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        lay = QVBoxLayout(self)
+        lay.addLayout(form)
+        lay.addWidget(buttons)
+
+    def _mm(self, key, value):
+        """A millimetre box with the range of its field."""
+        _default, lo, hi = HW_RANGES[key]
+        box = QDoubleSpinBox()
+        box.setRange(lo, hi)
+        box.setSingleStep(0.5)
+        box.setSuffix(" mm")
+        box.setValue(value)
+        return box
+
+    def values(self) -> dict:
+        """What stands in the fields, as ``make_cabinet_hardware`` wants it."""
+        return {"corners": int(self.corners.value()), "edge": self.edge.value(),
+                "wall": self.wall.value(), "feet": int(self.feet.value()),
+                "foot_d": self.foot_d.value(), "foot_h": self.foot_h.value()}
+
+
 class SpeakerCabinetDialog(QDialog):
     """The "Speaker Cabinet…" dialog: the driver, the box, the port, and what that makes.
 
@@ -4172,11 +4250,20 @@ class SpeakerCabinetDialog(QDialog):
         self.b_model = QPushButton(tr("Preview in 3D"))
         self.b_model.setToolTip(tr("Put the cabinet in the model with dummy drivers, the mounted "
                                    "waveguide of a top and the printed pieces that fit the bed"))
+        self.b_hardware = QPushButton(tr("Print hardware..."))
+        self.b_hardware.setToolTip(tr("Put the corner protectors and the feet of this cabinet on "
+                                      "the print bed, next to the model"))
         self.b_cancel = QPushButton(tr("Cancel"))
         self.b_sheet.clicked.connect(lambda checked=False: self._choose(self.SHEET))
         self.b_model.clicked.connect(lambda checked=False: self._choose(self.MODEL))
+        self.b_hardware.clicked.connect(self._print_hardware)
         self.b_cancel.clicked.connect(self.reject)
-        for button in (self.b_sheet, self.b_model, self.b_cancel):
+        if getattr(self.win, "make_cabinet_hardware", None) is None:
+            # the dialog opened on its own, with no window to put the hardware in
+            self.b_hardware.setEnabled(False)
+            self.b_hardware.setToolTip(tr("Open the cabinet dialog in the program window to "
+                                          "print the hardware there"))
+        for button in (self.b_sheet, self.b_model, self.b_hardware, self.b_cancel):
             row.addWidget(button)
         return row
 
@@ -6502,6 +6589,24 @@ class SpeakerCabinetDialog(QDialog):
     def _choose(self, mode):
         self.mode = mode
         self.accept()
+
+    def _print_hardware(self):
+        """"Print hardware...": the corner protectors and the feet of this cabinet, on the bed.
+
+        The values stay with the choices of this dialog, under the settings that start with
+        ``speaker_``; OK puts the parts in the window, when there is a window to put them in.
+        """
+        dlg = CabinetHardwareDialog(self)
+        if dlg.exec() != QDialog.Accepted:
+            return
+        o = dlg.values()
+        q = qsettings()
+        for key, value in o.items():
+            q.setValue(SETTING + "hw_" + key, value)
+        q.sync()
+        make = getattr(self.win, "make_cabinet_hardware", None)
+        if make is not None:
+            make(dict(o, name=self.windowTitle()))
 
     # ------------------------------------------------------------------ closing
     def done(self, result):

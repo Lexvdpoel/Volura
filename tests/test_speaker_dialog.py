@@ -1800,3 +1800,61 @@ def test_a_cabinet_that_cannot_be_built_clears_the_costs_too(no_speaker_settings
         assert dlg.costs.rowCount() == 0
         assert dlg.kit_note.text() == "" and dlg.kit_total.text() == ""
         assert not dlg.b_kit_copy.isEnabled()
+
+
+# ------------------------------------------------------------------ the printed hardware
+
+def test_the_print_hardware_button_is_disabled_without_a_window(no_speaker_settings):
+    """The dialog on its own has no window to put the hardware in, so the button says so."""
+    with speaker_dialog() as dlg:
+        assert not dlg.b_hardware.isEnabled()
+        assert dlg.b_hardware.toolTip()
+        assert dlg.b_hardware.text() == "Print hardware..."
+
+
+def test_the_print_hardware_button_opens_the_small_dialog_and_keeps_its_values(
+        win, no_speaker_settings, monkeypatch):
+    """OK puts the corner protectors and the feet of this cabinet in the window, under the name
+    of the cabinet, and the values of the small dialog stay with the choices of the cabinet
+    dialog: the next time it opens, they stand in the fields again."""
+    made = []
+    monkeypatch.setattr(win, "make_cabinet_hardware", lambda options: made.append(options))
+    small = []
+
+    def fill_and_accept(dlg):
+        small.append(dlg)
+        dlg.corners.setValue(6)
+        dlg.edge.setValue(50.0)
+        dlg.feet.setValue(2)
+        dlg.foot_h.setValue(15.0)
+        return QDialog.Accepted
+
+    monkeypatch.setattr(speaker_dialogs.CabinetHardwareDialog, "exec", fill_and_accept)
+    opened = []
+
+    def open_cabinet(dlg):
+        opened.append(dlg)
+        dlg.b_hardware.click()
+        return QDialog.Rejected
+
+    monkeypatch.setattr(speaker_dialogs.SpeakerCabinetDialog, "exec", open_cabinet)
+    win.a_speaker.trigger()
+    assert len(opened) == 1 and len(small) == 1, "the small dialog did not open"
+    assert len(made) == 1, "OK did not call the window"
+    o = made[0]
+    assert (o["corners"], o["edge"], o["wall"], o["feet"], o["foot_d"], o["foot_h"]) == \
+        (6, 50.0, 3.0, 2, 40.0, 15.0)
+    assert o["name"] == "Speaker Cabinet", o["name"]
+    close_dialogs(opened)
+
+    # the second time round the fields come back with the values that were kept
+    small.clear()
+    opened.clear()
+    monkeypatch.setattr(speaker_dialogs.CabinetHardwareDialog, "exec",
+                        lambda dlg: (small.append(dlg), QDialog.Rejected)[1])
+    win.a_speaker.trigger()
+    assert len(opened) == 1 and len(small) == 1, "the small dialog did not open again"
+    assert (small[0].corners.value(), small[0].edge.value(), small[0].wall.value(),
+            small[0].feet.value(), small[0].foot_d.value(), small[0].foot_h.value()) == \
+        (6, 50.0, 3.0, 2, 40.0, 15.0)
+    close_dialogs(opened)

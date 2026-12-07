@@ -28,7 +28,8 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox,
 
 from . import (background, bag_clip, ball_joint, battery_holder, bin_rack, bit_holder, bracket,
                braille,
-               bridge_test, cable_chain, cable_clip, cable_comb, cable_gland, cable_winder,
+               bridge_test, cabinet_hardware, cable_chain, cable_clip, cable_comb, cable_gland,
+               cable_winder,
                calibration_cube, collisions,
                card_holder, coaster, cookie_cutter, desk_hook, door_wedge, drawer_organizer,
                enclosure, face_text, fan_guard, fileio, filament_clip, first_layer_test,
@@ -873,6 +874,113 @@ class PrintMixin:
             self.view.set_status(tr("Print-in-place hinge failed: {error}").format(error=exc))
 
         background.run(self, work, text=tr("Building the hinge…"), on_done=done,
+                       on_error=failed)
+
+    # ------------------------------------------------------------ cabinet hardware on the bed
+    def make_cabinet_hardware(self, options):
+        """The corner protectors and the feet of a cabinet: printed parts on the free bed.
+
+        `options` carries the counts and the sizes - ``corners`` and ``feet`` (0 to 8 each),
+        ``edge`` and ``wall`` for the corner protectors, ``foot_d`` and ``foot_h`` for the feet,
+        and ``name``, the name of the cabinet they belong to. Every part is built once in the
+        background, like the hinge, and laid out on the free bed 10 mm to the right of what is
+        already in the model, 5 mm apart, wrapping into a new row when the bed width is reached,
+        each standing on `z = 0`. Parts that do not fit are left out and the status says so. The
+        parts that fit come in as one group per part kind, inside one checkpoint, so one undo
+        takes all of them away again.
+        """
+        self.set_mode("3d")
+        doc = self.doc
+        name = str(options.get("name") or tr("Speaker Cabinet"))
+        n_corners = min(8, max(0, int(options.get("corners") or 0)))
+        n_feet = min(8, max(0, int(options.get("feet") or 0)))
+        if not n_corners and not n_feet:
+            self.view.set_status(tr("There are no corner protectors or feet to print."))
+            return None
+        edge = float(options.get("edge", 40.0))
+        wall = float(options.get("wall", 3.0))
+        foot_d = float(options.get("foot_d", 40.0))
+        foot_h = float(options.get("foot_h", 12.0))
+        bb = doc.model_bbox()
+        bx, by, _bz = self.settings.bed_size
+        gap = 5.0
+        x_start = 0.0 if bb is None else min(float(bx), float(bb[1][0]) + 10.0)
+
+        def work(report):
+            kinds = []
+            if n_corners:
+                report(0.1, tr("Building the corner protectors…"))
+                m = cabinet_hardware.corner(edge_mm=edge, wall=wall)
+                if m.status() != mf.Error.NoError or m.is_empty():
+                    raise ValueError(tr("the result is not a valid volume"))
+                kinds.append(("{n} corner protector", "{n} corner protectors",
+                              "{name} corner protector", "{name} corner protectors",
+                              n_corners, m))
+            if n_feet:
+                report(0.4, tr("Building the feet…"))
+                m = cabinet_hardware.foot(diameter=foot_d, height=foot_h)
+                if m.status() != mf.Error.NoError or m.is_empty():
+                    raise ValueError(tr("the result is not a valid volume"))
+                kinds.append(("{n} foot", "{n} feet", "{name} foot", "{name} feet",
+                              n_feet, m))
+            placed, skipped = [], 0
+            x, y, row_h = x_start, 0.0, 0.0
+            total = n_corners + n_feet
+            made = 0
+            for one, many, g_one, g_many, count, m in kinds:
+                b = np.asarray(m.bounding_box(), dtype=float)
+                lo, hi = b[:3], b[3:]
+                w, d = float(hi[0] - lo[0]), float(hi[1] - lo[1])
+                for _i in range(count):
+                    made += 1
+                    report(0.4 + 0.5 * made / max(1, total), tr("Laying the parts out…"))
+                    if x > x_start and x + w > bx:
+                        # the row is full: the next part starts a new one
+                        x, y, row_h = x_start, y + row_h + gap, 0.0
+                    if x + w > bx or y + d > by:
+                        skipped += 1
+                        continue
+                    placed.append((one, m.translate((x - float(lo[0]), y - float(lo[1]),
+                                                    -float(lo[2])))))
+                    x += w + gap
+                    row_h = max(row_h, d)
+            return kinds, placed, skipped
+
+        def done(result):
+            kinds, placed, skipped = result
+            if not placed:
+                self.view.set_status(trn(
+                    "{n} part did not fit on the bed; nothing was added.",
+                    "{n} parts did not fit on the bed; nothing was added.",
+                    n_corners + n_feet).format(n=n_corners + n_feet))
+                return
+            doc.checkpoint()                # one undo takes all the hardware away again
+            groups = []
+            for one, many, g_one, g_many, _count, _m in kinds:
+                mans = [man for lab, man in placed if lab == one]
+                if not mans:
+                    continue
+                m = mans[0]
+                for man in mans[1:]:
+                    m = m + man
+                g = ops.group_from_manifold(doc, m, self.settings.current_color,
+                                            trn(g_one, g_many, len(mans)).format(name=name))
+                groups.append((one, many, len(mans), g))
+            doc.set_selection([("g", g.id, g.id) for _one, _many, _n, g in groups])
+            doc.notify()
+            bits = [trn(one, many, n).format(n=n) for one, many, n, _g in groups]
+            text = (tr("{a} and {b} added.").format(a=bits[0], b=bits[1]) if len(bits) > 1
+                    else tr("{a} added.").format(a=bits[0]))
+            if skipped:
+                text += " " + trn("{n} part did not fit on the bed and was left out.",
+                                  "{n} parts did not fit on the bed and were left out.",
+                                  skipped).format(n=skipped)
+            self.view.set_status(text)
+
+        def failed(exc):
+            self.view.set_status(tr("Cabinet hardware failed: {error}").format(error=exc))
+
+        background.run(self, work, text=tr("Building the cabinet hardware…"), on_done=done,
                        on_error=failed)
 
     # ------------------------------------------------------------ hinge on two faces

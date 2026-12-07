@@ -4894,6 +4894,48 @@ TRANSLATIONS = {
     'printed pieces that fit the bed':
         'Zet de kast met dummy-luidsprekers in het model, met de gemonteerde hoorn van een top '
     'en de geprinte stukken die op het bed passen',
+    'Print hardware...': 'Hardware printen...',
+    'Put the corner protectors and the feet of this cabinet on the print bed, next to the model':
+        'Zet de hoekbescherms en poten van deze kast op het printbed, naast het model',
+    'Open the cabinet dialog in the program window to print the hardware there':
+        'Open het kastendialoog in het programmavenster om het hardware daar te printen',
+    'Print cabinet hardware': 'Kastbeslag printen',
+    'Corner protectors': 'Hoekbescherms',
+    'Leg length': 'Zijlengte',
+    'Feet': 'Poten',
+    'How many corner protectors to print, up to eight':
+        'Hoeveel hoekbescherms te printen, tot acht',
+    'The edge of the box corner that the protector caps':
+        'De zijde van de hoek van de kast die de beschermer overkleedt',
+    'The thickness of the wall of the protector': 'De dikte van de wand van de beschermer',
+    'How many feet to print, up to eight': 'Hoeveel poten te printen, tot acht',
+    'The diameter of a foot': 'De diameter van een poot',
+    'The height of a foot': 'De hoogte van een poot',
+    'There are no corner protectors or feet to print.':
+        'Er zijn geen hoekbescherms of poten om te printen.',
+    'Building the corner protectors…': 'Hoekbescherms opbouwen…',
+    'Building the feet…': 'Poten opbouwen…',
+    'Laying the parts out…': 'Onderdelen op het bed leggen…',
+    '{n} corner protector': '{n} hoekbeschermer',
+    '{n} corner protectors': '{n} hoekbescherms',
+    '{name} corner protector': '{name} hoekbeschermer',
+    '{name} corner protectors': '{name} hoekbescherms',
+    '{n} foot': '{n} poot',
+    '{n} feet': '{n} poten',
+    '{name} foot': '{name} poot',
+    '{name} feet': '{name} poten',
+    '{n} part did not fit on the bed; nothing was added.':
+        '{n} onderdeel paste niet op het bed; er is niets toegevoegd.',
+    '{n} parts did not fit on the bed; nothing was added.':
+        '{n} onderdelen pasten niet op het bed; er is niets toegevoegd.',
+    '{a} and {b} added.': '{a} en {b} toegevoegd.',
+    '{a} added.': '{a} toegevoegd.',
+    '{n} part did not fit on the bed and was left out.':
+        '{n} onderdeel paste niet op het bed en is achterwege gelaten.',
+    '{n} parts did not fit on the bed and were left out.':
+        '{n} onderdelen pasten niet op het bed en zijn achterwege gelaten.',
+    'Cabinet hardware failed: {error}': 'Kastbeslag is mislukt: {error}',
+    'Building the cabinet hardware…': 'Kastbeslag opbouwen…',
     'The cabinet could not be computed: {error}': 'De kast kon niet berekend worden: {error}',
     'Building the speaker cabinet…': 'Luidsprekerkast opbouwen…',
     'Drawing the panels…': 'Panelen tekenen…',
