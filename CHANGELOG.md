@@ -6,6 +6,10 @@ What changed in each version of Volura. Downloads are on the
 ## Unreleased
 
 ### New
+- **Pressure map of a standing wave**: under the table on the *Standing waves* tab, the note of
+  the selected row is drawn as a front and a side section of the inside of the box: where the
+  pressure is high (red, blue) and nil (the nodal lines), where the cone and the port sit in it,
+  and where a free-hanging layer of damping does most.
 - **Several subs together**: a new *Arrangement* tab under the results of every sub (not the
   two-way tops) sets up a cardioid stack, an end-fire row or a broadside row. It shows how much
   quieter it is behind than in front at every frequency, a polar plot at 40, 63 and 100 Hz, and
