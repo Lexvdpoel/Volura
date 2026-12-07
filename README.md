@@ -950,7 +950,11 @@ gets for free.
   material of birch multiplex or MDF and the window braces that follow from the two, the standing
   waves of the air inside the box with the note as far as the cone drives it, the way out it has -
   the mouth of the box where there is one that couples, and the cone of the driver always - and what
-  is left of the two, and the place in the box where a layer does most,
+  is left of the two, and the place in the box where a layer does most, and on the tab
+  Arrangement several subs together - one box on its own, a broadside row, an end-fire row or a
+  cardioid - with the curve of the front to the back over the band, the pattern of the stack in
+  the horizontal plane and the table of the delay, the polarity and the gain the DSP has to give
+  every box, the spacing a field of its own in which 0 takes the spacing of the rule;
   warnings, a cut list, the parts of the crossover of the top above its wiring diagram -
   which comes on the worksheet next to the panels, and whose list of parts to buy goes on
   the clipboard, and which can also be computed with the parts of the shop: coils in the wire

@@ -3,6 +3,15 @@
 What changed in each version of Volura. Downloads are on the
 [releases page](https://github.com/Lexvdpoel/Volura/releases).
 
+## Unreleased
+
+### New
+- **Several subs together**: a new *Arrangement* tab under the results of every sub (not the
+  two-way tops) sets up a cardioid stack, an end-fire row or a broadside row. It shows how much
+  quieter it is behind than in front at every frequency, a polar plot at 40, 63 and 100 Hz, and
+  per box the position, facing, delay, polarity and gain to type into the DSP (*Copy* puts the
+  table on the clipboard).
+
 ## 0.2.91 — 2026-12-07
 
 ### New

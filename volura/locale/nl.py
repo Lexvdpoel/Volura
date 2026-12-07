@@ -5103,6 +5103,42 @@ TRANSLATIONS = {
     '{mm} mm of felt or foam only reaches the notes of {f} Hz and up, where a quarter of the wavelength fits in it; for the note of {low} Hz that quarter is {need} mm of material: what works better is a box whose note falls out of the band, or a filter that cuts it.':
         '{mm} mm vilt of schuim reikt alleen tot tonen van {f} Hz en hoger, waar een kwart van de golflengte erin past; voor de toon van {low} Hz is dat kwart {need} mm materiaal: wat beter werkt is een kast waarvan de toon buiten de band valt, of een filter die hem afsnijdt.',
     'Standing waves': 'Staande golven',
+    'One box': 'Eén kast',
+    'Broadside': 'Broadside',
+    'End-fire': 'End-fire',
+    'Cardioid': 'Cardioïde',
+    'Facing': 'Richting',
+    'Forward (mm)': 'Naar voren (mm)',
+    'Sideways (mm)': 'Op de zijde (mm)',
+    'Delay (ms)': 'Vertraging (ms)',
+    'Gain (dB)': 'Versterking (dB)',
+    '{n} box, {g} dB louder in front than one box, {r} dB quieter behind at {f} Hz.':
+        '{n} kast, {g} dB harder van voren dan één kast, {r} dB stiller van achteren bij {f} Hz.',
+    '{n} boxes, {g} dB louder in front than one box, {r} dB quieter behind at {f} Hz.':
+        '{n} kasten, {g} dB harder van voren dan één kast, {r} dB stiller van achteren bij {f} Hz.',
+    'Arrangement': 'Opstelling',
+    'Layout': 'Soort',
+    'Boxes': 'Kasten',
+    'Spacing': 'Afstand',
+    'Target': 'Doel',
+    'Default': 'Standaard',
+    'Front to back (dB)': 'Voor/achter (dB)',
+    'How the subs stand: side by side and in step, one behind the other and delayed, or a group in front with one box behind it facing the stage':
+        'Hoe de subs staan: naast elkaar en in fase, één achter de ander met vertraging, of een groep van voren met één kast erachter die naar het podium kijkt',
+    'How many boxes the arrangement holds; a cardioid counts the boxes in front and adds the one behind them':
+        'Hoe veel kasten de opstelling telt; bij een cardioïde staan er zoveel van voren en één erachter',
+    'The spacing between the boxes, centre to centre; 0 takes the spacing of the arrangement itself':
+        'De afstand tussen de kasten, van midden tot midden; 0 neemt de afstand van de opstelling zelf',
+    'Fill in the spacing of the rule: the wavelength of the target over twice the number of boxes for an end-fire row, the depth of the cabinet for a cardioid':
+        'Vul de afstand van de regel in: voor een end-fire rij de golflengte van het doel gedeeld door twee keer het aantal kasten, voor een cardioïde de diepte van de kast',
+    'The frequency the arrangement is aimed at; the delay, the polarity and the gain of the rule are worked out for it':
+        'De frequentie waarop de opstelling is gericht; de vertraging, de polariteit en de versterking van de regel worden ervoor uitgerekend',
+    'Put the table of the arrangement on the clipboard, with a tab between the columns, so it is a table in a spreadsheet and the numbers can be typed into the DSP from it':
+        'Zet de tabel van de opstelling op het klembord, met een tab tussen de kolommen, zodat het een tabel is in een spreadsheet en de getallen in de DSP getypt kunnen worden',
+    'The arrangement of the subs is on the clipboard.':
+        'De opstelling van de subs staat op het klembord.',
+    'The arrangement could not be worked out: {error}':
+        'De opstelling kon niet uitgerekend worden: {error}',
     'Hz': 'Hz',
     'Numbers': 'Getallen',
     'Axis': 'As',

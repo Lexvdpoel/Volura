@@ -38,9 +38,9 @@ from PySide6.QtGui import QColor, QImage  # noqa: E402
 from PySide6.QtWidgets import (QApplication, QDialog, QMessageBox)  # noqa: E402
 
 import volura.app as app_module  # noqa: E402
-from volura import (nesting, speaker_air as sa, speaker_baffle, speaker_box,  # noqa: E402
-                    speaker_dialogs, speaker_hornload, speaker_modes, theme,  # noqa: E402
-                    window_sheet)
+from volura import (nesting, speaker_air as sa, speaker_array, speaker_baffle,  # noqa: E402
+                    speaker_box, speaker_dialogs, speaker_hornload, speaker_modes,  # noqa: E402
+                    theme, window_sheet)
 from volura.settings import qsettings  # noqa: E402
 from volura.speaker_dialogs import driver_named, user_drivers  # noqa: E402
 from volura.speaker_drivers import SETTING_DRIVERS, Driver, derived_parameters  # noqa: E402
@@ -1307,3 +1307,170 @@ def test_a_box_that_cannot_be_worked_out_says_so_rather_than_crash(no_speaker_se
         assert dlg.modes.rowCount() == 0
         assert "no inside at all" in dlg.modes_note.text()
         assert dlg.summary.rowCount() > 0, "the rest of the page keeps its numbers"
+# ------------------------------------------------------- several subs together
+
+def set_arrangement(dlg, layout, boxes=2, spacing=0, target=63):
+    """The Arrangement page as the hand leaves it: this layout, this many boxes, this spacing -
+    0 is the spacing of the rule - aimed at this frequency."""
+    for i in range(dlg.arr_layout.count()):
+        if dlg.arr_layout.itemData(i) == layout:
+            dlg.arr_layout.setCurrentIndex(i)
+    dlg.arr_n.setValue(boxes)
+    dlg.arr_spacing.setValue(spacing)
+    dlg.arr_target.setValue(target)
+    dlg._recompute()
+
+
+def arrangement_rows(dlg) -> list:
+    """The table of the arrangement as plain text, so a test can put it beside what the model
+    knows without depending on the order of the tabs."""
+    return [[dlg.arr_settings.item(r, c).text() for c in range(dlg.arr_settings.columnCount())]
+            for r in range(dlg.arr_settings.rowCount())]
+
+
+@pytest.mark.parametrize("box, shown", (("sealed", True), ("vented", True),
+                                        ("front_horn", True), ("tapped_horn", True),
+                                        (speaker_dialogs.TOP_BOX, False),
+                                        (speaker_dialogs.HORN_TOP_BOX, False)))
+def test_which_kinds_get_an_arrangement_page(no_speaker_settings, box, shown):
+    """A box, a horn and a passive box stand on a stage and are placed as a stack of subs; a
+    two-way top is one box per branch and has no stack to place, so its page would promise a
+    cardioid that cannot be built out of it."""
+    with speaker_dialog() as dlg:
+        dlg._set_data(dlg.box, box)
+        dlg._recompute()
+        assert dlg.result_tabs.isTabVisible(dlg._arrangement_tab) == shown
+
+
+def test_the_arrangement_page_is_the_stack_the_fields_ask_for(no_speaker_settings):
+    """A cardioid of two boxes in front and one behind: the table is the DSP of that stack, with
+    the rear box turned round, delayed by its spacing and trimmed, the curve and the pattern are
+    the ones the model works out for it, and the line under it says what the stack does with it."""
+    with speaker_dialog() as dlg:
+        dlg._set_data(dlg.box, "vented")
+        dlg._recompute()
+        assert dlg.result_tabs.isTabVisible(dlg._arrangement_tab)
+        set_arrangement(dlg, "cardioid", 2, 600, 63)
+        c = speaker_array.sound_speed(dlg.design())
+        boxes = speaker_array.build("cardioid", 2, 0.6, 63.0, c,
+                                    speaker_array.depth_mm(dlg.design()))
+        assert [dlg.arr_settings.horizontalHeaderItem(col).text()
+                for col in range(dlg.arr_settings.columnCount())] == [
+            speaker_array.tr(word) for word in speaker_array.SETTINGS_HEAD]
+        assert arrangement_rows(dlg) == [[str(text) for text in
+                                          speaker_array.settings_cells(row)]
+                                         for row in speaker_array.settings(boxes)]
+        assert dlg.arr_note.text() == speaker_array.summary(boxes, 63.0, c)
+        curves = dlg.arr_graph.curves
+        assert np.allclose(curves["freqs"], np.geomspace(speaker_array.BAND_LO,
+                                                         speaker_array.BAND_HI, 181))
+        assert np.allclose(curves["f2b"], speaker_array.front_to_back(boxes, curves["freqs"], c))
+        assert [label for label, _colour, _levels in dlg.arr_polar.series] == [
+            f"{f:g}" for f in speaker_array.POLAR_FREQS]
+        for label, _colour, levels in dlg.arr_polar.series:
+            assert np.allclose(levels, speaker_array.polar(boxes, float(label),
+                                                           dlg.arr_polar.angles, c))
+
+
+def test_the_delays_of_the_row_follow_its_spacing(no_speaker_settings):
+    """The rule of an end-fire row is one spacing of delay per box and the places of the row, and
+    the rear box of a cardioid is delayed by its spacing over the speed of sound: turn the field
+    and the table follows, because those are the numbers the DSP has to be set to for the places
+    the hand chose."""
+    with speaker_dialog() as dlg:
+        dlg._set_data(dlg.box, "vented")
+        dlg._recompute()
+        c = speaker_array.sound_speed(dlg.design())
+        for spacing in (400, 900):
+            set_arrangement(dlg, "endfire", 4, spacing, 63)
+            rows = arrangement_rows(dlg)
+            assert [row[1] for row in rows] == [f"{(i - 1.5) * spacing:.0f}" for i in range(4)]
+            assert [row[4] for row in rows] == [f"{i * spacing / c:.2f}" for i in range(4)]
+        set_arrangement(dlg, "cardioid", 2, 700, 63)
+        rows = arrangement_rows(dlg)
+        assert rows[-1][1] == "-700"
+        assert rows[-1][3] == speaker_array.facing_name("back")
+        assert rows[-1][4] == f"{700.0 / c:.2f}"
+        assert rows[-1][5] == "-1"
+        assert [row[4] for row in rows[:-1]] == ["0.00", "0.00"]
+
+
+def test_the_default_button_fills_in_the_spacing_of_the_rule(no_speaker_settings):
+    """0 in the spacing is the spacing of the rule; the button puts that number in the field so
+    that the hand can nudge it from there: the depth of the cabinet for a cardioid, the wavelength
+    of the target over twice the number of boxes for an end-fire row."""
+    with speaker_dialog() as dlg:
+        dlg._set_data(dlg.box, "vented")
+        dlg._recompute()
+        c = speaker_array.sound_speed(dlg.design())
+        depth = speaker_array.depth_mm(dlg.design())
+        assert depth > 0.0, "a vented box has a depth of its own"
+        set_arrangement(dlg, "cardioid", 2, 0, 63)
+        dlg.b_arr_default.click()
+        assert dlg.arr_spacing.value() == round(depth)
+        set_arrangement(dlg, "endfire", 4, 0, 63)
+        dlg.b_arr_default.click()
+        assert dlg.arr_spacing.value() == round(1000.0 * c / (2.0 * 4 * 63.0))
+
+
+def test_the_copy_button_puts_the_table_of_the_arrangement_on_the_clipboard(no_speaker_settings):
+    """The numbers are typed into a DSP by hand: the button puts the table on the clipboard as a
+    table, with a tab between the columns and the head of the columns on the first line, so that
+    it lands in a spreadsheet the way it stands on the page."""
+    with speaker_dialog() as dlg:
+        dlg._set_data(dlg.box, "vented")
+        dlg._recompute()
+        set_arrangement(dlg, "cardioid", 2, 600, 63)
+        c = speaker_array.sound_speed(dlg.design())
+        boxes = speaker_array.build("cardioid", 2, 0.6, 63.0, c,
+                                    speaker_array.depth_mm(dlg.design()))
+        QApplication.clipboard().clear()
+        dlg.b_arr_copy.click()
+        assert QApplication.clipboard().text() == speaker_array.settings_text(
+            speaker_array.settings(boxes))
+        lines = QApplication.clipboard().text().split("\n")
+        assert lines[0].split("\t") == [speaker_array.tr(word)
+                                        for word in speaker_array.SETTINGS_HEAD]
+        assert len(lines) == 1 + len(boxes)
+
+
+def test_an_arrangement_that_cannot_be_worked_out_says_so(no_speaker_settings, monkeypatch):
+    """The page is rebuilt while the hand turns the fields; a stack that cannot be worked out may
+    not take the dialog with it, and the rest of the page keeps its numbers."""
+    with speaker_dialog() as dlg:
+        dlg._set_data(dlg.box, "vented")
+        dlg._recompute()
+        set_arrangement(dlg, "cardioid", 2, 600, 63)
+        assert dlg.arr_settings.rowCount() == 3
+
+        def refuse(_boxes, _freq, _angles, _c):
+            raise ValueError("no pattern for that")
+
+        monkeypatch.setattr(speaker_array, "polar", refuse)
+        dlg._recompute()
+        assert "no pattern for that" in dlg.arr_note.text()
+        assert dlg.arr_settings.rowCount() == 0
+        assert not dlg.b_arr_copy.isEnabled()
+        assert dlg.summary.rowCount() > 0, "the rest of the page keeps its numbers"
+
+
+def test_a_cabinet_that_cannot_be_built_clears_the_arrangement_too(no_speaker_settings,
+                                                                   monkeypatch):
+    """The fields ask for no cabinet: every page is cleared with a word about it and the
+    arrangement is no exception - a table of delays for a stack that was never worked out would
+    be an answer to a question nobody asked."""
+    with speaker_dialog() as dlg:
+        dlg._set_data(dlg.box, "vented")
+        dlg._recompute()
+        set_arrangement(dlg, "cardioid", 2, 600, 63)
+        assert dlg.arr_settings.rowCount() == 3
+
+        def refuse(_options):
+            raise ValueError("no cabinet at all")
+
+        monkeypatch.setattr(speaker_dialogs, "design_and_response", refuse)
+        dlg._recompute()
+        assert dlg.arr_settings.rowCount() == 0
+        assert dlg.arr_note.text() == ""
+        assert not dlg.b_arr_copy.isEnabled()
+        assert dlg.arr_graph.curves is None and dlg.arr_polar.series == ()

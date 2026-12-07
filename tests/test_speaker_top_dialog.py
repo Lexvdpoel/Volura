@@ -949,7 +949,8 @@ def test_a_box_of_its_own_has_no_crossover_to_draw(no_speaker_settings):
         dlg._set_data(dlg.box, "sealed")
         dlg._recompute()
         assert not dlg.result_tabs.isTabVisible(dlg._diagram_tab)
-        assert dlg.result_tabs.maximumHeight() == speaker_dialogs.RESULT_TAB_H
+        # the Arrangement tab needs more room than the summary and the cut list do
+        assert dlg.result_tabs.maximumHeight() == speaker_dialogs.ARRANGE_TAB_H
         assert dlg.shop.rowCount() == 0 and dlg.diagram.drawing is None
         assert not dlg.b_diagram.isEnabled() and not dlg.b_copy_shop.isEnabled()
         assert dlg.shop_note.text() == "there is nothing to copy yet"

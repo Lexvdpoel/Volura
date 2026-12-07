@@ -34,11 +34,10 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
                                QSizePolicy, QSpinBox, QTabBar, QTableWidget, QTableWidgetItem,
                                QTabWidget, QVBoxLayout, QWidget)
 
-from . import (background, speaker_air as sa, speaker_box as sb, speaker_baffle,
-               speaker_dsp as sdsp, speaker_horn as sh, speaker_hornload as shl,
-               speaker_measure as smeas, speaker_modes as sm, speaker_optimize,
-               speaker_schematic, speaker_sketch,
-               speaker_top as st, theme)
+from . import (background, speaker_air as sa, speaker_array as sarr, speaker_box as sb,
+               speaker_baffle, speaker_dsp as sdsp, speaker_horn as sh,
+               speaker_hornload as shl, speaker_measure as smeas, speaker_modes as sm,
+               speaker_optimize, speaker_schematic, speaker_sketch, speaker_top as st, theme)
 from .i18n import tr
 from .panels import note, swatch
 from .settings import flag, qsettings
@@ -63,7 +62,7 @@ REFRESH_DELAY_MS = 250
 PIECES_DELAY_MS = 900
 #: the height of the tab with the numbers of the cabinet: a top has the wiring diagram of its
 #: crossover above the list of its parts, and that diagram carries numbers that have to be read
-RESULT_TAB_H, DIAGRAM_TAB_H = 240, 440
+RESULT_TAB_H, DIAGRAM_TAB_H, ARRANGE_TAB_H = 240, 440, 320
 #: the two ways out of the dialog
 SHEET, MODEL = "sheet", "model"
 
@@ -222,7 +221,13 @@ FIELDS = {"count": (1, 1, 4, 1),
           "floor_ear": (1.0, 0.05, 3.0, 0.05),
           "floor_absorb": (3.0, 0.0, 20.0, 0.5),
           "cable_len": (0.0, 0.0, 50.0, 0.5),
-          "cable_mm2": (sb.CABLE_MM2, 0.5, 16.0, 0.5)}
+          "cable_mm2": (sb.CABLE_MM2, 0.5, 16.0, 0.5),
+          # the arrangement of several subs: how many boxes, the spacing between them in
+          # millimetres - 0 is the spacing of the arrangement itself - and the frequency it is
+          # aimed at; `speaker_array` works out the delay, the polarity and the gain of every box
+          "arr_n": (2, 1, sarr.MAX_BOXES, 1),
+          "arr_spacing": (0.0, 0.0, 5000.0, 10.0),
+          "arr_target": (63.0, sarr.BAND_LO, sarr.BAND_HI, 1.0)}
 
 #: the combo boxes: field, default and the table to choose from
 CHOICES = {"wiring": ("parallel", (("parallel", tr("parallel")), ("series", tr("in series")))),
@@ -265,7 +270,11 @@ CHOICES = {"wiring": ("parallel", (("parallel", tr("parallel")), ("series", tr("
            # what a coil is wound on and what kind of capacitor hangs in the ladder
            "core": ("air", tuple((key, str(st.CORE_LABELS[key])) for key in st.CORES)),
            "cap_type": ("film", tuple((key, str(st.CAP_LABELS[key])) for key in st.CAP_TYPES)),
-           "wg_joint": ("pennen", PRINT_JOINTS)}
+           "wg_joint": ("pennen", PRINT_JOINTS),
+           # how the subs of a stack stand; `speaker_array` works out what that does in front of
+           # them and behind
+           "arr_layout": ("cardioid", tuple((key, str(sarr.LAYOUT_LABELS[key]))
+                                            for key in sarr.LAYOUTS))}
 
 #: the check boxes, with the state they start in
 FLAGS = {"printed_port": True, "free_space": False, "filters": True, "zobel": True,
@@ -298,11 +307,11 @@ NUMBER_BOXES = ("count", "qtc", "vb", "fb", "thickness", "lock_width", "lock_hei
                 "hl_fc", "hl_compression", "hl_length", "hl_vtc", "hl_vrc",
                 "bed_w", "bed_d", "bed_h", "edge_r", "recess",
                 "air_temp", "air_hum", "air_press", "added_mass", "distance_m", "cable_len",
-                "cable_mm2")
+                "cable_mm2", "arr_n", "arr_spacing", "arr_target")
 CHOICE_BOXES = ("wiring", "isobaric", "kind", "box", "alignment", "hl_alignment", "joints",
                 "material", "shape", "port_kind", "port_side", "pr_side", "flare", "hl_flare",
                 "space", "cabinet_space", "top_box", "order", "wg_joint", "edge",
-                "core", "cap_type")
+                "core", "cap_type", "arr_layout")
 
 
 #: the blocks of the chain, in the words of the page; the kinds themselves are those of
@@ -494,6 +503,10 @@ def driver_named(name: str) -> Driver:
     """The chosen driver by name; the default one when the name remembers nothing."""
     return find_driver(str(name or ""), extra=user_drivers()) or default_driver()
 
+
+#: the colours of the three patterns of the Arrangement page, one per frequency of
+#: `speaker_array.POLAR_FREQS`, drawn over each other in the same circle
+ARRANGE_COLOURS = ("#8d6e63", "#1565c0", "#00897b")
 
 #: the choice of the radiator list that asks for a hole as big as the driver of the box
 PR_FROM_DRIVER = "@driver"
@@ -1642,6 +1655,148 @@ class TopCurveGraph(ResponseGraph):
 
     def _tick_label(self, tick: float) -> str:
         return f"{tick / 1000:g}k" if tick >= 1000 else f"{tick:g}"
+
+
+class ArrayGraph(ResponseGraph):
+    """How much quieter a stack of subs is behind than in front, over the band a sub plays.
+
+    The graphs of part 1 run from 10 Hz to 1 kHz, which is the band the lumped model of a cabinet
+    is worth; an arrangement of subs is set up for the bass and nowhere else, so this one stops at
+    200 Hz, where a box of half a metre is still a point as far as `speaker_array` is concerned.
+    The curve is the front-to-back ratio of the stack in dB: above the line the audience hears more
+    than the stage does, below it the other way round.
+    """
+
+    LEFT, TOP, RIGHT, BOTTOM = 46, 10, 12, 24
+    LO, HI = sarr.BAND_LO, sarr.BAND_HI
+    XTICKS = (20.0, 30.0, 50.0, 70.0, 100.0, 150.0, 200.0)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setMinimumSize(260, 110)
+
+    def _series(self, key: str) -> tuple:
+        """The one curve of this graph, named in the band above the plot like the others."""
+        if key == "f2b" and self.curves is not None:
+            return (("f2b", tr("Front to back (dB)"), "#1565c0", False),)
+        return ()
+
+
+class PolarPlot(QWidget):
+    """The pattern of a stack of subs in the horizontal plane, drawn with the painter.
+
+    The stack stands in the middle of the circle: straight ahead is up, towards the audience, and
+    straight behind is down, towards the stage.  The radius is the level in dB next to one box at
+    the same spot - the outer circle is the loudest thing the curves have and every ring inside it
+    is 6 dB quieter - so a pattern that reaches the outside is loud and one that hides near the
+    middle is quiet, and the four rings of `speaker_array.POLAR_RINGS` are the ones a stack is read
+    against.  Every curve is one frequency of the same stack, in the colour of its label above.
+    """
+
+    MARGIN, LEGEND = 10, 15                      # a little room around the circle and the labels
+    STEP = 6.0                                   # dB between two rings
+    LABELS = sarr.POLAR_RINGS                    # the rings that carry a number
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setMinimumSize(140, 150)
+        self.setSizePolicy(QSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed))
+        self.angles = np.zeros(0)
+        self.series = ()
+        self.message = ""
+
+    def set_pattern(self, angles, series, message: str = ""):
+        """Show the level of the stack at `angles` degrees for every curve of `series`, each a
+        `(label, colour, levels)`; `message` says why there is nothing to show."""
+        self.angles = np.atleast_1d(np.asarray(angles, dtype=float))
+        self.series = tuple((str(label), colour,
+                             np.atleast_1d(np.asarray(levels, dtype=float)))
+                            for label, colour, levels in (series or ()))
+        self.message = str(message or "")
+        self.update()
+
+    def sizeHint(self):
+        return QSize(168, 176)
+
+    # ------------------------------------------------------------------ painting
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor("#ffffff"))
+        area = self.rect().adjusted(self.MARGIN, self.MARGIN + self.LEGEND,
+                                    -self.MARGIN, -self.MARGIN)
+        levels = np.concatenate([np.asarray(row[2], dtype=float) for row in self.series]) \
+            if self.series else np.zeros(0)
+        levels = levels[np.isfinite(levels)]
+        if area.width() < 40 or area.height() < 40 or not levels.size:
+            p.setPen(QColor("#666666"))
+            p.drawText(self.rect(), Qt.AlignCenter,
+                       self.message or tr("Nothing to draw yet."))
+            return
+        radius = 0.5 * min(area.width(), area.height())
+        cx = area.left() + 0.5 * area.width()
+        cy = area.top() + 0.5 * area.height()
+        lo = min(self.LABELS)
+        hi = max(0.0, float(np.max(levels)))
+        span = max(1e-9, hi - lo)
+
+        def point(angle, level) -> QPointF:
+            rad = math.radians(float(angle))
+            r = radius * min(1.0, max(0.0, (float(level) - lo) / span))
+            return QPointF(cx - r * math.sin(rad), cy - r * math.cos(rad))
+
+        font = QFont(p.font())
+        font.setPointSizeF(max(6.5, float(p.font().pointSizeF()) - 1.0))
+        p.setFont(font)
+        for angle in range(0, 360, 45):
+            p.setPen(QPen(QColor("#e3e6ea"), 1.0))
+            p.drawLine(QPointF(cx, cy), point(angle, hi))
+        for value in self.LABELS:
+            if not lo <= value <= hi:
+                continue
+            r = radius * (value - lo) / span
+            p.setPen(QPen(QColor("#c2c8ce"), 1.0))
+            p.setBrush(Qt.NoBrush)
+            p.drawEllipse(QPointF(cx, cy), r, r)
+            text = f"{value:g}"
+            wide = p.fontMetrics().horizontalAdvance(text)
+            p.fillRect(QRect(int(cx - r - wide / 2) - 2, int(cy) - 7, wide + 4, 14),
+                       QColor("#ffffff"))
+            p.setPen(QColor("#666666"))
+            p.drawText(QRect(int(cx - r - wide / 2), int(cy) - 7, wide, 14),
+                       Qt.AlignCenter, text)
+        p.setPen(QPen(QColor("#9aa0a6"), 1.0))
+        p.setBrush(Qt.NoBrush)
+        p.drawEllipse(QPointF(cx, cy), radius, radius)
+        for label, colour, values in self.series:
+            pts = [point(a, v) for a, v in zip(self.angles, np.asarray(values, dtype=float))
+                   if np.isfinite(v)]
+            if len(pts) < 2:
+                continue
+            p.setPen(QPen(QColor(colour), 1.4))
+            p.setBrush(Qt.NoBrush)
+            p.drawPolyline(QPolygonF(pts))
+        x = area.left()
+        for label, colour, _values in self.series:
+            p.setPen(QPen(QColor(colour), 1.8))
+            p.drawLine(int(x), int(self.MARGIN) - 5, int(x) + 12, int(self.MARGIN) - 5)
+            wide = p.fontMetrics().horizontalAdvance(label)
+            p.setPen(QColor("#303030"))
+            p.drawText(QRect(int(x) + 15, 0, wide + 2, self.MARGIN + self.LEGEND - 4),
+                       Qt.AlignLeft | Qt.AlignVCenter, label)
+            x += 21 + wide
+        p.setPen(QColor("#666666"))
+        p.drawText(QRect(int(x) + 2, 0, 30, self.MARGIN + self.LEGEND - 4),
+                   Qt.AlignLeft | Qt.AlignVCenter, "Hz")
+        # the four ways round the circle, inside the outer ring and over the curves: which way is
+        # the stage and which way the room is what the picture is read against
+        for angle, text in ((0.0, "0°"), (90.0, "90°"), (180.0, "180°"), (270.0, "270°")):
+            wide = p.fontMetrics().horizontalAdvance(text)
+            x = int(cx + (radius - 11) * math.cos(math.radians(angle))) - wide // 2
+            y = int(cy - (radius - 11) * math.sin(math.radians(angle)))
+            p.fillRect(x - 2, y - 7, wide + 4, 14, QColor("#ffffff"))
+            p.setPen(QColor("#666666"))
+            p.drawText(QRect(x, y, wide, 14), Qt.AlignCenter, text)
 
 
 class HornSectionGraph(QWidget):
@@ -4028,6 +4183,7 @@ class SpeakerCabinetDialog(QDialog):
         lay.addWidget(self.modes, 1)
         lay.addWidget(self.modes_note)
         self._modes_tab = tabs.addTab(page, tr("Standing waves"))
+        self._arrangement_tab = tabs.addTab(self._arrangement_page(), tr("Arrangement"))
         self.cuts = QTableWidget(0, 6)
         self.cuts.setHorizontalHeaderLabels((tr("Panel"), tr("Width"), tr("Height"),
                                             tr("Thickness"), tr("Qty"), tr("Note")))
@@ -4140,6 +4296,105 @@ class SpeakerCabinetDialog(QDialog):
         tabs.setMaximumHeight(RESULT_TAB_H)
         self.result_tabs = tabs
         return tabs
+
+    def _arrangement_page(self) -> QWidget:
+        """The Arrangement page: how several subs stand, and what that does in front of them and
+        behind.
+
+        A sub box is close to omnidirectional below about 150 Hz, so a row of them sends as much
+        bass behind as in front - onto the stage and back into the room - unless they are placed,
+        delayed and turned round against each other.  That is what `speaker_array` works out and
+        what this page shows: the curve of the front to the back, the pattern in the horizontal
+        plane and the table of what the DSP has to do with every box.
+        """
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(0, 0, 0, 0)
+        row = QHBoxLayout()
+        self.arr_layout = self._combo("arr_layout")
+        self.arr_layout.setToolTip(tr("How the subs stand: side by side and in step, one behind "
+                                      "the other and delayed, or a group in front with one box "
+                                      "behind it facing the stage"))
+        self.arr_n = self._spin("arr_n", decimals=0, suffix="")
+        self.arr_n.setToolTip(tr("How many boxes the arrangement holds; a cardioid counts the "
+                                 "boxes in front and adds the one behind them"))
+        self.arr_spacing = self._spin("arr_spacing", decimals=0, suffix=" mm")
+        self.arr_spacing.setToolTip(tr("The spacing between the boxes, centre to centre; 0 takes "
+                                       "the spacing of the arrangement itself"))
+        self.b_arr_default = QPushButton(tr("Default"))
+        self.b_arr_default.setToolTip(tr("Fill in the spacing of the rule: the wavelength of the "
+                                         "target over twice the number of boxes for an end-fire "
+                                         "row, the depth of the cabinet for a cardioid"))
+        self.b_arr_default.clicked.connect(self._arrangement_default)
+        self.arr_target = self._spin("arr_target", decimals=0, suffix=" Hz")
+        self.arr_target.setToolTip(tr("The frequency the arrangement is aimed at; the delay, the "
+                                      "polarity and the gain of the rule are worked out for it"))
+        for label, widget in ((tr("Layout"), self.arr_layout), (tr("Boxes"), self.arr_n),
+                              (tr("Spacing"), self.arr_spacing), (tr("Target"), self.arr_target)):
+            row.addWidget(QLabel(label))
+            row.addWidget(widget)
+        row.addWidget(self.b_arr_default)
+        row.addStretch(1)
+        lay.addLayout(row)
+        graphs = QHBoxLayout()
+        self.arr_graph = ArrayGraph()
+        self.arr_polar = PolarPlot()
+        graphs.addWidget(self.arr_graph, 1)
+        graphs.addWidget(self.arr_polar)
+        lay.addLayout(graphs)
+        self.arr_settings = QTableWidget(0, len(sarr.SETTINGS_HEAD))
+        self.arr_settings.setHorizontalHeaderLabels(sarr.SETTINGS_HEAD)
+        self.arr_settings.verticalHeader().setVisible(False)
+        self.arr_settings.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.arr_settings.setEditTriggers(QTableWidget.NoEditTriggers)
+        for col, width in enumerate((40, 78, 78, 62, 74, 58, 66)):
+            self.arr_settings.setColumnWidth(col, width)
+        head = self.arr_settings.horizontalHeader()
+        for col in range(len(sarr.SETTINGS_HEAD)):
+            head.setSectionResizeMode(col, QHeaderView.ResizeToContents)
+        head.setSectionResizeMode(3, QHeaderView.Stretch)
+        self.b_arr_copy = QPushButton(tr("Copy"))
+        self.b_arr_copy.setToolTip(tr("Put the table of the arrangement on the clipboard, with a "
+                                      "tab between the columns, so it is a table in a spreadsheet "
+                                      "and the numbers can be typed into the DSP from it"))
+        self.b_arr_copy.clicked.connect(self._copy_arrangement)
+        bottom = QHBoxLayout()
+        bottom.addWidget(self.b_arr_copy)
+        self.arr_note = note("")
+        bottom.addWidget(self.arr_note, 1)
+        lay.addWidget(self.arr_settings, 1)
+        lay.addLayout(bottom)
+        return page
+
+    def _arrangement_boxes(self) -> tuple:
+        """The boxes of the arrangement on this page, and the speed of sound of the air this
+        cabinet is calculated in.
+
+        The spacing of the field is the spacing, and 0 in it is the spacing of the rule; the depth
+        of the cabinet is what the rear box of a cardioid stands behind, so a design that cannot be
+        worked out simply has no depth and the rule falls back on a quarter wavelength.
+        """
+        design = self._design
+        c = sarr.sound_speed(design)
+        boxes = sarr.build(str(self.arr_layout.currentData()), int(self.arr_n.value()),
+                           self.arr_spacing.value() / 1000.0, float(self.arr_target.value()), c,
+                           sarr.depth_mm(design))
+        return boxes, c
+
+    def _arrangement_default(self):
+        """Default: the spacing of the rule into the field, so that the hand can nudge it from
+        there."""
+        _boxes, c = self._arrangement_boxes()
+        spacing = sarr.default_spacing(str(self.arr_layout.currentData()),
+                                       float(self.arr_target.value()), c,
+                                       sarr.depth_mm(self._design), int(self.arr_n.value()))
+        self.arr_spacing.setValue(round(1000.0 * spacing))
+
+    def _copy_arrangement(self):
+        """Copy: the table of the arrangement on the clipboard, a tab between the columns."""
+        boxes, _c = self._arrangement_boxes()
+        QApplication.clipboard().setText(sarr.settings_text(sarr.settings(boxes)))
+        self._hint(tr("The arrangement of the subs is on the clipboard."))
 
     # ------------------------------------------------------------------ remembering
     def _restore(self):
@@ -4770,11 +5025,16 @@ class SpeakerCabinetDialog(QDialog):
             self.top_box.setEnabled(False)
         self.result_tabs.setTabVisible(self._section_tab, horn)
         self.result_tabs.setTabVisible(self._modes_tab, not horn and not hl_top)
+        # a two-way top has one box per branch and no stack to place; a sub, a horn and a box of
+        # either of them stand on a stage and are placed as a stack
+        arrange = not top and not hl_top
+        self.result_tabs.setTabVisible(self._arrangement_tab, arrange)
         self.result_tabs.setTabVisible(self._parts_tab, top or hl_top)
         self.result_tabs.setTabVisible(self._diagram_tab, top)
         # the wiring diagram is drawn to be read and sits above the list of the parts, so a top
         # gets more room in the tab than the tables of a box do
-        self.result_tabs.setMaximumHeight(DIAGRAM_TAB_H if top else RESULT_TAB_H)
+        self.result_tabs.setMaximumHeight(DIAGRAM_TAB_H if top
+                                          else (ARRANGE_TAB_H if arrange else RESULT_TAB_H))
         # a top has curves to show too, but only those its response carries: no cone and no
         # port; its sum comes on the graph that draws both branches, the rest as a single line
         key = self._graph_key()
@@ -4981,6 +5241,8 @@ class SpeakerCabinetDialog(QDialog):
         self._compare = compare_rows(options, (curves, ""))
         self._show_summary(rows)
         self._show_modes(built)
+        if not isinstance(design, (st.Design, shl.Design)):
+            self._show_arrangement()      # a top has one box per branch and no stack to place
         self._show_cuts(cuts)
         self._show_compare()
         self._show_parts()
@@ -5314,6 +5576,7 @@ class SpeakerCabinetDialog(QDialog):
         self._compare = [(line, message) for line in COMPARE_ROWS]
         self._show_summary([])
         self._show_modes(None)
+        self._show_arrangement()
         self._show_cuts([])
         self._show_compare()
         self._show_parts()
@@ -5373,6 +5636,51 @@ class SpeakerCabinetDialog(QDialog):
                     item.setForeground(QColor(theme.color("muted")))
                 self.modes.setItem(r, col, item)
         self.modes_note.setText(" ".join(advice))
+
+    def _show_arrangement(self):
+        """The Arrangement page: the boxes of the stack, the curve of the front to the back over
+        the band, the pattern in the horizontal plane at three frequencies and the table of what
+        the DSP has to do with every box.
+
+        The stack stands in the air of this cabinet and not in the curves of it: the places and
+        the delays come from the fields, and the spacing of the rule from the depth of the cabinet
+        and the speed of sound in it.  When the fields ask for no cabinet there is no depth to take
+        and the page is cleared, like the rest of them.
+        """
+        if self._design is None:
+            self.arr_graph.set_curve(None, "f2b", tr("dB"))
+            self.arr_polar.set_pattern((), ())
+            self.arr_settings.setRowCount(0)
+            self.b_arr_copy.setEnabled(False)
+            self.arr_note.setText("")
+            return
+        boxes, c = self._arrangement_boxes()
+        freqs = np.geomspace(sarr.BAND_LO, sarr.BAND_HI, 181)
+        angles = np.arange(-180.0, 180.1, 2.0)
+        try:
+            f2b = sarr.front_to_back(boxes, freqs, c)
+            pattern = [(f"{f:g}", colour, sarr.polar(boxes, f, angles, c))
+                       for f, colour in zip(sarr.POLAR_FREQS, ARRANGE_COLOURS)]
+            words = sarr.summary(boxes, float(self.arr_target.value()), c)
+        except Exception as e:                    # a field that moved under our hands
+            self.arr_graph.set_curve(None, "f2b", tr("dB"), 0.0, str(e))
+            self.arr_polar.set_pattern(angles, (), str(e))
+            self.arr_settings.setRowCount(0)
+            self.b_arr_copy.setEnabled(False)
+            self.arr_note.setText(tr("The arrangement could not be worked out: {error}")
+                                  .format(error=e))
+            return
+        self.arr_graph.set_curve({"freqs": freqs, "f2b": f2b}, "f2b", tr("dB"))
+        self.arr_polar.set_pattern(angles, pattern)
+        rows = sarr.settings(boxes)
+        self.arr_settings.setRowCount(0)
+        for row in rows:
+            r = self.arr_settings.rowCount()
+            self.arr_settings.insertRow(r)
+            for col, text in enumerate(sarr.settings_cells(row)):
+                self.arr_settings.setItem(r, col, QTableWidgetItem(str(text)))
+        self.b_arr_copy.setEnabled(bool(rows))
+        self.arr_note.setText(words)
 
     def _show_cuts(self, rows):
         """One line per panel, with what is sawn out of it in the note."""
