@@ -6,6 +6,10 @@ What changed in each version of Volura. Downloads are on the
 ## Unreleased
 
 ### New
+- **Build order**: a new *Build order* tab lists the steps to put a box together - bottom, back
+  and sides, braces and port, damping and wiring, front, lid, drivers - with the numbers of the
+  design in every step and an exploded picture of the panels it adds. *Copy steps* puts them on
+  the clipboard as a numbered list.
 - **Handle cups**: *Print hardware...* can now also print recessed handle cups for the sides of a
   cabinet (width, height and depth to choose). The cup is closed at the back, so the box stays
   airtight, prints standing on its back without support, and the dialog says the size of the hole
