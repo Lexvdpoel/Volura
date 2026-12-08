@@ -3,6 +3,14 @@
 What changed in each version of Volura. Downloads are on the
 [releases page](https://github.com/Lexvdpoel/Volura/releases).
 
+## Unreleased
+
+### New
+- **Handle cups**: *Print hardware...* can now also print recessed handle cups for the sides of a
+  cabinet (width, height and depth to choose). The cup is closed at the back, so the box stays
+  airtight, prints standing on its back without support, and the dialog says the size of the hole
+  to saw for it.
+
 ## 0.2.93 — 2026-12-08
 
 ### New
