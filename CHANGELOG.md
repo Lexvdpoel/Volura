@@ -3,6 +3,16 @@
 What changed in each version of Volura. Downloads are on the
 [releases page](https://github.com/Lexvdpoel/Volura/releases).
 
+## Unreleased
+
+### New
+- **Cutter library with feeds and speeds**: the CAM workspace now has a library of cutters (eight
+  common ones to start with, your own added with *Save to library*) and a material for the stock
+  (softwood, hardwood, plywood, MDF, acrylic, HDPE, aluminium, brass). *Feeds and speeds from the
+  material* fills in the spindle speed, feed, plunge, step-down and stepover of an operation from
+  the cutter and the material - conservative starting values for hobby machines. Part of
+  [#6](https://github.com/Lexvdpoel/Volura/issues/6).
+
 ## 0.2.94 — 2026-12-08
 
 ### New
