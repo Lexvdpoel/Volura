@@ -6282,4 +6282,49 @@ TRANSLATIONS = {
         'Sommige bewerkingen zijn verouderd; reken ze opnieuw uit.',
     'The toolpaths of the job are computed.':
         'De gereedschapspaden van de taak zijn uitgerekend.',
+    # CAM: de freesenbibliotheek en de snijwaarden per materiaal (volura/cam_tools.py)
+    'Softwood': 'Zachthout',
+    'Hardwood': 'Hardhout',
+    'Plywood': 'Multiplex',
+    'Acrylic (PMMA)': 'Acryl (PMMA)',
+    'HDPE': 'HDPE',
+    'Aluminium 6061': 'Aluminium 6061',
+    'Brass': 'Messing',
+    'V-bit': 'V-frees',
+    'Stickout': 'Uitsteek',
+    'Holder': 'Spanning',
+    'Notes': 'Opmerkingen',
+    'The cutter library could not be read ({why}); the default cutters are loaded.':
+        'De freesenbibliotheek kon niet worden gelezen ({why}); de standaardfressen zijn geladen.',
+    'The cutter library file is no library; the default cutters are loaded.':
+        'Het freesenbibliotheekbestand is geen bibliotheek; de standaardfressen zijn geladen.',
+    '{vc} m/min surface speed and {cl} mm of chip per tooth from the {material} chart, '
+    'clamped to what the machine can do.':
+        '{vc} m/min oppervlaktesnelheid en {cl} mm spaander per tang uit de {material} tabel, '
+        'begrensd op wat de machine aankan.',
+    'Cutter library…': 'Freesenbibliotheek…',
+    'The cutters you keep between jobs': 'De fressen die je tussen banen bewaart',
+    'New cutter': 'Nieuwe frees',
+    'From library…': 'Uit de bibliotheek…',
+    'The library is empty': 'De bibliotheek is leeg',
+    '{name} ({d} mm)': '{name}, {d} mm',
+    '{name} saved to the cutter library.': '{name} opgeslagen in de freesenbibliotheek.',
+    'A cutter in the mill, with the numbers you give it, or one from the library':
+        'Een frees in de machine, met de getallen die je haar geeft, of een uit de bibliotheek',
+    'Save to library': 'In de bibliotheek opslaan',
+    'Keep this cutter on the shelf between jobs':
+        'Deze frees op de plank bewaren tussen banen',
+    'Feeds and speeds from the material': 'Snijwaarden uit het materiaal',
+    'The numbers of the material chart on this operation, for the cutter that is on it':
+        'De getallen uit de materiaaltabel voor deze bewerking, voor de frees die erop zit',
+    'What the block is made of; the feeds and speeds of the operations start from it':
+        'Waar het blok van is gemaakt; de snijwaarden van de bewerkingen beginnen daaruit',
+    'Cutter library': 'Freesenbibliotheek',
+    'The numbers in the fields as a new cutter on the shelf':
+        'De getallen in de velden als een nieuwe frees op de plank',
+    'A copy of the picked cutter, right behind it':
+        'Een kopie van de gekozen frees, direct erachter',
+    'The picked cutter off the shelf': 'De gekozen frees van de plank',
+    'The shelf as it is now, back in the library file':
+        'De plank zoals die nu is, terug in het bibliotheekbestand',
 }

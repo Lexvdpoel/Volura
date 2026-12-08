@@ -21,11 +21,11 @@ import os
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog,
-                               QFormLayout, QGroupBox, QHBoxLayout, QLineEdit, QMenu,
-                               QMessageBox, QPushButton, QScrollArea, QSpinBox, QSplitter,
-                               QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
+                               QFormLayout, QGroupBox, QHBoxLayout, QLineEdit, QListWidget,
+                               QMenu, QMessageBox, QPushButton, QScrollArea, QSpinBox,
+                               QSplitter, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
-from . import background, cam_job, ops, panels, theme
+from . import background, cam_job, cam_tools, ops, panels, theme
 from .i18n import tr, tr_noop
 from .mill3d_dialog import DIRECTIONS, FINISH_COLOR, FIELDS, RESOLUTIONS, ROUGH_COLOR
 from .sheet_dialogs import EXPORT_FILTERS, fmt_time
@@ -40,6 +40,10 @@ STOCK_ORIGINS = (("stock_top_corner", tr_noop("Top corner over the model")),
 
 #: what a cutter is
 TOOL_KINDS = (("flat", tr_noop("Flat end mill")), ("ball", tr_noop("Ball nose")))
+
+#: what a library cutter is, with the one a CAM job has no field for yet
+LIBRARY_TOOL_KINDS = (("flat", tr_noop("Flat end mill")), ("ball", tr_noop("Ball nose")),
+                      ("vbit", tr_noop("V-bit")))
 
 #: what an operation does, in the "Add operation" menu
 OPERATION_KINDS = ((cam_job.ROUGH_3D, tr_noop("Rough 3D")),
@@ -207,21 +211,27 @@ class CamWorkspace(QDialog):
         box.setCurrentIndex(index if index >= 0 else 0)
 
     def _stock_panel(self):
-        """The block of material: what it is, how much wider than the model, its size, its zero."""
+        """The block of material: what it is, what it is made of, how much wider than the
+        model, its size, its zero."""
         box = QGroupBox(tr("Stock"))
         lay = QFormLayout(box)
         self.s_kind = self._combo(STOCK_KINDS)
+        self.s_material = self._combo(tuple(cam_tools.material_names().items()))
+        self.s_material.setToolTip(tr("What the block is made of; the feeds and speeds of "
+                                      "the operations start from it"))
         self.s_margin = self._spin("margin")
         self.s_margin.setToolTip(tr("How much wider than the model the stock is"))
         self.s_origin = self._combo(STOCK_ORIGINS)
         self.s_size = {side: self._number(100.0, lo, hi, step)
                        for side, lo, hi, step in STOCK_SIDES}
         lay.addRow(tr("Stock"), self.s_kind)
+        lay.addRow(tr("Material"), self.s_material)
         lay.addRow(tr("Margin"), self.s_margin)
         for side, _lo, _hi, _step in STOCK_SIDES:
             lay.addRow(tr("Size {side}").format(side=side.upper()), self.s_size[side])
         lay.addRow(tr("Zero of the stock"), self.s_origin)
         self.s_kind.currentIndexChanged.connect(self._stock_changed)
+        self.s_material.currentIndexChanged.connect(self._stock_changed)
         self.s_margin.valueChanged.connect(self._stock_changed)
         self.s_origin.currentIndexChanged.connect(self._stock_changed)
         for widget in self.s_size.values():
@@ -242,6 +252,10 @@ class CamWorkspace(QDialog):
         lay.addRow(tr("Diameter"), self.t_diameter)
         lay.addRow(tr("Flutes"), self.t_flutes)
         lay.addRow(tr("Length"), self.t_length)
+        self.t_save = QPushButton(tr("Save to library"))
+        self.t_save.setToolTip(tr("Keep this cutter on the shelf between jobs"))
+        self.t_save.clicked.connect(self._save_to_library)
+        lay.addRow(self.t_save)
         self.t_name.editingFinished.connect(self._tool_changed)
         self.t_kind.currentIndexChanged.connect(self._tool_changed)
         for widget in (self.t_diameter, self.t_flutes, self.t_length):
@@ -273,6 +287,11 @@ class CamWorkspace(QDialog):
         form.addRow(tr("Kind"), self.o_kind)
         form.addRow(tr("Cutter"), self.o_tool)
         form.addRow(tr("Parts"), self.o_parts)
+        self.o_feeds = QPushButton(tr("Feeds and speeds from the material"))
+        self.o_feeds.setToolTip(tr("The numbers of the material chart on this operation, "
+                                   "for the cutter that is on it"))
+        self.o_feeds.clicked.connect(lambda: self._feeds_speeds(op))
+        self.op_lay.addWidget(self.o_feeds)
         self.o_name.editingFinished.connect(lambda: self._renamed(op))
         self.o_tool.currentIndexChanged.connect(lambda: self._cutter(op))
         self.o_parts.currentIndexChanged.connect(lambda: self._parts(op))
@@ -341,25 +360,34 @@ class CamWorkspace(QDialog):
         top = QHBoxLayout()
         self.b_cutter = QPushButton(tr("Add cutter"))
         self.b_operation = QPushButton(tr("Add operation"))
+        self.b_library = QPushButton(tr("Cutter library…"))
         self.b_duplicate = QPushButton(tr("Duplicate"))
         self.b_up = QPushButton(tr("Up"))
         self.b_down = QPushButton(tr("Down"))
         self.b_remove = QPushButton(tr("Remove"))
-        for button in (self.b_cutter, self.b_operation, self.b_duplicate, self.b_up,
-                       self.b_down, self.b_remove):
+        for button in (self.b_cutter, self.b_operation, self.b_library, self.b_duplicate,
+                       self.b_up, self.b_down, self.b_remove):
             top.addWidget(button)
         top.addStretch(1)
         menu = QMenu(self.b_operation)
         for kind, label in OPERATION_KINDS:
             menu.addAction(tr(label), lambda checked=False, k=kind: self.add_operation(k))
         self.b_operation.setMenu(menu)
-        self.b_cutter.setToolTip(tr("A cutter in the mill, with the numbers you give it"))
+        self.cutter_menu = QMenu(self.b_cutter)
+        self.cutter_menu.addAction(tr("New cutter"),
+                                   lambda checked=False: self.add_cutter())
+        self.library_menu = self.cutter_menu.addMenu(tr("From library…"))
+        self.b_cutter.setMenu(self.cutter_menu)
+        self._fill_library_menu()
+        self.b_cutter.setToolTip(tr("A cutter in the mill, with the numbers you give it, or "
+                                    "one from the library"))
         self.b_operation.setToolTip(tr("A pass over the model or over the worksheet"))
+        self.b_library.setToolTip(tr("The cutters you keep between jobs"))
         self.b_duplicate.setToolTip(tr("A copy of the selected operation, right behind it"))
         self.b_up.setToolTip(tr("One place earlier in the job"))
         self.b_down.setToolTip(tr("One place later in the job"))
         self.b_remove.setToolTip(tr("The selected operation or cutter out of the job"))
-        self.b_cutter.clicked.connect(lambda: self.add_cutter())
+        self.b_library.clicked.connect(self.tool_library)
         self.b_duplicate.clicked.connect(self.duplicate)
         self.b_up.clicked.connect(self.move_up)
         self.b_down.clicked.connect(self.move_down)
@@ -394,6 +422,71 @@ class CamWorkspace(QDialog):
         tool = self.job.add_tool(name, kind, diameter=diameter)
         self._changed(select=("tool", tool.id))
         return tool
+
+    def _fill_library_menu(self):
+        """The "From library…" submenu: the cutters on the shelf, and a note when loading
+        the shelf had to say something."""
+        self.library_menu.clear()
+        library = cam_tools.Library.load()
+        if library.note:
+            note = self.library_menu.addAction(library.note)
+            note.setEnabled(False)
+        if not library.tools:
+            empty = self.library_menu.addAction(tr("The library is empty"))
+            empty.setEnabled(False)
+            return
+        for tool in library.tools:
+            self.library_menu.addAction(
+                tr("{name} ({d} mm)").format(name=tool.name or tr("Cutter"),
+                                             d=f"{tool.diameter:g}"),
+                lambda checked=False, t=tool: self.add_library_cutter(t))
+
+    def add_library_cutter(self, lib_tool) -> cam_job.CamTool:
+        """Pick a cutter from the library: it stands in the mill with its numbers. A V-bit
+        is a flat end mill to the job, which has no shape for it yet."""
+        kind = "ball" if lib_tool.kind == "ball" else "flat"
+        tool = self.job.add_tool(lib_tool.name, kind, diameter=lib_tool.diameter,
+                                 flutes=lib_tool.flutes, length=lib_tool.length)
+        self._changed(select=("tool", tool.id))
+        return tool
+
+    def tool_library(self):
+        """The "Cutter library…" button: the shelf of cutters between jobs."""
+        dialog = CamToolLibraryDialog(self)
+        dialog.exec()
+        self._fill_library_menu()
+        return dialog.library
+
+    def _save_to_library(self):
+        """The "Save to library" button of the cutter panel: the selected cutter goes on
+        the shelf, with the numbers it has now."""
+        key = self.selected
+        if key is None or key[0] != "tool":
+            return None
+        tool = self.job.tool(key[1])
+        if tool is None:
+            return None
+        library = cam_tools.Library.load()
+        entry = library.add(cam_tools.LibraryTool(name=tool.name, kind=tool.kind,
+                                                  diameter=tool.diameter, flutes=tool.flutes,
+                                                  length=tool.length))
+        library.save()
+        self._fill_library_menu()
+        self.win.hint.setText(tr("{name} saved to the cutter library.").format(name=tool.name))
+        return entry
+
+    def _feeds_speeds(self, op):
+        """The "Feeds and speeds from the material" button: the numbers of the material
+        chart on the selected operation, and why they are what they are."""
+        tool = self.job.tool(op.tool_id)
+        if tool is None:
+            return None
+        got = cam_tools.apply_to_operation(self.job, op.id, tool, self.job.stock.material)
+        if got is None:
+            return None
+        self._changed(select=("op", op.id))
+        self.win.hint.setText(got["why"])
+        return got
 
     def add_operation(self, kind) -> cam_job.CamOperation:
         """The "Add operation" menu: a pass at the end of the job, with the last cutter on it."""
@@ -507,6 +600,7 @@ class CamWorkspace(QDialog):
     def _fill_stock(self):
         stock = self.job.stock
         self._choose(self.s_kind, stock.kind)
+        self._choose(self.s_material, stock.material)
         self._choose(self.s_origin, stock.origin)
         self.s_margin.setValue(stock.margin)
         for (side, _lo, _hi, _step), value in zip(STOCK_SIDES, stock.size):
@@ -532,7 +626,8 @@ class CamWorkspace(QDialog):
             return
         self.job.set_stock(kind=self.s_kind.currentData(), margin=self.s_margin.value(),
                            size=tuple(self.s_size[side].value() for side, *_ in STOCK_SIDES),
-                           origin=self.s_origin.currentData())
+                           origin=self.s_origin.currentData(),
+                           material=self.s_material.currentData())
         self._changed()
 
     def _tool_changed(self, *_):
@@ -701,3 +796,203 @@ class CamWorkspace(QDialog):
         self.clear_preview()
         if getattr(self.win, "_cam_workspace", None) is self:
             self.win._cam_workspace = None
+
+
+class CamToolLibraryDialog(QDialog):
+    """Cutter library…: the cutters you keep between jobs (volura/cam_tools.py).
+
+    The list on the left is the shelf, the fields on the right the cutter that is picked;
+    **Add** puts the fields on the shelf as a new cutter, **Duplicate** copies the picked
+    one and **Remove** takes it away. What is changed here is written to the library file
+    when the dialog closes.
+    """
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.library = cam_tools.Library.load()
+        self._building = False
+        self.setWindowTitle(tr("Cutter library"))
+        lay = QVBoxLayout(self)
+        split = QSplitter(self)
+        split.addWidget(self._list())
+        split.addWidget(self._fields())
+        split.setStretchFactor(0, 1)
+        split.setStretchFactor(1, 1)
+        lay.addWidget(split, 1)
+        lay.addLayout(self._buttons())
+        self._reload()
+
+    def _list(self):
+        """The shelf: every cutter on it, in its own line."""
+        self.list = QListWidget()
+        self.list.setAccessibleName(tr("Cutter library"))
+        self.list.currentRowChanged.connect(self._picked)
+        return self.list
+
+    def _fields(self):
+        """The numbers of the cutter that is picked, editable."""
+        box = QGroupBox(tr("Cutter"))
+        form = QFormLayout(box)
+        self.f_name = QLineEdit()
+        self.f_kind = self._kind_combo()
+        self.f_diameter = self._spin(0.1, 50.0, 0.1, 2)
+        self.f_flutes = self._spin(1, 20, 1, 0)
+        self.f_length = self._spin(1.0, 500.0, 1.0, 1)
+        self.f_stickout = self._spin(0.0, 500.0, 1.0, 1)
+        self.f_holder = self._spin(0.0, 100.0, 0.1, 2)
+        self.f_notes = QLineEdit()
+        form.addRow(tr("Name"), self.f_name)
+        form.addRow(tr("Cutter"), self.f_kind)
+        form.addRow(tr("Diameter"), self.f_diameter)
+        form.addRow(tr("Flutes"), self.f_flutes)
+        form.addRow(tr("Length"), self.f_length)
+        form.addRow(tr("Stickout"), self.f_stickout)
+        form.addRow(tr("Holder"), self.f_holder)
+        form.addRow(tr("Notes"), self.f_notes)
+        for widget in (self.f_diameter, self.f_flutes, self.f_length, self.f_stickout,
+                       self.f_holder):
+            widget.valueChanged.connect(self._edited)
+        self.f_name.editingFinished.connect(self._edited)
+        self.f_kind.currentIndexChanged.connect(self._edited)
+        self.f_notes.editingFinished.connect(self._edited)
+        return box
+
+    @staticmethod
+    def _kind_combo() -> QComboBox:
+        """The shapes a library cutter can have, in the words of the user."""
+        box = QComboBox()
+        for data, label in LIBRARY_TOOL_KINDS:
+            box.addItem(tr(label), data)
+        return box
+
+    @staticmethod
+    def _spin(lo, hi, step, decimals) -> QDoubleSpinBox:
+        """A number box of the dialog, with the range of the field it keeps."""
+        box = QDoubleSpinBox()
+        box.setDecimals(decimals)
+        box.setRange(lo, hi)
+        box.setSingleStep(step)
+        return box
+
+    def _buttons(self):
+        """What one does with the shelf: add, copy, take away, and go."""
+        row = QHBoxLayout()
+        self.b_add = QPushButton(tr("Add"))
+        self.b_duplicate = QPushButton(tr("Duplicate"))
+        self.b_remove = QPushButton(tr("Remove"))
+        self.b_add.setToolTip(tr("The numbers in the fields as a new cutter on the shelf"))
+        self.b_duplicate.setToolTip(tr("A copy of the picked cutter, right behind it"))
+        self.b_remove.setToolTip(tr("The picked cutter off the shelf"))
+        for button in (self.b_add, self.b_duplicate, self.b_remove):
+            row.addWidget(button)
+        row.addStretch(1)
+        self.b_close = QPushButton(tr("Close"))
+        self.b_close.setToolTip(tr("The shelf as it is now, back in the library file"))
+        row.addWidget(self.b_close)
+        self.b_add.clicked.connect(self.add_picked)
+        self.b_duplicate.clicked.connect(self.duplicate_picked)
+        self.b_remove.clicked.connect(self.remove_picked)
+        self.b_close.clicked.connect(self.accept)
+        return row
+
+    # ------------------------------------------------------------ the shelf, changed
+    def picked(self):
+        """The cutter that is picked, or None when the list is empty."""
+        row = self.list.currentRow()
+        return self.library.tools[row] if 0 <= row < len(self.library.tools) else None
+
+    def add_picked(self):
+        """The "Add" button: the fields as a new cutter on the shelf."""
+        tool = self.library.add(self._from_fields())
+        self._reload(select=tool.id)
+        self.library.save()
+        return tool
+
+    def duplicate_picked(self):
+        """The "Duplicate" button: a copy of the picked cutter, with a name of its own."""
+        tool = self.picked()
+        copy = self.library.duplicate(tool.id) if tool is not None else None
+        if copy is not None:
+            self._reload(select=copy.id)
+            self.library.save()
+        return copy
+
+    def remove_picked(self):
+        """The "Remove" button: the picked cutter off the shelf."""
+        tool = self.picked()
+        gone = self.library.remove(tool.id) if tool is not None else False
+        if gone:
+            self._reload()
+            self.library.save()
+        return gone
+
+    def _from_fields(self) -> cam_tools.LibraryTool:
+        """What the fields say, as a cutter of the library."""
+        return cam_tools.LibraryTool(
+            name=self.f_name.text().strip(), kind=self.f_kind.currentData(),
+            diameter=self.f_diameter.value(), flutes=int(self.f_flutes.value()),
+            length=self.f_length.value(), stickout=self.f_stickout.value(),
+            holder_d=self.f_holder.value(), notes=self.f_notes.text())
+
+    def _edited(self, *_):
+        """A change of the fields of the picked cutter: the shelf follows right away."""
+        if self._building:
+            return
+        tool = self.picked()
+        if tool is None:
+            return
+        self.library.update(tool.id, **vars(self._from_fields()))
+        self._reload()
+
+    # ------------------------------------------------------------ the list, kept in step
+    def _reload(self, select=None):
+        """The list from the shelf, with the fields of the picked cutter in them; `select`
+        says which cutter the list picks afterwards."""
+        self._building = True
+        try:
+            keep = self.list.currentRow()
+            self.list.clear()
+            for tool in self.library.tools:
+                self.list.addItem(tr("{name} ({d} mm)").format(
+                    name=tool.name or tr("Cutter"), d=f"{tool.diameter:g}"))
+            row = next((n for n, t in enumerate(self.library.tools)
+                        if select is not None and t.id == select), keep)
+            self.list.setCurrentRow(max(0, min(row, len(self.library.tools) - 1))
+                                    if self.library.tools else -1)
+        finally:
+            self._building = False
+        self._show_fields()
+
+    def _picked(self, *_):
+        """Another cutter picked: the fields show it."""
+        if not self._building:
+            self._show_fields()
+
+    def _show_fields(self):
+        """The fields from the picked cutter."""
+        tool = self.picked()
+        self._building = True
+        try:
+            empty = tool is None
+            self.f_name.setEnabled(not empty)
+            self.f_kind.setEnabled(not empty)
+            for box in (self.f_diameter, self.f_flutes, self.f_length, self.f_stickout,
+                        self.f_holder, self.f_notes):
+                box.setEnabled(not empty)
+            if not empty:
+                self.f_name.setText(tool.name)
+                index = self.f_kind.findData(tool.kind)
+                self.f_kind.setCurrentIndex(index if index >= 0 else 0)
+                self.f_diameter.setValue(tool.diameter)
+                self.f_flutes.setValue(tool.flutes)
+                self.f_length.setValue(tool.length)
+                self.f_stickout.setValue(tool.stickout)
+                self.f_holder.setValue(tool.holder_d)
+                self.f_notes.setText(tool.notes)
+        finally:
+            self._building = False
+
+    def done(self, result):
+        """Going away with the shelf: what is on it is written back to the library file."""
+        self.library.save()
+        super().done(result)

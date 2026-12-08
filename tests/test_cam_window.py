@@ -22,7 +22,7 @@ import pytest  # noqa: E402
 from PySide6.QtCore import QCoreApplication, Qt  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
-from volura import app as app_module, cam_job, cam_window, fileio, ops, workspaces  # noqa: E402
+from volura import app as app_module, cam_job, cam_tools, cam_window, fileio, ops, workspaces  # noqa: E402
 from volura.model import Document  # noqa: E402
 
 _app = QApplication.instance() or QApplication(sys.argv[:1])
@@ -372,3 +372,80 @@ def test_the_preview_shows_the_selected_operation_or_all_of_them(win):
     cw.b_show_all.setChecked(True)
     assert len(win.view.overlay_lines) == (len(rough.result["paths"])
                                           + len(finish.result["paths"]))
+
+
+# ------------------------------------------------------------------ the cutter library
+
+def library_file(win, monkeypatch, tmp_path):
+    """The library file of this test, in its own folder: nothing of the user's is touched."""
+    monkeypatch.setenv("VOLURA_SETTINGS_FILE", str(tmp_path / "volura.ini"))
+    return cam_tools.library_file()
+
+
+def test_picking_a_cutter_from_the_library_adds_it_to_the_job(win, monkeypatch, tmp_path):
+    library_file(win, monkeypatch, tmp_path)
+    cnc_3d(win)
+    box_model(win)
+    cw = win.cam_workspace()
+    cw.show()
+    action = next(a for a in cw.library_menu.actions()
+                  if "6 mm flat" in a.text())
+    action.trigger()
+    assert cw.job.tools and cw.job.tools[-1].name == "6 mm flat"
+    assert cw.job.tools[-1].diameter == 6.0 and cw.job.tools[-1].flutes == 2
+    assert cw.selected == ("tool", cw.job.tools[-1].id)
+    assert win.doc.dirty
+
+
+def test_the_material_of_the_stock_and_the_feeds_of_an_operation(win, monkeypatch, tmp_path):
+    library_file(win, monkeypatch, tmp_path)
+    cnc_3d(win)
+    cw = workspace(win)
+    flat = cw.add_cutter("flat", 6.0, "6 mm")
+    op = cw.add_operation(cam_job.ROUGH_3D)
+    assert cw.job.stock.material == "softwood"
+    select(cw, cw.tree.topLevelItem(0))
+    index = cw.s_material.findData("aluminium")
+    assert index >= 0
+    cw.s_material.setCurrentIndex(index)
+    assert cw.job.stock.material == "aluminium"
+    select(cw, op_item(cw, 0))
+    cw.o_feeds.click()
+    want = cam_tools.feeds_speeds(flat, "aluminium")
+    assert op.params["rpm"] == want["rpm"] and op.params["feed"] == want["feed"]
+    assert op.params["step_down"] == want["step_down"] and op.stale
+    assert "chip" in win.hint.text()
+
+
+def test_a_cutter_is_saved_to_the_library_and_comes_back(win, monkeypatch, tmp_path):
+    path = library_file(win, monkeypatch, tmp_path)
+    cnc_3d(win)
+    box_model(win)
+    cw = win.cam_workspace()
+    cw.show()
+    flat = cw.add_cutter("flat", 4.0, "Test cutter")
+    select(cw, cw.tree.topLevelItem(1).child(0))
+    cw.t_save.click()
+    assert os.path.exists(path)
+    back = cam_tools.Library.load()
+    assert any(t.name == "Test cutter" and t.diameter == 4.0 for t in back.tools)
+    action = next(a for a in cw.library_menu.actions() if "Test cutter" in a.text())
+    action.trigger()
+    assert cw.job.tools[-1].name == "Test cutter" and cw.job.tools[-1].diameter == 4.0
+
+
+def test_the_library_dialog_adds_duplicates_and_removes(win, monkeypatch, tmp_path):
+    library_file(win, monkeypatch, tmp_path)
+    dialog = cam_window.CamToolLibraryDialog()
+    dialog.show()
+    assert dialog.list.count() == 8                      # the default library
+    dialog.f_name.setText("Dialog cutter")
+    dialog.f_diameter.setValue(2.0)
+    added = dialog.add_picked()
+    assert added is not None and dialog.list.count() == 9
+    copy = dialog.duplicate_picked()
+    assert copy is not None and copy.name != added.name and dialog.list.count() == 10
+    assert dialog.remove_picked() and dialog.remove_picked()
+    assert dialog.list.count() == 8
+    dialog.done(0)
+    assert any(t.name == "Dialog cutter" for t in cam_tools.Library.load().tools)

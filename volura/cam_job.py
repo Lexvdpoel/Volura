@@ -78,13 +78,16 @@ class CamStock:
     `size` is (x, y, z) in millimetres and only reads for kind "box"; `origin` says where that
     box stands on the model, with its top corner over the lowest corner of the model or with
     its top middle over the middle of the model. The top of the stock is the Z = 0 the mill is
-    zeroed on, as everywhere in this program (see `volura/toolpath3d.py`).
+    zeroed on, as everywhere in this program (see `volura/toolpath3d.py`). `material` names
+    what the block is made of (the keys of `cam_tools.MATERIALS`), for the feeds and speeds
+    the workspace starts operations with.
     """
 
     kind: str = "box_around"
     margin: float = 2.0
     size: tuple = (100.0, 100.0, 20.0)
     origin: str = "stock_top_centre"
+    material: str = "softwood"
 
 
 @dataclass
@@ -570,7 +573,8 @@ def to_dict(job) -> dict:
     """The job as plain JSON-able data; the toolpaths are not in it, they are computed again."""
     return {
         "stock": {"kind": job.stock.kind, "margin": job.stock.margin,
-                  "size": [float(c) for c in _size(job.stock.size)], "origin": job.stock.origin},
+                  "size": [float(c) for c in _size(job.stock.size)],
+                  "origin": job.stock.origin, "material": job.stock.material},
         "tools": [{"id": t.id, "name": t.name, "kind": t.kind, "diameter": t.diameter,
                    "flutes": t.flutes, "length": t.length} for t in job.tools],
         "operations": [{"id": op.id, "name": op.name, "kind": op.kind, "tool_id": op.tool_id,
@@ -592,7 +596,8 @@ def from_dict(d) -> CamJob:
     if isinstance(s, dict):
         job.stock = CamStock(kind=_one_of(s.get("kind"), STOCK_KINDS, "box_around"),
                              margin=_value(s.get("margin"), 2.0), size=_size(s.get("size")),
-                             origin=_one_of(s.get("origin"), STOCK_ORIGINS, "stock_top_centre"))
+                             origin=_one_of(s.get("origin"), STOCK_ORIGINS, "stock_top_centre"),
+                             material=str(s.get("material") or "softwood"))
     for t in d.get("tools") or []:
         if not isinstance(t, dict):
             continue
