@@ -26,9 +26,27 @@ def _load_geometry():
     import numpy            # noqa: F401
 
 
+def check_step(args) -> int:
+    """`Volura --check-step file.step`: read a STEP file without a window and say how it went in
+    the exit code - 0 when it gave triangles, 1 when it did not, 2 without a file to read.
+
+    The standalone build is made by PyInstaller, which has to take the libraries of Open CASCADE
+    inside cascadio along; this is how the build pipeline asks the built program whether it did."""
+    if not args:
+        return 2
+    try:
+        from .mesh_formats import read_mesh
+        parts = read_mesh(args[0]).parts
+    except Exception:                     # whatever went wrong, the code says it went wrong
+        return 1
+    return 0 if parts and sum(len(p.tris) for p in parts) > 0 else 1
+
+
 def main(argv=None):
     """Show the splash screen, load Volura per step and run the event loop."""
     argv = list(sys.argv if argv is None else argv)
+    if "--check-step" in argv:            # the build checks that the STEP reader came along
+        return check_step(argv[argv.index("--check-step") + 1:])
     quiet = no_splash(argv)
     argv = [a for a in argv if a != "--no-splash"]
     if sys.platform.startswith("linux") and os.environ.get("WAYLAND_DISPLAY") \

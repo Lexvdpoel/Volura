@@ -148,6 +148,7 @@ def pyinstaller(system):
         "--collect-submodules", "OpenGL.arrays",
         "--collect-submodules", "volura.locale",      # loaded by name (i18n.table)
         "--collect-binaries", "manifold3d",
+        "--collect-all", "cascadio",                  # OpenCASCADE: reading STEP files
         "main.py",
     ]
     print(" ".join(f'"{c}"' if " " in str(c) else str(c) for c in cmd))

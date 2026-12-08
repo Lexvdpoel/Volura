@@ -2108,12 +2108,14 @@ volura</code></pre>
     <p class="where" lang="en">Where: <b>File &gt; Import…</b>, <b>File &gt; Open</b>, or drag the file onto the window</p>
     <p class="where" lang="nl">Waar: <b>Bestand &gt; Importeren…</b>, <b>Bestand &gt; Openen</b>, of sleep het bestand op het venster</p>
     <ul lang="en">
-      <li><b>Formats</b>: STL, OBJ, 3MF, PLY, OFF, AMF, glTF/GLB and COLLADA (DAE).</li>
+      <li><b>Formats</b>: STL, OBJ, 3MF, PLY, OFF, AMF, glTF/GLB, COLLADA (DAE) and STEP (.step, .stp).</li>
+      <li><b>STEP</b>: the exact faces of a STEP file - planes, cylinders, curved surfaces - are turned into fine triangles (at most 0.01 mm from the true face) by Open CASCADE. The part comes in at its true size in millimetres and placed as in the file; separate bodies become separate parts, with the colours of the file. A STEP file comes in as a mesh: you can print it, cut it and combine it, but its faces are no longer exact.</li>
       <li>A progress bar shows how far it is, and a big file can be cancelled.</li>
       <li>Every closed part becomes a group in its own colour, and all of them together are one undo step.</li>
     </ul>
     <ul lang="nl">
-      <li><b>Formaten</b>: STL, OBJ, 3MF, PLY, OFF, AMF, glTF/GLB en COLLADA (DAE).</li>
+      <li><b>Formaten</b>: STL, OBJ, 3MF, PLY, OFF, AMF, glTF/GLB, COLLADA (DAE) en STEP (.step, .stp).</li>
+      <li><b>STEP</b>: de exacte vlakken van een STEP-bestand - vlakken, cilinders, gebogen oppervlakken - worden door Open CASCADE omgezet in fijne driehoeken (hoogstens 0,01 mm van het echte vlak). Het onderdeel komt binnen op ware grootte in millimeters en geplaatst zoals in het bestand; losse lichamen worden losse onderdelen, met de kleuren uit het bestand. Een STEP-bestand komt binnen als mesh: je kunt het printen, snijden en combineren, maar de vlakken zijn daarna niet meer exact.</li>
       <li>Een voortgangsbalk toont hoe ver het is, en een groot bestand kun je annuleren.</li>
       <li>Elk gesloten onderdeel wordt een groep in een eigen kleur, en samen zijn ze één stap om ongedaan te maken.</li>
     </ul>

@@ -6083,4 +6083,9 @@ TRANSLATIONS = {
         '{n} plaat(en) van {t} mm {material}, {w} % afval',
     'Total {money} (drivers not priced)': 'Totaal {money} (luidsprekers niet geprijsd)',
     'Total {money}': 'Totaal {money}',
+    # reading STEP files (volura/mesh_formats.py read_step)
+    'STEP files cannot be read here: the STEP reader (cascadio) is missing.':
+        'STEP-bestanden kunnen hier niet worden gelezen: de STEP-lezer (cascadio) ontbreekt.',
+    'This STEP file could not be read: {error}': 'Dit STEP-bestand kon niet worden gelezen: {error}',
+    'This STEP file could not be read.': 'Dit STEP-bestand kon niet worden gelezen.',
 }

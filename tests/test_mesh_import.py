@@ -9,6 +9,7 @@ Run with:  python -m pytest tests
 """
 import base64
 import json
+import math
 import os
 import struct
 import sys
@@ -685,3 +686,20 @@ def test_the_scale_question_offers_inches_centimetres_and_metres(win, monkeypatc
     for pick in range(4):
         answers.append(win._ask_scale_up(10 / 25.4))
     assert answers == [25.4, 10.0, 1000.0, None]
+
+
+def test_the_window_imports_a_step_file_at_its_true_size(win):
+    """File > Import of a STEP file goes the same way as a mesh: in the background, one group,
+    the exact solid of the file turned into triangles (a plate with a round hole)."""
+    pytest.importorskip("cascadio")
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "plate_with_hole.step")
+    job = win.import_file(path)
+    job.wait()
+    assert job.error is None, job.error
+    (g,) = win.doc.groups
+    assert g.name == "plate_with_hole"
+    m = g.ents.to_manifold()
+    exact = 30.0 * 20.0 * 10.0 - math.pi * 25.0 * 10.0
+    assert exact < m.volume() < exact * 1.002
+    lo_hi = [round(v, 3) for v in m.bounding_box()]
+    assert lo_hi == pytest.approx([0, 0, 0, 30, 20, 10], abs=1e-3)

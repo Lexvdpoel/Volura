@@ -74,7 +74,7 @@ The interface is in English and Dutch (*Window > Preferences > General > Languag
     <td width="50%" valign="top">
       <img src="docs/website/img/en/project_box.png" alt="A project box with a lid, made in a few clicks">
       <b>Made for makers</b><br>
-      Imports STL, OBJ, 3MF, PLY, glTF, SVG and DXF; repairs broken meshes; exports STL, 3MF,
+      Imports STL, OBJ, 3MF, PLY, glTF, STEP, SVG and DXF; repairs broken meshes; exports STL, 3MF,
       OBJ, STEP, SVG, DXF and G-code. Free and open source under the MIT license.
     </td>
   </tr>
@@ -895,8 +895,9 @@ gets for free.
   printer's format. **Hollowing** makes a large part a shell 1.5 to 6 mm thick with two drain
   holes near the bottom, so the resin inside can run out and the print uses far less resin
 - Native file format `.volura` (files from version 0.1 are converted), unlimited undo
-- **3D import**: STL, OBJ, 3MF, PLY, OFF, AMF, glTF/GLB and COLLADA (DAE), with a progress
-  bar. Every closed part becomes a group in its own color; slicer projects (PrusaSlicer,
+- **3D import**: STL, OBJ, 3MF, PLY, OFF, AMF, glTF/GLB, COLLADA (DAE) and STEP (.step/.stp),
+  with a progress bar. A STEP file of a component comes in at its true size in millimetres,
+  every separate body as a part of its own, with the colours of the file. Every closed part becomes a group in its own color; slicer projects (PrusaSlicer,
   Bambu Studio, OrcaSlicer) keep their parts and filament colors. A model that is not closed
   is repaired on import where possible: faces on both sides or the wrong way round, holes,
   parts touching along an edge, small knots and the inner walls of SketchUp models. A model
@@ -1283,7 +1284,7 @@ volura/
   model.py      document: loose geometry, groups, filaments, selection, undo/redo
   ops.py        push/pull, booleans, transformations, print preparation
   fileio.py     .volura, STL, OBJ, 3MF; closed volumes from imported meshes
-  mesh_formats.py  reading STL, OBJ, 3MF, PLY, OFF, AMF, glTF/GLB, DAE
+  mesh_formats.py  reading STL, OBJ, 3MF, PLY, OFF, AMF, glTF/GLB, DAE, STEP
   repair.py     repairing meshes that are not closed
   camera.py     orbit camera (Z up)
   inference.py  SketchUp inference
@@ -1353,7 +1354,7 @@ Volura is built together with its users. Everyone whose idea or report led to a 
 released is thanked here and next to that change in the [changelog](CHANGELOG.md):
 
 - [@TCOPC](https://github.com/TCOPC): the Fusion keys and mouse scheme ([#1](https://github.com/Lexvdpoel/Volura/issues/1))
-- [@ABB-JC-E](https://github.com/ABB-JC-E): export to STEP ([#2](https://github.com/Lexvdpoel/Volura/issues/2))
+- [@ABB-JC-E](https://github.com/ABB-JC-E): export to STEP ([#2](https://github.com/Lexvdpoel/Volura/issues/2)) and import of STEP files ([#8](https://github.com/Lexvdpoel/Volura/issues/8))
 - [@el-rayo-ex](https://github.com/el-rayo-ex): the Windows Defender report that led to SHA-256 checksums for every release, the privacy statement and the application for code signing ([discussion #4](https://github.com/Lexvdpoel/Volura/discussions/4))
 - [@huizebruin](https://github.com/huizebruin): loading spools from Spoolman and reporting the filament used back to it ([discussion #5](https://github.com/Lexvdpoel/Volura/discussions/5))
 - [@CirnoRobin](https://github.com/CirnoRobin): the Tape Measure that stopped placing guide points after Undo ([#7](https://github.com/Lexvdpoel/Volura/issues/7))
@@ -1365,7 +1366,8 @@ Code that you contribute through a pull request puts you in GitHub's list of con
 MIT, see [LICENSE](LICENSE). © 2026 L. van der Poel.
 
 Volura uses third-party open source software: Qt 6 and PySide6 (LGPL v3), Manifold (Apache 2.0),
-NumPy (BSD), PyOpenGL (BSD-style) and Python (PSF). The standalone versions contain their full
+NumPy (BSD), cascadio (MIT) with Open CASCADE Technology (LGPL v2.1 with the Open CASCADE
+exception, for reading STEP files), PyOpenGL (BSD-style) and Python (PSF). The standalone versions contain their full
 license texts in `THIRD_PARTY_LICENSES.txt`; `packaging/licenses.py` assembles that file during the
 build. The Qt libraries are separate files in the program folder and may be replaced.
 

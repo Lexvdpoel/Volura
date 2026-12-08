@@ -3,6 +3,15 @@
 What changed in each version of Volura. Downloads are on the
 [releases page](https://github.com/Lexvdpoel/Volura/releases).
 
+## Unreleased
+
+### New
+- **Import STEP files**: *File > Import* now reads STEP files (.step, .stp), for example the
+  components of a supplier. Their exact faces are turned into fine triangles by Open CASCADE;
+  the part comes in at its true size in millimetres and placed as in the file, every separate
+  body as a part of its own, with the colours of the file. Thanks to @ABB-JC-E for the request
+  ([#8](https://github.com/Lexvdpoel/Volura/issues/8)).
+
 ## 0.2.92 — 2026-12-07
 
 ### New

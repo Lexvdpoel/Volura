@@ -82,6 +82,13 @@ jobs:
         run: ls -l dist
         shell: bash
 
+      - name: The built program reads a STEP file
+        run: >-
+          python -c "import subprocess, sys, pathlib;
+          exe = next(p for p in (pathlib.Path('dist/Volura/Volura.exe'), pathlib.Path('dist/Volura/Volura')) if p.exists());
+          r = subprocess.run([str(exe), '--check-step', 'tests/data/plate_with_hole.step'], timeout=300);
+          print('exit code', r.returncode); sys.exit(r.returncode)"
+
       - uses: actions/upload-artifact@v7
         with:
           name: Volura-${{ runner.os }}

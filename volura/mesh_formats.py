@@ -25,7 +25,8 @@ import numpy as np
 from .i18n import tr
 
 #: the extensions `read_mesh` understands, with the reader for each
-MESH_EXTENSIONS = (".stl", ".obj", ".3mf", ".ply", ".off", ".amf", ".glb", ".gltf", ".dae")
+MESH_EXTENSIONS = (".stl", ".obj", ".3mf", ".ply", ".off", ".amf", ".glb", ".gltf", ".dae",
+                   ".step", ".stp")
 
 #: millimetres per unit of the unit names of 3MF and AMF
 UNIT_MM = {"micron": 0.001, "millimeter": 1.0, "centimeter": 10.0, "meter": 1000.0,
@@ -65,7 +66,7 @@ def read_mesh(path, progress=None) -> MeshFile:
     ext = os.path.splitext(str(path))[1].lower()
     reader = {".stl": read_stl_file, ".obj": read_obj, ".3mf": read_3mf, ".ply": read_ply,
               ".off": read_off, ".amf": read_amf, ".glb": read_gltf, ".gltf": read_gltf,
-              ".dae": read_dae}.get(ext)
+              ".dae": read_dae, ".step": read_step, ".stp": read_step}.get(ext)
     if reader is None:
         raise ValueError(tr("Volura cannot import {ext} files.").format(ext=ext or path))
     out = reader(path, progress or _no_progress)
@@ -750,9 +751,10 @@ def _strip(idx):
     return np.array(t, dtype=np.int64).reshape(-1, 3)
 
 
-def read_gltf(path, progress):
+def read_gltf(path, progress, z_up=False):
     """glTF 2.0 (.gltf with its buffers, or .glb): every mesh instance in the scene is a
-    part. glTF works in metres with Y up; Volura in millimetres with Z up."""
+    part. glTF works in metres with Y up; Volura in millimetres with Z up. `z_up` is for a
+    file that keeps the Z axis up although it is glTF, as the one `read_step` has written."""
     doc, buffers = _gltf_load(path)
     nodes = doc.get("nodes", [])
     scenes = doc.get("scenes", [])
@@ -761,7 +763,9 @@ def read_gltf(path, progress):
     else:
         children = {c for n in nodes for c in n.get("children", [])}
         roots = [i for i in range(len(nodes)) if i not in children]
-    top = Y_UP_TO_Z_UP @ np.diag([1000.0, 1000.0, 1000.0, 1.0])
+    top = np.diag([1000.0, 1000.0, 1000.0, 1.0])
+    if not z_up:
+        top = Y_UP_TO_Z_UP @ top
     out = MeshFile()
     stack = [(i, top) for i in reversed(roots)]
     seen = 0
@@ -804,6 +808,113 @@ def read_gltf(path, progress):
         stack.extend((c, M) for c in reversed(node.get("children", [])))
     _number_duplicates(out.parts)
     return out
+
+
+# ------------------------------------------------------------------ STEP
+
+#: mm, how far the triangles of a curved face may stand from the true surface, and the angle in
+#: radians between two neighbouring triangles of one face: fine enough for a print, coarse
+#: enough that a part of a few hundred faces stays a few thousand triangles
+STEP_DEFLECTION = 0.01
+STEP_ANGLE = 0.2
+
+
+def read_step(path, progress):
+    """STEP (.step, .stp): every solid of the file is a part, with its name and colour.
+
+    A STEP file describes its faces exactly - planes, cylinders, NURBS - so it takes a CAD kernel
+    to turn them into triangles: OpenCASCADE, through the `cascadio` package, writes the parts of
+    the file to a glTF binary in a folder of its own, with the placements of the assembly applied
+    and in metres, and `read_gltf` reads that back as it reads any GLB. Unlike a real glTF it
+    keeps the Z axis of the STEP file up. The triangles of two faces that meet are not shared, so
+    a part comes out as faces side by side; `fileio.import_mesh_report` welds and closes them.
+    """
+    try:
+        import cascadio
+    except ImportError as e:              # a build or an install without the STEP kernel
+        raise ValueError(tr("STEP files cannot be read here: the STEP reader (cascadio) is "
+                            "missing.")) from e
+    import shutil
+    import tempfile
+    progress(0.05)
+    folder = tempfile.mkdtemp(prefix="volura-step-")
+    try:
+        glb = os.path.join(folder, "step.glb")
+        try:
+            status = cascadio.step_to_glb(str(path), glb, STEP_DEFLECTION, STEP_ANGLE)
+        except Exception as e:            # the kernel says what it could not read
+            raise ValueError(tr("This STEP file could not be read: {error}").format(error=e)) from e
+        if status != 0 or not os.path.exists(glb):
+            raise ValueError(tr("This STEP file could not be read."))
+        progress(0.6)
+        out = read_gltf(glb, lambda f: progress(0.6 + 0.4 * f), z_up=True)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    base = _base(path)
+    parts = []
+    for part in out.parts:
+        name = part.name if _step_named(part.name) else base
+        pieces = _step_bodies(part.verts, part.tris)
+        for k, (verts, tris) in enumerate(pieces, 1):
+            label = name if len(pieces) == 1 else f"{name} {k}"
+            parts.append(MeshPart(label, verts, tris, part.color))
+    out.parts = parts
+    return out
+
+
+def _step_named(name) -> bool:
+    """False for the names a STEP writer gives when the designer gave none - an empty one, the
+    node names of the glTF in between, or the name of the translator itself - so the part is
+    named after its file instead."""
+    text = str(name or "").strip()
+    low = text.lower()
+    return bool(text) and low not in ("step", "root", "none", "unnamed")         and "step translator" not in low and "step processor" not in low
+
+
+#: mm, how close two corners of the triangles of a STEP part must be to be the same corner
+STEP_WELD = 1e-4
+
+
+def _step_bodies(verts, tris):
+    """The bodies of one part of a STEP file, each as its own `(verts, tris)`.
+
+    OpenCASCADE gives every face its own corners, and a product of several solids comes out as
+    one mesh. The corners are welded within `STEP_WELD` first; what then hangs together through
+    shared corners is one body, and bodies that do not touch become parts of their own - a
+    component with a separate washer or nut is several parts, as it would be in a CAD program.
+    """
+    verts = np.asarray(verts, dtype=float)
+    tris = np.asarray(tris, dtype=np.int64).reshape(-1, 3)
+    if not len(tris):
+        return []
+    key = np.round(verts / STEP_WELD).astype(np.int64)
+    _uniq, first, inv = np.unique(key, axis=0, return_index=True, return_inverse=True)
+    inv = inv.reshape(-1)
+    welded = verts[first]
+    t = inv[tris]
+    t = t[(t[:, 0] != t[:, 1]) & (t[:, 1] != t[:, 2]) & (t[:, 0] != t[:, 2])]
+    parent = list(range(len(welded)))
+
+    def root(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    for a, b, c in t.tolist():
+        ra, rb, rc = root(a), root(b), root(c)
+        if ra != rb:
+            parent[rb] = ra
+        if ra != rc:
+            parent[root(rc)] = root(ra)
+    label = np.array([root(i) for i in range(len(welded))])
+    bodies = []
+    for lab in np.unique(label[t[:, 0]]):
+        sel = t[label[t[:, 0]] == lab]
+        used, local = np.unique(sel, return_inverse=True)
+        bodies.append((welded[used], local.reshape(-1, 3)))
+    bodies.sort(key=lambda b: (-len(b[1]), tuple(np.round(b[0].min(axis=0), 3))))
+    return bodies
 
 
 # ------------------------------------------------------------------ COLLADA

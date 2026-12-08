@@ -123,6 +123,16 @@ def python_license():
     return None
 
 
+#: what the libraries of Open CASCADE inside cascadio are, and where their source is
+OCCT_NOTICE = (
+    "Volura reads STEP files with cascadio, which contains the libraries of Open CASCADE\n"
+    "Technology (OCCT), (c) Open CASCADE SAS, as separate dynamic libraries. OCCT is free\n"
+    "software under the GNU Lesser General Public License version 2.1 with the Open CASCADE\n"
+    "exception below; you may replace those libraries with a build of your own. The source\n"
+    "of OCCT is at https://github.com/Open-Cascade-SAS/OCCT, the source of cascadio at\n"
+    "https://github.com/trimesh/cascadio.")
+
+
 def build_text():
     qt = version("PySide6") or version("PySide6_Essentials") or "?"
     parts = [
@@ -132,6 +142,8 @@ def build_text():
         f"Qt 6 / PySide6 / shiboken6 {qt:<11} LGPL-3.0-only\n"
         f"manifold3d                 {version('manifold3d') or '?':<11} Apache-2.0\n"
         f"NumPy                      {version('numpy') or '?':<11} BSD-3-Clause (with parts under 0BSD, MIT, Zlib, CC0)\n"
+        f"cascadio                   {version('cascadio') or '?':<11} MIT (reads STEP files)\n"
+        "Open CASCADE Technology    (in cascadio) LGPL-2.1 with the Open CASCADE exception\n"
         f"PyOpenGL                   {version('PyOpenGL') or '?':<11} BSD-style\n"
         f"Python                     {sys.version.split()[0]:<11} PSF-2.0\n",
         f"CuraEngine                 {CURA_VERSION:<11} AGPL-3.0 (a separate program)\n"
@@ -151,6 +163,13 @@ def build_text():
                          (HERE / "AGPL-3.0.txt").read_text(encoding="utf-8")))
     parts.append(files_section(f"manifold3d {version('manifold3d') or ''}", dist_license_files("manifold3d")))
     parts.append(files_section(f"NumPy {version('numpy') or ''}", dist_license_files("numpy")))
+    parts.append(files_section(f"cascadio {version('cascadio') or ''}",
+                               dist_license_files("cascadio")))
+    parts.append(section("Open CASCADE Technology (the libraries inside cascadio)",
+                         OCCT_NOTICE + "\n\n"
+                         + (HERE / "OCCT-LGPL-exception.txt").read_text(encoding="utf-8")))
+    parts.append(section("GNU LESSER GENERAL PUBLIC LICENSE, version 2.1",
+                         (HERE / "LGPL-2.1.txt").read_text(encoding="utf-8")))
     ogl = [("PyOpenGL license.txt", HERE / "PyOpenGL-license.txt")]
     try:
         import OpenGL
