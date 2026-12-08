@@ -3,7 +3,7 @@
 What changed in each version of Volura. Downloads are on the
 [releases page](https://github.com/Lexvdpoel/Volura/releases).
 
-## Unreleased
+## 0.2.93 — 2026-12-08
 
 ### New
 - **Import STEP files**: *File > Import* now reads STEP files (.step, .stp), for example the
