@@ -962,6 +962,10 @@ gets for free.
   you choose, the screws, the glue, the damping, the terminal plate and the drivers - with the
   unit prices you can type over, the sheets and the waste per thickness and the total, and the
   whole list on the clipboard;
+  on the *Build order* tab stands the order in which the cabinet is put together - the bottom,
+  the back and the sides squared by their diagonals, the braces and the port panels, the damping
+  and the wiring, the baffle, the lid and the drivers last - with the panels of every step drawn
+  apart from the ones before it and the whole order on the clipboard;
   warnings, a cut list, the parts of the crossover of the top above its wiring diagram -
   which comes on the worksheet next to the panels, and whose list of parts to buy goes on
   the clipboard, and which can also be computed with the parts of the shop: coils in the wire

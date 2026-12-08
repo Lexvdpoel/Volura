@@ -37,6 +37,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
 
 from . import (background, cabinet_hardware, port_flow_run as pfr, port_flow_window,
                speaker_air as sa, speaker_array as sarr, speaker_box as sb, speaker_baffle,
+               speaker_build,
                speaker_dsp as sdsp, speaker_horn as sh, speaker_hornload as shl, speaker_kit,
                speaker_measure as smeas, speaker_modes as sm, speaker_optimize,
                speaker_schematic, speaker_sketch, speaker_top as st, theme)
@@ -2598,6 +2599,136 @@ class TopResponseGraph(QWidget):
             y += 14
 
 
+# ---------------------------------------------------------------------- the build order
+#: the angle of an isometric projection: the three axes of the cabinet stand 30 degrees off
+#: the horizontal, so the width runs to the right and up, the depth to the left and up and
+#: the height straight up, and the cabinet is seen from its front-left corner
+ISO = math.radians(30.0)
+#: the sine and cosine of that angle: the two factors of the projection
+ISO_C, ISO_S = math.cos(ISO), math.sin(ISO)
+
+
+def iso_project(point) -> tuple:
+    """The isometric projection of a point (x, y, z) in millimetres of the cabinet onto the
+    screen, as (sx, sy)."""
+    return ((float(point[0]) - float(point[1])) * ISO_C,
+            (float(point[0]) + float(point[1])) * ISO_S + float(point[2]))
+
+
+class ExplodedView(QWidget):
+    """The exploded picture of one step of the build order, painted with the painter.
+
+    The panels placed up to and including that step stand clear of one another: every one is
+    drawn as an isometric projection of the bounding box of its solid - the eight corners of
+    the flat of the panel, seen from the front-left corner of the cabinet, where the width
+    runs to the right and up, the depth to the left and up and the height straight up. The
+    boxes of the panels this step adds are filled in the accent colour and those before it
+    in grey, every one with a thin dark outline, so a step reads as what it adds to the box
+    that already stands.
+
+    Like the other plots of this dialog it stays light in every theme. A kind that
+    ``speaker_box.design_panels`` does not index - a horn, a bandpass box or a two-way top -
+    has no panels to explode, so the widget says so instead of drawing an empty picture.
+    """
+
+    MARGIN = 14                                   # around the picture
+    NEW = theme.color("switch_on")                # the panels this step adds
+    OLD = theme.color("muted")                    # the panels before it
+    LINE = theme.color("sheet_border")            # the outline of every box
+    MIN_W, MIN_H = 320, 200                       # the picture needs room to be read
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setMinimumSize(self.MIN_W, self.MIN_H)
+        self.setSizePolicy(QSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding))
+        self.solids = ()                          # (solid, colour hint) of every panel
+        self.message = ""                         # why there is nothing to show
+
+    def set_solids(self, solids, message=""):
+        """Show the panels placed up to and including one step; `message` says why there is
+        nothing to show."""
+        self.solids = tuple(solids or ())
+        self.message = str(message or "")
+        self.update()
+
+    def sizeHint(self):
+        return QSize(self.MIN_W, self.MIN_H)
+
+    # ------------------------------------------------------------------ painting
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        pal = self.palette()
+        p.fillRect(self.rect(), pal.color(QPalette.Base))
+        area = self.rect().adjusted(self.MARGIN, self.MARGIN, -self.MARGIN, -self.MARGIN)
+        if not self.solids or area.width() < 40 or area.height() < 30:
+            p.setPen(pal.color(QPalette.PlaceholderText))
+            p.drawText(self.rect(), Qt.AlignCenter,
+                       self.message or tr("Nothing to draw yet."))
+            return
+        corners = [self._corners(solid) for solid, _hint in self.solids]
+        pts = [point for box in corners for point in box]
+        lo_x = min(sx for sx, _sy in pts)
+        hi_x = max(sx for sx, _sy in pts)
+        lo_y = min(sy for _sx, sy in pts)
+        hi_y = max(sy for _sx, sy in pts)
+        scale = min(area.width() / max(1.0, hi_x - lo_x), area.height() / max(1.0, hi_y - lo_y))
+        left = area.left() + 0.5 * (area.width() - (hi_x - lo_x) * scale)
+        bottom = area.bottom() - 0.5 * (area.height() - (hi_y - lo_y) * scale)
+        # the panels farthest from the eye first, so the nearer ones are painted over them:
+        # the eye looks from the front-left corner, down onto the box
+        order = sorted(range(len(self.solids)),
+                       key=lambda k: (-self._depth(self.solids[k][0]),
+                                      float(self.solids[k][0].bounding_box()[2])))
+        for k in order:
+            solid, hint = self.solids[k]
+            hull = self._hull(corners[k])
+            poly = QPolygonF([QPointF(left + (sx - lo_x) * scale,
+                                      bottom - (sy - lo_y) * scale) for sx, sy in hull])
+            p.setPen(QPen(QColor(self.LINE), 1.0))
+            p.setBrush(QColor(self.NEW if str(hint) == "new" else self.OLD))
+            p.drawPolygon(poly)
+
+    @staticmethod
+    def _depth(solid) -> float:
+        """How far the middle of `solid` lies from the eye, along the line of sight of
+        `iso_project`: the larger, the earlier it is painted."""
+        b = [float(v) for v in solid.bounding_box()]
+        return 0.5 * (b[1] + b[4]) - 0.5 * (b[0] + b[3])
+
+    @staticmethod
+    def _hull(points) -> list:
+        """The outline of a set of projected points (monotone chain), counter clockwise: the
+        silhouette of one panel in the picture."""
+        pts = sorted(set((round(x, 6), round(y, 6)) for x, y in points))
+        if len(pts) < 3:
+            return pts
+
+        def cross(o, a, b):
+            return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+        lower, upper = [], []
+        for q in pts:
+            while len(lower) >= 2 and cross(lower[-2], lower[-1], q) <= 0:
+                lower.pop()
+            lower.append(q)
+        for q in reversed(pts):
+            while len(upper) >= 2 and cross(upper[-2], upper[-1], q) <= 0:
+                upper.pop()
+            upper.append(q)
+        return lower[:-1] + upper[:-1]
+
+    @staticmethod
+    def _corners(solid) -> list:
+        """The eight corners of the bounding box of `solid`, projected, as (sx, sy) pairs."""
+        bbox = tuple(float(v) for v in solid.bounding_box())
+        lo = (bbox[0], bbox[1], bbox[2])
+        hi = (bbox[3], bbox[4], bbox[5])
+        pts = [(lo[0], lo[1], lo[2]), (hi[0], lo[1], lo[2]), (lo[0], hi[1], lo[2]),
+               (hi[0], hi[1], lo[2]), (lo[0], lo[1], hi[2]), (hi[0], lo[1], hi[2]),
+               (lo[0], hi[1], hi[2]), (hi[0], hi[1], hi[2])]
+        return [iso_project(point) for point in pts]
+
+
 # ---------------------------------------------------------------------- a driver
 #: the words the number fields of a driver are shown with
 DRIVER_FIELDS = (("size_inch", tr("Size"), 1.0, 40.0, 0.5, ' "'),
@@ -4652,6 +4783,7 @@ class SpeakerCabinetDialog(QDialog):
         self._modes_tab = tabs.addTab(page, tr("Standing waves"))
         self._arrangement_tab = tabs.addTab(self._arrangement_page(), tr("Arrangement"))
         self._costs_tab = tabs.addTab(self._costs_page(), tr("Costs"))
+        self._build_tab = tabs.addTab(self._build_page(), tr("Build order"))
         self.cuts = QTableWidget(0, 6)
         self.cuts.setHorizontalHeaderLabels((tr("Panel"), tr("Width"), tr("Height"),
                                             tr("Thickness"), tr("Qty"), tr("Note")))
@@ -4911,6 +5043,49 @@ class SpeakerCabinetDialog(QDialog):
         lay.addLayout(bottom)
         return page
 
+    def _build_page(self) -> QWidget:
+        """The Build order page: the steps of the assembly on the left, the text of the step
+        that is selected above the exploded picture of the panels it places, and the whole
+        order for the clipboard under them.
+
+        The steps come from `speaker_build.steps` for this cabinet and the picture from
+        `speaker_build.exploded`, so the page says nothing of its own about the order.
+        """
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(0, 0, 0, 0)
+        self._build_steps = []                    # the steps the list is filled from
+        self._build_design = None                 # the design they were worked out for
+        self.build_list = QListWidget()
+        self.build_list.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.build_list.setToolTip(tr("The steps of the assembly, in the order it is built; the "
+                                      "last one mounts the drivers"))
+        self.build_list.setMinimumWidth(170)
+        self.build_list.currentRowChanged.connect(self._show_step)
+        self.build_text = QLabel("")
+        self.build_text.setWordWrap(True)
+        self.build_text.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.build_text.setAlignment(Qt.AlignTop | Qt.AlignLeft)
+        self.build_view = ExplodedView()
+        self.build_view.setToolTip(tr("The panels that are placed up to and including the step "
+                                      "that is selected, each moved clear of the others"))
+        side = QVBoxLayout()
+        side.addWidget(self.build_text)
+        side.addWidget(self.build_view, 1)
+        row = QHBoxLayout()
+        row.addWidget(self.build_list, 2)
+        row.addLayout(side, 3)
+        lay.addLayout(row, 1)
+        bottom = QHBoxLayout()
+        self.b_build_copy = QPushButton(tr("Copy steps"))
+        self.b_build_copy.setToolTip(tr("Put the build order on the clipboard, numbered, one "
+                                        "step per block of text"))
+        self.b_build_copy.clicked.connect(self._build_copy)
+        bottom.addWidget(self.b_build_copy)
+        bottom.addStretch(1)
+        lay.addLayout(bottom)
+        return page
+
     def _kit_design(self):
         """The design `speaker_kit` prices for this cabinet: a box is its own design, and a top
         is the woofer box it stands on - that is the wood of a top, the waveguide being printed
@@ -4992,6 +5167,64 @@ class SpeakerCabinetDialog(QDialog):
         else:
             self.kit_total.setText(tr("Total {money}").format(money=money))
         self.b_kit_copy.setEnabled(bool(rows))
+
+    def _show_build(self):
+        """The Build order page: one row per step of the assembly, the last one selected, so
+        the page opens on the drivers and the terminal plate.
+
+        The design is the one the Costs page works with - a top is built as its woofer box -
+        and a horn, which is no box of boards, gets the generic order `speaker_build` gives a
+        kind it does not index.  When the fields ask for no cabinet the page is cleared, like
+        the rest of them; an order that cannot be worked out says so and keeps the tab.
+        """
+        keep = self.build_list.currentRow()     # the step the user is reading stays on screen
+        self._build_steps = []
+        self.build_list.clear()
+        self.build_text.setText("")
+        self.build_view.set_solids((), tr("Nothing to draw yet."))
+        self.b_build_copy.setEnabled(False)
+        design = self._kit_design()
+        if design is None:
+            design = self._design          # a horn: no boards, but still an order to follow
+        if design is None:
+            return
+        try:
+            steps = speaker_build.steps(design)
+        except Exception:                  # the model must never crash the dialog
+            steps = []
+        if not steps:
+            self.build_text.setText(tr("There is no build order for this cabinet."))
+            return
+        self._build_steps = list(steps)
+        self._build_design = design
+        for step in steps:
+            self.build_list.addItem(QListWidgetItem(f'{step["n"]}. {step["title"]}'))
+        row = keep if 0 <= keep < len(steps) else len(steps) - 1
+        self.build_list.setCurrentRow(row)
+        self._show_step(row)
+        self.b_build_copy.setEnabled(True)
+
+    def _show_step(self, row: int):
+        """The text of one step of the build order and the exploded picture of the panels it
+        places; a row that is not there shows nothing."""
+        if not 0 <= row < len(self._build_steps):
+            self.build_text.setText("")
+            self.build_view.set_solids((), tr("Nothing to draw yet."))
+            return
+        step = self._build_steps[row]
+        self.build_text.setText(str(step["text"]))
+        try:
+            solids = speaker_build.exploded(self._build_design, int(step["n"]))
+        except Exception:                  # a step the design does not have: no picture
+            solids = []
+        self.build_view.set_solids(solids)
+
+    def _build_copy(self):
+        """Copy: the build order on the clipboard, numbered, one step per block of text."""
+        if not self._build_steps:
+            return
+        QApplication.clipboard().setText(speaker_build.steps_text(self._build_steps))
+        self._hint(tr("The build order is on the clipboard."))
 
     def _kit_price_edited(self, row: int, col: int):
         """The hand typed a price into the table: it takes the place of the price of that
@@ -5919,6 +6152,7 @@ class SpeakerCabinetDialog(QDialog):
         if not isinstance(design, (st.Design, shl.Design)):
             self._show_arrangement()      # a top has one box per branch and no stack to place
         self._show_costs()                # every kind is built from boards that cost something
+        self._show_build()                # and put together in an order that is fixed
         self._show_cuts(cuts)
         self._show_compare()
         self._show_parts()
@@ -6255,6 +6489,7 @@ class SpeakerCabinetDialog(QDialog):
         self._show_modes(None)
         self._show_arrangement()
         self._show_costs()
+        self._show_build()
         self._show_cuts([])
         self._show_compare()
         self._show_parts()

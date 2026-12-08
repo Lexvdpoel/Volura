@@ -38,7 +38,7 @@ from PySide6.QtGui import QColor, QImage  # noqa: E402
 from PySide6.QtWidgets import (QApplication, QDialog, QMessageBox)  # noqa: E402
 
 import volura.app as app_module  # noqa: E402
-from volura import (nesting, speaker_air as sa, speaker_array, speaker_baffle,  # noqa: E402
+from volura import (nesting, speaker_air as sa, speaker_array, speaker_baffle, speaker_build,
                     speaker_box, speaker_dialogs, speaker_hornload, speaker_kit,  # noqa: E402
                     speaker_modes, speaker_top, theme, window_sheet)
 from volura.settings import qsettings  # noqa: E402
@@ -1858,3 +1858,116 @@ def test_the_print_hardware_button_opens_the_small_dialog_and_keeps_its_values(
             small[0].feet.value(), small[0].foot_d.value(), small[0].foot_h.value()) == \
         (6, 50.0, 3.0, 2, 40.0, 15.0)
     close_dialogs(opened)
+
+
+# ------------------------------------------------------- the order to build it in
+
+def build_rows(dlg) -> list:
+    """The build order list as plain text, so a test can put it beside what the module says."""
+    return [dlg.build_list.item(r).text() for r in range(dlg.build_list.count())]
+
+
+def numbered(steps) -> list:
+    """The steps as the list shows them: the number and the title of every step."""
+    return [f'{step["n"]}. {step["title"]}' for step in steps]
+
+
+def test_the_build_page_lists_the_steps_of_the_cabinet(no_speaker_settings):
+    """The page is the build order of `speaker_build` for this cabinet: one row per step, the
+    last one - the drivers - selected, its text beside the exploded picture of the panels it
+    places, and the whole order ready for the clipboard."""
+    with speaker_dialog() as dlg:
+        dlg._set_data(dlg.box, "vented")
+        dlg._recompute()
+        assert dlg.result_tabs.isTabVisible(dlg._build_tab)
+        assert dlg.result_tabs.tabText(dlg._build_tab) == speaker_dialogs.tr("Build order")
+        steps = speaker_build.steps(dlg.design())
+        assert build_rows(dlg) == numbered(steps)
+        assert dlg.build_list.currentRow() == len(steps) - 1
+        assert dlg.build_text.text() == steps[-1]["text"]
+        assert len(dlg.build_view.solids) == len(speaker_box.design_panels(dlg.design()))
+        assert dlg.b_build_copy.isEnabled()
+
+
+def test_another_step_changes_the_text_and_the_picture(no_speaker_settings):
+    """Choosing a row shows that step and only that step: its text, and the panels placed up
+    to and including it - one panel for the first step, the whole box for the last."""
+    with speaker_dialog() as dlg:
+        dlg._set_data(dlg.box, "sealed")
+        dlg._recompute()
+        steps = speaker_build.steps(dlg.design())
+        last_text = dlg.build_text.text()
+        last_pixels = _pixels(dlg.build_view)
+        assert len(dlg.build_view.solids) == len(steps[-1]["panels"])
+        dlg.build_list.setCurrentRow(0)
+        assert dlg.build_text.text() == steps[0]["text"]
+        assert dlg.build_text.text() != last_text
+        assert len(dlg.build_view.solids) == len(steps[0]["panels"]) == 1
+        assert not np.array_equal(_pixels(dlg.build_view), last_pixels)
+
+
+def test_copy_puts_the_numbered_steps_on_the_clipboard(no_speaker_settings):
+    with speaker_dialog() as dlg:
+        dlg._set_data(dlg.box, "vented")
+        dlg._recompute()
+        QApplication.clipboard().setText("")
+        dlg.b_build_copy.click()
+        text = QApplication.clipboard().text()
+        assert text == speaker_build.steps_text(speaker_build.steps(dlg.design()))
+        assert text.splitlines()[0] == f'1. {speaker_build.steps(dlg.design())[0]["title"]}'
+
+
+def test_a_top_is_built_as_the_woofer_box_it_stands_on(no_speaker_settings):
+    """A two-way top is a woofer box with a waveguide on it, so its build order is the one of
+    that box - the design the Costs page works with - and not of the top itself."""
+    with speaker_dialog() as dlg:
+        dlg._set_data(dlg.box, speaker_dialogs.TOP_BOX)
+        dlg._recompute()
+        design = speaker_top.box_design(dlg.design())
+        steps = speaker_build.steps(design)
+        assert build_rows(dlg) == numbered(steps)
+        assert dlg.build_text.text() == steps[-1]["text"]
+        assert len(dlg.build_view.solids) == len(speaker_box.design_panels(design))
+
+
+def test_a_horn_gets_the_order_that_names_no_panel(no_speaker_settings):
+    """A horn has no panels `speaker_box` indexes, so the page shows the generic order of
+    `speaker_build` and no picture, rather than an empty list."""
+    with speaker_dialog() as dlg:
+        dlg._set_data(dlg.box, "front_horn")
+        dlg._recompute()
+        assert build_rows(dlg) == numbered(speaker_build.steps(dlg.design()))
+        assert dlg.build_view.solids == ()
+        assert dlg.b_build_copy.isEnabled()
+
+
+def test_a_cabinet_that_cannot_be_built_clears_the_build_page(no_speaker_settings):
+    with speaker_dialog() as dlg:
+        dlg._set_data(dlg.box, "vented")
+        dlg._recompute()
+        assert build_rows(dlg)
+        dlg._fail("no cabinet here")
+        assert build_rows(dlg) == []
+        assert dlg.build_text.text() == ""
+        assert dlg.build_view.solids == ()
+        assert not dlg.b_build_copy.isEnabled()
+
+
+def test_a_build_order_that_cannot_be_worked_out_says_so_and_keeps_the_tab(no_speaker_settings,
+                                                                           monkeypatch):
+    """The model must never crash the dialog: an order that raises leaves the page with a word
+    on it, and the tab stays where the hand can read it."""
+    def boom(design):
+        raise RuntimeError("no order today")
+
+    with speaker_dialog() as dlg:
+        dlg._set_data(dlg.box, "vented")
+        dlg._recompute()
+        monkeypatch.setattr(speaker_build, "steps", boom)
+        dlg._recompute()
+        assert dlg.result_tabs.isTabVisible(dlg._build_tab)
+        assert build_rows(dlg) == []
+        assert dlg.build_text.text() == speaker_dialogs.tr(
+            "There is no build order for this cabinet.")
+        assert dlg.build_view.solids == ()
+        assert not dlg.b_build_copy.isEnabled()

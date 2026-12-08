@@ -6102,4 +6102,104 @@ TRANSLATIONS = {
         'STEP-bestanden kunnen hier niet worden gelezen: de STEP-lezer (cascadio) ontbreekt.',
     'This STEP file could not be read: {error}': 'Dit STEP-bestand kon niet worden gelezen: {error}',
     'This STEP file could not be read.': 'Dit STEP-bestand kon niet worden gelezen.',
+
+
+    # the build order of a cabinet (volura/speaker_build.py)
+    'Braces': 'Verstevigingen',
+    'Back and sides': 'Achter en zijden',
+    'Inside the box': 'In de box',
+    'Damping and wiring': 'Demping en bekabeling',
+    'Front (baffle)': 'Front (voorbord)',
+    'Drivers and terminals': 'Luidsprekers en aansluiting',
+    'Close the walls of the cabinet, glue and screw every joint, and check the two diagonals '
+    'before the glue sets.':
+        'Sluit de wanden van de kast, lijm en schroef elke las vast, en meet de twee '
+        'diagonalen na voordat de lijm uithardt.',
+    'Glue and screw in the braces and any inner boards while the cabinet is still open.':
+        'Lijm en schroef de verstevigingen en eventuele binnenbladen erin, zolang de kast nog '
+        'open is.',
+    'Damp the walls - a lining of felt or foam, or loose fill where this kind asks for it - '
+    'before the front goes on.':
+        'Demp de wanden - een bekleding van vilt of schuim, of lose vulling waar dit soort dat '
+        'vraagt - voordat het front erop gaat.',
+    'Glue and screw the front on; the drivers are mounted after it.':
+        'Lijm en schroef het front erop; de luidsprekers komen er pas in nadat hij erzit.',
+    'Close the top of the cabinet, glued or screwed as this kind asks for it.':
+        'Maak de bovenkant van de kast dicht, gelijmd of geschroefd zoals dit soort dat vraagt.',
+    'Mount the drivers through their holes in the front and wire them to the terminal plate, in '
+    'phase.':
+        'Zet de luidsprekers door hun gaten in het front vast en sluit ze aan op het '
+        'aansluitplaatje, in fase.',
+    'Lay the {name} of the cut list flat on the bench: every other panel is placed against it.':
+        'Leg de {name} van de zaaglijst plat op de werkbank: elk ander paneel wordt ernaartoe '
+        'gezet.',
+    'Push the fingers of the {sides} and the {back} into the {bottom} and glue: the joints hold '
+    'by themselves. Before the glue sets, measure the two diagonals of the box - equal '
+    'diagonals are what makes it square.':
+        'Duw de vingers van de {sides} en de {back} in de {bottom} en lijm: de lassen houden '
+        'vanzelf. Meet voordat de lijm hard is de twee diagonalen van de box - gelijke '
+        'diagonalen maken hem rechthoekig.',
+    'Stand the {sides} and the {back} on the {bottom} and glue and screw them to it: one screw '
+    'every {step} mm along every edge, about {n} screws for the whole box. Before the glue '
+    'sets, measure the two diagonals of the box - equal diagonals are what makes it square.':
+        'Zet de {sides} en de {back} op de {bottom} en lijm en schroef ze eraan vast: één '
+        'schroef om de {step} mm langs elke rand, ongeveer {n} schroeven voor de hele box. Meet '
+        'voordat de lijm hard is de twee diagonalen van de box - gelijke diagonalen maken hem '
+        'rechthoekig.',
+    'Glue in the {names} now, while the box is still open: the braces keep the walls quiet, the '
+    'port panels close the duct and the plates carry the second drivers of an isobaric pair.':
+        'Lijm de {names} nu in, zolang de box nog open is: de verstevigingen houden de wanden '
+        'stil, de poortpanelen sluiten het kanaal af en de platen dragen de tweede '
+        'luidsprekers van een isobarisch paar.',
+    'Glue and screw in the {names} now, while the box is still open: the braces keep the walls '
+    'quiet, the port panels close the duct and the plates carry the second drivers of an '
+    'isobaric pair.':
+        'Lijm en schroef de {names} nu erin, zolang de box nog open is: de verstevigingen '
+        'houden de wanden stil, de poortpanelen sluiten het kanaal af en de platen dragen de '
+        'tweede luidsprekers van een isobarisch paar.',
+    'Damping first: {damp}. Now, while the box is open, run the wires from the opening of the '
+    'terminal plate in the {back} into the box; they are wired to the drivers in the last step.':
+        'Eerst dempen: {damp}. Nu, zolang de box open is, leg je de draden van de opening van '
+        'het aansluitplaatje in het paneel {back} de box in; ze worden in de laatste stap op de '
+        'luidsprekers aangesloten.',
+    ' What is cut in it: {note}.': ' Wat er in gesneden is: {note}.',
+    'Glue the {front} on: the drivers are bolted in through their seats in the last step, after '
+    'the box is closed.{cut}':
+        'Lijm het paneel {front} erop: de luidsprekers worden in de laatste stap door hun '
+        'zittingen geschroefd, nadat de box dicht is.{cut}',
+    'Glue and screw the {front} on: the drivers are bolted in through their seats in the last '
+    'step, after the box is closed.{cut}':
+        'Lijm en schroef het paneel {front} erop: de luidsprekers worden in de laatste stap '
+        'door hun zittingen geschroefd, nadat de box dicht is.{cut}',
+    'Drop the fixed {lid} into the top edges of the walls and glue it: a finger box has no '
+    'removable lid.':
+        'Laat het vaste {lid} in de bovenranden van de wanden vallen en lijm het: een box met '
+        'vingerlassen heeft geen afneembaar deksel.',
+    'Glue and screw the {lid} on: the design has no removable lid, so it is fixed like the rest '
+    'of the box.':
+        'Lijm en schroef het {lid} erop: het ontwerp heeft geen afneembaar deksel, dus het zit '
+        'vast als de rest van de box.',
+    'Bolt the {n} driver(s) into the seat(s) of the {front} and fix the terminal plate on the '
+    '{back}; wire every driver to it, in phase: cone out when the amplifier says plus.':
+        'Schroef de {n} luidspreker(s) in de zitting(en) van het paneel {front} en zet het '
+        'aansluitplaatje vast op het paneel {back}; sluit elke luidspreker daarop aan, in '
+        'fase: de kegel naar buiten als de versterker plus zegt.',
+    'There is no step {n} in this build order.':
+        'Er is geen stap {n} in deze opbouwvolgorde.',
+
+    # the build order page of the speaker dialog (volura/speaker_dialogs.py)
+    'Build order': 'Opbouwvolgorde',
+    'The steps of the assembly, in the order it is built; the last one mounts the drivers':
+        'De stappen van de opbouw, in de volgorde waarin hij wordt gebouwd; de laatste zet de '
+        'luidsprekers in',
+    'The panels that are placed up to and including the step that is selected, each moved clear '
+    'of the others':
+        'De panelen die tot en met de gekozen stap worden geplaatst, elk apart van de andere '
+        'gezet',
+    'Copy steps': 'Stappen kopiëren',
+    'Put the build order on the clipboard, numbered, one step per block of text':
+        'Zet de opbouwvolgorde op het klembord, genummerd, één stap per tekstblok',
+    'There is no build order for this cabinet.':
+        'Er is geen opbouwvolgorde voor deze kast.',
+    'The build order is on the clipboard.': 'De opbouwvolgorde staat op het klembord.',
 }
