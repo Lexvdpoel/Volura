@@ -6,6 +6,9 @@ What changed in each version of Volura. Downloads are on the
 ## Unreleased
 
 ### New
+- **Grille frame**: *Print hardware...* can print a frame for the grille cloth, sized to the
+  cabinet (in the recess of a recessed front, or over a flush front) and split into pieces that
+  fit your print bed, with pockets for 10 x 3 mm magnets that hold it to the baffle.
 - **Build order**: a new *Build order* tab lists the steps to put a box together - bottom, back
   and sides, braces and port, damping and wiring, front, lid, drivers - with the numbers of the
   design in every step and an exploded picture of the panels it adds. *Copy steps* puts them on
