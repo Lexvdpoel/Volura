@@ -220,6 +220,21 @@ class CamJob:
         self.tools.append(tool)
         return tool
 
+    def update_tool(self, tool_id, **changes) -> CamTool:
+        """A change of a cutter in the mill; the operations that use it are out of date after
+        it, because their toolpaths were cut with the old diameter or the old shape."""
+        tool = self.tool(tool_id)
+        if tool is None:
+            return None
+        known = set(tool.__dataclass_fields__)
+        for key, value in changes.items():
+            if key in known:
+                setattr(tool, key, value)
+        for op in self.operations:
+            if op.tool_id == tool_id:
+                op.stale = True
+        return tool
+
     def remove_tool(self, tool_id):
         """Take a cutter out of the mill; a cutter an operation still uses stays in it."""
         tool = self.tool(tool_id)

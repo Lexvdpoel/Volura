@@ -1,0 +1,374 @@
+"""The CAM workspace in the window: the job on the screen, over the model.
+
+`volura/cam_window.py` is where the job of `volura/cam_job.py` is changed: the stock, the
+cutters in the mill and the operations in the order they are cut. These tests open it on a
+box in the CNC tab, add a cutter and two passes through the same code the buttons use,
+compute in the background and check that the tree loses its stale marks, that a changed
+step-down marks only its own operation and stops the G-code from being saved, that the file
+written is the one `cam_job.gcode` gives, that moving, duplicating and removing change the
+tree and the job alike, that a cutter in use stays, that the job travels with the document
+and that closing the window takes the toolpaths away from the model.
+
+Run with:  python -m pytest tests/test_cam_window.py
+"""
+import os
+import sys
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import manifold3d as mf  # noqa: E402
+import pytest  # noqa: E402
+from PySide6.QtCore import QCoreApplication, Qt  # noqa: E402
+from PySide6.QtWidgets import QApplication  # noqa: E402
+
+from volura import app as app_module, cam_job, cam_window, fileio, ops, workspaces  # noqa: E402
+from volura.model import Document  # noqa: E402
+
+_app = QApplication.instance() or QApplication(sys.argv[:1])
+
+
+class FakeBox:
+    """The message boxes of the window, collected instead of shown."""
+
+    def __init__(self):
+        self.asked = []
+
+    def critical(self, *args, **kwargs):
+        self.asked.append(("critical",) + args[1:])
+
+    def information(self, *args, **kwargs):
+        self.asked.append(("information",) + args[1:])
+
+    def warning(self, *args, **kwargs):
+        self.asked.append(("warning",) + args[1:])
+
+
+class FakeSave:
+    """QFileDialog.getSaveFileName, answering with the path a test chose."""
+
+    def __init__(self, path):
+        self.path = str(path)
+
+    def getSaveFileName(self, *args, **kwargs):
+        return self.path, "G-code for a mill (*.nc *.gcode *.gc)"
+
+
+@pytest.fixture()
+def win(monkeypatch, tmp_path):
+    monkeypatch.setattr(app_module.errors, "log_dir", lambda: str(tmp_path))
+    monkeypatch.setattr(app_module, "autosave_path", lambda: str(tmp_path / "autosave.volura"))
+    box = FakeBox()
+    monkeypatch.setattr(app_module, "QMessageBox", box)
+    monkeypatch.setattr(cam_window, "QMessageBox", box)
+    w = app_module.MainWindow()
+    w.box = box
+    w.doc.dirty = False
+    QCoreApplication.processEvents()
+    yield w
+    w.doc.dirty = False
+    if getattr(w, "_cam_workspace", None) is not None:
+        w._cam_workspace.done(0)
+    w.close()
+
+
+def cnc_3d(w):
+    """The window in the CNC tab, with the model on the screen."""
+    w.set_workspace(workspaces.CNC)
+    w.set_mode("3d")
+    return w
+
+
+def box_model(w, size=(20.0, 20.0, 8.0)):
+    ops.group_from_manifold(w.doc, mf.Manifold.cube(size), "#88aacc", "Block")
+    return w
+
+
+def workspace(w, margin=12.0):
+    """The CAM workspace of the window on a model with one box, with a stock wider than it."""
+    box_model(w)
+    cw = w.cam_workspace()
+    assert cw is not None
+    cw.show()
+    select(cw, cw.tree.topLevelItem(0))
+    cw.s_margin.setValue(margin)
+    return cw
+
+
+def select(cw, item):
+    """Pick an item of the tree, the way a click does."""
+    cw.tree.setCurrentItem(item)
+
+
+def op_item(cw, index):
+    """The tree item of the operation with this place in the job."""
+    return cw.tree.topLevelItem(2).child(index)
+
+
+def names(cw):
+    """What the operations of the tree are called, without the "!" of the stale ones."""
+    tree = cw.tree.topLevelItem(2)
+    return [tree.child(i).text(0).removeprefix("! ") for i in range(tree.childCount())]
+
+
+def marks(cw):
+    """The text of every operation in the tree, with the "!" where there is one."""
+    tree = cw.tree.topLevelItem(2)
+    return [tree.child(i).text(0) for i in range(tree.childCount())]
+
+
+def computed(cw):
+    """The workspace with every operation that is on computed over the model."""
+    job = cw.compute()
+    assert job.wait(), job.error
+    assert job.error is None, job.error
+    return cw
+
+
+def job_of(cw):
+    """A job of the workspace: a flat 6 mm cutter, roughing and then finishing."""
+    flat = cw.add_cutter("flat", 6.0, "6 mm")
+    rough = cw.add_operation(cam_job.ROUGH_3D)
+    finish = cw.add_operation(cam_job.FINISH_3D)
+    assert flat.diameter == 6.0 and flat.kind == "flat"
+    assert [op.kind for op in cw.job.operations] == [cam_job.ROUGH_3D, cam_job.FINISH_3D]
+    return rough, finish
+
+
+# ------------------------------------------------------------------ the command
+
+def test_the_command_is_only_there_in_the_cnc_tab_with_the_model(win):
+    assert not win.a_cam_workspace.isVisible()
+    cnc_3d(win)
+    assert win.a_cam_workspace.isVisible()
+    win.set_mode("2d")
+    assert not win.a_cam_workspace.isVisible()
+    win.set_mode("3d")
+    win.set_workspace(workspaces.DESIGN)
+    assert not win.a_cam_workspace.isVisible()
+
+
+def test_the_command_opens_one_workspace_and_lets_it_go(win):
+    cnc_3d(win)
+    box_model(win)
+    first = win.cam_workspace()
+    assert win._cam_workspace is first
+    assert win.cam_workspace() is first
+    first.done(0)
+    assert win._cam_workspace is None
+
+
+# ------------------------------------------------------------------ the tree and the job
+
+def test_the_tree_has_the_stock_the_cutters_and_the_operations(win):
+    cnc_3d(win)
+    box_model(win)
+    cw = win.cam_workspace()
+    cw.show()
+    top = cw.tree.topLevelItem
+    assert [top(i).text(0) for i in range(cw.tree.topLevelItemCount())] == \
+        ["Stock", "Cutters", "Operations"]
+    rough, finish = job_of(cw)
+    assert cw.tree.topLevelItem(1).childCount() == 1
+    assert names(cw) == [rough.name, finish.name]
+    assert marks(cw) == ["! " + rough.name, "! " + finish.name]   # nothing is computed yet
+    assert cw.job.operations[0].tool_id == cw.job.tools[0].id
+
+
+def test_compute_gives_toolpaths_and_no_stale_mark(win):
+    cnc_3d(win)
+    cw = workspace(win)
+    rough, finish = job_of(cw)
+    assert not cw.b_save.isEnabled()
+    computed(cw)
+    assert rough.result and rough.result["paths"]
+    assert finish.result and finish.result["paths"]
+    assert marks(cw) == [rough.name, finish.name]
+    assert cw.b_save.isEnabled()
+    assert "cutting" in cw.summary.text()
+    select(cw, op_item(cw, 0))
+    assert len(win.view.overlay_lines) == len(rough.result["paths"])
+
+
+def test_changing_the_step_down_marks_only_that_operation(win):
+    cnc_3d(win)
+    cw = workspace(win)
+    rough, finish = job_of(cw)
+    computed(cw)
+    select(cw, op_item(cw, 0))
+    cw.o_step_down.setValue(1.0)
+    assert rough.params["step_down"] == 1.0
+    assert rough.stale and not finish.stale
+    assert marks(cw) == ["! " + rough.name, finish.name]
+    assert not cw.b_save.isEnabled()
+    computed(cw)
+    assert marks(cw) == [rough.name, finish.name]
+    assert cw.b_save.isEnabled()
+
+
+def test_the_stock_marks_every_operation_and_the_cutter_the_ones_that_use_it(win):
+    cnc_3d(win)
+    cw = workspace(win)
+    rough, finish = job_of(cw)
+    computed(cw)
+    select(cw, cw.tree.topLevelItem(0))
+    cw.s_margin.setValue(20.0)
+    assert cw.job.stock.margin == 20.0 and rough.stale and finish.stale
+    computed(cw)
+    select(cw, cw.tree.topLevelItem(1).child(0))
+    cw.t_diameter.setValue(4.0)
+    assert cw.job.tools[0].diameter == 4.0 and rough.stale and finish.stale
+
+
+def test_the_tick_of_an_operation_switches_it_off(win):
+    cnc_3d(win)
+    cw = workspace(win)
+    rough, finish = job_of(cw)
+    computed(cw)
+    op_item(cw, 1).setCheckState(0, Qt.Unchecked)
+    assert finish.enabled is False and rough.enabled is True
+    assert names(cw) == [rough.name, finish.name]        # off, but still in the job
+    assert cam_job.gcode(cw.job).count("; " + finish.name) == 0
+    assert cw.b_save.isEnabled()
+
+
+def test_up_down_duplicate_and_remove_change_the_tree_and_the_job(win):
+    cnc_3d(win)
+    cw = workspace(win)
+    rough, finish = job_of(cw)
+    select(cw, op_item(cw, 1))
+    assert cw.move_up()
+    assert [op.id for op in cw.job.operations] == [finish.id, rough.id]
+    assert names(cw) == [finish.name, rough.name]
+    assert not cw.move_up()                       # it is the first one now
+    copy = cw.duplicate()
+    assert copy is not None and copy.kind == cam_job.FINISH_3D and copy.stale
+    assert len(cw.job.operations) == 3 and cw.tree.topLevelItem(2).childCount() == 3
+    assert names(cw)[1] == f"{finish.name} (copy)"
+    assert cw.remove()
+    assert len(cw.job.operations) == 2 and cw.tree.topLevelItem(2).childCount() == 2
+
+
+def test_a_cutter_an_operation_uses_stays_and_says_why(win):
+    cnc_3d(win)
+    cw = workspace(win)
+    rough, finish = job_of(cw)
+    select(cw, cw.tree.topLevelItem(1).child(0))
+    assert not cw.remove()
+    assert cw.job.tool(rough.tool_id) is not None
+    assert win.box.asked and win.box.asked[-1][0] == "warning"
+    assert "6 mm" in win.box.asked[-1][2]
+    select(cw, op_item(cw, 0))
+    assert cw.remove()
+    select(cw, cw.tree.topLevelItem(1).child(0))
+    assert not cw.remove()                       # the finishing pass still uses it
+    select(cw, op_item(cw, 0))
+    assert cw.remove()
+    select(cw, cw.tree.topLevelItem(1).child(0))
+    assert cw.remove()
+    assert cw.job.tools == []
+    assert cw.tree.topLevelItem(1).childCount() == 0
+
+
+# ------------------------------------------------------------------ the result
+
+def test_saving_writes_the_gcode_of_the_job(win, tmp_path, monkeypatch):
+    cnc_3d(win)
+    cw = workspace(win)
+    job_of(cw)
+    computed(cw)
+    path = tmp_path / "job.nc"
+    monkeypatch.setattr(cam_window, "QFileDialog", FakeSave(path))
+    assert cw.save() == str(path)
+    assert path.read_text(encoding="utf-8") == cam_job.gcode(win.doc.cam)
+    assert str(path) in win.hint.text()
+
+
+def test_saving_is_refused_while_something_is_stale(win, tmp_path, monkeypatch):
+    cnc_3d(win)
+    cw = workspace(win)
+    job_of(cw)
+    computed(cw)
+    cw.job.set_param(cw.job.operations[0].id, "step_down", 1.5)
+    cw.refresh()
+    assert not cw.can_save() and not cw.b_save.isEnabled()
+    monkeypatch.setattr(cam_window, "QFileDialog", FakeSave(tmp_path / "never.nc"))
+    assert cw.save() is None
+    assert not (tmp_path / "never.nc").exists()
+
+
+# ------------------------------------------------------------------ the document
+
+def test_an_edit_makes_the_document_dirty_and_a_save_keeps_the_job(win, tmp_path):
+    cnc_3d(win)
+    cw = workspace(win)
+    rough, _finish = job_of(cw)
+    assert win.doc.dirty
+    path = str(tmp_path / "job.volura")
+    fileio.save_document(win.doc, path)
+    other = Document()
+    fileio.load_document(other, path)
+    assert cam_job.to_dict(other.cam) == cam_job.to_dict(win.doc.cam)
+    assert other.cam.operations[0].name == rough.name
+
+
+def test_an_empty_job_can_be_opened_and_computed(win):
+    cnc_3d(win)
+    box_model(win)
+    cw = win.cam_workspace()
+    cw.show()
+    assert cw.job.tools == [] and cw.job.operations == []
+    assert not cw.b_save.isEnabled() and cw.can_save() is False
+    assert cw.summary.text() == "Nothing is computed yet."
+    computed(cw)                       # nothing to compute: no note, no paths, no crash
+    assert win.view.overlay_lines == []
+    assert cw.move_up() is False and cw.duplicate() is None and cw.remove() is False
+
+
+def test_an_operation_without_a_cutter_says_so_and_stays(win):
+    cnc_3d(win)
+    cw = workspace(win)
+    op = cw.add_operation(cam_job.ROUGH_3D)
+    op.tool_id = 99
+    job = cw.compute()
+    assert job.wait() and job.error is None, job.error
+    assert cw.job.operation(op.id).stale
+    assert "cutter" in cw.summary.text()
+    assert not cw.b_save.isEnabled()
+
+
+def test_a_2_5d_operation_of_an_empty_worksheet_says_so(win):
+    cnc_3d(win)
+    cw = workspace(win)
+    op = cw.add_operation(cam_job.MILL_2D)
+    assert op.kind == cam_job.MILL_2D and cw.o_compensate is not None
+    job = cw.compute()
+    assert job.wait() and job.error is None, job.error
+    assert cw.job.operation(op.id).stale
+    assert "worksheet" in cw.summary.text()
+    assert win.view.overlay_lines == []
+
+
+# ------------------------------------------------------------------ closing and the preview
+
+def test_closing_the_workspace_clears_the_preview(win):
+    cnc_3d(win)
+    cw = workspace(win)
+    job_of(cw)
+    computed(cw)
+    assert win.view.overlay_lines
+    cw.done(0)
+    assert win.view.overlay_lines == []
+    assert cw._closed
+
+
+def test_the_preview_shows_the_selected_operation_or_all_of_them(win):
+    cnc_3d(win)
+    cw = workspace(win)
+    rough, finish = job_of(cw)
+    computed(cw)
+    select(cw, op_item(cw, 0))
+    assert len(win.view.overlay_lines) == len(rough.result["paths"])
+    cw.b_show_all.setChecked(True)
+    assert len(win.view.overlay_lines) == (len(rough.result["paths"])
+                                          + len(finish.result["paths"]))

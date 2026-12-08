@@ -57,6 +57,7 @@ from .part_dialogs import (BrailleLabelDialog, CableClipDialog, HingeDialog, Kno
                            LabelPlateDialog, ProjectBoxDialog, SpurGearDialog, StandoffDialog,
                            Text3DDialog)
 from .mill3d_dialog import Mill3DDialog
+from .cam_window import CamWorkspace
 from .settings import qsettings
 from .sheet_dialogs import (AutoArrangeDialog, BoxJointDialog, DogboneCornersDialog, EXPORT_EXT,
                             EXPORT_FILTERS,
@@ -2616,6 +2617,7 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
         self._busy = False          # a background job is reading the model: keep it still
         self.plate_choice = plates.ALL   # the plate the view shows; ALL is every plate at once
         self._mill3d_dialog = None   # the 3D mill dialog, open beside the model
+        self._cam_workspace = None   # the CAM workspace, open beside the model
         self._printer_status = None   # what the printers on the network are doing
         self._bed_mesh = None         # how flat the bed of a Klipper printer is
         self._print_queue = None      # the prints that wait for a free printer
@@ -2991,6 +2993,7 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
             bar.setIconSize(QSize(20, 20))
             bar.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
             bar.addAction(self.a_mill3d)
+            bar.addAction(self.a_cam_workspace)
             self.addToolBarBreak(Qt.TopToolBarArea)
             self.addToolBar(Qt.TopToolBarArea, bar)
         return bar
@@ -3485,6 +3488,11 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                           tr("Rough and finish the 3D model on a mill, also on both sides "
                              "of a 4th axis that is turned by hand"))
         self.a_mill3d.setVisible(False)     # the tab says where it belongs
+        self.a_cam_workspace = A(tr("CAM Workspace…"),
+                                 lambda checked=False: self.cam_workspace(), None, None, False,
+                                 tr("The stock, the cutters and the passes of a mill job, kept "
+                                    "with the model"))
+        self.a_cam_workspace.setVisible(False)     # the tab says where it belongs
         self.a_sheet_to_model = A(tr("Parts to &3D Model"), self.sheet_to_model, None, "to_model",
                                   False, tr("Put what is cut into the 3D model as plates with the "
                                             "sheet thickness"))
@@ -4461,6 +4469,8 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
             self.tb_mill3d.hide()
         if getattr(self, "a_mill3d", None) is not None:
             self.a_mill3d.setVisible(milling)
+        if getattr(self, "a_cam_workspace", None) is not None:
+            self.a_cam_workspace.setVisible(milling)
         bar = getattr(self, "tb_print", None)
         if bar is None or self.mode != "3d":
             return
@@ -5825,6 +5835,22 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
         dlg.raise_()
         dlg.activateWindow()
         return dlg
+
+    def cam_workspace(self):
+        """CNC > CAM Workspace…: the job of the mill - the stock, the cutters, the passes.
+
+        Modeless like the 3D mill dialog, because the toolpaths are drawn over the model and
+        one wants to walk around them while the window is still open. The job it works on is
+        the one of the document (`doc.cam`), so it is saved with the model; an empty model is
+        no reason to keep the window away, because a 2.5D operation mills the worksheet.
+        """
+        win = getattr(self, "_cam_workspace", None)
+        if win is None:
+            win = self._cam_workspace = CamWorkspace(self)
+        win.show()
+        win.raise_()
+        win.activateWindow()
+        return win
 
     def _export_parts_async(self, kind):
         """Export the printable parts in the background: prepare, ask, write.

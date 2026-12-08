@@ -425,7 +425,7 @@ TRANSLATIONS = {
     'Cut and Join...': 'Snijden en verbinden…',
     'Cut away the other side of the plane': 'De andere kant van het vlak wegsnijden',
     'Cut failed: {error}': 'Snijden mislukt: {error}',
-    'Cutter': 'Freest',
+    'Cutter': 'Frees',
     'Cut it and use the slot that holds the sheet best: its offset goes into the kerf or the finger width.': 'Snijd hem en gebruik de sleuf die de plaat het beste vasthoudt: die afwijking gaat in de kerf of de vingerbreedte.',
     'Cut the model at a plane and make pins, holes or a dovetail': 'Snijd het model door op een vlak en maak pennen, gaten of een zwaluwstaart',
     'Cut the view open with a plane you can move; the model itself stays as it is': 'Snijd de weergave open met een vlak dat je verplaatst; het model zelf blijft zoals het is',
@@ -6231,4 +6231,55 @@ TRANSLATIONS = {
     'There is no build order for this cabinet.':
         'Er is geen opbouwvolgorde voor deze kast.',
     'The build order is on the clipboard.': 'De opbouwvolgorde staat op het klembord.',
+
+    # the CAM workspace (volura/cam_window.py)
+    'CAM Workspace': 'CAM-werkruimte',
+    'CAM Workspace…': 'CAM-werkruimte…',
+    'The stock, the cutters and the passes of a mill job, kept with the model':
+        'Het materiaal, de freesen en de gangen van een frees taak, bewaard bij het model',
+    'The job is kept with the model. A number you change marks the operations that use it out '
+    'of date, and Compute runs them again over the model.':
+        'De taak wordt bij het model bewaard. Een getal dat je verandert maakt de bewerkingen '
+        'die het gebruikt verouderd, en Berekenen rekent ze opnieuw over het model uit.',
+    'Stock': 'Materiaal',
+    'Cutters': 'Freesen',
+    'Zero of the stock': 'Nulpunt van het materiaal',
+    'Box around the model': 'Blok om het model',
+    'Box of its own': 'Blok op maat',
+    'Top corner over the model': 'Bovenhoek op het model',
+    'Top middle over the model': 'Bovenmidden op het model',
+    'Size {side}': 'Maat {side}',
+    'Rough 3D': '3D ruw frezen',
+    'Finish 3D': '3D afwerken',
+    '2.5D from the worksheet': '2.5D vanaf het werkblad',
+    'Flutes': 'Sneden',
+    'The kind of an operation is fixed when it is made.':
+        'Het soort van een bewerking is vast als je hem maakt.',
+    'All parts': 'Alle onderdelen',
+    'Compensate': 'Compenseren',
+    'Add cutter': 'Frees toevoegen',
+    'Add operation': 'Bewerking toevoegen',
+    'Duplicate': 'Dupliceren',
+    'A cutter in the mill, with the numbers you give it':
+        'Een frees in de machine, met de getallen die je haar geeft',
+    'A pass over the model or over the worksheet': 'Een gang over het model of over het werkblad',
+    'A copy of the selected operation, right behind it':
+        'Een kopie van de geselecteerde bewerking, direct erachter',
+    'One place earlier in the job': 'Een plaats eerder in de taak',
+    'One place later in the job': 'Een plaats later in de taak',
+    'The selected operation or cutter out of the job':
+        'De geselecteerde bewerking of frees uit de taak',
+    'Follow the model with every cutter that is on':
+        'Volg het model met elke frees die aanstaat',
+    'Show all': 'Alles tonen',
+    'The paths of every operation over the model, not only of the one that is selected':
+        'De paden van elke bewerking over het model, niet alleen van degene die je selecteerde',
+    '{kind} cutter, {d} mm, {n} flutes': '{kind} frees, {d} mm, {n} sneden',
+    '! {name}': '! {name}',
+    'About {t} of cutting, {cut} m of path': 'Ongeveer {t} snijden, {cut} m pad',
+    '{name}: {t}': '{name}: {t}',
+    'Some operations are out of date; compute them again.':
+        'Sommige bewerkingen zijn verouderd; reken ze opnieuw uit.',
+    'The toolpaths of the job are computed.':
+        'De gereedschapspaden van de taak zijn uitgerekend.',
 }

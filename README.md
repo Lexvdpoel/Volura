@@ -1081,6 +1081,15 @@ gets for free.
   about X, the mill stops with `G0 A180` and waits for you to turn the part, and the other
   side is milled from the top; that choice only appears for a machine whose preset has four
   axes
+- **CAM workspace**: the *CNC* tab in 3D also has *CAM Workspace…*, a window on top of the
+  job itself: the **stock**, the **cutters** in the mill and the **operations** in the order
+  they are cut, each with a tick to switch it off and a **!** when its toolpaths are no
+  longer the ones of the model. Change a number on the right and only the operations that
+  use it are marked out of date; **Compute** runs them all again in the background, draws
+  the paths of the selected operation over the model (or all of them with *Show all*) and
+  **Save G-code…** writes the whole job as one program, with an `M6 T<n>` where the cutter
+  changes. The job travels with the .volura file; the toolpaths are computed again from the
+  model every time
 - **Laser controller**: Laser and Mill > *Laser Controller…* puts the board on the screen
   instead of in a file: the serial port, where the head is, a jog pad, the origin of the
   work under the head, feed and power overrides while it cuts, and the job of the worksheet
