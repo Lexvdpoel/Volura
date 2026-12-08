@@ -884,7 +884,9 @@ class PrintMixin:
         `options` carries the counts and the sizes - ``corners`` and ``feet`` (0 to 8 each) and
         ``cups`` (0 to 4), ``edge`` and ``wall`` for the corner protectors, ``foot_d`` and
         ``foot_h`` for the feet, ``cup_w``, ``cup_h`` and ``cup_d`` for the handle cups, which
-        take their wall from ``wall``, and ``name``, the name of the cabinet they belong to.
+        take their wall from ``wall``, ``grille`` with ``grille_w``, ``grille_h``, ``grille_bar``
+        and ``grille_t`` for the pieces of a grille frame, and ``name``, the name of the cabinet
+        they belong to.
         Every part is built once in the background, like the hinge, and laid out on the free bed
         10 mm to the right of what is already in the model, 5 mm apart, wrapping into a new row
         when the bed width is reached, each standing on `z = 0`. Parts that do not fit are left
@@ -897,7 +899,14 @@ class PrintMixin:
         n_corners = min(8, max(0, int(options.get("corners") or 0)))
         n_feet = min(8, max(0, int(options.get("feet") or 0)))
         n_cups = min(4, max(0, int(options.get("cups") or 0)))
-        if not n_corners and not n_feet and not n_cups:
+        n_grille = min(1, max(0, int(options.get("grille") or 0)))
+        grille_w = float(options.get("grille_w") or 0.0)
+        grille_h = float(options.get("grille_h") or 0.0)
+        if n_grille and (grille_w <= 0.0 or grille_h <= 0.0):
+            n_grille = 0                     # no cabinet to size the frame to
+        grille_bar = float(options.get("grille_bar", 20.0))
+        grille_t = float(options.get("grille_t", 8.0))
+        if not n_corners and not n_feet and not n_cups and not n_grille:
             self.view.set_status(tr("There are no corner protectors or feet to print."))
             return None
         edge = float(options.get("edge", 40.0))
@@ -921,14 +930,14 @@ class PrintMixin:
                     raise ValueError(tr("the result is not a valid volume"))
                 kinds.append(("{n} corner protector", "{n} corner protectors",
                               "{name} corner protector", "{name} corner protectors",
-                              n_corners, m))
+                              [m] * n_corners))
             if n_feet:
                 report(0.3, tr("Building the feet…"))
                 m = cabinet_hardware.foot(diameter=foot_d, height=foot_h)
                 if m.status() != mf.Error.NoError or m.is_empty():
                     raise ValueError(tr("the result is not a valid volume"))
                 kinds.append(("{n} foot", "{n} feet", "{name} foot", "{name} feet",
-                              n_feet, m))
+                              [m] * n_feet))
             if n_cups:
                 report(0.5, tr("Building the handle cups…"))
                 m = cabinet_hardware.handle_cup(width=cup_w, height=cup_h, depth=cup_d,
@@ -937,18 +946,28 @@ class PrintMixin:
                     raise ValueError(tr("the result is not a valid volume"))
                 kinds.append(("{n} handle cup", "{n} handle cups",
                               "{name} handle cup", "{name} handle cups",
-                              n_cups, m))
+                              [m] * n_cups))
+            if n_grille:
+                report(0.6, tr("Building the grille frame…"))
+                pieces = cabinet_hardware.grille_frame(grille_w, grille_h, bar=grille_bar,
+                                                       thickness=grille_t, bed=(bx, by))
+                for _name, m in pieces:
+                    if m.status() != mf.Error.NoError or m.is_empty():
+                        raise ValueError(tr("the result is not a valid volume"))
+                kinds.append(("{n} grille frame piece", "{n} grille frame pieces",
+                              "{name} grille frame", "{name} grille frame",
+                              [m for _name, m in pieces]))
             placed, skipped = [], 0
             x, y, row_h = x_start, 0.0, 0.0
-            total = n_corners + n_feet + n_cups
+            total = sum(len(solids) for _one, _many, _g1, _g2, solids in kinds)
             made = 0
-            for one, many, g_one, g_many, count, m in kinds:
-                b = np.asarray(m.bounding_box(), dtype=float)
-                lo, hi = b[:3], b[3:]
-                w, d = float(hi[0] - lo[0]), float(hi[1] - lo[1])
-                for _i in range(count):
+            for one, many, g_one, g_many, solids in kinds:
+                for m in solids:
                     made += 1
                     report(0.5 + 0.4 * made / max(1, total), tr("Laying the parts out…"))
+                    b = np.asarray(m.bounding_box(), dtype=float)
+                    lo, hi = b[:3], b[3:]
+                    w, d = float(hi[0] - lo[0]), float(hi[1] - lo[1])
                     if x > x_start and x + w > bx:
                         # the row is full: the next part starts a new one
                         x, y, row_h = x_start, y + row_h + gap, 0.0
@@ -963,15 +982,16 @@ class PrintMixin:
 
         def done(result):
             kinds, placed, skipped = result
+            n_asked = sum(len(solids) for _one, _many, _g1, _g2, solids in kinds)
             if not placed:
                 self.view.set_status(trn(
                     "{n} part did not fit on the bed; nothing was added.",
                     "{n} parts did not fit on the bed; nothing was added.",
-                    n_corners + n_feet + n_cups).format(n=n_corners + n_feet + n_cups))
+                    n_asked).format(n=n_asked))
                 return
             doc.checkpoint()                # one undo takes all the hardware away again
             groups = []
-            for one, many, g_one, g_many, _count, _m in kinds:
+            for one, many, g_one, g_many, _solids in kinds:
                 mans = [man for lab, man in placed if lab == one]
                 if not mans:
                     continue
@@ -984,7 +1004,9 @@ class PrintMixin:
             doc.set_selection([("g", g.id, g.id) for _one, _many, _n, g in groups])
             doc.notify()
             bits = [trn(one, many, n).format(n=n) for one, many, n, _g in groups]
-            if len(bits) > 2:
+            if len(bits) > 3:
+                text = tr("{a} and {b} added.").format(a=", ".join(bits[:-1]), b=bits[-1])
+            elif len(bits) > 2:
                 text = tr("{a}, {b} and {c} added.").format(a=bits[0], b=bits[1], c=bits[2])
             elif len(bits) > 1:
                 text = tr("{a} and {b} added.").format(a=bits[0], b=bits[1])

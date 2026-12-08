@@ -41,7 +41,7 @@ from . import (background, cabinet_hardware, port_flow_run as pfr, port_flow_win
                speaker_dsp as sdsp, speaker_horn as sh, speaker_hornload as shl, speaker_kit,
                speaker_measure as smeas, speaker_modes as sm, speaker_optimize,
                speaker_schematic, speaker_sketch, speaker_top as st, theme)
-from .i18n import tr
+from .i18n import tr, trn
 from .panels import note, swatch
 from .settings import flag, qsettings
 from .brand_combo import BRAND_ROLE, OWN_ROLE, SIZE_ROLE, BrandCombo
@@ -3490,7 +3490,8 @@ class DspPage(QWidget):
 HW_RANGES = {"corners": (8.0, 0.0, 8.0), "edge": (40.0, 10.0, 300.0), "wall": (3.0, 1.0, 10.0),
              "feet": (4.0, 0.0, 8.0), "foot_d": (40.0, 10.0, 300.0), "foot_h": (12.0, 2.0, 100.0),
              "cups": (2.0, 0.0, 4.0), "cup_w": (120.0, 10.0, 300.0), "cup_h": (80.0, 10.0, 300.0),
-             "cup_d": (40.0, 2.0, 100.0)}
+             "cup_d": (40.0, 2.0, 100.0), "grille": (0.0, 0.0, 1.0),
+             "grille_bar": (20.0, 5.0, 60.0), "grille_t": (8.0, 3.0, 30.0)}
 
 
 def hardware_options() -> dict:
@@ -3512,12 +3513,16 @@ class CabinetHardwareDialog(QDialog):
     handle cups from 0 to 4, the leg of a corner protector is the edge of the box corner that it
     caps, a foot is the puck that the cabinet stands on, and a handle cup is the recessed handle
     that sits in a hole sawn in a side panel - under its fields the dialog says the size of that
-    hole. The values come back from the settings under the ``speaker_`` prefix, so they stay with
-    the choices of the cabinet dialog itself.
+    hole - and a grille frame is the frame the acoustic cloth is stretched over, split into pieces
+    that fit the bed and sized to the front of the cabinet. The values come back from the
+    settings under the ``speaker_`` prefix, so they stay with the choices of the cabinet dialog
+    itself.
     """
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, design=None, bed=None):
         super().__init__(parent)
+        self.cabinet_design = design
+        self._bed = (220.0, 220.0) if bed is None else (float(bed[0]), float(bed[1]))
         o = hardware_options()
         self.setWindowTitle(tr("Print cabinet hardware"))
         form = QFormLayout()
@@ -3548,6 +3553,16 @@ class CabinetHardwareDialog(QDialog):
         self.cup_d = self._mm("cup_d", o["cup_d"])
         self.cup_d.setToolTip(tr("How deep the cup of a handle cup reaches into the panel"))
         self.cup_note = note("")
+        self.grille = QCheckBox()
+        self.grille.setChecked(bool(o["grille"]))
+        self.grille.setToolTip(tr("Print a frame for acoustic cloth in front of the drivers"))
+        self.grille_bar = self._mm("grille_bar", o["grille_bar"])
+        self.grille_bar.setToolTip(tr("The width of the bars of the grille frame"))
+        self.grille_t = self._mm("grille_t", o["grille_t"])
+        self.grille_t.setToolTip(tr("The thickness of the bars of the grille frame"))
+        self.grille_note = note("")
+        for box in (self.grille_bar, self.grille_t):
+            box.valueChanged.connect(self._grille_note)
         for box in (self.cup_w, self.cup_h, self.wall):
             box.valueChanged.connect(self._cup_note)
         form.addRow(tr("Corner protectors"), self.corners)
@@ -3561,7 +3576,12 @@ class CabinetHardwareDialog(QDialog):
         form.addRow(tr("Height"), self.cup_h)
         form.addRow(tr("Depth"), self.cup_d)
         form.addRow(self.cup_note)
+        form.addRow(tr("Grille frame"), self.grille)
+        form.addRow(tr("Bar width"), self.grille_bar)
+        form.addRow(tr("Thickness"), self.grille_t)
+        form.addRow(self.grille_note)
         self._cup_note()
+        self._grille_note()
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
@@ -3587,13 +3607,35 @@ class CabinetHardwareDialog(QDialog):
         self.cup_note.setText(tr("Saw a hole of {w} x {h} mm for each handle").format(
             w=f"{w:g}", h=f"{h:g}"))
 
+    def _grille_note(self, *_args):
+        """The size of the frame for this cabinet and where the magnets go, under the fields: it
+        follows the cabinet of the dialog, the bar width and the bed."""
+        if self.cabinet_design is None:
+            self.grille_note.setText("")
+            return
+        w, h, where = cabinet_hardware.grille_size(self.cabinet_design)
+        n = len(cabinet_hardware.grille_split(w, h, self.grille_bar.value(), self._bed))
+        text = trn("Frame {w} x {h} mm in {n} piece.",
+                   "Frame {w} x {h} mm in {n} pieces.", n).format(w=round(w), h=round(h), n=n)
+        self.grille_note.setText(f"{text} {where}")
+
+    def grille_size(self) -> dict:
+        """The size of the frame for this cabinet, as ``make_cabinet_hardware`` wants it; empty
+        when there is no cabinet to size it to."""
+        if self.cabinet_design is None:
+            return {}
+        w, h, _where = cabinet_hardware.grille_size(self.cabinet_design)
+        return {"grille_w": w, "grille_h": h}
+
     def values(self) -> dict:
         """What stands in the fields, as ``make_cabinet_hardware`` wants it."""
         return {"corners": int(self.corners.value()), "edge": self.edge.value(),
                 "wall": self.wall.value(), "feet": int(self.feet.value()),
                 "foot_d": self.foot_d.value(), "foot_h": self.foot_h.value(),
                 "cups": int(self.cups.value()), "cup_w": self.cup_w.value(),
-                "cup_h": self.cup_h.value(), "cup_d": self.cup_d.value()}
+                "cup_h": self.cup_h.value(), "cup_d": self.cup_d.value(),
+                "grille": int(self.grille.isChecked()), "grille_bar": self.grille_bar.value(),
+                "grille_t": self.grille_t.value()}
 
 
 class SpeakerCabinetDialog(QDialog):
@@ -6865,7 +6907,11 @@ class SpeakerCabinetDialog(QDialog):
         The values stay with the choices of this dialog, under the settings that start with
         ``speaker_``; OK puts the parts in the window, when there is a window to put them in.
         """
-        dlg = CabinetHardwareDialog(self)
+        settings = getattr(self.win, "settings", None)
+        bed = getattr(settings, "bed_size", None)
+        dlg = CabinetHardwareDialog(self, self.design(),
+                                    bed=None if bed is None
+                                    else tuple(float(v) for v in bed[:2]))
         if dlg.exec() != QDialog.Accepted:
             return
         o = dlg.values()
@@ -6875,7 +6921,7 @@ class SpeakerCabinetDialog(QDialog):
         q.sync()
         make = getattr(self.win, "make_cabinet_hardware", None)
         if make is not None:
-            make(dict(o, name=self.windowTitle()))
+            make(dict(o, name=self.windowTitle(), **dlg.grille_size()))
 
     # ------------------------------------------------------------------ closing
     def done(self, result):

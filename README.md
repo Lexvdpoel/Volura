@@ -1023,7 +1023,8 @@ gets for free.
   follow it, with the chain also drawn as the biquads of a DSP play it at 44.1, 48 or 96 kHz and
   written out as a biquad list, a file for a miniDSP or a configuration for Equalizer APO;
   *Print hardware…* beside *Preview in 3D* asks how many corner protectors, feet and recessed
-  handle cups the cabinet gets and how big they are, and lays them on the print bed next to the
+  handle cups the cabinet gets, how big they are and whether it gets a grille frame for acoustic
+  cloth, split into pieces that fit the bed, and lays them on the print bed next to the
   model, as many as fit (Draw > *Speaker Cabinet…*)
 - **Living hinges**: fill a selected rectangle with staggered slits, so plywood or MDF
   bends there when it is cut

@@ -1,4 +1,5 @@
-"""Hardware for a speaker cabinet: a corner protector, a foot and a handle cup, as printable solids.
+"""Hardware for a speaker cabinet: a corner protector, a foot, a handle cup and a grille frame,
+as printable solids.
 
 No Qt in this file. Every part comes out of here as one closed volume, so they can be tested on
 their own and reused in the model and in the export.
@@ -23,14 +24,26 @@ outside of the panel, and the inner edge of the opening is rounded into a grip b
 grab. Four countersunk screws hold the flange, and `handle_cutout` gives the hole to saw in the
 panel.
 
-All three come back in the orientation they print in: the corner protector on one of its walls with
+A **grille frame** holds the acoustic cloth that is stretched over the drivers: a rectangular ring
+of bars that the cloth is glued or stapled around at the back, held to the cabinet with round
+magnets in pockets in its back face. A frame is bigger than the bed, so it comes out of
+`grille_frame` split into pieces that each fit the bed - corner L-pieces and straight bars - that
+join with square butt joints that are glued, and every piece prints flat with its back face up.
+`grille_size` says which size the frame of a cabinet is and where the magnets of the baffle go.
+
+All four come back in the orientation they print in: the corner protector on one of its walls with
 the open corner up, the foot with the pad side up and its bottom on `z = 0`, the handle cup with its
-closed back on `z = 0`, its walls up and its flange at the top.
+closed back on `z = 0`, its walls up and its flange at the top, and the grille frame flat with its
+front on `z = 0` and the pockets of its magnets opening upwards.
 """
 from __future__ import annotations
 
+import math
+
 import manifold3d as mf
 import numpy as np
+
+from .i18n import tr
 
 #: the straight pieces a round hole, a round puck or a round corner is approximated with
 SEGMENTS = 64
@@ -38,6 +51,12 @@ SEGMENTS = 64
 MARGIN = 0.5
 #: mm of plastic between the pad recess and the rim of the foot, on the radius
 PAD_RIM = 3.0
+#: the chamfer on the front outer edge of a grille frame, mm
+GRILLE_CHAMFER = 1.0
+#: mm of clearance a magnet pocket gets over its magnet, in diameter and in depth
+GRILLE_FIT = 0.2
+#: mm a magnet pocket centre keeps from a joint, past its own radius
+GRILLE_JOINT_GAP = 1.5
 
 
 def _screw(length, screw, head):
@@ -229,3 +248,176 @@ def handle_cup(width=120.0, height=80.0, depth=40.0, wall=3.0, flange=12.0,
              .translate((sx * xs, sy * ys, top))
              for sx in (-1.0, 1.0) for sy in (-1.0, 1.0)]
     return part - (holes[0] + holes[1] + holes[2] + holes[3])
+
+
+def _grille_plan(width, height, bar=20.0, thickness=8.0, magnet_d=10.0, magnet_h=3.0,
+                 bed=(220.0, 220.0), per_side=2):
+    """What a grille frame prints as: the size it takes, the pieces and the magnet pockets.
+
+    The frame is a rectangular ring of `width` by `height` millimetres on the outside with bars
+    `bar` millimetres wide, and it is cut into four corner L-pieces whose legs run as far as the
+    bed and the frame allow - a side that fits the bed is covered by the corners alone - and into
+    straight bars where a side is longer than the bed. The answer is `(w, h, bar, thickness,
+    pieces, pockets)`: the sizes the clamps settled on, the pieces as `(name, rectangles)` with the
+    rectangles `(x0, y0, x1, y1)` in the frame coordinates `grille_frame` builds in, and the magnet
+    pockets as `(x, y, radius, depth)` on the back face, `per_side` per side spread evenly and
+    pushed clear of every joint. Input that cannot be printed is taken as the nearest input that
+    can: the bars are never wider than the frame, the legs never reach past the bed, a pocket is
+    never wider than its bar and never deeper than the thickness leaves.
+    """
+    w, h = max(10.0, float(width)), max(10.0, float(height))
+    th = max(1.0, float(thickness))
+    bar = max(1.0, min(float(bar), 0.4 * min(w, h)))
+    bx, by = max(1.0, float(bed[0])), max(1.0, float(bed[1]))
+    # the corner legs: a leg reaches half the frame or the bed, whichever is less, so two corners
+    # on one side never overlap and every piece stays within the bed
+    leg_x = min(bx, 0.5 * w)
+    leg_y = min(by, 0.5 * h)
+
+    def straight(length, leg, limit):
+        """How many straight bars a side of `length` needs between its two corners, how long they
+        are and where the joints of that side are along it."""
+        span = length - 2.0 * leg
+        cuts = [leg, length - leg]
+        if span <= 0.5:
+            return 0, 0.0, cuts
+        count = max(1, int(math.ceil(span / limit - 1e-9)))
+        cuts += [leg + i * span / count for i in range(1, count)]
+        return count, span / count, cuts
+
+    n_tb, step_tb, cuts_tb = straight(w, leg_x, bx)     # the top and the bottom side
+    n_lr, step_lr, cuts_lr = straight(h, leg_y, by)     # the left and the right side
+
+    w2, h2 = 0.5 * w, 0.5 * h
+    pieces = [
+        ("corner bottom-left", [(-w2, -h2, -w2 + leg_x, -h2 + bar),
+                                (-w2, -h2, -w2 + bar, -h2 + leg_y)]),
+        ("corner bottom-right", [(w2 - leg_x, -h2, w2, -h2 + bar),
+                                 (w2 - bar, -h2, w2, -h2 + leg_y)]),
+        ("corner top-left", [(-w2, h2 - bar, -w2 + leg_x, h2),
+                             (-w2, h2 - leg_y, -w2 + bar, h2)]),
+        ("corner top-right", [(w2 - leg_x, h2 - bar, w2, h2),
+                              (w2 - bar, h2 - leg_y, w2, h2)]),
+    ]
+    for i in range(n_tb):
+        x0 = -w2 + leg_x + i * step_tb
+        pieces.append(("bottom bar %d" % (i + 1), [(x0, -h2, x0 + step_tb, -h2 + bar)]))
+        pieces.append(("top bar %d" % (i + 1), [(x0, h2 - bar, x0 + step_tb, h2)]))
+    for i in range(n_lr):
+        y0 = -h2 + leg_y + i * step_lr
+        pieces.append(("left bar %d" % (i + 1), [(-w2, y0, -w2 + bar, y0 + step_lr)]))
+        pieces.append(("right bar %d" % (i + 1), [(w2 - bar, y0, w2, y0 + step_lr)]))
+
+    pockets = []
+    n = min(8, max(0, int(per_side)))
+    if n:
+        r = max(0.25, min(0.5 * (float(magnet_d) + GRILLE_FIT), 0.5 * bar - 0.5))
+        depth = max(0.2, min(float(magnet_h) + GRILLE_FIT, th - 0.5))
+        gap = r + GRILLE_JOINT_GAP
+
+        def place(length, cuts):
+            """The pocket centres along one side, pushed clear of its joints."""
+            out = []
+            for i in range(n):
+                t = length * (i + 0.5) / n
+                for cut in cuts:
+                    if abs(t - cut) < gap:
+                        t = cut + gap if t >= cut else cut - gap
+                out.append(min(max(t, gap), length - gap))
+            return out
+
+        for t in place(w, cuts_tb):
+            pockets += [(t - w2, -h2 + 0.5 * bar, r, depth), (t - w2, h2 - 0.5 * bar, r, depth)]
+        for t in place(h, cuts_lr):
+            pockets += [(-w2 + 0.5 * bar, t - h2, r, depth), (w2 - 0.5 * bar, t - h2, r, depth)]
+
+    return w, h, bar, th, pieces, pockets
+
+
+def grille_split(width, height, bar=20.0, bed=(220.0, 220.0)):
+    """The pieces a frame of `width` by `height` millimetres is cut into, as `(name, rectangles)`
+    in the frame coordinates `grille_frame` builds in - what the dialog counts to say in how many
+    pieces a frame of a cabinet comes."""
+    _w, _h, _bar, _th, pieces, _pockets = _grille_plan(width, height, bar, bed=bed, per_side=0)
+    return pieces
+
+
+def grille_frame(width, height, bar=20.0, thickness=8.0, magnet_d=10.0, magnet_h=3.0,
+                 bed=(220.0, 220.0), magnets_per_side=2):
+    """A frame for the acoustic cloth over the drivers, split into pieces that fit the bed.
+
+    The frame is a rectangular ring of `width` by `height` millimetres on the outside, with bars
+    `bar` millimetres wide and `thickness` millimetres thick and a 1 millimetre chamfer on the
+    outer edge of its front - the side the eye sees and the cloth does not touch. The cloth is
+    glued or stapled around the back and the frame holds to the cabinet with round magnets of
+    `magnet_d` by `magnet_h` millimetres in pockets of `magnet_d + 0.2` across and
+    `magnet_h + 0.2` deep in that back face, `magnets_per_side` per side spread evenly and none in
+    a joint; the matching pockets are drilled in the baffle at the same spots, see `grille_size`.
+
+    It is split so that every piece fits the bed (`bed` in x and y): four corner L-pieces whose
+    legs run as far as the bed and the frame allow, and straight bars where a side is longer than
+    the bed - a frame that fits the bed in one piece is four corner pieces and nothing else. The
+    pieces join with square butt joints that are glued, and come back the way they print: flat,
+    the front on `z = 0`, the back face with its pockets opening upwards on top, and each where it
+    sits in the frame in x and y, so `assembled` puts them back together as one frame.
+    """
+    w, h, bar, th, pieces, pockets = _grille_plan(width, height, bar, thickness, magnet_d,
+                                                  magnet_h, bed, magnets_per_side)
+    ring = mf.Manifold.cube([w, h, th], center=True).translate((0.0, 0.0, 0.5 * th))
+    ring = ring - mf.Manifold.cube([w - 2.0 * bar, h - 2.0 * bar, th + 2.0 * MARGIN],
+                                   center=True).translate((0.0, 0.0, 0.5 * th))
+    # the chamfer on the front outer edge, at 45 degrees: at z = 0 the footprint is the chamfer
+    # smaller all round and it grows to the full size at the height of the chamfer
+    ch = max(0.0, min(GRILLE_CHAMFER, 0.25 * th, 0.25 * bar))
+    if ch > 0.0:
+        taper = mf.Manifold.extrude(mf.CrossSection.square([w - 2.0 * ch, h - 2.0 * ch],
+                                                           center=True), ch,
+                                    scale_top=(w / (w - 2.0 * ch), h / (h - 2.0 * ch)))
+        ring = ring - (mf.Manifold.cube([w, h, ch], center=True)
+                       .translate((0.0, 0.0, 0.5 * ch)) - taper)
+    # the magnet pockets, open upwards in the back face and clear of every joint
+    for x, y, r, depth in pockets:
+        ring = ring - mf.Manifold.cylinder(depth + MARGIN, r, r, SEGMENTS) \
+            .translate((x, y, th - depth))
+    # the pieces: the ring cut to the footprint of each piece, so the joints are exact
+    out = []
+    for name, rects in pieces:
+        region = None
+        for x0, y0, x1, y1 in rects:
+            cell = mf.Manifold.cube([x1 - x0, y1 - y0, th + 2.0 * MARGIN]) \
+                .translate((x0, y0, -MARGIN))
+            region = cell if region is None else region + cell
+        out.append((name, ring ^ region))
+    return out
+
+
+def assembled(pieces):
+    """The pieces of `grille_frame` put back together as one frame: they come back where they sit
+    in the frame, so the union is the frame again, as one volume."""
+    m = None
+    for _name, piece in pieces:
+        m = piece if m is None else m + piece
+    return m
+
+
+def grille_size(design):
+    """The size of the grille frame for this cabinet, and where the magnets of the baffle go.
+
+    A recessed front leaves a recess in which the frame sits: the frame is the inner width and
+    height less two millimetres, one millimetre of clearance all round. A flush front has no
+    recess and the frame covers the whole front: the outer width and height. The magnets go in the
+    pockets in the back face of the frame and the matching pockets are drilled in the baffle - or
+    in the front, when it is flush - at the same spots, mirrored through the frame.
+    """
+    from . import speaker_box
+    cab = speaker_box.cabinet(design)
+    bw, _bd, bh = (float(v) for v in cab["inner"])
+    ow, _od, oh = (float(v) for v in cab["outer"])
+    if max(0.0, float(getattr(design, "recess", 0.0))) > 0.0:
+        note = tr("The frame sits in the recess of the front with 1 mm to spare all round; drill "
+                  "the pockets for the magnets in the baffle at the same spots as the pockets in "
+                  "the back of the frame")
+        return bw - 2.0, bh - 2.0, note
+    note = tr("The frame covers the front of the cabinet; drill the pockets for the magnets in "
+              "the front at the same spots as the pockets in the back of the frame")
+    return ow, oh, note

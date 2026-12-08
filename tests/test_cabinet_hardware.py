@@ -15,6 +15,7 @@ walls plus one millimetre. The input that cannot be printed is taken as the near
 
 Run with:  python -m pytest tests/test_cabinet_hardware.py
 """
+import math
 import os
 import sys
 
@@ -26,6 +27,7 @@ import numpy as np  # noqa: E402
 import pytest  # noqa: E402
 
 from volura import cabinet_hardware, geom  # noqa: E402
+from volura.speaker_drivers import Driver  # noqa: E402
 
 EDGE, WALL, RADIUS, CLEARANCE = 40.0, 3.0, 6.0, 0.2
 SCREW, HEAD = 3.5, 7.0
@@ -342,6 +344,145 @@ def test_a_handle_cup_that_cannot_be_refused_is_still_one_piece(kwargs):
     assert solid.volume() > 0.0
     assert len(solid.decompose()) == 1
     assert bbox(solid)[0][2] == pytest.approx(0.0, abs=1e-6)
+
+
+# ------------------------------------------------------------------ the grille frame
+
+GRILLE_W, GRILLE_H = 400.0, 600.0
+GRILLE_BAR, GRILLE_THICK = 20.0, 8.0
+GRILLE_BED = (220.0, 220.0)
+#: the round magnet the pockets are dug for, across and deep, mm
+MAGNET_D, MAGNET_H = 10.0, 3.0
+
+
+def test_the_pieces_of_the_grille_frame_each_fit_the_bed():
+    """A frame of 400 x 600 on a 220 x 220 bed comes in corner pieces and straight bars that
+    each fit the bed, one valid volume, standing on `z = 0`."""
+    pieces = cabinet_hardware.grille_frame(GRILLE_W, GRILLE_H, bed=GRILLE_BED)
+    assert len(pieces) > 4, "a frame longer than the bed should have bars between the corners"
+    for name, piece in pieces:
+        assert piece.status() == mf.Error.NoError, name
+        assert len(piece.decompose()) == 1, name
+        low, high = bbox(piece)
+        assert low[2] == pytest.approx(0.0, abs=1e-6), name
+        assert high[0] - low[0] <= GRILLE_BED[0] + 1e-6, name
+        assert high[1] - low[1] <= GRILLE_BED[1] + 1e-6, name
+
+
+def test_the_pieces_put_together_form_one_frame():
+    """The pieces come back where they sit in the frame, so their union is the frame again: one
+    volume of the outer size with the inner opening empty."""
+    frame = cabinet_hardware.assembled(
+        cabinet_hardware.grille_frame(GRILLE_W, GRILLE_H, bed=GRILLE_BED))
+    assert frame.status() == mf.Error.NoError
+    assert len(frame.decompose()) == 1, "the pieces do not form one frame"
+    low, high = bbox(frame)
+    assert np.allclose(high - low, (GRILLE_W, GRILLE_H, GRILLE_THICK), atol=1e-6)
+    opening = mf.Manifold.cube([GRILLE_W - 2 * GRILLE_BAR - 0.2,
+                                GRILLE_H - 2 * GRILLE_BAR - 0.2, 4 * GRILLE_THICK],
+                               center=True).translate((0.0, 0.0, 0.5 * GRILLE_THICK))
+    assert (frame ^ opening).volume() < 1e-6, "the opening of the frame is not empty"
+
+
+def test_the_magnet_pockets_are_four_per_side():
+    """The pockets take a round magnet of 10 x 3 with a little clearance, two per side, and the
+    volume they take is exactly that of eight of them."""
+    r = 0.5 * (MAGNET_D + 0.2)
+    depth = MAGNET_H + 0.2
+    pocket = 0.5 * cabinet_hardware.SEGMENTS * r * r \
+        * math.sin(2 * math.pi / cabinet_hardware.SEGMENTS) * depth
+    with_pockets = cabinet_hardware.assembled(
+        cabinet_hardware.grille_frame(GRILLE_W, GRILLE_H, bed=GRILLE_BED, magnets_per_side=2))
+    without = cabinet_hardware.assembled(
+        cabinet_hardware.grille_frame(GRILLE_W, GRILLE_H, bed=GRILLE_BED, magnets_per_side=0))
+    assert without.volume() - with_pockets.volume() == pytest.approx(8 * pocket, rel=2e-3)
+
+
+def test_the_front_edge_of_the_frame_is_chamfered():
+    """A millimetre off the outer edge at the front, which lies on the bed, and gone at the
+    height of the chamfer."""
+    frame = cabinet_hardware.assembled(
+        cabinet_hardware.grille_frame(GRILLE_W, GRILLE_H, bed=GRILLE_BED))
+    assert outside(frame, (GRILLE_W / 2 - 0.5, GRILLE_H / 2 - 0.5, 0.1))
+    assert inside(frame, (GRILLE_W / 2 - 0.5, GRILLE_H / 2 - 0.5, 1.5))
+
+
+def test_the_grille_frame_prints_without_support():
+    """With the front on the bed and the back up, nothing overhangs more than 45 degrees: the
+    chamfer of the front edge leans at exactly that angle and the pockets open upwards."""
+    for _name, piece in cabinet_hardware.grille_frame(GRILLE_W, GRILLE_H, bed=GRILLE_BED):
+        n, area, z = faces(piece)
+        keep = (area > 1e-9) & (z > 0.1) & (n[:, 2] < 0.0)
+        lean = np.degrees(np.arcsin(np.clip(-n[:, 2], 0.0, 1.0)))
+        assert (lean <= 45.0 + 0.05)[keep].all(), "a face points down, so a piece needs support"
+
+
+def test_a_frame_that_fits_the_bed_is_four_corner_pieces():
+    """A frame that fits the bed in one piece is four corner pieces and nothing else: the legs
+    of the corners reach half the frame and the sides are covered."""
+    pieces = cabinet_hardware.grille_frame(200.0, 200.0, bed=GRILLE_BED)
+    assert [name for name, _ in pieces] == ["corner bottom-left", "corner bottom-right",
+                                            "corner top-left", "corner top-right"]
+    frame = cabinet_hardware.assembled(pieces)
+    assert len(frame.decompose()) == 1
+    low, high = bbox(frame)
+    assert np.allclose(high - low, (200.0, 200.0, GRILLE_THICK), atol=1e-6)
+
+
+def test_grille_size_is_the_recess_minus_two_or_the_outer_front():
+    """A flush front gets a frame of the outer width and height; a recessed front one of the
+    inner width and height less two millimetres, and the note says which of the two it is and
+    where the magnets of the baffle go."""
+    from volura import speaker_box as sb
+    drv = Driver(name="Test 8", brand="Tested", size_inch=8.0, fs=45.0, qts=0.5, qes=0.6,
+                 qms=4.0, vas=12.0, sd=230.0, xmax=3.5, re=6.0, le=0.4, pe=200.0, spl=0.0,
+                 cutout=183.0, frame=195.0, depth=95.0, bolts=4, bolt_circle=176.0, bolt_d=5.0)
+    d = sb.Design(drv, box="sealed", alignment="manual", vb=60.0)
+    ow, _od, oh = sb.cabinet(d)["outer"]
+    w, h, note = cabinet_hardware.grille_size(d)
+    assert (w, h) == pytest.approx((ow, oh))
+    assert "front" in note and "baffle" not in note
+    deep = d.with_(recess=20.0)
+    bw, _bd, bh = sb.cabinet(deep)["inner"]
+    w2, h2, note2 = cabinet_hardware.grille_size(deep)
+    assert (w2, h2) == pytest.approx((bw - 2.0, bh - 2.0))
+    assert note2 != note and "recess" in note2 and "baffle" in note2
+
+
+@pytest.mark.parametrize("kwargs", [
+    dict(),
+    dict(width=100.0, height=100.0),
+    dict(width=1000.0, height=2000.0),
+    dict(bar=60.0),
+    dict(bar=1.0),
+    dict(thickness=1.0),
+    dict(magnet_d=30.0),
+    dict(magnet_h=50.0),
+    dict(magnets_per_side=0),
+    dict(magnets_per_side=99),
+    dict(bed=(30.0, 30.0)),
+    dict(width=10.0, height=10.0, bar=60.0, thickness=1.0, magnet_d=30.0),
+])
+def test_a_grille_frame_that_cannot_be_refused_is_still_pieces_that_fit(kwargs):
+    """Input that cannot be printed is taken as the nearest input that can: every piece stays
+    within the bed and one valid volume on `z = 0`, whatever the sizes asked for."""
+    bed = kwargs.get("bed", GRILLE_BED)
+    pieces = cabinet_hardware.grille_frame(kwargs.get("width", GRILLE_W),
+                                           kwargs.get("height", GRILLE_H),
+                                           bar=kwargs.get("bar", GRILLE_BAR),
+                                           thickness=kwargs.get("thickness", GRILLE_THICK),
+                                           magnet_d=kwargs.get("magnet_d", MAGNET_D),
+                                           magnet_h=kwargs.get("magnet_h", MAGNET_H),
+                                           bed=bed,
+                                           magnets_per_side=kwargs.get("magnets_per_side", 2))
+    assert pieces, "the frame came back without pieces"
+    for name, piece in pieces:
+        assert piece.status() == mf.Error.NoError, name
+        assert len(piece.decompose()) == 1, name
+        low, high = bbox(piece)
+        assert low[2] == pytest.approx(0.0, abs=1e-6), name
+        assert high[0] - low[0] <= bed[0] + 1e-6, name
+        assert high[1] - low[1] <= bed[1] + 1e-6, name
 
 
 if __name__ == "__main__":

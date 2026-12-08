@@ -4946,6 +4946,26 @@ TRANSLATIONS = {
     '{n} handle cups': '{n} handvatten',
     '{name} handle cup': '{name} handvat',
     '{name} handle cups': '{name} handvatten',
+    'Grille frame': 'Grilleframe',
+    'Bar width': 'Stafbreedte',
+    'Print a frame for acoustic cloth in front of the drivers':
+        'Print een frame waar akoestische doek over spanning wordt, voor de luidsprekers',
+    'The width of the bars of the grille frame': 'De breedte van de staven van het grilleframe',
+    'The thickness of the bars of the grille frame': 'De dikte van de staven van het grilleframe',
+    'Frame {w} x {h} mm in {n} piece.': 'Frame van {w} x {h} mm in {n} stuk.',
+    'Frame {w} x {h} mm in {n} pieces.': 'Frame van {w} x {h} mm in {n} stukken.',
+    'The frame sits in the recess of the front with 1 mm to spare all round; drill the pockets '
+    'for the magnets in the baffle at the same spots as the pockets in the back of the frame':
+        'Het frame zit in de verdieping van de front met 1 mm speling rondom; boor de gaten voor '
+    'de magneten in de baffle op dezelfde plaatsen als de gaten in de rug van het frame',
+    'The frame covers the front of the cabinet; drill the pockets for the magnets in the front '
+    'at the same spots as the pockets in the back of the frame':
+        'Het frame dekt de front van de kast; boor de gaten voor de magneten in de front op '
+    'dezelfde plaatsen als de gaten in de rug van het frame',
+    'Building the grille frame…': 'Grilleframe opbouwen…',
+    '{n} grille frame piece': '{n} grilleframeonderdeel',
+    '{n} grille frame pieces': '{n} grilleframeonderdelen',
+    '{name} grille frame': '{name} grilleframe',
     '{n} part did not fit on the bed; nothing was added.':
         '{n} onderdeel paste niet op het bed; er is niets toegevoegd.',
     '{n} parts did not fit on the bed; nothing was added.':

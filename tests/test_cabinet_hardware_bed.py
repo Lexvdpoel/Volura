@@ -236,3 +236,85 @@ def test_the_dialog_shows_the_hole_to_saw_and_keeps_its_values(no_speaker_settin
             again.deleteLater()
     finally:
         dlg.deleteLater()
+
+
+# ------------------------------------------------------------------ the grille frame
+
+
+def test_the_grille_group_persists(no_speaker_settings):
+    from volura import speaker_dialogs
+    dlg = speaker_dialogs.CabinetHardwareDialog()
+    try:
+        # the grille frame is off by default and its bars are 20 by 8 millimetres
+        assert dlg.grille.isChecked() is False
+        assert dlg.grille_bar.value() == 20.0
+        assert dlg.grille_t.value() == 8.0
+        dlg.grille.setChecked(True)
+        dlg.grille_bar.setValue(30.0)
+        dlg.grille_t.setValue(10.0)
+        # the values go to the settings and come back from them
+        q = qsettings()
+        for key, value in dlg.values().items():
+            q.setValue(speaker_dialogs.SETTING + "hw_" + key, value)
+        q.sync()
+        o = speaker_dialogs.hardware_options()
+        assert o["grille"] == 1.0 and o["grille_bar"] == 30.0 and o["grille_t"] == 10.0
+        again = speaker_dialogs.CabinetHardwareDialog()
+        try:
+            assert again.grille.isChecked()
+            assert again.grille_bar.value() == 30.0
+            assert again.grille_t.value() == 10.0
+        finally:
+            again.deleteLater()
+    finally:
+        dlg.deleteLater()
+
+
+def test_corners_feet_handles_and_a_grille_frame_stand_on_the_bed(win):
+    win.settings.bed_size = (600.0, 600.0, 600.0)   # room for the frame pieces as well
+    steps = len(win.doc.undo_stack)
+    win.make_cabinet_hardware(dict(OPTIONS, cups=2, grille=1, grille_w=300.0, grille_h=400.0,
+                                   grille_bar=20.0, grille_t=8.0))
+    assert pump_until(lambda: len(win.doc.groups) == 4), "no hardware in the model"
+    parts = bodies_of(win)
+    assert len(parts) == 8 + 4 + 2 + 4, "the parts did not all come through"
+    bx, by, _bz = win.settings.bed_size
+    for _part, lo, hi in parts:
+        assert lo[2] == pytest.approx(0.0, abs=1e-6), "a part does not stand on the bed"
+        assert lo[0] >= -1e-6 and hi[0] <= bx + 1e-6, "a part hangs over the bed in x"
+        assert lo[1] >= -1e-6 and hi[1] <= by + 1e-6, "a part hangs over the bed in y"
+    for i in range(len(parts)):
+        for j in range(i + 1, len(parts)):
+            a, b = parts[i], parts[j]
+            assert not boxes_overlap(a[1], a[2], b[1], b[2]), \
+                "two parts stand in one another"
+    assert len(win.doc.undo_stack) == steps + 1, "the hardware is not one undo step"
+    names = sorted(g.name for g in win.doc.groups)
+    assert names == ["Test cabinet corner protectors", "Test cabinet feet",
+                     "Test cabinet grille frame", "Test cabinet handle cups"], names
+    assert pump_until(
+        lambda: win.hint.text() ==
+        "8 corner protectors, 4 feet, 2 handle cups and 4 grille frame pieces added."), \
+        win.hint.text()
+    win.doc.undo()
+    assert win.doc.groups == [], "one undo did not take the hardware away"
+
+
+def test_a_frame_without_a_size_is_left_out(win):
+    steps = len(win.doc.undo_stack)
+    win.make_cabinet_hardware(dict(grille=1))
+    QCoreApplication.processEvents()
+    assert win.doc.groups == [], "something was added although the frame has no size"
+    assert len(win.doc.undo_stack) == steps, "an undo step was made for nothing"
+    assert pump_until(lambda: "no corner protectors or feet" in win.hint.text()), \
+        win.hint.text()
+
+
+def test_a_frame_of_pieces_that_do_not_fit_is_said(win):
+    win.settings.bed_size = (10.0, 10.0, 10.0)     # the bars of 20 mm do not fit on it
+    steps = len(win.doc.undo_stack)
+    win.make_cabinet_hardware(dict(grille=1, grille_w=300.0, grille_h=400.0))
+    assert pump_until(lambda: "did not fit" in win.hint.text()), win.hint.text()
+    QCoreApplication.processEvents()
+    assert win.doc.groups == [], "a part that does not fit was added anyway"
+    assert len(win.doc.undo_stack) == steps, "an undo step was made for nothing"
