@@ -35,9 +35,9 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
                                QSizePolicy, QSpinBox, QTabBar, QTableWidget, QTableWidgetItem,
                                QTabWidget, QVBoxLayout, QWidget)
 
-from . import (background, port_flow_run as pfr, port_flow_window, speaker_air as sa,
-               speaker_array as sarr, speaker_box as sb, speaker_baffle, speaker_dsp as sdsp,
-               speaker_horn as sh, speaker_hornload as shl, speaker_kit,
+from . import (background, cabinet_hardware, port_flow_run as pfr, port_flow_window,
+               speaker_air as sa, speaker_array as sarr, speaker_box as sb, speaker_baffle,
+               speaker_dsp as sdsp, speaker_horn as sh, speaker_hornload as shl, speaker_kit,
                speaker_measure as smeas, speaker_modes as sm, speaker_optimize,
                speaker_schematic, speaker_sketch, speaker_top as st, theme)
 from .i18n import tr
@@ -3357,7 +3357,9 @@ class DspPage(QWidget):
 #: the fields of the hardware dialog: the default and the lower and upper bound, the sizes in
 #: millimetres and the counts as whole numbers
 HW_RANGES = {"corners": (8.0, 0.0, 8.0), "edge": (40.0, 10.0, 300.0), "wall": (3.0, 1.0, 10.0),
-             "feet": (4.0, 0.0, 8.0), "foot_d": (40.0, 10.0, 300.0), "foot_h": (12.0, 2.0, 100.0)}
+             "feet": (4.0, 0.0, 8.0), "foot_d": (40.0, 10.0, 300.0), "foot_h": (12.0, 2.0, 100.0),
+             "cups": (2.0, 0.0, 4.0), "cup_w": (120.0, 10.0, 300.0), "cup_h": (80.0, 10.0, 300.0),
+             "cup_d": (40.0, 2.0, 100.0)}
 
 
 def hardware_options() -> dict:
@@ -3375,10 +3377,12 @@ def hardware_options() -> dict:
 class CabinetHardwareDialog(QDialog):
     """"Print hardware…" of the cabinet dialog: how much hardware, and how big.
 
-    A small window over the fields of the cabinet dialog: the counts run from 0 to 8, the leg of
-    a corner protector is the edge of the box corner that it caps, and a foot is the puck that
-    the cabinet stands on. The values come back from the settings under the ``speaker_`` prefix,
-    so they stay with the choices of the cabinet dialog itself.
+    A small window over the fields of the cabinet dialog: the counts run from 0 to 8 and the
+    handle cups from 0 to 4, the leg of a corner protector is the edge of the box corner that it
+    caps, a foot is the puck that the cabinet stands on, and a handle cup is the recessed handle
+    that sits in a hole sawn in a side panel - under its fields the dialog says the size of that
+    hole. The values come back from the settings under the ``speaker_`` prefix, so they stay with
+    the choices of the cabinet dialog itself.
     """
 
     def __init__(self, parent=None):
@@ -3402,12 +3406,31 @@ class CabinetHardwareDialog(QDialog):
         self.foot_d.setToolTip(tr("The diameter of a foot"))
         self.foot_h = self._mm("foot_h", o["foot_h"])
         self.foot_h.setToolTip(tr("The height of a foot"))
+        self.cups = QSpinBox()
+        self.cups.setRange(int(HW_RANGES["cups"][1]), int(HW_RANGES["cups"][2]))
+        self.cups.setValue(int(o["cups"]))
+        self.cups.setToolTip(tr("How many handle cups to print, up to four"))
+        self.cup_w = self._mm("cup_w", o["cup_w"])
+        self.cup_w.setToolTip(tr("The width of the opening of a handle cup"))
+        self.cup_h = self._mm("cup_h", o["cup_h"])
+        self.cup_h.setToolTip(tr("The height of the opening of a handle cup"))
+        self.cup_d = self._mm("cup_d", o["cup_d"])
+        self.cup_d.setToolTip(tr("How deep the cup of a handle cup reaches into the panel"))
+        self.cup_note = note("")
+        for box in (self.cup_w, self.cup_h, self.wall):
+            box.valueChanged.connect(self._cup_note)
         form.addRow(tr("Corner protectors"), self.corners)
         form.addRow(tr("Leg length"), self.edge)
         form.addRow(tr("Wall"), self.wall)
         form.addRow(tr("Feet"), self.feet)
         form.addRow(tr("Diameter"), self.foot_d)
         form.addRow(tr("Height"), self.foot_h)
+        form.addRow(tr("Handle cups"), self.cups)
+        form.addRow(tr("Width"), self.cup_w)
+        form.addRow(tr("Height"), self.cup_h)
+        form.addRow(tr("Depth"), self.cup_d)
+        form.addRow(self.cup_note)
+        self._cup_note()
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
@@ -3425,11 +3448,21 @@ class CabinetHardwareDialog(QDialog):
         box.setValue(value)
         return box
 
+    def _cup_note(self, *_args):
+        """The hole to saw for the handle cups, under the fields: it follows the width, the
+        height and the wall of the cup, as `handle_cutout` says."""
+        w, h = cabinet_hardware.handle_cutout(self.cup_w.value(), self.cup_h.value(),
+                                              self.wall.value())
+        self.cup_note.setText(tr("Saw a hole of {w} x {h} mm for each handle").format(
+            w=f"{w:g}", h=f"{h:g}"))
+
     def values(self) -> dict:
         """What stands in the fields, as ``make_cabinet_hardware`` wants it."""
         return {"corners": int(self.corners.value()), "edge": self.edge.value(),
                 "wall": self.wall.value(), "feet": int(self.feet.value()),
-                "foot_d": self.foot_d.value(), "foot_h": self.foot_h.value()}
+                "foot_d": self.foot_d.value(), "foot_h": self.foot_h.value(),
+                "cups": int(self.cups.value()), "cup_w": self.cup_w.value(),
+                "cup_h": self.cup_h.value(), "cup_d": self.cup_d.value()}
 
 
 class SpeakerCabinetDialog(QDialog):
@@ -6591,7 +6624,8 @@ class SpeakerCabinetDialog(QDialog):
         self.accept()
 
     def _print_hardware(self):
-        """"Print hardware...": the corner protectors and the feet of this cabinet, on the bed.
+        """"Print hardware...": the corner protectors, the feet and the handle cups of this
+        cabinet, on the bed.
 
         The values stay with the choices of this dialog, under the settings that start with
         ``speaker_``; OK puts the parts in the window, when there is a window to put them in.

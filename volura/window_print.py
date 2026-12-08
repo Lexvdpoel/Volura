@@ -878,29 +878,35 @@ class PrintMixin:
 
     # ------------------------------------------------------------ cabinet hardware on the bed
     def make_cabinet_hardware(self, options):
-        """The corner protectors and the feet of a cabinet: printed parts on the free bed.
+        """The corner protectors, the feet and the handle cups of a cabinet: printed parts on
+        the free bed.
 
-        `options` carries the counts and the sizes - ``corners`` and ``feet`` (0 to 8 each),
-        ``edge`` and ``wall`` for the corner protectors, ``foot_d`` and ``foot_h`` for the feet,
-        and ``name``, the name of the cabinet they belong to. Every part is built once in the
-        background, like the hinge, and laid out on the free bed 10 mm to the right of what is
-        already in the model, 5 mm apart, wrapping into a new row when the bed width is reached,
-        each standing on `z = 0`. Parts that do not fit are left out and the status says so. The
-        parts that fit come in as one group per part kind, inside one checkpoint, so one undo
-        takes all of them away again.
+        `options` carries the counts and the sizes - ``corners`` and ``feet`` (0 to 8 each) and
+        ``cups`` (0 to 4), ``edge`` and ``wall`` for the corner protectors, ``foot_d`` and
+        ``foot_h`` for the feet, ``cup_w``, ``cup_h`` and ``cup_d`` for the handle cups, which
+        take their wall from ``wall``, and ``name``, the name of the cabinet they belong to.
+        Every part is built once in the background, like the hinge, and laid out on the free bed
+        10 mm to the right of what is already in the model, 5 mm apart, wrapping into a new row
+        when the bed width is reached, each standing on `z = 0`. Parts that do not fit are left
+        out and the status says so. The parts that fit come in as one group per part kind, inside
+        one checkpoint, so one undo takes all of them away again.
         """
         self.set_mode("3d")
         doc = self.doc
         name = str(options.get("name") or tr("Speaker Cabinet"))
         n_corners = min(8, max(0, int(options.get("corners") or 0)))
         n_feet = min(8, max(0, int(options.get("feet") or 0)))
-        if not n_corners and not n_feet:
+        n_cups = min(4, max(0, int(options.get("cups") or 0)))
+        if not n_corners and not n_feet and not n_cups:
             self.view.set_status(tr("There are no corner protectors or feet to print."))
             return None
         edge = float(options.get("edge", 40.0))
         wall = float(options.get("wall", 3.0))
         foot_d = float(options.get("foot_d", 40.0))
         foot_h = float(options.get("foot_h", 12.0))
+        cup_w = float(options.get("cup_w", 120.0))
+        cup_h = float(options.get("cup_h", 80.0))
+        cup_d = float(options.get("cup_d", 40.0))
         bb = doc.model_bbox()
         bx, by, _bz = self.settings.bed_size
         gap = 5.0
@@ -917,15 +923,24 @@ class PrintMixin:
                               "{name} corner protector", "{name} corner protectors",
                               n_corners, m))
             if n_feet:
-                report(0.4, tr("Building the feet…"))
+                report(0.3, tr("Building the feet…"))
                 m = cabinet_hardware.foot(diameter=foot_d, height=foot_h)
                 if m.status() != mf.Error.NoError or m.is_empty():
                     raise ValueError(tr("the result is not a valid volume"))
                 kinds.append(("{n} foot", "{n} feet", "{name} foot", "{name} feet",
                               n_feet, m))
+            if n_cups:
+                report(0.5, tr("Building the handle cups…"))
+                m = cabinet_hardware.handle_cup(width=cup_w, height=cup_h, depth=cup_d,
+                                                wall=wall)
+                if m.status() != mf.Error.NoError or m.is_empty():
+                    raise ValueError(tr("the result is not a valid volume"))
+                kinds.append(("{n} handle cup", "{n} handle cups",
+                              "{name} handle cup", "{name} handle cups",
+                              n_cups, m))
             placed, skipped = [], 0
             x, y, row_h = x_start, 0.0, 0.0
-            total = n_corners + n_feet
+            total = n_corners + n_feet + n_cups
             made = 0
             for one, many, g_one, g_many, count, m in kinds:
                 b = np.asarray(m.bounding_box(), dtype=float)
@@ -933,7 +948,7 @@ class PrintMixin:
                 w, d = float(hi[0] - lo[0]), float(hi[1] - lo[1])
                 for _i in range(count):
                     made += 1
-                    report(0.4 + 0.5 * made / max(1, total), tr("Laying the parts out…"))
+                    report(0.5 + 0.4 * made / max(1, total), tr("Laying the parts out…"))
                     if x > x_start and x + w > bx:
                         # the row is full: the next part starts a new one
                         x, y, row_h = x_start, y + row_h + gap, 0.0
@@ -952,7 +967,7 @@ class PrintMixin:
                 self.view.set_status(trn(
                     "{n} part did not fit on the bed; nothing was added.",
                     "{n} parts did not fit on the bed; nothing was added.",
-                    n_corners + n_feet).format(n=n_corners + n_feet))
+                    n_corners + n_feet + n_cups).format(n=n_corners + n_feet + n_cups))
                 return
             doc.checkpoint()                # one undo takes all the hardware away again
             groups = []
@@ -969,8 +984,12 @@ class PrintMixin:
             doc.set_selection([("g", g.id, g.id) for _one, _many, _n, g in groups])
             doc.notify()
             bits = [trn(one, many, n).format(n=n) for one, many, n, _g in groups]
-            text = (tr("{a} and {b} added.").format(a=bits[0], b=bits[1]) if len(bits) > 1
-                    else tr("{a} added.").format(a=bits[0]))
+            if len(bits) > 2:
+                text = tr("{a}, {b} and {c} added.").format(a=bits[0], b=bits[1], c=bits[2])
+            elif len(bits) > 1:
+                text = tr("{a} and {b} added.").format(a=bits[0], b=bits[1])
+            else:
+                text = tr("{a} added.").format(a=bits[0])
             if skipped:
                 text += " " + trn("{n} part did not fit on the bed and was left out.",
                                   "{n} parts did not fit on the bed and were left out.",

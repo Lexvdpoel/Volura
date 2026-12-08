@@ -1,7 +1,7 @@
-"""The corner protectors and the feet of a cabinet on the print bed.
+"""The corner protectors, the feet and the handle cups of a cabinet on the print bed.
 
-`cabinet_hardware` gives the two parts on their own; this file is about what the window does
-with them: Draw > Speaker Cabinet… > Print hardware… asks how much hardware a cabinet gets,
+`cabinet_hardware` gives the parts on their own; this file is about what the window does with
+them: Draw > Speaker Cabinet… > Print hardware… asks how much hardware a cabinet gets,
 and `make_cabinet_hardware` builds the parts in the background and lays them out on the free
 bed, 10 mm to the right of what is in the model, 5 mm apart, wrapping into a new row when the
 bed width is reached, each standing on `z = 0`. The parts that fit come in as one group per
@@ -24,6 +24,7 @@ from PySide6.QtCore import QCoreApplication  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 import volura.app as app_module  # noqa: E402
+from volura.settings import qsettings  # noqa: E402
 
 _app = QApplication.instance() or QApplication(sys.argv[:1])
 
@@ -56,6 +57,23 @@ def boxes_overlap(a_lo, a_hi, b_lo, b_hi, tol=1e-6):
     """Two bounding boxes share more than a hair of area in plan."""
     return (min(a_hi[0], b_hi[0]) - max(a_lo[0], b_lo[0]) > tol and
             min(a_hi[1], b_hi[1]) - max(a_lo[1], b_lo[1]) > tol)
+
+
+@pytest.fixture()
+def no_speaker_settings():
+    """An empty speaker dialog, whatever a previous test left in the settings."""
+    q = qsettings()
+    old = {key: q.value(key) for key in q.allKeys() if key.startswith("speaker_")}
+    for key in old:
+        q.remove(key)
+    q.sync()
+    yield
+    for key in list(q.allKeys()):
+        if key.startswith("speaker_"):
+            q.remove(key)
+    for key, value in old.items():
+        q.setValue(key, value)
+    q.sync()
 
 
 @pytest.fixture()
@@ -146,3 +164,75 @@ def test_what_fits_on_a_small_bed_comes_and_the_rest_is_said(win):
 
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-q"]))
+
+# ------------------------------------------------------------------ the handle cups
+
+
+def test_eight_corners_four_feet_and_two_handle_cups_stand_on_the_bed(win):
+    steps = len(win.doc.undo_stack)
+    win.make_cabinet_hardware(dict(OPTIONS, cups=2))
+    assert pump_until(lambda: len(win.doc.groups) == 3), "no hardware in the model"
+    parts = bodies_of(win)
+    assert len(parts) == 14, "the parts did not all come through"
+    bx, by, _bz = win.settings.bed_size
+    for _part, lo, hi in parts:
+        assert lo[2] == pytest.approx(0.0, abs=1e-6), "a part does not stand on the bed"
+        assert lo[0] >= -1e-6 and hi[0] <= bx + 1e-6, "a part hangs over the bed in x"
+        assert lo[1] >= -1e-6 and hi[1] <= by + 1e-6, "a part hangs over the bed in y"
+    for i in range(len(parts)):
+        for j in range(i + 1, len(parts)):
+            a, b = parts[i], parts[j]
+            assert not boxes_overlap(a[1], a[2], b[1], b[2]), \
+                "two parts stand in one another"
+    assert len(win.doc.undo_stack) == steps + 1, "the hardware is not one undo step"
+    assert pump_until(
+        lambda: win.hint.text() ==
+        "8 corner protectors, 4 feet and 2 handle cups added."), win.hint.text()
+    win.doc.undo()
+    assert win.doc.groups == [], "one undo did not take the hardware away"
+
+
+def test_the_handle_cups_carry_the_name_of_the_cabinet(win):
+    win.make_cabinet_hardware(dict(OPTIONS, cups=2))
+    assert pump_until(lambda: len(win.doc.groups) == 3), "no hardware in the model"
+    names = sorted(g.name for g in win.doc.groups)
+    assert names == ["Test cabinet corner protectors", "Test cabinet feet",
+                     "Test cabinet handle cups"], names
+
+
+def test_the_dialog_shows_the_hole_to_saw_and_keeps_its_values(no_speaker_settings):
+    from volura import speaker_dialogs
+    dlg = speaker_dialogs.CabinetHardwareDialog()
+    try:
+        # the defaults, and the hole they saw
+        assert dlg.cups.value() == 2
+        assert dlg.cup_w.value() == 120.0 and dlg.cup_h.value() == 80.0
+        assert dlg.cup_d.value() == 40.0
+        assert dlg.cup_note.text() == "Saw a hole of 127 x 87 mm for each handle"
+        # the note follows the fields: it is the outer size of the cup plus one millimetre
+        dlg.cup_w.setValue(100.0)
+        dlg.cup_h.setValue(60.0)
+        dlg.cup_d.setValue(30.0)
+        assert dlg.cup_note.text() == "Saw a hole of 107 x 67 mm for each handle"
+        dlg.wall.setValue(4.0)
+        assert dlg.cup_note.text() == "Saw a hole of 109 x 69 mm for each handle"
+        # the values go to the settings and come back from them
+        dlg.cups.setValue(3)
+        q = qsettings()
+        for key, value in dlg.values().items():
+            q.setValue(speaker_dialogs.SETTING + "hw_" + key, value)
+        q.sync()
+        o = speaker_dialogs.hardware_options()
+        assert (o["cups"], o["cup_w"], o["cup_h"], o["cup_d"]) == (3.0, 100.0, 60.0, 30.0)
+        again = speaker_dialogs.CabinetHardwareDialog()
+        try:
+            assert again.cups.value() == 3
+            assert again.cup_w.value() == 100.0
+            assert again.cup_h.value() == 60.0
+            assert again.cup_d.value() == 30.0
+            # the wall went to the settings as well, so the note follows it
+            assert again.cup_note.text() == "Saw a hole of 109 x 69 mm for each handle"
+        finally:
+            again.deleteLater()
+    finally:
+        dlg.deleteLater()

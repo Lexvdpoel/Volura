@@ -1018,9 +1018,9 @@ gets for free.
   Butterworth, Linkwitz-Riley or Bessel filter - and the response, the maximum SPL and the watts
   follow it, with the chain also drawn as the biquads of a DSP play it at 44.1, 48 or 96 kHz and
   written out as a biquad list, a file for a miniDSP or a configuration for Equalizer APO;
-  *Print hardware…* beside *Preview in 3D* asks how many corner protectors and feet the cabinet
-  gets and how big they are, and lays them on the print bed next to the model, as many as fit
-  (Draw > *Speaker Cabinet…*)
+  *Print hardware…* beside *Preview in 3D* asks how many corner protectors, feet and recessed
+  handle cups the cabinet gets and how big they are, and lays them on the print bed next to the
+  model, as many as fit (Draw > *Speaker Cabinet…*)
 - **Living hinges**: fill a selected rectangle with staggered slits, so plywood or MDF
   bends there when it is cut
 - **Vent pattern**: fill a selected closed contour with a honeycomb of hexagons, a field

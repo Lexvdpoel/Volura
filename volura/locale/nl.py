@@ -4911,10 +4911,19 @@ TRANSLATIONS = {
     'How many feet to print, up to eight': 'Hoeveel poten te printen, tot acht',
     'The diameter of a foot': 'De diameter van een poot',
     'The height of a foot': 'De hoogte van een poot',
+    'Handle cups': 'Handvatten',
+    'How many handle cups to print, up to four': 'Hoeveel handvatten te printen, tot vier',
+    'The width of the opening of a handle cup': 'De breedte van de opening van een handvat',
+    'The height of the opening of a handle cup': 'De hoogte van de opening van een handvat',
+    'How deep the cup of a handle cup reaches into the panel':
+        'Hoe diep de kom van een handvat in het paneel reikt',
+    'Saw a hole of {w} x {h} mm for each handle':
+        'Zaag een gat van {w} x {h} mm voor elk handvat',
     'There are no corner protectors or feet to print.':
         'Er zijn geen hoekbescherms of poten om te printen.',
     'Building the corner protectors…': 'Hoekbescherms opbouwen…',
     'Building the feet…': 'Poten opbouwen…',
+    'Building the handle cups…': 'Handvatten opbouwen…',
     'Laying the parts out…': 'Onderdelen op het bed leggen…',
     '{n} corner protector': '{n} hoekbeschermer',
     '{n} corner protectors': '{n} hoekbescherms',
@@ -4924,11 +4933,16 @@ TRANSLATIONS = {
     '{n} feet': '{n} poten',
     '{name} foot': '{name} poot',
     '{name} feet': '{name} poten',
+    '{n} handle cup': '{n} handvat',
+    '{n} handle cups': '{n} handvatten',
+    '{name} handle cup': '{name} handvat',
+    '{name} handle cups': '{name} handvatten',
     '{n} part did not fit on the bed; nothing was added.':
         '{n} onderdeel paste niet op het bed; er is niets toegevoegd.',
     '{n} parts did not fit on the bed; nothing was added.':
         '{n} onderdelen pasten niet op het bed; er is niets toegevoegd.',
     '{a} and {b} added.': '{a} en {b} toegevoegd.',
+    '{a}, {b} and {c} added.': '{a}, {b} en {c} toegevoegd.',
     '{a} added.': '{a} toegevoegd.',
     '{n} part did not fit on the bed and was left out.':
         '{n} onderdeel paste niet op het bed en is achterwege gelaten.',

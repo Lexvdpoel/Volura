@@ -1,13 +1,17 @@
-"""Hardware for a speaker cabinet: the corner protector and the foot, weighed as solids.
+"""Hardware for a speaker cabinet: the corner protector, the foot and the handle cup, weighed
+as solids.
 
-`cabinet_hardware.corner` gives the cap that goes over the outer corner of a box and
-`cabinet_hardware.foot` the puck the cabinet stands on; both come back as one closed volume that
-stands on `z = 0`. These tests weigh them against what they promise: one valid piece each, the box
-really does fit between the three walls of the cap and really does keep its clearance, the walls
-really are that thick and the outer corner really is rounded, all three screw holes really do go
-through and really are countersunk on the outside, and the foot really has its chamfer, its hole
-and its pad recess where they belong. The input that cannot be printed is taken as the nearest
-input that can.
+`cabinet_hardware.corner` gives the cap that goes over the outer corner of a box,
+`cabinet_hardware.foot` the puck the cabinet stands on and `cabinet_hardware.handle_cup` the
+recessed handle that sits in a hole sawn in a side panel; all three come back as one closed
+volume that stands on `z = 0`. These tests weigh them against what they promise: one valid
+piece each, the box really does fit between the three walls of the cap and really does keep
+its clearance, the walls really are that thick and the outer corner really is rounded, all
+three screw holes really do go through and really are countersunk on the outside, the foot
+really has its chamfer, its hole and its pad recess where they belong, the handle cup really
+is closed at the back, has its flange, its cup, its grip bar and its screw holes where they belong
+and nothing overhangs more than 45 degrees, and `handle_cutout` really is the outer size of the cup
+walls plus one millimetre. The input that cannot be printed is taken as the nearest input that can.
 
 Run with:  python -m pytest tests/test_cabinet_hardware.py
 """
@@ -21,11 +25,12 @@ import manifold3d as mf  # noqa: E402
 import numpy as np  # noqa: E402
 import pytest  # noqa: E402
 
-from volura import cabinet_hardware  # noqa: E402
+from volura import cabinet_hardware, geom  # noqa: E402
 
 EDGE, WALL, RADIUS, CLEARANCE = 40.0, 3.0, 6.0, 0.2
 SCREW, HEAD = 3.5, 7.0
 FOOT_D, FOOT_H, CHAMFER, PAD = 40.0, 12.0, 2.0, 1.0
+CUP_W, CUP_H, CUP_D, CUP_FLANGE, GRIP = 120.0, 80.0, 40.0, 12.0, 10.0
 #: the little cube a point is weighed with, in mm
 PROBE = 0.2
 #: the sizes of a part are right to within this, mm: the rounding and the polygons are approximations
@@ -33,7 +38,8 @@ ABOUT = 0.05
 #: the corner is rounded, so its bounding box is this far off `edge + wall` at most, mm
 ROUNDING = 0.5
 
-PARTS = [("corner", cabinet_hardware.corner), ("foot", cabinet_hardware.foot)]
+PARTS = [("corner", cabinet_hardware.corner), ("foot", cabinet_hardware.foot),
+         ("handle_cup", cabinet_hardware.handle_cup)]
 
 
 def bbox(solid):
@@ -62,6 +68,15 @@ def inside(solid, point, probe=PROBE):
 def outside(solid, point, probe=PROBE):
     """True if the little cube around `point` is clear of the plastic."""
     return plastic(solid, point, probe) < 1e-9
+
+
+def faces(m):
+    """The unit normals, the areas and the heights of the middles of all triangles."""
+    v, t = geom.mesh_arrays(m)
+    a, b, c = v[t[:, 0]], v[t[:, 1]], v[t[:, 2]]
+    n = np.cross(b - a, c - a)
+    area = 0.5 * np.linalg.norm(n, axis=1)
+    return n / np.maximum(2.0 * area[:, None], 1e-30), area, v[t].mean(axis=1)[:, 2]
 
 
 def box_corner(edge=EDGE, wall=WALL):
@@ -212,3 +227,122 @@ def test_a_foot_that_cannot_be_refused_is_still_one_piece(kwargs):
     assert solid.volume() > 0.0
     assert len(solid.decompose()) == 1
     assert bbox(solid)[0][2] == pytest.approx(0.0, abs=1e-6)
+
+# ------------------------------------------------------------------ the handle cup
+
+
+def test_the_flange_is_the_size_it_promises():
+    got = sizes(cabinet_hardware.handle_cup())[:2]
+    assert np.allclose(got, [CUP_W + 2 * WALL + 2 * CUP_FLANGE,
+                             CUP_H + 2 * WALL + 2 * CUP_FLANGE], atol=1e-6)
+
+
+def test_the_cup_is_closed_at_the_back():
+    """The back of the cup is a plate of `wall`: the hole it sits in stays shut, so the air of the
+    box does not leak out, and the cup is far more plastic than a sleeve open at both ends."""
+    cup = cabinet_hardware.handle_cup()
+    wc, hc = CUP_W + 2 * WALL, CUP_H + 2 * WALL
+    assert inside(cup, (0.0, 0.0, 0.5 * WALL))          # the middle of the back is plastic ...
+    assert outside(cup, (0.0, 0.0, 0.5 * CUP_D))        # ... and the cup above it is hollow
+    # the back plate and the four walls are the least of it: the skirt and the ring of flange
+    # add to that, and the grip and the screws take a little away
+    assert cup.volume() > 1.5 * (wc * hc * WALL + (wc * hc - CUP_W * CUP_H) * (CUP_D - WALL))
+
+
+def test_the_walls_rise_the_depth_and_the_flange_sits_on_top_of_them():
+    cup = cabinet_hardware.handle_cup()
+    top = CUP_D + CUP_FLANGE + WALL
+    assert sizes(cup)[2] == pytest.approx(top, abs=1e-6)
+    # the walls stand `wall` millimetres thick around the opening, up to `depth`
+    assert inside(cup, (0.5 * CUP_W + 0.5 * WALL, 0.0, 0.5 * CUP_D))
+    assert inside(cup, (0.0, 0.5 * CUP_H + 0.5 * WALL, 0.5 * CUP_D))
+    assert outside(cup, (0.5 * CUP_W + WALL + 0.3, 0.0, 0.5 * CUP_D))
+    # the skirt of the flange runs from the top of the walls out to its edge at 45 degrees: at two
+    # millimetres up it is two millimetres wider than the wall it starts from
+    assert inside(cup, (0.5 * CUP_W + WALL + 1.0, 0.0, CUP_D + 2.0))
+    assert outside(cup, (0.5 * CUP_W + WALL + 3.0, 0.0, CUP_D + 2.0))
+    # and the flat ring closes the top, as wide as the flange and `wall` thick
+    assert inside(cup, (0.5 * CUP_W + WALL + CUP_FLANGE - 0.5, 0.0, top - 0.5))
+    assert outside(cup, (0.5 * CUP_W + WALL + CUP_FLANGE + 0.3, 0.0, top - 0.5))
+
+
+def test_the_four_screw_holes_go_through():
+    cup = cabinet_hardware.handle_cup()
+    top = CUP_D + CUP_FLANGE + WALL
+    for sx in (-1.0, 1.0):
+        for sy in (-1.0, 1.0):
+            # in the middle of the flat outer part of the ring, clear of the walls of the cup and
+            # of the edge of the flange
+            x = sx * (0.5 * CUP_W + WALL + 0.5 * CUP_FLANGE)
+            y = sy * (0.5 * CUP_H + WALL + 0.5 * CUP_FLANGE)
+            # the hole is open from the top face down through the whole flange ...
+            for z in np.linspace(CUP_D + 0.5 * CUP_FLANGE + 0.5, top - 0.4, 9):
+                assert outside(cup, (x, y, float(z))), "at %.1f, %.1f, %.2f" % (x, y, z)
+            # ... and it is a hole in plastic and not in air: the ring stands beside it
+            assert inside(cup, (x + sx * (HEAD / 2 + 0.4), y, top - 0.15))
+
+
+def test_the_screw_head_sinks_into_the_flange():
+    cup = cabinet_hardware.handle_cup()
+    x = 0.5 * CUP_W + WALL + 0.5 * CUP_FLANGE
+    y = 0.5 * CUP_H + WALL + 0.5 * CUP_FLANGE
+    face = 0.15                       # just inside the top face, where the head is widest
+    assert outside(cup, (x + HEAD / 2 - 0.5, y, CUP_D + CUP_FLANGE + WALL - face))
+    assert inside(cup, (x + HEAD / 2 + 0.1, y, CUP_D + CUP_FLANGE + WALL - face))
+
+
+def test_the_top_inner_edge_is_rounded_into_a_grip_bar():
+    cup = cabinet_hardware.handle_cup()
+    top = CUP_D + CUP_FLANGE + WALL
+    # the sharp corner where the inner face of a wall meets the top of the ring is gone: the round
+    # of GRIP millimetres clears it
+    assert outside(cup, (0.0, CUP_H / 2 + 0.8, top - 0.8))
+    # the wall below the round is still there, and the inner face below the tangent as well
+    assert inside(cup, (0.0, CUP_H / 2 + 1.5, top - 6.0))
+    assert inside(cup, (0.0, CUP_H / 2 + 0.3, top - 12.0))
+
+
+def test_handle_cutout_is_the_outer_cup_size_plus_one():
+    cup = cabinet_hardware.handle_cup()
+    # the walls of the cup, measured between the back and the skirt: the outer size of the cup
+    slab = mf.Manifold.cube([400.0, 400.0, 1.0], center=True).translate((0.0, 0.0, 0.5 * CUP_D))
+    b = np.asarray((cup ^ slab).bounding_box(), dtype=float)
+    cup_w, cup_h = b[3] - b[0], b[4] - b[1]
+    assert np.allclose((cup_w, cup_h), (CUP_W + 2 * WALL, CUP_H + 2 * WALL), atol=1e-6)
+    w, h = cabinet_hardware.handle_cutout(CUP_W, CUP_H, WALL)
+    assert (w, h) == pytest.approx((cup_w + 1.0, cup_h + 1.0))
+
+
+def test_the_handle_cup_prints_without_support():
+    """With the closed back on the bed and the flange up, nothing overhangs more than 45 degrees:
+    the skirt of the flange and the countersinks of the screw holes lean at exactly that angle and
+    the grip round faces up, so the part needs no support."""
+    n, area, z = faces(cabinet_hardware.handle_cup())
+    keep = (area > 1e-9) & (z > 0.1) & (n[:, 2] < 0.0)
+    lean = np.degrees(np.arcsin(np.clip(-n[:, 2], 0.0, 1.0)))
+    assert (lean <= 45.0 + 0.05)[keep].all(), "a face points down, so the cup needs support"
+
+
+@pytest.mark.parametrize("kwargs", [
+    dict(),
+    dict(width=10.0, height=10.0, depth=5.0),
+    dict(wall=6.0),
+    dict(flange=4.0),
+    dict(grip_radius=0.0),
+    dict(grip_radius=99.0),
+    dict(head=SCREW),
+    dict(head=3.0),
+    dict(head=20.0),
+    dict(depth=2.0),
+    dict(width=0.0, height=0.0, depth=0.0, wall=0.0, flange=0.0),
+])
+def test_a_handle_cup_that_cannot_be_refused_is_still_one_piece(kwargs):
+    solid = cabinet_hardware.handle_cup(**kwargs)
+    assert solid.status() == mf.Error.NoError
+    assert solid.volume() > 0.0
+    assert len(solid.decompose()) == 1
+    assert bbox(solid)[0][2] == pytest.approx(0.0, abs=1e-6)
+
+
+if __name__ == "__main__":
+    sys.exit(pytest.main([__file__, "-q"]))
