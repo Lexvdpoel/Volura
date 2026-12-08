@@ -80,6 +80,10 @@ def no_speaker_settings():
 def win(monkeypatch, tmp_path):
     monkeypatch.setattr(app_module.errors, "log_dir", lambda: str(tmp_path))
     from volura.app import MainWindow
+    # the window writes its bed size back to the settings when it closes; a test that shrinks
+    # the bed to see what does not fit must not leave that bed to the next window of the run
+    q = qsettings()
+    stored = q.value("bed_size")
     w = MainWindow()
     w.doc.dirty = False
     QCoreApplication.processEvents()            # handle the deferred initial view now
@@ -88,6 +92,11 @@ def win(monkeypatch, tmp_path):
     yield w
     w.doc.dirty = False
     w.close()
+    if stored is None:
+        q.remove("bed_size")
+    else:
+        q.setValue("bed_size", stored)
+    q.sync()
 
 
 # ------------------------------------------------------------------ on the bed
