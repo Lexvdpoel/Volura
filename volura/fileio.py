@@ -12,7 +12,7 @@ from dataclasses import dataclass
 import numpy as np
 import manifold3d as mf
 
-from . import __version__
+from . import __version__, cam_job
 from .brep import Entities, Face
 from .geom import Plane, manifold_from_mesh, merge_mesh, mesh_arrays
 from .i18n import tr
@@ -94,6 +94,7 @@ def save_document(doc: Document, path):
         "sheet": doc.sheet.to_json(),
         "links": [l.to_dict() for l in doc.links],
         "vents": [v.to_dict() for v in doc.vents],
+        "cam": cam_job.to_dict(doc.cam),
     }
     files = {"document.json": json.dumps(data)}
     atomic_write(path, lambda tmp: write_zip(tmp, files))
@@ -123,6 +124,7 @@ def load_document(doc: Document, path):
         doc.load_sheet(Drawing.from_json(data.get("sheet") or {}))   # old files have no sheet
     doc.links = [Link.from_dict(d) for d in data.get("links") or []]   # nor links
     doc.vents = [Vent.from_dict(d) for d in data.get("vents") or []]   # nor vent patterns
+    doc.cam = cam_job.from_dict(data.get("cam") or {})                 # nor a CAM job
     doc.path = path
     doc.dirty = False
 

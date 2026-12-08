@@ -25,6 +25,7 @@ import numpy as np
 from PySide6.QtCore import QObject, Signal
 
 from .brep import Entities
+from .cam_job import CamJob
 from .geom import normalize
 from .i18n import tr, tr_noop
 from .linking import Link, Vent
@@ -122,6 +123,8 @@ class Document(QObject):
         self.links: list = []
         # the vent patterns cut into an outline of that sheet, so they fit a new outline again
         self.vents: list = []
+        # the CAM job of this document: the stock, the cutters and the passes over the model
+        self.cam: CamJob = CamJob()
 
     # ------------------------------------------------------------ guides
     def guide(self, gid):
