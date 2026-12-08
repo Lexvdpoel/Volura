@@ -6,6 +6,13 @@ What changed in each version of Volura. Downloads are on the
 ## Unreleased
 
 ### New
+- **CAM workspace**: *CAM Workspace...* in the CNC tab keeps a milling job with the model: the
+  stock, your cutters and a list of operations (3D roughing, 3D finishing, 2.5D from the
+  worksheet) that you can reorder, switch off, duplicate and edit. A change marks only the
+  operations it affects to be computed again; *Compute* works them out over the model, the
+  toolpaths show over it, and *Save G-code...* writes the whole job with a tool change between
+  cutters. The job is saved in the .volura file. The first part of what was asked for in
+  [#6](https://github.com/Lexvdpoel/Volura/issues/6).
 - **Grille frame**: *Print hardware...* can print a frame for the grille cloth, sized to the
   cabinet (in the recess of a recessed front, or over a flush front) and split into pieces that
   fit your print bed, with pockets for 10 x 3 mm magnets that hold it to the baffle.
