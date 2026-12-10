@@ -16,6 +16,10 @@ What changed in each version of Volura. Downloads are on the
   job leaves it, instead of the toolpaths, with how much material is removed, how much is still
   standing on the model and a warning when the cutter would cut into the part anywhere. Part of
   [#6](https://github.com/Lexvdpoel/Volura/issues/6).
+- **The air in a folded horn**: *Watch the air in the horn* on the horn page shows the side
+  section of a front-loaded or tapped horn with the folds as walls, and how the air moves through
+  them at the lowest note the horn plays - fastest at the turns and at the edges of the boards,
+  where a horn gets loud. It works the same way as the port view of a vented box.
 
 ### Fixed
 - **3D Mill Job and CAM finishing near steep edges**: a straight move between two points of a
