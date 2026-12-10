@@ -12,6 +12,10 @@ What changed in each version of Volura. Downloads are on the
   material* fills in the spindle speed, feed, plunge, step-down and stepover of an operation from
   the cutter and the material - conservative starting values for hobby machines. Part of
   [#6](https://github.com/Lexvdpoel/Volura/issues/6).
+- **Simulate in the CAM workspace**: tick *Simulate* and the model shows the stock the way the
+  job leaves it, instead of the toolpaths, with how much material is removed, how much is still
+  standing on the model and a warning when the cutter would cut into the part anywhere. Part of
+  [#6](https://github.com/Lexvdpoel/Volura/issues/6).
 
 ### Fixed
 - **3D Mill Job and CAM finishing near steep edges**: a straight move between two points of a
