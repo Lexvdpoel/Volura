@@ -3,7 +3,7 @@
 What changed in each version of Volura. Downloads are on the
 [releases page](https://github.com/Lexvdpoel/Volura/releases).
 
-## Unreleased
+## 0.2.95 — 2026-12-10
 
 ### New
 - **Cutter library with feeds and speeds**: the CAM workspace now has a library of cutters (eight
