@@ -1,11 +1,13 @@
-"""3D toolpaths from the model: the height map, the drop cutter, roughing and finishing.
+"""3D toolpaths from the model: the height map, the drop cutter, roughing, finishing, the
+waterline and the rest.
 
 `volura/toolpath3d.py` is the core without Qt. A height map of the model is the highest
 point in every cell of a grid; `tool_surface` slides the shape of the tool over it and
-says how high the tip has to stay; `roughing` takes the stock away level by level and
-`finishing` runs lines over the surface. `to_gcode` writes it with Z = 0 on the top of the
-stock, and `indexed` turns the model about the X axis for a 4th axis that is turned by
-hand between the sides.
+says how high the tip has to stay; `roughing` takes the stock away level by level,
+`finishing` runs lines over the surface, `rest_roughing` takes the rest a wider cutter
+left and `waterline` follows the walls at one height. `to_gcode` writes it with Z = 0 on
+the top of the stock, and `indexed` turns the model about the X axis for a 4th axis that
+is turned by hand between the sides.
 
 Run with:  python -m pytest tests/test_toolpath3d.py
 """
@@ -20,9 +22,9 @@ import manifold3d as mf  # noqa: E402
 import numpy as np  # noqa: E402
 
 from volura.geom import mesh_arrays  # noqa: E402
-from volura.toolpath3d import (Stock, Surface, Tool, estimate, finishing, height_map,  # noqa: E402
-                               indexed, rotate_about_x, roughing, stock_around, to_gcode,
-                               tool_surface)
+from volura.toolpath3d import (Stock, Surface, Tool, _contours, estimate, finishing,  # noqa: E402
+                               height_map, indexed, rest_roughing, rotate_about_x, roughing,
+                               stock_around, to_gcode, tool_surface, waterline)
 
 # a box of corners x + 2y + 4z, its faces counter-clockwise seen from outside
 CORNERS = np.array([(x, y, z) for z in (0, 1) for y in (0, 1) for x in (0, 1)], dtype=float)
@@ -283,6 +285,167 @@ def test_every_segment_of_a_finishing_pass_stays_above_the_tool_surface():
         assert paths
         surf = Surface(Z, res, float(xs[0]), float(ys[0]), tool)
         assert worst_dip(paths, surf, res) <= 0.01
+
+
+# ------------------------------------------------------------------ the contours
+
+def test_the_contour_of_a_level_of_a_cone_is_the_circle_the_cone_has_there():
+    """Marching squares over a cone-shaped grid: one closed loop at a level, and every point
+    of it within a cell of the circle the cone has at that height."""
+    xs = np.arange(-12.0, 12.0 + 1e-9, 0.5)
+    ys = np.arange(-12.0, 12.0 + 1e-9, 0.5)
+    x, y = np.meshgrid(xs, ys)
+    grid = np.clip(10.0 - np.hypot(x, y), 0.0, 10.0)
+    for level, want in ((5.0, 5.0), (2.5, 7.5), (9.0, 1.0)):
+        loops = _contours(grid, xs, ys, level)
+        assert len(loops) == 1
+        loop = np.asarray(loops[0])
+        assert np.allclose(loop[0], loop[-1])                    # the loop is closed
+        assert np.all(np.abs(np.hypot(loop[:, 0], loop[:, 1]) - want) <= 0.5)
+
+
+def test_a_saddle_cell_is_resolved_by_its_middle():
+    """A grid that alternates high and low cell by cell: every cell of it is a saddle, and
+    the middle of the cell - the level itself here - decides whether the contour runs round
+    the corners that stand above the level or round the ones below it."""
+    xs = np.arange(5.0)
+    j, i = np.meshgrid(np.arange(5), np.arange(5), indexing="ij")
+    grid = np.where((i + j) % 2 == 0, 0.0, 10.0)
+
+    def middle(loop):
+        return tuple(np.round(np.mean(np.asarray(loop)[:-1], axis=0), 3))
+
+    low = _contours(grid, xs, xs, 5.0)                # the middles stand at the level
+    high = _contours(grid, xs, xs, 5.0 + 1e-4)        # and the level just above them
+    assert len(low) > 3 and len(high) > 3
+    assert any(np.allclose(middle(loop), (2.0, 2.0)) for loop in low)     # round a low corner
+    assert not any(np.allclose(middle(loop), (2.0, 2.0)) for loop in high)
+    assert sorted(middle(loop) for loop in low) != sorted(middle(loop) for loop in high)
+
+
+def test_a_grid_without_a_cell_has_no_contour():
+    """A height map of one cell or of one line has nothing to cross: no contour at all."""
+    xs, ys = np.arange(3) * 0.5, np.arange(3) * 0.5
+    assert _contours(np.full((1, 3), 4.0), xs[:3], ys[:3], 2.0) == []
+    assert _contours(np.full((3, 1), 4.0), xs[:3], ys[:3], 2.0) == []
+    assert _contours(np.zeros((2, 2)), xs[:2], ys[:2], 2.0) == []
+
+
+# ------------------------------------------------------------------ waterline
+
+def test_a_waterline_pass_follows_the_wall_at_one_height():
+    """The walls of a box: every pass of a waterline stands at the height of its level and
+    around the box, and no straight move of it passes below the tool surface."""
+    vs, tris = box(20.0, 20.0, 8.0)
+    s = stock_around(vs, margin=4.0)
+    xs, ys, Z = height_map(vs, tris, s.x0, s.y0, s.x1, s.y1, 0.5)
+    tool = Tool("ball", 3.0)
+    paths = waterline(Z, xs, ys, 0.5, tool, step_down=0.5)
+    assert len(paths) > 20
+    surf = Surface(Z, 0.5, float(xs[0]), float(ys[0]), tool)
+    assert worst_dip(paths, surf, 0.5) <= 0.01
+    levels = {round(float(p[0, 2]), 6) for p in paths}
+    assert len(levels) > 5                                  # more than one height
+    for path in paths:
+        level = float(path[0, 2])
+        assert np.all(path[:, 2] >= level - 1e-9)            # never below its own level
+        out = np.maximum(np.maximum(-path[:, 0], path[:, 0] - 20.0),
+                         np.maximum(-path[:, 1], path[:, 1] - 20.0)).clip(0.0)
+        assert np.all(out <= 1.5 + 0.5)                      # no further than the ball reaches
+
+
+def test_a_waterline_of_a_shallow_cone_has_nothing_to_follow():
+    """A cone of 20 degrees: its whole surface is shallower than the minimum slope, so a
+    waterline gives no pass at all; at a minimum slope of 0 the same cone gives them."""
+    vs, tris = mesh_arrays(mf.Manifold.cylinder(4.0, 11.0, 0.0, 72))
+    s = stock_around(vs, margin=4.0)
+    xs, ys, Z = height_map(vs, tris, s.x0, s.y0, s.x1, s.y1, 0.5)
+    assert waterline(Z, xs, ys, 0.5, Tool("ball", 3.0), step_down=1.0) == []
+    assert waterline(Z, xs, ys, 0.5, Tool("ball", 3.0), step_down=1.0, min_slope_deg=0)
+
+
+def test_a_waterline_of_a_flat_model_and_of_no_model_gives_nothing():
+    """A grid that is flat everywhere has no wall to follow, and a grid of one cell has no
+    contour to trace: both give no pass and no error."""
+    xs, ys = np.arange(9) * 0.5, np.arange(9) * 0.5
+    assert waterline(np.full((9, 9), 4.0), xs, ys, 0.5, Tool("flat", 3.0)) == []
+    assert waterline(np.zeros((1, 1)), np.zeros(1), np.zeros(1), 0.5, Tool("flat", 3.0)) == []
+
+
+def test_a_waterline_job_of_a_box_with_a_slot_leaves_the_part_alone():
+    """Roughing, rest roughing and a waterline over a box of 40 x 30 x 12 with a slot of
+    4 x 20 x 8 in it: the simulation of the whole job cuts not one cell of the part, and no
+    straight move of a waterline pass dips below the tool surface. The contour of the tool
+    surface runs just outside the box, and the ball of a pass there reaches the corners of
+    the part between two cells of the grid - which is what `Surface` has to ask about."""
+    from volura import cam_job, cam_sim, ops
+    from volura.model import Document
+
+    part = (mf.Manifold.cube((40.0, 30.0, 12.0))
+            - mf.Manifold.cube((4.0, 20.0, 8.0)).translate((18.0, 5.0, 5.0)))
+    doc = Document()
+    ops.group_from_manifold(doc, part, "#88aacc", "Slot box")
+    job = cam_job.CamJob()
+    job.set_stock(cam_job.CamStock(kind="box_around", margin=8.0))
+    wide = job.add_tool("6 mm", "flat", diameter=6.0)
+    small = job.add_tool("3 mm", "flat", diameter=3.0)
+    ball = job.add_tool("3 mm ball", "ball", diameter=3.0)
+    job.add_operation(cam_job.ROUGH_3D, wide.id)
+    job.add_operation(cam_job.REST_3D, small.id)
+    walls = job.add_operation(cam_job.WATERLINE_3D, ball.id)
+    cam_job.compute(job, ops.parts(doc))
+
+    v, t = mesh_arrays(part)
+    stock = cam_job.stock_of(job, v)
+    xs, ys, Z = height_map(v, t, stock.x0, stock.y0, stock.x1, stock.y1, 0.5)
+    sim = cam_sim.simulate(job, 0.5)
+    count, depth = cam_sim.gouges(sim, (xs, ys, Z))
+    assert count == 0, f"{count} cells of the part are cut, the deepest {depth:.2f} mm"
+
+    paths = [p for p in walls.result["paths"]]
+    assert paths
+    surf = Surface(Z, 0.5, float(xs[0]), float(ys[0]), Tool("ball", 3.0))
+    assert worst_dip(paths, surf, 0.5) <= 0.01
+
+
+# ------------------------------------------------------------------ rest roughing
+
+def slot_plate():
+    """A plate of 30 x 20 x 6 with a slot of 4 mm right through it, as the model would give
+    it: the only material a wide cutter leaves behind is that slot."""
+    plate = mf.Manifold.batch_boolean(
+        [mf.Manifold.cube((30.0, 20.0, 6.0)),
+         mf.Manifold.cube((4.0, 24.0, 8.0)).translate((13.0, -2.0, -1.0))], mf.OpType.Subtract)
+    return mesh_arrays(plate)
+
+
+def test_rest_roughing_mills_the_slot_a_wide_cutter_could_not_reach():
+    """A plate with a 4 mm slot: a 6 mm cutter cannot get into it, so a 3 mm cutter milling
+    the rest stays in the slot, level by level as `roughing` would take them."""
+    vs, tris = slot_plate()
+    s = stock_around(vs, margin=0.0)
+    xs, ys, Z = height_map(vs, tris, s.x0, s.y0, s.x1, s.y1, 0.25)
+    paths = rest_roughing(Z, xs, ys, 0.25, s, Tool("flat", 3.0), Tool("flat", 6.0),
+                          step_down=2.0, stepover=0.4)
+    assert paths
+    for path in paths:
+        assert np.all(np.abs(path[:, 0] - 15.0) <= 2.0 + 1e-9)     # in the slot
+        assert np.all(path[:, 2] >= s.z0)
+    levels = {round(float(p[0, 2]), 6) for p in paths}
+    assert levels == {1.0, 3.0, 5.0}                # the levels of a 2 mm step down
+
+
+def test_rest_roughing_of_a_cutter_that_is_not_larger_gives_nothing():
+    """The rest of a cutter that is not larger than the one before it: there is no rest at
+    all, so no pass comes out and no error either."""
+    vs, tris = slot_plate()
+    s = stock_around(vs, margin=0.0)
+    xs, ys, Z = height_map(vs, tris, s.x0, s.y0, s.x1, s.y1, 0.25)
+    assert rest_roughing(Z, xs, ys, 0.25, s, Tool("flat", 3.0), None, 2.0, 0.4) == []
+    assert rest_roughing(Z, xs, ys, 0.25, s, Tool("flat", 6.0), Tool("flat", 6.0), 2.0, 0.4) \
+        == []
+    assert rest_roughing(Z, xs, ys, 0.25, s, Tool("flat", 8.0), Tool("flat", 6.0), 2.0, 0.4) \
+        == []
 
 
 # ------------------------------------------------------------------ the G-code

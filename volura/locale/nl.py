@@ -6284,7 +6284,21 @@ TRANSLATIONS = {
     'Size {side}': 'Maat {side}',
     'Rough 3D': '3D ruw frezen',
     'Finish 3D': '3D afwerken',
+    'Waterline': 'Waterlijn',
+    'Rest roughing': 'Rest ruw frezen',
     '2.5D from the worksheet': '2.5D vanaf het werkblad',
+    'Minimum slope': 'Minimale helling',
+    'Only the walls steeper than this are milled; a waterline stands still on a flat surface':
+        'Alleen de wanden steiler dan dit worden gefreesd; een waterlijn blijft stil op een '
+        'vlak oppervlak',
+    'Rest from': 'Rest van',
+    'Earlier roughing': 'Eerdere ruwbewerking',
+    'The cutter that made the rest this operation mills; the nearest earlier roughing operation '
+    'when none is chosen':
+        'De frees die de rest maakte die deze bewerking weffreest; de naaste eerdere '
+        'ruwbewerking zolang je er geen kiest',
+    '{op}: rest roughing needs an earlier roughing operation.':
+        '{op}: rest ruw frezen heeft een eerdere ruwbewerking nodig.',
     'Flutes': 'Sneden',
     'The kind of an operation is fixed when it is made.':
         'Het soort van een bewerking is vast als je hem maakt.',

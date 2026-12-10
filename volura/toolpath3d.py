@@ -161,21 +161,28 @@ def height_map(vertices, triangles, x0, y0, x1, y1, res):
 #  the drop cutter
 # --------------------------------------------------------------------------
 
-def tool_offsets(res, tool):
+def tool_offsets(res, tool, reach=None):
     """The grid offsets inside the footprint of the tool, with the profile height at r.
 
     A flat end mill has no profile: its tip stays level. A ball nose is a sphere, so at
     the distance r from the axis the ball already touches the model `R - sqrt(R^2 - r^2)`
     higher up, and the tip has to go that much higher to clear the model there.
+
+    `reach` is how far a cell centre may stand from the axis and still be in the list, the
+    radius of the tool by default. A point of a path stands between the cell centres, at
+    most half a diagonal of a cell from the centre it rounds to, so `Surface` asks for the
+    cells that reach that much further out; the true distance of every cell from the point
+    decides there whether it is in the footprint or not, not this list.
     """
     r = tool.radius
-    n = max(int(math.ceil(r / res)), 0)
+    limit = r if reach is None else reach
+    n = max(int(math.ceil(limit / res)), 0)
     ball = tool.kind == "ball"
     offsets = []
     for dj in range(-n, n + 1):
         for di in range(-n, n + 1):
             d = math.hypot(di * res, dj * res)
-            if d > r + 1e-9:
+            if d > limit + 1e-9:
                 continue
             offsets.append((di, dj, r - math.sqrt(max(r * r - d * d, 0.0)) if ball else 0.0))
     return offsets
@@ -195,6 +202,25 @@ def _max_filter(Z, offsets):
     out = np.full(Z.shape, -np.inf, dtype=np.float64)
     for di, dj, drop in offsets:
         np.maximum(out, pad[n + dj:n + dj + ny, n + di:n + di + nx] - drop, out=out)
+    return out
+
+
+def _dilate(mask, offsets):
+    """The mask grown by the footprint of the tool: every True cell and the cells within the
+    footprint of it.
+
+    The whole footprint at once, per offset, the way `_max_filter` does it: a loop over the
+    offsets of the tool and not over the cells of the map, so the dilation of a big map stays
+    a fraction of a second. The offsets carry a drop for a ball nose, but a mask has no height
+    and the drop is not asked for here.
+    """
+    ny, nx = mask.shape
+    n = max(max(abs(di) for di, _, _ in offsets), max(abs(dj) for _, dj, _ in offsets))
+    pad = np.zeros((ny + 2 * n, nx + 2 * n), dtype=bool)
+    pad[n:n + ny, n:n + nx] = mask
+    out = np.zeros(mask.shape, dtype=bool)
+    for di, dj, _ in offsets:
+        out |= pad[n + dj:n + dj + ny, n + di:n + di + nx]
     return out
 
 
@@ -230,7 +256,14 @@ class Surface:
 
     def __post_init__(self):
         self.Z = np.asarray(self.Z, dtype=np.float64)
-        offsets = tool_offsets(self.res, self.tool)
+        # A point of a path stands between the cell centres, at most half a diagonal of a
+        # cell from the centre it rounds to, so the footprint of the tool at that point
+        # reaches one cell further out than the footprint of a cell centre does. The window
+        # is that much wider and `tip_floor` asks the true distance of every cell from the
+        # point: a corner the tool really touches is not missed between two cells, and at
+        # the centres themselves the extra cells stand outside the radius and drop out.
+        offsets = tool_offsets(self.res, self.tool,
+                               self.tool.radius + self.res * math.sqrt(2.0) / 2.0 + 1e-9)
         self.di = np.array([o[0] for o in offsets], dtype=np.int64)
         self.dj = np.array([o[1] for o in offsets], dtype=np.int64)
         self.drop = np.array([o[2] for o in offsets], dtype=np.float64)
@@ -240,8 +273,9 @@ class Surface:
 
         The drop cutter evaluated between the cells: for every point the maximum over the
         cells of the footprint of the tool - the cell centres within its radius of the
-        point, as `tool_offsets` lists them - of the model Z minus the profile of the
-        tool at the true distance of that centre from the point.
+        point, at their true distance from it - of the model Z minus the profile of the
+        tool at that distance. The window of cells is the one `__post_init__` lists, which
+        is the footprint of a point between two cells and not only of a cell centre.
         """
         x = np.atleast_1d(np.asarray(x, dtype=np.float64))
         y = np.atleast_1d(np.asarray(y, dtype=np.float64))
@@ -359,12 +393,47 @@ def _lift_path(path, surf, tol=SURFACE_TOL):
 #  the lines
 # --------------------------------------------------------------------------
 
-def _runs(mask):
-    """The inclusive (start, stop) index ranges of the True runs in a 1D mask."""
+def _runs(mask, shortest=2):
+    """The inclusive (start, stop) index ranges of the True runs in a 1D mask, each of at
+    least `shortest` cells."""
     edges = np.diff(np.concatenate(([False], mask, [False])).astype(np.int8))
     return [(int(a), int(b) - 1) for a, b in zip(np.flatnonzero(edges == 1),
                                                  np.flatnonzero(edges == -1))
-            if b - a > 1]
+            if b - a >= shortest]
+
+
+def _zigzag(allowed, xs, ys, rows, level):
+    """The parallel lines of one level, over the cells where the tool may go.
+
+    `allowed` says per cell whether the tool may cut there at this level; the lines run in X
+    over the `rows` the stepover picked, and a line is split where the tool has to stop, so
+    every piece comes out as its own polyline. The direction turns with every line, so the
+    mill does not lift between two lines that follow each other.
+    """
+    paths = []
+    forward = True
+    for j in rows:
+        for i0, i1 in _runs(allowed[j]):
+            cells = slice(i0, i1 + 1)
+            line = np.stack([xs[cells], np.full(i1 - i0 + 1, ys[j]),
+                             np.full(i1 - i0 + 1, level)], axis=1)
+            paths.append(np.ascontiguousarray(line[::-1] if not forward else line))
+        forward = not forward
+    return paths
+
+
+def _steps(first, last, step):
+    """The levels of a level-by-level pass: `first` and then one `step` lower each time, the
+    last one exactly on `last`, so the mill ends where the model ends and not halfway through
+    a step."""
+    step = max(float(step), 1e-6)
+    levels = []
+    z = float(first)
+    while z > float(last) + 1e-9:
+        levels.append(z)
+        z -= step
+    levels.append(float(last))
+    return levels
 
 
 def _line_indices(n, res, spacing):
@@ -401,25 +470,110 @@ def roughing(Z, xs, ys, res, stock, tool, step_down=2.0, stepover=0.4,
     """
     surface = tool_surface(Z, res, tool)
     rows = _line_indices(len(ys), res, stepover * tool.diameter)
-    levels = []
-    z = stock.z1 - step_down
-    while z > stock.z0 + 1e-9:
-        levels.append(z)
-        z -= step_down
-    levels.append(stock.z0)
     paths = []
-    for level in levels:
+    for level in _steps(stock.z1 - step_down, stock.z0, step_down):
         allowed = surface + stock_to_leave <= level + 1e-9
         if not allowed.any():
             continue
-        forward = True
-        for j in rows:
-            for i0, i1 in _runs(allowed[j]):
-                cells = slice(i0, i1 + 1)
-                line = np.stack([xs[cells], np.full(i1 - i0 + 1, ys[j]),
-                                 np.full(i1 - i0 + 1, level)], axis=1)
-                paths.append(np.ascontiguousarray(line[::-1] if not forward else line))
-            forward = not forward
+        paths += _zigzag(allowed, xs, ys, rows, level)
+    if Z.size and len(xs) and len(ys):
+        surf = Surface(Z, res, float(xs[0]), float(ys[0]), tool)
+        paths = [_lift_path(p, surf) for p in paths]
+    return paths
+
+
+def _regions(mask):
+    """The connected regions of a 2D True mask, each a (mask, i0, i1, j0, j1) of its cells.
+
+    A flood fill in numpy and nothing else: one region at a time, the frontier of the region
+    stands as the cells still to visit, and every round the whole frontier is expanded at
+    once - the four neighbours of every frontier cell are checked against the mask and the
+    True ones that are not seen yet join the region, until the region has all it can reach.
+    Each region comes out with its bounding box and the True cells of it, so a region that
+    stands alone is cut on its own and a slot is one region of its own. `scipy` is not a
+    dependency and not needed here.
+    """
+    ny, nx = mask.shape
+    seen = np.zeros(mask.shape, dtype=bool)
+    out = []
+    for seed in np.argwhere(mask):
+        j, i = int(seed[0]), int(seed[1])
+        if seen[j, i]:
+            continue
+        seen[j, i] = True
+        front = np.array([[j, i]], dtype=np.int64)       # the cells still to visit
+        cells = np.array([[j, i]], dtype=np.int64)       # the cells of this region
+        while front.size:
+            hits = []
+            for dj, di in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+                jj = front[:, 0] + dj
+                ii = front[:, 1] + di
+                ok = (jj >= 0) & (jj < ny) & (ii >= 0) & (ii < nx)
+                jc = np.clip(jj, 0, ny - 1)
+                ic = np.clip(ii, 0, nx - 1)
+                hit = mask[jc, ic] & ~seen[jc, ic] & ok
+                new = front[hit] + np.array([dj, di], dtype=np.int64)
+                seen[new[:, 0], new[:, 1]] = True
+                cells = np.concatenate((cells, new))
+                hits.append(new)
+            front = np.concatenate(hits)
+        lo_j, hi_j = int(cells[:, 0].min()), int(cells[:, 0].max())
+        lo_i, hi_i = int(cells[:, 1].min()), int(cells[:, 1].max())
+        sub = np.zeros((hi_j - lo_j + 1, hi_i - lo_i + 1), dtype=bool)
+        sub[cells[:, 0] - lo_j, cells[:, 1] - lo_i] = True
+        out.append((sub, lo_i, hi_i, lo_j, hi_j))
+    return out
+
+
+def rest_roughing(Z, xs, ys, res, stock, tool, prev_tool, step_down, stepover,
+                  stock_to_leave=0.3):
+    """The rest the previous cutter left, roughed with a smaller cutter.
+
+    The rest is the material the previous cutter left behind: at every level the cells the
+    new surface allows are grown by its footprint and the ones the previous surface allows
+    are grown by its own, and what only the new one may go to is the rest. The rest is cut
+    as the connected regions of it, along the longer side of the bounding box of each
+    region, with lines a stepover of the diameter apart and a zig-zag as `roughing` does.
+    Nothing comes out when `prev_tool` is not larger than `tool`, because then there is no
+    rest at all.
+    """
+    if prev_tool is None or float(prev_tool.diameter) <= float(tool.diameter) + 1e-9:
+        return []
+    surface = tool_surface(Z, res, tool)
+    before = tool_surface(Z, res, prev_tool)
+    tool_off = tool_offsets(res, tool)
+    prev_off = tool_offsets(res, prev_tool)
+    paths = []
+    for level in _steps(stock.z1 - step_down, stock.z0, step_down):
+        new = surface + stock_to_leave <= level + 1e-9
+        old = before + stock_to_leave <= level + 1e-9
+        rest = _dilate(new, tool_off) & ~_dilate(old, prev_off)
+        cut = new & _dilate(rest, tool_off)
+        if not cut.any():
+            continue
+        for sub, i0, i1, j0, j1 in _regions(cut):
+            width, height = i1 - i0 + 1, j1 - j0 + 1
+            forward = True
+            if height >= width:                         # the longer side is Y: lines in Y
+                for i in _line_indices(width, res, stepover * tool.diameter):
+                    col = i0 + i
+                    for r0, r1 in _runs(sub[:, i], shortest=1):
+                        n = r1 - r0 + 1
+                        line = np.stack([np.full(n, xs[col]),
+                                        ys[j0 + r0:j0 + r1 + 1],
+                                        np.full(n, level)], axis=1)
+                        paths.append(np.ascontiguousarray(line[::-1] if not forward else line))
+                    forward = not forward
+            else:                                       # the longer side is X: lines in X
+                for j in _line_indices(height, res, stepover * tool.diameter):
+                    row = j0 + j
+                    for c0, c1 in _runs(sub[row], shortest=1):
+                        n = c1 - c0 + 1
+                        line = np.stack([xs[i0 + c0:i0 + c1 + 1],
+                                        np.full(n, ys[row]),
+                                        np.full(n, level)], axis=1)
+                        paths.append(np.ascontiguousarray(line[::-1] if not forward else line))
+                    forward = not forward
     if Z.size and len(xs) and len(ys):
         surf = Surface(Z, res, float(xs[0]), float(ys[0]), tool)
         paths = [_lift_path(p, surf) for p in paths]
@@ -464,6 +618,255 @@ def finishing(Z, xs, ys, res, tool, angle=0, stepover=None):
     if Z.size and len(xs) and len(ys):
         surf = Surface(Z, res, float(xs[0]), float(ys[0]), tool)
         paths = [_lift_path(p, surf) for p in paths]
+    return paths
+
+
+# --------------------------------------------------------------------------
+#  waterline finishing
+# --------------------------------------------------------------------------
+
+#: the marching squares table: per case - the four corners of a cell above the level, counted
+#: as 1, 2, 4 and 8 from the corner under and to the left - the pairs of cell edges the
+#: contour runs through that cell, numbered 0 under, 1 to the right, 2 above and 3 to the left.
+_MARCHING = {1: ((3, 0),), 2: ((0, 1),), 3: ((3, 1),), 4: ((1, 2),), 6: ((0, 2),),
+             7: ((3, 2),), 8: ((2, 3),), 9: ((0, 2),), 11: ((1, 2),), 12: ((3, 1),),
+             13: ((0, 1),), 14: ((3, 0),)}
+
+#: the two cases where the level touches two opposite corners are a saddle and have two ways
+#: round the cell: the first pairs the corners that stand above the level, which is what the
+#: middle of the cell does when it stands above the level too, and the second pairs the ones
+#: below it. `_contours` takes the one the middle of the cell agrees with.
+_SADDLE = {5: (((0, 1), (2, 3)), ((3, 0), (1, 2))),
+           10: (((3, 0), (1, 2)), ((0, 1), (2, 3)))}
+
+
+def _contours(grid, xs, ys, level):
+    """The closed loops where `grid` crosses `level`, each a list of (x, y) that ends where
+    it began.
+
+    Marching squares over the grid and nothing else: in every cell the edges the level
+    crosses get a point on them by linear interpolation between the two corners of that edge,
+    and the points of a cell are joined as the table above says the surface runs through it.
+    A point on an edge is the same point seen from both cells that share it, so the segments
+    chain into loops on their own. A grid with less than two rows or columns has no cell to
+    cross and gives nothing.
+    """
+    Z = np.asarray(grid, dtype=np.float64)
+    if Z.ndim != 2 or Z.shape[0] < 2 or Z.shape[1] < 2:
+        return []
+    xs = np.asarray(xs, dtype=np.float64)
+    ys = np.asarray(ys, dtype=np.float64)
+    z00, z10 = Z[:-1, :-1], Z[:-1, 1:]
+    z01, z11 = Z[1:, :-1], Z[1:, 1:]
+    case = ((z00 >= level).astype(np.int64) + 2 * (z10 >= level).astype(np.int64)
+            + 4 * (z11 >= level).astype(np.int64) + 8 * (z01 >= level).astype(np.int64))
+    high = 0.25 * (z00 + z10 + z01 + z11) >= level        # the saddle cases
+    dx, dy = xs[1:] - xs[:-1], ys[1:] - ys[:-1]
+
+    def along(a, b):
+        """Where the straight line from a to b crosses the level, as a fraction of the way."""
+        step = b - a
+        return np.clip((level - a) / np.where(step == 0, 1.0, step), 0.0, 1.0)
+
+    cut_x0 = xs[:-1][None, :] + along(z00, z10) * dx[None, :]    # the point on the edge below
+    cut_x1 = xs[:-1][None, :] + along(z01, z11) * dx[None, :]    # the one on the edge above
+    cut_y0 = ys[:-1][:, None] + along(z00, z01) * dy[:, None]    # the one on the edge left
+    cut_y1 = ys[:-1][:, None] + along(z10, z11) * dy[:, None]    # the one on the edge right
+
+    def key(edge, j, i):
+        """The crossing of one edge of the cell (j, i), named as the cell next to it names it."""
+        if edge in (0, 2):
+            return ("h", j if edge == 0 else j + 1, i)
+        return ("v", j, i if edge == 3 else i + 1)
+
+    def point(edge, j, i):
+        """The (x, y) of that crossing."""
+        if edge == 0:
+            return (float(cut_x0[j, i]), float(ys[j]))
+        if edge == 2:
+            return (float(cut_x1[j, i]), float(ys[j + 1]))
+        if edge == 3:
+            return (float(xs[i]), float(cut_y0[j, i]))
+        return (float(xs[i + 1]), float(cut_y1[j, i]))
+
+    points, links = {}, {}
+    for n in range(1, 15):
+        where = np.argwhere(case == n)
+        if not len(where):
+            continue
+        for j, i in where:
+            pairs = _SADDLE[n][0 if bool(high[j, i]) else 1] if n in _SADDLE else _MARCHING[n]
+            for a, b in pairs:
+                ka, kb = key(a, int(j), int(i)), key(b, int(j), int(i))
+                points.setdefault(ka, point(a, int(j), int(i)))
+                points.setdefault(kb, point(b, int(j), int(i)))
+                links.setdefault(ka, []).append(kb)
+                links.setdefault(kb, []).append(ka)
+    loops, seen = [], set()
+    for start in links:
+        if start in seen:
+            continue
+        seen.add(start)
+        loop = [start]
+        while True:
+            nxt = next((k for k in links[loop[-1]] if k not in seen), None)
+            if nxt is None:
+                break
+            seen.add(nxt)
+            loop.append(nxt)
+        if len(loop) >= 3:
+            pts = [points[k] for k in loop]
+            loops.append(pts + [pts[0]])
+    return loops
+
+
+def _slope(surface, res):
+    """The slope of the tool surface in every cell, in degrees from the horizontal."""
+    dz_dy, dz_dx = np.gradient(surface, float(res), float(res))
+    return np.degrees(np.arctan(np.hypot(dz_dx, dz_dy)))
+
+
+def _pieces(loop, keep):
+    """The runs of consecutive points of a closed loop where `keep` holds, cut off where it
+    does not; a loop that is kept whole comes out whole and one that is nowhere kept comes out
+    empty. The seam is the first point that is not kept, so no run wraps around the loop."""
+    pts = np.asarray(loop, dtype=np.float64)
+    keep = np.asarray(keep, dtype=bool)
+    if not keep.any():
+        return []
+    if keep.all():
+        return [pts]
+    first = int(np.flatnonzero(~keep)[0])
+    order = np.concatenate((np.arange(first, len(pts)), np.arange(first)))
+    return [pts[order[a:b + 1]] for a, b in _runs(keep[order])]
+
+
+def _steep(loop, slope, xs, ys, res, min_slope_deg):
+    """The pieces of a contour loop that run down a wall steeper than `min_slope_deg`.
+
+    A contour crosses the flat top of a model as well as its walls, and the flat parts are
+    what the raster finish is for; only the pieces where the surface stands at least
+    `min_slope_deg` from the horizontal are kept, cut off where the contour turns flat again.
+    The slope is read at the cell the point stands in, the nearest one to it.
+    """
+    pts = np.asarray(loop, dtype=np.float64)
+    i = np.clip(np.round((pts[:, 0] - float(xs[0])) / res).astype(np.int64),
+                0, slope.shape[1] - 1)
+    j = np.clip(np.round((pts[:, 1] - float(ys[0])) / res).astype(np.int64),
+                0, slope.shape[0] - 1)
+    return _pieces(pts, slope[j, i] >= min_slope_deg)
+
+
+def _move_safe(a, b, surf, tol=SURFACE_TOL):
+    """Whether the straight move from a to b stays above the tool surface within `tol`.
+
+    The move is sampled along the straight line in steps of at most res/10 millimetres -
+    the length of the move in three dimensions, as the machine travels it - and *at its two
+    ends as well*, so a move shorter than a step is still asked about: the tip of a path
+    that stands below the surface cuts the model however short the move to its neighbour is.
+    """
+    a = np.asarray(a, dtype=np.float64)
+    b = np.asarray(b, dtype=np.float64)
+    if surf.Z.size == 0:
+        return True
+    step = max(surf.res / 10.0, 1e-9)
+    length = math.sqrt(float((b - a) @ (b - a)))
+    n = max(int(math.ceil(length / step)), 1)
+    t = np.arange(0, n + 1, dtype=np.float64) / n
+    px = a[0] + t * (b[0] - a[0])
+    py = a[1] + t * (b[1] - a[1])
+    pz = a[2] + t * (b[2] - a[2])
+    return bool(np.all(surf.tip_floor(px, py) - pz <= tol))
+
+
+def _on_top(piece, surf, level):
+    """The pieces of a contour where the cutter can be at `level`: the tool surface at the
+    point stands at or below it, so the tip at that level is on top of the model and not in
+    it. Where the surface stands above the level the mill would cut what is still there, and
+    that is the work of the roughing and of the pass below, not of a finishing contour.
+
+    This takes the points away, not the moves between them: a move from one point of a piece
+    to the next can still pass through the model, which is what `_cut_safe` is for.
+    """
+    pts = np.asarray(piece, dtype=np.float64)
+    return _pieces(pts, surf.tip_floor(pts[:, 0], pts[:, 1]) <= level + SURFACE_TOL)
+
+
+def _cut_safe(path, surf, tol=SURFACE_TOL):
+    """The polyline cut into the parts whose straight moves stay above the tool surface.
+
+    A mill moves in a straight line from one point of a path to the next, and where the
+    surface rises steeply that line goes through the model and cuts it, however high the two
+    points stand. Every segment of a path is therefore asked here - `_move_safe` samples it
+    at res/10 and at its ends - and a pass that a segment cannot follow is cut in two there:
+    one polyline ends before the move that goes into the model and the next begins after it,
+    so the machine retracts between the two instead of plunging through the wall. A point
+    that stands below the surface on its own comes out with the moves around it.
+    """
+    pts = np.asarray(path, dtype=np.float64)
+    if len(pts) < 2 or surf.Z.size == 0:
+        return [pts] if len(pts) else []
+    out, run = [], [pts[0]]
+    for k in range(len(pts) - 1):
+        if _move_safe(pts[k], pts[k + 1], surf, tol):
+            run.append(pts[k + 1])
+        else:
+            if len(run) > 1:
+                out.append(np.array(run))
+            run = [pts[k + 1]]
+    if len(run) > 1:
+        out.append(np.array(run))
+    return out
+
+
+def waterline(Z, xs, ys, res, tool, step_down=0.5, min_slope_deg=30, z_top=None, z_bottom=None):
+    """Constant-Z contour passes over the steep walls, where a raster leaves scallops.
+
+    Parallel finishing lines running along a wall leave a scallop between every line; a
+    waterline pass follows the wall at one height instead, so the mill takes the same depth
+    out of the whole wall. The levels run from the top of the tool surface - the highest point
+    the cutter can reach - down to the bottom of the model in `step_down` steps and the last
+    one exactly on the bottom, unless `z_top` and `z_bottom` say otherwise, and at a level the
+    contour of the tool surface where it crosses that level is traced (`_contours`).
+
+    Only the pieces of a contour that the mill can cut are kept: the surface has to stand at
+    least `min_slope_deg` from the horizontal there, because the flat top is what the raster
+    finish is for. Every point of a pass gets the Z of its level, and the pieces of a level
+    are visited nearest-neighbour from the point the previous one ended - but a piece is
+    never joined to another one with a straight cut, because such a move goes through the
+    model where the surface rises steeply; every piece is its own polyline and the machine
+    retracts between them. A pass that even `_lift_path` cannot keep above the tool surface
+    - the lift of a straight move over a wall would stand too high to be a cut - is cut in
+    two by `_cut_safe` at the move that goes into the part, so no straight move of a waterline
+    passes below the tool surface within `SURFACE_TOL`.
+    """
+    Z = np.asarray(Z, dtype=np.float64)
+    if Z.ndim != 2 or min(Z.shape) < 2:
+        return []
+    surface = tool_surface(Z, res, tool)
+    if z_top is None:
+        z_top = float(surface.max())
+    if z_bottom is None:
+        z_bottom = float(Z.min())
+    slope = _slope(surface, res)
+    surf = Surface(Z, res, float(xs[0]), float(ys[0]), tool)
+    paths, end = [], None
+    for level in _steps(z_top, z_bottom, step_down):
+        pieces = []
+        for loop in _contours(surface, xs, ys, level):
+            for piece in _steep(loop, slope, xs, ys, res, min_slope_deg):
+                pieces += _on_top(piece, surf, level)
+        while pieces:
+            if end is None:                     # the first piece of the job: the longest one
+                pick = max(range(len(pieces)), key=lambda k: len(pieces[k]))
+            else:
+                pick = min(range(len(pieces)),
+                           key=lambda k: math.hypot(pieces[k][0, 0] - end[0],
+                                                    pieces[k][0, 1] - end[1]))
+            piece = pieces.pop(pick)
+            end = piece[-1]
+            pts = np.column_stack([piece[:, 0], piece[:, 1], np.full(len(piece), float(level))])
+            paths += _cut_safe(_lift_path(pts, surf), surf)
     return paths
 
 

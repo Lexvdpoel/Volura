@@ -39,11 +39,14 @@ STOCK_KINDS = ("box_around", "box")
 #: where the zero of a box stock stands: over a corner of the model or over its middle
 STOCK_ORIGINS = ("stock_top_corner", "stock_top_centre")
 
-#: what an operation does: the model roughed, the model finished, or the worksheet milled
+#: what an operation does: the model roughed, the model finished, the walls followed at one
+#: height, the rest the earlier cutter left, or the worksheet milled
 ROUGH_3D = "rough_3d"
 FINISH_3D = "finish_3d"
+WATERLINE_3D = "waterline"
+REST_3D = "rest"
 MILL_2D = "mill_2d"
-OPERATION_KINDS = (ROUGH_3D, FINISH_3D, MILL_2D)
+OPERATION_KINDS = (ROUGH_3D, FINISH_3D, WATERLINE_3D, REST_3D, MILL_2D)
 
 #: the numbers an operation works with, by kind: the same as the 3D mill dialog starts with
 DEFAULT_PARAMS = {
@@ -51,6 +54,10 @@ DEFAULT_PARAMS = {
                "feed": 800.0, "plunge": 300.0, "rpm": 10000, "safe_z": 5.0},
     FINISH_3D: {"res": 0.5, "stepover": 0.3, "angle": 0,
                 "feed": 800.0, "plunge": 300.0, "rpm": 10000, "safe_z": 5.0},
+    WATERLINE_3D: {"res": 0.5, "step_down": 0.5, "min_slope": 30,
+                   "feed": 800.0, "plunge": 300.0, "rpm": 10000, "safe_z": 5.0},
+    REST_3D: {"res": 0.5, "step_down": 2.0, "stepover": 0.4, "leave": 0.3, "previous_tool": 0,
+              "feed": 800.0, "plunge": 300.0, "rpm": 10000, "safe_z": 5.0},
     MILL_2D: {"safe_z": 5.0, "compensate": True},
 }
 
@@ -175,6 +182,7 @@ def _tool_name(kind) -> str:
 def _kind_name(kind) -> str:
     """The name a pass gets when the user gave it none."""
     return {ROUGH_3D: tr("Roughing"), FINISH_3D: tr("Finishing"),
+            WATERLINE_3D: tr("Waterline"), REST_3D: tr("Rest roughing"),
             MILL_2D: tr("2.5D mill")}[kind]
 
 
@@ -399,13 +407,13 @@ def compute(job, doc_parts, report=None, drawing=None) -> list:
     """Every enabled operation that is out of date, in the order of the job: notes on what
     happened.
 
-    The 3D operations read the solids of the model into a height map and run the roughing or
-    the finishing lines over it, exactly as `mill3d_dialog.mill_parts` does; a 2.5D operation
-    goes to `gcode_mill.grbl_mill` on the worksheet `drawing` and is skipped with a note when
-    there is none. What an operation costs is remembered with it, so `estimate` does not have
-    to compute again. The order of the job is kept, though no operation reads the result of
-    the one before it yet (rest machining is another step). `report(fraction)` follows the
-    operations on a progress bar.
+    The 3D operations read the solids of the model into a height map and run the roughing, the
+    finishing, the waterline or the rest lines over it, exactly as `mill3d_dialog.mill_parts`
+    does; a rest roughing reads the cutter of an earlier roughing operation to know where the
+    rest is, and a 2.5D operation goes to `gcode_mill.grbl_mill` on the worksheet `drawing` and
+    is skipped with a note when there is none. What an operation costs is remembered with it, so
+    `estimate` does not have to compute again. `report(fraction)` follows the operations on a
+    progress bar.
     """
     report = report or (lambda fraction: None)
     parts = [p for p in (doc_parts or []) if getattr(p, "manifold", None) is not None]
@@ -417,6 +425,18 @@ def compute(job, doc_parts, report=None, drawing=None) -> list:
         notes += _compute_one(job, op, parts, drawing)
     report(1.0)
     return notes
+
+
+def _previous_cutter(job, op, chosen_id):
+    """The cutter a rest roughing rests from: the one the operation names, when the job still
+    has it, and otherwise the one of the nearest roughing operation earlier in the job."""
+    before = job.tool(chosen_id) if chosen_id else None
+    if before is not None:
+        return before
+    for earlier in reversed(job.operations[:job.operations.index(op)]):
+        if earlier.kind == ROUGH_3D:
+            return job.tool(earlier.tool_id)
+    return None
 
 
 def _compute_one(job, op, parts, drawing) -> list:
@@ -441,6 +461,16 @@ def _compute_one(job, op, parts, drawing) -> list:
     if op.kind == ROUGH_3D:
         paths = toolpath3d.roughing(Z, xs, ys, p["res"], stock, cutter, p["step_down"],
                                     p["stepover"], p["leave"])
+    elif op.kind == WATERLINE_3D:
+        paths = toolpath3d.waterline(Z, xs, ys, p["res"], cutter, p["step_down"], p["min_slope"])
+    elif op.kind == REST_3D:
+        before = _previous_cutter(job, op, int(p["previous_tool"]))
+        if before is None:
+            return [tr("{op}: rest roughing needs an earlier roughing operation.").format(
+                op=op.name)]
+        cutter_before = toolpath3d.Tool(before.kind, before.diameter)
+        paths = toolpath3d.rest_roughing(Z, xs, ys, p["res"], stock, cutter, cutter_before,
+                                         p["step_down"], p["stepover"], p["leave"])
     else:
         paths = toolpath3d.finishing(Z, xs, ys, p["res"], cutter, p["angle"], p["stepover"])
     surface = (toolpath3d.Surface(Z, p["res"], float(xs[0]), float(ys[0]), cutter)

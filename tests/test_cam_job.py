@@ -24,8 +24,8 @@ import pytest  # noqa: E402
 from volura import cam_job, fileio, ops  # noqa: E402
 from volura.geom import mesh_arrays  # noqa: E402
 from volura.model import Document  # noqa: E402
-from volura.toolpath3d import (Surface, Tool, finishing, height_map, roughing,  # noqa: E402
-                               to_gcode)
+from volura.toolpath3d import (Surface, Tool, finishing, height_map, rest_roughing,  # noqa: E402
+                               roughing, to_gcode, waterline)
 from volura.vector2d import Drawing  # noqa: E402
 
 
@@ -50,13 +50,37 @@ def box_job(margin=12.0):
     return doc, job, rough, finish
 
 
+def slot_box_doc():
+    """A box of 20 x 20 x 8 with a slot of 4 x 12 x 5 in its top: a 6 mm cutter cannot get
+    into the slot, so that is the rest a 3 mm cutter has to take."""
+    doc = Document()
+    solid = (mf.Manifold.cube((20.0, 20.0, 8.0))
+             - mf.Manifold.cube((4.0, 12.0, 6.0)).translate((8.0, 4.0, 3.0)))
+    ops.group_from_manifold(doc, solid, "#88aacc", "Block")
+    return doc
+
+
+def rest_job(margin=12.0):
+    """A job over a box with a slot: a 6 mm end mill roughing it and a 3 mm one taking the
+    rest in the slot."""
+    doc = slot_box_doc()
+    job = cam_job.CamJob()
+    job.set_stock(cam_job.CamStock(kind="box_around", margin=margin))
+    wide = job.add_tool("6 mm", "flat", diameter=6.0)
+    small = job.add_tool("3 mm", "flat", diameter=3.0)
+    rough = job.add_operation(cam_job.ROUGH_3D, wide.id)
+    rest = job.add_operation(cam_job.REST_3D, small.id)
+    return doc, job, rough, rest
+
+
 def cuts(text):
     """The lines that cut, in order: the numbers a machine follows."""
     return [line for line in text.splitlines() if line.startswith("G1 X")]
 
 
-def expected(job, op, doc):
-    """The G-code `toolpath3d` writes for one operation of the job, with its own settings."""
+def expected(job, op, doc, before=None):
+    """The G-code `toolpath3d` writes for one operation of the job, with its own settings;
+    `before` is the cutter a rest operation rests from."""
     vertices, triangles = mesh_arrays(ops.parts(doc)[0].manifold)
     stock = cam_job.stock_of(job, vertices)
     tool = job.tool(op.tool_id)
@@ -66,6 +90,11 @@ def expected(job, op, doc):
     if op.kind == cam_job.ROUGH_3D:
         paths = roughing(Z, xs, ys, p["res"], stock, cutter, p["step_down"], p["stepover"],
                          p["leave"])
+    elif op.kind == cam_job.REST_3D:
+        paths = rest_roughing(Z, xs, ys, p["res"], stock, cutter, before, p["step_down"],
+                              p["stepover"], p["leave"])
+    elif op.kind == cam_job.WATERLINE_3D:
+        paths = waterline(Z, xs, ys, p["res"], cutter, p["step_down"], p["min_slope"])
     else:
         paths = finishing(Z, xs, ys, p["res"], cutter, p["angle"], p["stepover"])
     surface = Surface(Z, p["res"], float(xs[0]), float(ys[0]), cutter)
@@ -150,6 +179,74 @@ def test_a_worksheet_without_mill_paths_says_why():
     assert op.result is None and op.stale
 
 
+# ------------------------------------------------------------------ waterline and rest
+
+def test_a_rest_roughing_takes_what_the_wide_cutter_left():
+    """A job with a 6 mm roughing and a 3 mm rest over a box: the rest computes the lines
+    `toolpath3d.rest_roughing` writes for the same numbers, with the cutter of the roughing
+    before it as the one it rests from."""
+    doc, job, rough, rest = rest_job()
+    notes = cam_job.compute(job, ops.parts(doc))
+    assert notes == []
+    assert rough.result["paths"] and rest.result["paths"]
+    assert not rest.stale
+    assert cuts(cam_job.gcode(job)) == (cuts(expected(job, rough, doc))
+                                        + cuts(expected(job, rest, doc,
+                                                          before=Tool("flat", 6.0))))
+
+
+def test_a_rest_roughing_can_name_the_cutter_it_rests_from():
+    """The rest names another cutter of the job: it then rests from that one and not from the
+    roughing before it."""
+    doc, job, rough, rest = rest_job()
+    fine = job.add_tool("2 mm", "flat", diameter=2.0)
+    job.set_tool(rest.id, fine.id)
+    ball = job.add_tool("3 mm ball", "ball", diameter=3.0)
+    job.set_param(rest.id, "previous_tool", ball.id)
+    cam_job.compute(job, ops.parts(doc))
+    assert cuts(cam_job.gcode(job)) == (cuts(expected(job, rough, doc))
+                                        + cuts(expected(job, rest, doc,
+                                                          before=Tool("ball", 3.0))))
+
+
+def test_a_rest_roughing_without_a_roughing_before_it_says_so():
+    """A rest that names no cutter and stands alone in the job computes nothing, and says why."""
+    doc = box_doc()
+    job = cam_job.CamJob()
+    job.set_stock(cam_job.CamStock(kind="box_around", margin=12.0))
+    small = job.add_tool("3 mm", "flat", diameter=3.0)
+    rest = job.add_operation(cam_job.REST_3D, small.id)
+    notes = cam_job.compute(job, ops.parts(doc))
+    assert len(notes) == 1 and "earlier roughing" in notes[0]
+    assert rest.result is None and rest.stale
+
+
+def test_a_rest_roughing_whose_cutter_is_gone_rests_from_the_roughing_before_it():
+    """A rest that names a cutter the job does not have any more - a file that was edited by
+    hand, say - rests from the roughing before it instead of computing nothing."""
+    doc, job, rough, rest = rest_job()
+    rest.params["previous_tool"] = 99
+    notes = cam_job.compute(job, ops.parts(doc))
+    assert notes == []
+    assert rest.result["paths"]
+    assert cuts(cam_job.gcode(job)) == (cuts(expected(job, rough, doc))
+                                        + cuts(expected(job, rest, doc,
+                                                          before=Tool("flat", 6.0))))
+
+
+def test_a_waterline_operation_follows_the_walls():
+    """A waterline operation over a box: passes at one height around the walls, and the G-code
+    of the job is what `toolpath3d.waterline` writes for the same numbers."""
+    doc, job, rough, finish = box_job()
+    walls = job.add_operation(cam_job.WATERLINE_3D, job.tools[1].id, "Walls")
+    notes = cam_job.compute(job, ops.parts(doc))
+    assert notes == [] and not walls.stale
+    assert walls.result["paths"]
+    assert cuts(cam_job.gcode(job)) == (cuts(expected(job, rough, doc))
+                                        + cuts(expected(job, finish, doc))
+                                        + cuts(expected(job, walls, doc)))
+
+
 # ------------------------------------------------------------------ editing
 
 def test_changing_the_step_down_makes_only_that_operation_stale():
@@ -221,6 +318,23 @@ def test_to_dict_and_from_dict_round_trip():
     again = cam_job.from_dict(data)
     assert cam_job.to_dict(again) == data
     assert again.operations[0].stale and again.operations[0].result is None
+
+
+def test_a_job_with_waterline_and_rest_operations_keeps_its_numbers():
+    """The two new kinds of operation come back from a file with their own numbers, and a
+    number their kind does not know is dropped as the others are."""
+    doc, job, _rough, _rest = rest_job()
+    job.add_operation(cam_job.WATERLINE_3D, job.tools[1].id, "Walls")
+    data = cam_job.to_dict(job)
+    again = cam_job.from_dict(data)
+    assert cam_job.to_dict(again) == data
+    assert [op.kind for op in again.operations] == [cam_job.ROUGH_3D, cam_job.REST_3D,
+                                                    cam_job.WATERLINE_3D]
+    assert again.operations[1].params["previous_tool"] == 0
+    assert again.operations[2].params["min_slope"] == 30
+    junk = cam_job.from_dict({"operations": [{"kind": cam_job.WATERLINE_3D, "params": {
+        "step_down": "shallow", "min_slope": 45, "angle": 90}}]})
+    assert junk.operations[0].params == {"step_down": 0.5, "min_slope": 45}
 
 
 def test_a_file_that_is_not_a_job_loads_empty():

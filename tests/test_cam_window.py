@@ -25,6 +25,7 @@ from PySide6.QtCore import QCoreApplication, Qt  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from volura import app as app_module, cam_job, cam_tools, cam_window, fileio, ops, workspaces  # noqa: E402
+from volura.mill3d_dialog import FINISH_COLOR, ROUGH_COLOR  # noqa: E402
 from volura.model import Document  # noqa: E402
 
 _app = QApplication.instance() or QApplication(sys.argv[:1])
@@ -86,9 +87,17 @@ def box_model(w, size=(20.0, 20.0, 8.0)):
     return w
 
 
-def workspace(w, margin=12.0):
+def slot_model(w):
+    """A box with a slot in its top that a 6 mm cutter cannot get into."""
+    solid = (mf.Manifold.cube((20.0, 20.0, 8.0))
+             - mf.Manifold.cube((4.0, 12.0, 6.0)).translate((8.0, 4.0, 3.0)))
+    ops.group_from_manifold(w.doc, solid, "#88aacc", "Block")
+    return w
+
+
+def workspace(w, margin=12.0, model=box_model):
     """The CAM workspace of the window on a model with one box, with a stock wider than it."""
-    box_model(w)
+    model(w)
     cw = w.cam_workspace()
     assert cw is not None
     cw.show()
@@ -349,6 +358,57 @@ def test_a_2_5d_operation_of_an_empty_worksheet_says_so(win):
     assert cw.job.operation(op.id).stale
     assert "worksheet" in cw.summary.text()
     assert win.view.overlay_lines == []
+
+
+# ------------------------------------------------------------------ waterline and rest
+
+def test_the_waterline_operation_has_its_own_numbers(win):
+    """The "Add operation" menu has a waterline: the pass comes with the step down and the
+    minimum slope it works with, and a change to either marks it stale."""
+    cnc_3d(win)
+    cw = workspace(win)
+    job_of(cw)
+    walls = cw.add_operation(cam_job.WATERLINE_3D)
+    assert walls.kind == cam_job.WATERLINE_3D and walls.name in names(cw)
+    assert cw.o_kind.text() == "Waterline"
+    assert cw.o_step_down.value() == 0.5 and cw.o_slope.value() == 30.0
+    cw.o_slope.setValue(45.0)
+    assert walls.params["min_slope"] == 45.0 and walls.stale
+    assert marks(cw)[-1] == "! " + walls.name
+
+
+def test_the_rest_operation_rests_from_a_cutter_of_the_job(win):
+    """The rest operation comes with the numbers of the roughing and with a combo of the
+    cutters of the job: its first entry lets it rest from the roughing before it."""
+    cnc_3d(win)
+    cw = workspace(win)
+    job_of(cw)
+    rest = cw.add_operation(cam_job.REST_3D)
+    assert cw.o_kind.text() == "Rest roughing"
+    assert (cw.o_step_down.value(), cw.o_stepover.value(), cw.o_leave.value()) == (2.0, 40.0, 0.3)
+    assert cw.o_before.count() == 1 + len(cw.job.tools)
+    assert cw.o_before.currentData() == 0 and rest.params["previous_tool"] == 0
+    cw.o_before.setCurrentIndex(1)
+    assert rest.params["previous_tool"] == cw.job.tools[0].id and rest.stale
+
+
+def test_a_waterline_and_a_rest_of_a_job_compute_and_draw(win):
+    """A job with a roughing, a rest and a waterline computes over the model, and the preview
+    colours the rest as the roughing and the waterline as the finishing."""
+    cnc_3d(win)
+    cw = workspace(win, model=slot_model)
+    cw.add_cutter("flat", 6.0, "6 mm")
+    rough = cw.add_operation(cam_job.ROUGH_3D)
+    cw.add_cutter("flat", 3.0, "3 mm")
+    rest = cw.add_operation(cam_job.REST_3D)
+    walls = cw.add_operation(cam_job.WATERLINE_3D)
+    computed(cw)
+    assert rough.result["paths"] and rest.result["paths"] and walls.result["paths"]
+    assert marks(cw) == [rough.name, rest.name, walls.name]
+    select(cw, op_item(cw, 1))
+    assert {line[1] for line in win.view.overlay_lines} == {ROUGH_COLOR}
+    select(cw, op_item(cw, 2))
+    assert {line[1] for line in win.view.overlay_lines} == {FINISH_COLOR}
 
 
 # ------------------------------------------------------------------ closing and the preview

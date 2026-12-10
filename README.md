@@ -1097,7 +1097,10 @@ gets for free.
   cutters you use between jobs (add one with *Add cutter > From library…*, keep one with
   *Save to library*, tend the shelf with *Cutter library…*); and *Feeds and speeds from
   the material* puts the chip-load numbers of that material - spindle, feed, plunge, step
-  down and stepover, clamped to your machine - on the selected operation
+  down and stepover, clamped to your machine - on the selected operation. Beside a roughing
+  and a finishing a job can hold a **waterline**, which follows the walls at one height
+  where parallel lines leave scallops, and a **rest roughing**, which takes the corners and
+  slots a wider cutter could not reach
 - **Laser controller**: Laser and Mill > *Laser Controller…* puts the board on the screen
   instead of in a file: the serial port, where the head is, a jog pad, the origin of the
   work under the head, feed and power overrides while it cuts, and the job of the worksheet
