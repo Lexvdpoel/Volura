@@ -985,7 +985,10 @@ gets for free.
   and for a top both branches beside them, as FRD and ZMA for the programs that measure -
   and a vented box that was built takes its truth back: *Measured impedance of the box…* reads a
   ZMA of the impedance as it was measured, draws it on the impedance graph beside the model and
-  says how many millimetres the port has to be longer or shorter for the tuning it really has -
+  says how many millimetres the port has to be longer or shorter for the tuning it really has,
+  while *Measured response of the box…* on every cabinet type draws the FRD of the level of the
+  built box beside the model on the response graph, shifted to it between 200 and 500 Hz, and says
+  where its low end really is -
   and for a horn a cut through the
   middle of the duct;
   and on the *Port* tab a button that opens the air of that port in a window of its own - the grid

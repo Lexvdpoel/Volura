@@ -8,6 +8,11 @@ tunes to 44 Hz, it is written to a ZMA and read back, the tuner must say 44 Hz o
 measurement noise on it as well - and the dialog must put the curve on the impedance graph and
 say what to do with the port.
 
+The level of that same built box comes back as an FRD: ``speaker_measure.response_offset`` finds
+the dB that shift a measured curve to the model over the band, ``speaker_measure.f3_of`` reads
+the low end off it, and the dialog draws the measured response beside the model on the response
+graph and says where the -3 dB point of the built box really is.
+
 Run with:  python -m pytest tests/test_speaker_tuning.py
 """
 import contextlib
@@ -81,6 +86,19 @@ def zma_of(design, path, freqs=None, noise=0.0, seed=0):
     if noise > 0:
         ohm = ohm * (1.0 + noise * np.random.default_rng(seed).standard_normal(ohm.size))
     return smeas.write_zma(path, f, ohm, curve="input impedance")
+
+
+def frd_of(design, path, freqs=None, shift=0.0):
+    """The level of `design` written as an FRD, with `shift` dB taken off it.
+
+    The level is the one of the box itself, without the filters of the crossover, because that
+    is what the dialog compares a measurement with. `shift` stands for the distance and the drive
+    level a measurement is taken at: the offset the dialog has to find and take out.
+    """
+    f = sb.frequencies() if freqs is None else np.asarray(freqs, dtype=float)
+    got = sb.response(DRV, design, f)
+    spl = np.asarray(got["spl"], dtype=float) - got["filter_db"]
+    return smeas.write_frd(path, f, spl + shift)
 
 
 def graph_tab(dlg, key: str) -> int:
@@ -169,6 +187,42 @@ def test_a_tube_that_does_not_fit_is_said(tmp_path):
 
 
 # --------------------------------------------------------------------------
+#  the response of a built box
+# --------------------------------------------------------------------------
+
+def test_the_offset_that_brings_a_measured_level_to_the_model():
+    """A measurement is taken at another distance and at another drive level than the model
+    quotes its level at, so the level of the two is not the level of the other; what is compared
+    is the shape, and the gap between their means over the band is the offset that shifts the
+    measured curve to the model."""
+    curves = sb.response(DRV, DESIGN_40)
+    f = np.asarray(curves["freqs"], dtype=float)
+    model = np.asarray(curves["spl"], dtype=float) - curves["filter_db"]
+    curve = {"f": list(f), "db": list(model - 12.0)}
+    assert smeas.response_offset(f, model, curve) == pytest.approx(12.0, abs=0.01)
+    same = {"f": list(f), "db": list(model)}
+    assert smeas.response_offset(f, model, same) == pytest.approx(0.0, abs=0.01)
+    assert smeas.response_offset(f, model, {}) == 0.0                 # nothing was measured
+    short = {"f": [20.0, 30.0, 40.0], "db": [90.0, 90.0, 90.0]}       # nothing in the band
+    assert smeas.response_offset(f, model, short) == 0.0
+    assert smeas.response_offset(f, model[:-1], curve) == 0.0         # two curves of another size
+
+
+def test_f3_of_a_curve_is_the_low_end_the_dialog_reads():
+    """The frequency at which the level falls 3 dB below the mean of its band is the -3 dB point
+    of the box: the number `_band_edges` reads off the curves of the model."""
+    curves = sb.response(DRV, DESIGN_40)
+    f = curves["freqs"]
+    spl = curves["spl"] - curves["filter_db"]
+    got = smeas.f3_of(f, spl)
+    assert got is not None
+    assert got == pytest.approx(speaker_dialogs._band_edges(curves)[0], rel=0.02)
+    flat = np.full(np.asarray(f).size, 90.0)
+    assert smeas.f3_of(f, flat) is None                    # a level that never falls
+    assert smeas.f3_of([20.0, 30.0], [90.0, 90.0]) is None  # too little of a curve to be one
+
+
+# --------------------------------------------------------------------------
 #  the dialog
 # --------------------------------------------------------------------------
 
@@ -240,3 +294,100 @@ def test_a_file_that_is_no_curve_is_said_and_changes_nothing(no_speaker_settings
         dlg.b_box_zma.click()
         assert warned and "broken.zma" in str(warned[0])
         assert dlg._box_zma is None
+
+
+def test_the_measured_response_shows_beside_the_model_and_says_where_the_low_end_is(
+        no_speaker_settings, monkeypatch, tmp_path):
+    frd = frd_of(DESIGN_40.with_(fb=44.0), tmp_path / "built.frd")
+    monkeypatch.setattr(speaker_dialogs.QFileDialog, "getOpenFileName",
+                        staticmethod(lambda *a, **k: (str(frd), "")))
+    with speaker_dialog() as dlg:
+        vented_fields(dlg)
+        dlg.graph_tabs.setCurrentIndex(graph_tab(dlg, "spl"))
+        dlg.b_box_frd.click()
+        assert dlg._box_frd is not None
+        # the gray cabinet without filters stays: a box is measured without its crossover
+        assert [key for key, _label, _colour, _own in dlg.graph.series] == [
+            "spl", "cabinet_spl", "measured_spl"]
+        cab = np.asarray(dlg.graph.curves["cabinet_spl"])
+        meas = np.asarray(dlg.graph.curves["measured_spl"])
+        f = np.asarray(dlg._curves["freqs"])
+        band = (f >= 200) & (f <= 500) & np.isfinite(meas)
+        assert abs(float(np.mean(meas[band] - cab[band]))) < 0.5
+        words = dlg.graph_note.text()
+        f3 = smeas.f3_of(np.asarray(dlg._box_frd["f"]), np.asarray(dlg._box_frd["db"]))
+        assert f3 is not None, "the measured box has a low end to find"
+        assert f"Measured -3 dB at {round(f3, 1)} Hz" in words
+        designed = speaker_dialogs._band_edges(dlg._curves)[0]
+        assert f"designed {round(designed, 1)} Hz" in words
+        assert dlg.graph.grab().isNull() is False, "the graph paints with both curves in it"
+        dlg.b_box_zma_clear.click()
+        assert dlg._box_frd is None and dlg._box_zma is None
+        assert [key for key, _l, _c, _o in dlg.graph.series] == []
+        assert "Measured -3 dB" not in dlg.graph_note.text()
+
+
+def test_a_file_that_is_no_response_is_said_and_changes_nothing(no_speaker_settings, monkeypatch,
+                                                                tmp_path):
+    bad = tmp_path / "broken.frd"
+    bad.write_text("hello\nworld\n", encoding="utf-8")
+    warned = []
+    monkeypatch.setattr(speaker_dialogs.QFileDialog, "getOpenFileName",
+                        staticmethod(lambda *a, **k: (str(bad), "")))
+
+    class FakeBox:
+        @staticmethod
+        def warning(*args):
+            warned.append(args)
+
+    monkeypatch.setattr(speaker_dialogs, "QMessageBox", FakeBox)
+    with speaker_dialog() as dlg:
+        vented_fields(dlg)
+        dlg.b_box_frd.click()
+        assert warned and "broken.frd" in str(warned[0])
+        assert dlg._box_frd is None
+
+
+def test_the_measured_response_is_shifted_to_the_model_before_it_is_read(no_speaker_settings):
+    """The level of a measurement is not the level of the model, so the curve is shifted to it
+    over the band first; the note under the graph says by how much."""
+    with speaker_dialog() as dlg:
+        vented_fields(dlg)
+        dlg.graph_tabs.setCurrentIndex(graph_tab(dlg, "spl"))
+        model = np.asarray(dlg._curves["spl"], dtype=float) - dlg._curves["filter_db"]
+        dlg._set_box_frd({"f": list(dlg._curves["freqs"]), "db": list(model - 12.0)})
+        assert dlg._box_response_shift() == pytest.approx(12.0, abs=0.01)
+        assert np.allclose(dlg._measured_response(), model, atol=1e-6)
+        assert "shifted 12.0 dB to the model" in dlg.graph_note.text()
+
+
+def test_a_response_that_is_flat_or_no_curve_at_all_says_so(no_speaker_settings):
+    with speaker_dialog() as dlg:
+        vented_fields(dlg)
+        dlg.graph_tabs.setCurrentIndex(graph_tab(dlg, "spl"))
+        f = list(dlg._curves["freqs"])
+        dlg._set_box_frd({"f": f, "db": [90.0] * len(f)})      # a level that never falls
+        assert "does not drop 3 dB below 200 Hz" in dlg.graph_note.text()
+        assert [key for key, _l, _c, _o in dlg.graph.series] == [
+            "spl", "cabinet_spl", "measured_spl"]
+        high = list(np.logspace(np.log10(300.0), np.log10(1000.0), 40))
+        dlg._set_box_frd({"f": high, "db": [90.0] * len(high)})  # nothing under the band
+        assert "does not drop 3 dB below 200 Hz" in dlg.graph_note.text()
+        dlg._set_box_frd({"f": [20.0, 30.0, 40.0], "db": [90.0, 91.0, 90.0]})
+        assert dlg._box_frd is None                              # too few rows to be a curve
+        assert [key for key, _l, _c, _o in dlg.graph.series] == []
+
+
+def test_the_response_button_is_there_for_every_box_type(no_speaker_settings):
+    """The level of the built box is worth measuring for any cabinet, and not only for a vented
+    one whose port has a tuning to check."""
+    with speaker_dialog() as dlg:
+        vented_fields(dlg)
+        for row in range(dlg.box.count()):
+            kind = str(dlg.box.itemData(row))
+            dlg._set_data(dlg.box, kind)
+            assert not dlg.b_box_frd.isHidden(), kind
+            assert not dlg.b_box_zma_clear.isHidden(), kind
+        dlg._set_data(dlg.box, "sealed")
+        assert dlg.b_box_zma.isHidden(), "a sealed box has no port to tune"
+        assert not dlg.b_box_frd.isHidden(), "but it has a response to measure"

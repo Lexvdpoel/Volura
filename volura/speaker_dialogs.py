@@ -1373,6 +1373,13 @@ class ResponseGraph(QWidget):
                 "measured_impedance" in self.curves:
             return (("impedance", tr("Designed"), "#1565c0", False),
                     ("measured_impedance", tr("Measured"), "#ef6c00", False))
+        if key == "spl" and self.curves is not None and "measured_spl" in self.curves:
+            # a box is measured without the filters of its crossover, so the cabinet without
+            # them stays on the graph as the gray line the measured curve is to be read against
+            cabinet = (("cabinet_spl", tr("Cabinet without filters"), "#9aa0a6", False),) \
+                if "cabinet_spl" in self.curves else ()
+            return (("spl", tr("Designed"), "#1565c0", False),) + cabinet + \
+                (("measured_spl", tr("Measured"), "#ef6c00", False),)
         return GRAPH_CURVES.get(key, ())
 
     def sizeHint(self):
@@ -3690,6 +3697,8 @@ class SpeakerCabinetDialog(QDialog):
         self._measured = {field: None for field, _kind in MEASURED}
         # the measured impedance of the built box, drawn beside the model on its graph
         self._box_zma = None
+        # the measured response of the built box, drawn beside the model on the response graph
+        self._box_frd = None
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.setInterval(REFRESH_DELAY_MS)
@@ -3865,6 +3874,12 @@ class SpeakerCabinetDialog(QDialog):
         lay.addRow(tr("Target Qtc"), qtc_line)
         lay.addRow(tr("Net volume"), self.vb)
         lay.addRow(tr("Tuning"), self.fb)
+        self.b_box_frd = QPushButton(tr("Measured response of the box…"))
+        self.b_box_frd.setToolTip(tr("The level of this box as it was built and measured, in an "
+                                     "FRD file; the curve is drawn beside the model on the "
+                                     "response graph, shifted to it between 200 and 500 Hz, and "
+                                     "the note under that graph says where its low end really is"))
+        self.b_box_frd.clicked.connect(self._load_box_frd)
         self.b_box_zma = QPushButton(tr("Measured impedance of the box…"))
         self.b_box_zma.setToolTip(tr("The impedance of this box as it was built and measured, "
                                      "in a ZMA file; the dip between the two peaks is the tuning "
@@ -3872,9 +3887,10 @@ class SpeakerCabinetDialog(QDialog):
                                      "graph says what to change about the port"))
         self.b_box_zma.clicked.connect(self._load_box_zma)
         self.b_box_zma_clear = QPushButton(tr("Clear"))
-        self.b_box_zma_clear.setToolTip(tr("Back to the tuning of the fields"))
+        self.b_box_zma_clear.setToolTip(tr("Remove the measured curves"))
         self.b_box_zma_clear.clicked.connect(self._clear_box_zma)
         zma_row = QHBoxLayout()
+        zma_row.addWidget(self.b_box_frd)
         zma_row.addWidget(self.b_box_zma)
         zma_row.addWidget(self.b_box_zma_clear)
         zma_row.addStretch(1)
@@ -5823,7 +5839,27 @@ class SpeakerCabinetDialog(QDialog):
         self.b_c_clear.setEnabled(any(self._measured.get(field)
                                       for field in MEASURED_DRIVERS["cd"]))
 
-    # ------------------------------------------------------------------ the impedance of the box
+    # ------------------------------------------------------------------ the measurements of the box
+    def _load_box_frd(self):
+        """The response of the built box as it was measured: the file, the curve and the note."""
+        title, pattern, reader = MEASURED_KINDS["frd"]
+        path, _filter = QFileDialog.getOpenFileName(
+            self, title, "", tr("Measurement files") + f" ({pattern});;"
+            + tr("All files") + " (*)")
+        if not path:
+            return
+        try:
+            curve = reader(Path(path))
+        except (OSError, ValueError) as e:       # a file that is not there, rows that are no curve
+            QMessageBox.warning(self, tr("Measured curve"), str(e))
+            return
+        self._set_box_frd(curve)
+
+    def _set_box_frd(self, curve):
+        """A measured curve on the response graph, beside the model of this cabinet."""
+        self._box_frd = smeas.normalize(curve) or None
+        self._draw()
+
     def _load_box_zma(self):
         """The impedance of the built box as it was measured: the file, the curve and the advice."""
         title, pattern, reader = MEASURED_KINDS["zma"]
@@ -5845,10 +5881,11 @@ class SpeakerCabinetDialog(QDialog):
         self._draw()
 
     def _clear_box_zma(self):
-        """The measured curve away again: the graph shows the model on its own."""
-        if self._box_zma is None:
+        """The measured curves away again: the graphs show the model on its own."""
+        if self._box_zma is None and self._box_frd is None:
             return
         self._box_zma = None
+        self._box_frd = None
         self._draw()
 
     def _measured_impedance(self):
@@ -5863,6 +5900,50 @@ class SpeakerCabinetDialog(QDialog):
         mag = np.interp(np.log10(f), np.log10(xf), ohm)
         inside = (f >= xf[0]) & (f <= xf[-1])
         return np.where(inside, mag, np.nan)
+
+    def _box_response_shift(self) -> float:
+        """dB the measured response is shifted to the model of this cabinet: the gap between the
+        means of the two over the band. A measurement is taken at another distance and at another
+        drive level than the 1 W and 1 m the model quotes its level at, so what is compared is the
+        shape and the offset is what the level was measured at."""
+        curve = self._box_frd
+        if not curve or self._curves is None:
+            return 0.0
+        model = np.asarray(self._curves["spl"], dtype=float)
+        model = model - np.asarray(self._curves.get("filter_db", 0), dtype=float)
+        return smeas.response_offset(np.asarray(self._curves["freqs"], dtype=float), model, curve)
+
+    def _measured_response(self):
+        """The measured level on the frequency grid of the design, dB, and nothing outside the
+        band the instrument saw: a value the measurement never took is not a fact.
+
+        The curve is shifted by ``_box_response_shift`` to the model, so that the two lines on the
+        graph differ in the shape of the box and not in the level it was measured at.
+        """
+        curve = self._box_frd
+        if not curve or self._curves is None:
+            return None
+        f = np.asarray(self._curves["freqs"], dtype=float)
+        xf = np.asarray(curve["f"], dtype=float)
+        db = np.asarray(curve["db"], dtype=float)
+        mag = np.interp(np.log10(f), np.log10(xf), db)
+        inside = (f >= xf[0]) & (f <= xf[-1])
+        return np.where(inside, mag + self._box_response_shift(), np.nan)
+
+    def _box_response_words(self) -> str:
+        """Under the response graph: where the low end of the measured box really is."""
+        curves = self._curves
+        db = self._measured_response()
+        if curves is None or db is None:
+            return ""
+        keep = np.isfinite(db)
+        f3 = smeas.f3_of(np.asarray(curves["freqs"], dtype=float)[keep], db[keep])
+        if f3 is None:
+            return tr("The measured curve does not drop 3 dB below 200 Hz.")
+        return tr("Measured -3 dB at {m} Hz, designed {d} Hz (the measured curve is shifted "
+                  "{o} dB to the model between 200 and 500 Hz).").format(
+                      m=round(f3, 1), d=round(_band_edges(curves)[0], 1),
+                      o=round(self._box_response_shift(), 1))
 
     def _box_tuning_words(self) -> str:
         """Under the impedance graph: the tuning the box measures and what to do with the port."""
@@ -6008,9 +6089,9 @@ class SpeakerCabinetDialog(QDialog):
         # midbass stands on a horn
         ported = not horn and not hl_top and not sealed and not passive
         self.tabs.setTabVisible(self._port_tab, ported)
-        # the measured impedance is about the tuning of a port, so it belongs to a vented box
+        # the measured impedance is about the tuning of a port, so it belongs to a vented box; the
+        # response of the box is about the box as a whole, and the Clear of both goes with it
         self.b_box_zma.setVisible(ported)
-        self.b_box_zma_clear.setVisible(ported)
         self.b_port_flow.setEnabled(ported)
         self.b_port_flow.setToolTip(
             tr("See the air of this port move on the grid the solver works on, at the speed the "
@@ -6926,6 +7007,8 @@ class SpeakerCabinetDialog(QDialog):
                 words += " " + tr("The thin line is that chain as the biquads of a DSP play it, "
                                   "at {rate}.").format(
                     rate=f"{self.dsp_page.sample_rate():g} Hz")
+            if self._box_frd is not None:
+                words = (words + " " + self._box_response_words()).strip()
         elif key == "baffle_db":
             words = self._baffle_words()
         elif key == "force_n" and self._curves is not None:
@@ -6955,6 +7038,14 @@ class SpeakerCabinetDialog(QDialog):
             measured = self._measured_impedance()
             if measured is not None:
                 curves = dict(curves, measured_impedance=measured)
+        if key == "spl" and curves is not None and self._box_frd is not None:
+            measured = self._measured_response()
+            if measured is not None:
+                curves = dict(curves, measured_spl=measured)
+                spl = np.asarray(curves["spl"], dtype=float)
+                filt = np.asarray(curves.get("filter_db", np.zeros(spl.shape)), dtype=float)
+                if filt.shape == spl.shape and np.nanmax(np.abs(filt)) >= 0.05:
+                    curves["cabinet_spl"] = spl - filt
         self._set_graph_note(words)
         self.graph.set_curve(None if message and self._curves is not None else curves,
                              key, unit, limit, message, self._reference_series(),

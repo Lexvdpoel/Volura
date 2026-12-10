@@ -5927,6 +5927,7 @@ TRANSLATIONS = {
     # de gemeten curves van de luidsprekers van een top, en de bestanden die ervoor
     # geladen en geschreven worden (volura/speaker_measure.py, volura/speaker_top.py en de dialoog)
     'Measured': 'Gemeten',
+    'Cabinet without filters': 'Kast zonder filters',
     'woofer FRD': 'FRD van de woofer',
     'woofer ZMA': 'ZMA van de woofer',
     'horn driver FRD': 'FRD van de hoornluidspreker',
@@ -5986,6 +5987,13 @@ TRANSLATIONS = {
     'Measured tuning': 'Gemeten afstemming',
     'The measured tuning must be a frequency above zero.':
         'De gemeten afstemming moet een frequentie boven nul zijn.',
+    'Measured response of the box…': 'Gemeten respons van de box…',
+    'The level of this box as it was built and measured, in an FRD file; the curve is drawn beside '
+    'the model on the response graph, shifted to it between 200 and 500 Hz, and the note under '
+    'that graph says where its low end really is':
+        'Het niveau van deze box zoals hij gebouwd en gemeten is, in een FRD-bestand; de curve '
+        'staat op de responsgrafiek naast het model, tussen 200 en 500 Hz op het model opgeschoven, '
+        'en de tekst onder die grafiek zegt waar de ondergrens van de box echt ligt',
     'Measured impedance of the box…': 'Gemeten impedantie van de box…',
     'The impedance of this box as it was built and measured, in a ZMA file; the dip between the '
     'two peaks is the tuning the port really has, and the note under the impedance graph says '
@@ -5993,7 +6001,13 @@ TRANSLATIONS = {
         'De impedantie van deze box zoals hij gebouwd en gemeten is, in een ZMA-bestand; de dip '
         'tussen de twee pieken is de afstemming die de poort echt heeft, en de tekst onder de '
         'impedantiegrafiek zegt wat je aan de poort moet veranderen',
-    'Back to the tuning of the fields': 'Terug naar de afstemming uit de velden',
+    'Remove the measured curves': 'Verwijder de gemeten curves',
+    'Measured -3 dB at {m} Hz, designed {d} Hz (the measured curve is shifted {o} dB to the model '
+    'between 200 and 500 Hz).':
+        'Gemeten -3 dB op {m} Hz, ontworpen {d} Hz (de gemeten curve is tussen 200 en 500 Hz '
+        '{o} dB opgeschoven naar het model).',
+    'The measured curve does not drop 3 dB below 200 Hz.':
+        'De gemeten curve valt niet 3 dB onder 200 Hz.',
     'Designed': 'Ontworpen',
     'longer': 'langer',
     'shorter': 'korter',

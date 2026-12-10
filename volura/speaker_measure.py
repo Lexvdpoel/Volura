@@ -74,6 +74,15 @@ PHASE_PAD_MIN, PHASE_PAD_MAX = 2.0, 4.0
 #: thousand points is carried over a grid of that size, which is finer than any curve needs
 PHASE_POINTS = 1500
 
+#: the band a measured curve is compared against the model in: the middle of the passband of a
+#: box, where both curves say something and the gap between the two is the offset that shifts them
+OFFSET_BAND = (200.0, 500.0)
+#: how many points that comparison is read on: a log-spaced grid over the band, because a decade
+#: costs the same trouble as a kilohertz and both curves are interpolated on it
+OFFSET_POINTS = 64
+#: dB below the mean of the band: the drop that marks the low end of a curve
+DROP_DB = 3.0
+
 
 # --------------------------------------------------------------------------
 #  reading
@@ -549,3 +558,85 @@ def tuning_from_impedance(curve, f_max: float = 300.0) -> dict:
         fb = float(f[k])
     return {"fb": float(fb), "f_low": float(f[low]), "f_high": float(f[high]),
             "z_min": float(v[1]), "ok": True}
+
+
+# --------------------------------------------------------------------------
+#  the response of a built box over the model
+# --------------------------------------------------------------------------
+
+def _mean(f, db, band) -> float | None:
+    """The mean level of a curve over `band`, or None when it has nothing in the band.
+
+    The comparison is read on a log-spaced grid of `OFFSET_POINTS` frequencies in the band, with
+    both curves interpolated on it, so a decade of frequency costs the same trouble as a
+    kilohertz and a curve that was measured on a grid of its own still says its mean.
+    """
+    lo, hi = float(band[0]), float(band[1])
+    if hi <= lo:
+        return None
+    xf = np.maximum(np.asarray(f, dtype=float), 1e-9)
+    level = np.asarray(db, dtype=float)
+    if xf.size != level.size:
+        return None
+    keep = (xf >= lo) & (xf <= hi)
+    if not int(keep.sum()):
+        return None
+    grid = np.logspace(math.log10(max(lo, 1e-9)), math.log10(max(hi, 1e-9)), OFFSET_POINTS)
+    return float(np.mean(np.interp(np.log10(grid), np.log10(xf), level)))
+
+
+def response_offset(f_model, db_model, curve, band=OFFSET_BAND) -> float:
+    """The dB to add to a measured curve, so that its mean over `band` equals the model's.
+
+    A measurement is taken at another distance and at another drive level than the 1 W and 1 m
+    the model quotes its level at, so the level of a measured curve is not the level of the
+    model; what is compared between the two is the shape, and the gap between their means in
+    the band is the offset that brings the measured curve to the model. Nothing comes back when
+    the curve has no point in the band, or when the model has nothing to compare it with: then
+    there is nothing to shift, and the curve stays as it was measured.
+    """
+    curve = normalize(curve)
+    if not curve:
+        return 0.0
+    fm = np.asarray(f_model, dtype=float)
+    dm = np.asarray(db_model, dtype=float)
+    if fm.size != dm.size or not fm.size:
+        return 0.0
+    measured = _mean(curve["f"], curve["db"], band)
+    model = _mean(fm, dm, band)
+    return 0.0 if measured is None or model is None else float(model - measured)
+
+
+def f3_of(f, db, ref_band=OFFSET_BAND) -> float | None:
+    """Hz, the frequency below `ref_band` at which the curve falls 3 dB below its mean there.
+
+    The mean of the band is the plateau a curve is read against; below the band the level keeps
+    falling, and the frequency at which it is that 3 dB below the mean is the low end of the box.
+    Walking down from the band, on the logarithm of the frequency, until the first frequency
+    whose level is below it, the answer is the frequency interpolated between the two points
+    that straddle that crossing, so that it lands on the curve itself. Nothing comes back when
+    the curve never drops that far, because then the low end of the measured box is not there.
+    """
+    mean = _mean(f, db, ref_band)
+    if mean is None:
+        return None
+    xf = np.maximum(np.asarray(f, dtype=float), 1e-9)
+    level = np.asarray(db, dtype=float)
+    if xf.size != level.size:
+        return None
+    target = mean - DROP_DB
+    below = xf < float(ref_band[0])
+    fb_, sb_ = xf[below], level[below]
+    if fb_.size < 2:
+        return None
+    # walking down from the band: the frequencies below it, from the highest one down
+    i = len(sb_) - 1
+    while i > 0 and sb_[i] > target:
+        i -= 1
+    if sb_[i] > target:                        # still above it at the lowest frequency of the curve
+        return None
+    if i == len(sb_) - 1:                      # already below it right under the band
+        return float(fb_[i])
+    # the crossing lies between this point (below the target) and the one above it, on log f
+    x = np.interp(target, (sb_[i], sb_[i + 1]), (math.log10(fb_[i]), math.log10(fb_[i + 1])))
+    return float(10.0 ** x)
