@@ -13,6 +13,14 @@ What changed in each version of Volura. Downloads are on the
   the cutter and the material - conservative starting values for hobby machines. Part of
   [#6](https://github.com/Lexvdpoel/Volura/issues/6).
 
+### Fixed
+- **3D Mill Job and CAM finishing near steep edges**: a straight move between two points of a
+  finishing path could cut up to about 0.3 mm into the part where the surface rises steeply, such
+  as the top edge of a box. Every move is now checked against the shape of the cutter over the
+  model, and points are added where needed so the cutter stays on the surface. Found with a new
+  material removal simulation that sweeps the cutter the way the machine moves it. Part of
+  [#6](https://github.com/Lexvdpoel/Volura/issues/6).
+
 ## 0.2.94 — 2026-12-08
 
 ### New
