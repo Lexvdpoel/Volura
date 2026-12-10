@@ -983,6 +983,9 @@ gets for free.
   measurement drawn beside the branch it rules and the summary saying what is in force - and
   every cabinet dialog writes its curves, the level on axis and the impedance at the terminals
   and for a top both branches beside them, as FRD and ZMA for the programs that measure -
+  and a vented box that was built takes its truth back: *Measured impedance of the box…* reads a
+  ZMA of the impedance as it was measured, draws it on the impedance graph beside the model and
+  says how many millimetres the port has to be longer or shorter for the tuning it really has -
   and for a horn a cut through the
   middle of the duct;
   and on the *Port* tab a button that opens the air of that port in a window of its own - the grid

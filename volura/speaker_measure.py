@@ -493,3 +493,59 @@ def complex_of(curve, freqs) -> tuple:
     else:
         rad = np.zeros(f.shape)
     return magnitude * np.exp(1j * rad), (f >= float(xf[0])) & (f <= float(xf[-1]))
+
+
+# --------------------------------------------------------------------------
+#  the tuning of a built vented box
+# --------------------------------------------------------------------------
+
+def tuning_from_impedance(curve, f_max: float = 300.0) -> dict:
+    """The tuning a built vented box really has: the dip in its measured impedance.
+
+    A vented box shows two peaks in the load of the amplifier - the one of the box and the one
+    of the port - with the tuning between them, where the port does the work and the load dips
+    to nearly nothing. That dip is `fb`: of a port that was built a little shorter or a little
+    longer than the drawing said, this is the truth of it. The curve is smoothed with a
+    three-point moving average first, so the noise of a measurement does not raise peaks of its
+    own, and the dip is refined with a parabola over the three samples around it, on the
+    logarithm of the frequency.
+
+    A curve with one peak is a sealed box or a driver in free air - there is no port dip to
+    find - and one without a peak says nothing at all; both come back with ``ok`` False and the
+    sentence that says why.
+    """
+    curve = normalize(curve)
+    if not curve:
+        return {"ok": False,
+                "note": tr("The curve has no usable points; measure the impedance again.")}
+    f = np.asarray(curve["f"], dtype=float)
+    ohm = np.asarray(curve["ohm"], dtype=float)
+    keep = f <= float(f_max)
+    f, ohm = f[keep], ohm[keep]
+    if f.size < MIN_ROWS:
+        return {"ok": False,
+                "note": tr("The curve has no measurement below {f} Hz, where the peaks of a "
+                           "vented box are.").format(f=f_max)}
+    y = np.convolve(ohm, np.ones(3) / 3.0, mode="same")     # lightly smoothed
+    y[0], y[-1] = ohm[0], ohm[-1]
+    peaks = [i for i in range(1, y.size - 1) if y[i] > y[i - 1] and y[i] >= y[i + 1]]
+    if not peaks:
+        return {"ok": False,
+                "note": tr("No impedance peak was found below {f} Hz; this curve says nothing "
+                           "about the tuning.").format(f=f_max)}
+    if len(peaks) == 1:
+        return {"ok": False,
+                "note": tr("This looks like a sealed box or a driver in free air: one peak, no "
+                           "port dip.")}
+    # the two peaks of a vented box are the two highest ones; extra bumps of noise step aside
+    low, high = sorted(sorted(peaks, key=lambda i: y[i], reverse=True)[:2])
+    k = low + int(np.argmin(y[low:high + 1]))
+    x = [math.log10(float(f[j])) for j in (k - 1, k, k + 1)]
+    v = [float(y[j]) for j in (k - 1, k, k + 1)]
+    d = v[0] - 2.0 * v[1] + v[2]
+    if d > 0.0:                       # a real dip: the vertex of the parabola through the three
+        fb = 10.0 ** (x[1] + 0.5 * (v[0] - v[2]) / d * (x[1] - x[0]))
+    else:
+        fb = float(f[k])
+    return {"fb": float(fb), "f_low": float(f[low]), "f_high": float(f[high]),
+            "z_min": float(v[1]), "ok": True}

@@ -5973,6 +5973,40 @@ TRANSLATIONS = {
     'this file': 'dit bestand',
     'The curve could not be written: {n} frequencies and {m} values.':
         'De curve kon niet geschreven worden: {n} frequenties en {m} waarden.',
+    'The curve has no usable points; measure the impedance again.':
+        'De curve heeft geen bruikbare punten; meet de impedantie opnieuw.',
+    'The curve has no measurement below {f} Hz, where the peaks of a vented box are.':
+        'De curve heeft geen meting onder {f} Hz, waar de pieken van een bassreflexbox zitten.',
+    'No impedance peak was found below {f} Hz; this curve says nothing about the tuning.':
+        'Er is geen impedantiepiek gevonden onder {f} Hz; deze curve zegt niets over de '
+        'afstemming.',
+    'This looks like a sealed box or a driver in free air: one peak, no port dip.':
+        'Dit lijkt op een gesloten box of een luidspreker in het vrije veld: één piek, geen '
+        'poortdip.',
+    'Measured tuning': 'Gemeten afstemming',
+    'The measured tuning must be a frequency above zero.':
+        'De gemeten afstemming moet een frequentie boven nul zijn.',
+    'Measured impedance of the box…': 'Gemeten impedantie van de box…',
+    'The impedance of this box as it was built and measured, in a ZMA file; the dip between the '
+    'two peaks is the tuning the port really has, and the note under the impedance graph says '
+    'what to change about the port':
+        'De impedantie van deze box zoals hij gebouwd en gemeten is, in een ZMA-bestand; de dip '
+        'tussen de twee pieken is de afstemming die de poort echt heeft, en de tekst onder de '
+        'impedantiegrafiek zegt wat je aan de poort moet veranderen',
+    'Back to the tuning of the fields': 'Terug naar de afstemming uit de velden',
+    'Designed': 'Ontworpen',
+    'longer': 'langer',
+    'shorter': 'korter',
+    'The measured tuning is {f} Hz.': 'De gemeten afstemming is {f} Hz.',
+    'Measured tuning {fb_m} Hz, designed {fb_d} Hz: make the port {n} mm {what} ({l} mm).':
+        'Gemeten afstemming {fb_m} Hz, ontworpen {fb_d} Hz: maak de poort {n} mm {what} '
+        '({l} mm).',
+    'That makes the port shorter than nothing: it does not fit in this box; a wider port or a '
+    'bigger box would tune it there.':
+        'Dat maakt de poort korter dan niets: die past niet in deze box; een bredere poort of '
+        'een grotere box stemt hem daar wel.',
+    'That tube is longer than this box can hold; the port does not fit.':
+        'Die buis is langer dan deze box aankan; de poort past er niet in.',
     'Export FRD/ZMA…': 'FRD/ZMA exporteren…',
     'Write the curves of this cabinet to the files a simulator wants: the level on axis and the '
     'impedance at the terminals, and for a top also both branches of the crossover':

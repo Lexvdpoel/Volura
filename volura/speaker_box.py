@@ -2174,6 +2174,32 @@ def port_fits(design: Design, port: dict = None) -> bool:
     return 0.0 < p["lphys"] <= max_port_length(design)
 
 
+def port_advice(design: Design, fb_measured: float) -> dict:
+    """What to do with the port of a box that was built as `design` but tunes to `fb_measured`.
+
+    The Helmholtz tuning follows the effective length of the port as `fb ~ 1/sqrt(Leff)`, so
+    the effective length that would give the design's tuning is the one that is there times
+    `(fb_measured / fb) ** 2`; the physical length changes by the same amount, because the
+    mouths of the tube stay as they are. `change_mm` is negative when the port has to be
+    shorter, and `too_short` / `too_long` say when the tube that comes out of it is not one a
+    box of this volume can hold.
+    """
+    if design.box != "vented":
+        raise ValueError(tr("A sealed box has no port."))
+    fb = _num(fb_measured, tr("Measured tuning"))
+    if fb <= 0.0:
+        raise ValueError(tr("The measured tuning must be a frequency above zero."))
+    p = port_of(design)            # says itself when the volume or the tuning is not filled in
+    leff = float(p["leff"])        # mm, the air column of the tube that was built
+    lphys = float(p["lphys"])
+    change = leff * (fb / float(design.fb)) ** 2 - leff
+    lphys_new = lphys + change
+    return {"fb_measured": fb, "fb_design": float(design.fb), "lphys_built": lphys,
+            "lphys_new": lphys_new, "change_mm": change,
+            "too_short": lphys_new <= 0.0,
+            "too_long": lphys_new > max_port_length(design)}
+
+
 def port_warnings(design: Design, cab: dict = None) -> list:
     """What is wrong with the port of this design, as sentences for the dialog.
 

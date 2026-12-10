@@ -1369,6 +1369,10 @@ class ResponseGraph(QWidget):
         if key == "baffle_db" and self.curves is not None and "floor_db" in self.curves:
             return (("baffle_db", tr("Edges of the front"), "#1565c0", False),
                     ("floor_db", tr("Floor of the room"), "#8d6e63", False))
+        if key == "impedance" and self.curves is not None and \
+                "measured_impedance" in self.curves:
+            return (("impedance", tr("Designed"), "#1565c0", False),
+                    ("measured_impedance", tr("Measured"), "#ef6c00", False))
         return GRAPH_CURVES.get(key, ())
 
     def sizeHint(self):
@@ -3684,6 +3688,8 @@ class SpeakerCabinetDialog(QDialog):
         self._tune_job = None             # the search of the crossover that still runs, if any
         # what was measured: per curve the name of its file and the curve itself, or nothing
         self._measured = {field: None for field, _kind in MEASURED}
+        # the measured impedance of the built box, drawn beside the model on its graph
+        self._box_zma = None
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.setInterval(REFRESH_DELAY_MS)
@@ -3859,6 +3865,20 @@ class SpeakerCabinetDialog(QDialog):
         lay.addRow(tr("Target Qtc"), qtc_line)
         lay.addRow(tr("Net volume"), self.vb)
         lay.addRow(tr("Tuning"), self.fb)
+        self.b_box_zma = QPushButton(tr("Measured impedance of the box…"))
+        self.b_box_zma.setToolTip(tr("The impedance of this box as it was built and measured, "
+                                     "in a ZMA file; the dip between the two peaks is the tuning "
+                                     "the port really has, and the note under the impedance "
+                                     "graph says what to change about the port"))
+        self.b_box_zma.clicked.connect(self._load_box_zma)
+        self.b_box_zma_clear = QPushButton(tr("Clear"))
+        self.b_box_zma_clear.setToolTip(tr("Back to the tuning of the fields"))
+        self.b_box_zma_clear.clicked.connect(self._clear_box_zma)
+        zma_row = QHBoxLayout()
+        zma_row.addWidget(self.b_box_zma)
+        zma_row.addWidget(self.b_box_zma_clear)
+        zma_row.addStretch(1)
+        lay.addRow(tr("Measured impedance"), zma_row)
         lay.addRow(tr("Panel thickness"), self.thickness)
         lay.addRow(tr("Panel material"), self.material)
         lay.addRow(tr("Joints"), self.joints)
@@ -4443,7 +4463,9 @@ class SpeakerCabinetDialog(QDialog):
     def _box_changed(self, *_args):
         """A horn-loaded top is built round a driver that was made for a horn: when the hand
         picks that cabinet type, take the first midbass Volura knows, unless one is already
-        standing in the field."""
+        standing in the field. A sealed box has no port, so a measured impedance goes with it."""
+        if str(self.box.currentData()) == "sealed" and self._box_zma is not None:
+            self._clear_box_zma()
         if self._sync or not is_horn_top(str(self.box.currentData())):
             return
         driver = self._chosen_driver()
@@ -5801,6 +5823,73 @@ class SpeakerCabinetDialog(QDialog):
         self.b_c_clear.setEnabled(any(self._measured.get(field)
                                       for field in MEASURED_DRIVERS["cd"]))
 
+    # ------------------------------------------------------------------ the impedance of the box
+    def _load_box_zma(self):
+        """The impedance of the built box as it was measured: the file, the curve and the advice."""
+        title, pattern, reader = MEASURED_KINDS["zma"]
+        path, _filter = QFileDialog.getOpenFileName(
+            self, title, "", tr("Measurement files") + f" ({pattern});;"
+            + tr("All files") + " (*)")
+        if not path:
+            return
+        try:
+            curve = reader(Path(path))
+        except (OSError, ValueError) as e:       # a file that is not there, rows that are no curve
+            QMessageBox.warning(self, tr("Measured curve"), str(e))
+            return
+        self._set_box_zma(curve)
+
+    def _set_box_zma(self, curve):
+        """A measured curve on the impedance graph, with the advice about the port behind it."""
+        self._box_zma = smeas.normalize(curve) or None
+        self._draw()
+
+    def _clear_box_zma(self):
+        """The measured curve away again: the graph shows the model on its own."""
+        if self._box_zma is None:
+            return
+        self._box_zma = None
+        self._draw()
+
+    def _measured_impedance(self):
+        """The measured |Z| on the frequency grid of the design, ohm, and nothing outside the
+        band the instrument saw: a value the measurement never took is not a fact."""
+        curve = self._box_zma
+        if not curve or self._curves is None:
+            return None
+        f = np.asarray(self._curves["freqs"], dtype=float)
+        xf = np.asarray(curve["f"], dtype=float)
+        ohm = np.asarray(curve["ohm"], dtype=float)
+        mag = np.interp(np.log10(f), np.log10(xf), ohm)
+        inside = (f >= xf[0]) & (f <= xf[-1])
+        return np.where(inside, mag, np.nan)
+
+    def _box_tuning_words(self) -> str:
+        """Under the impedance graph: the tuning the box measures and what to do with the port."""
+        tuning = smeas.tuning_from_impedance(self._box_zma)
+        if not tuning.get("ok"):
+            return str(tuning.get("note") or "")
+        design = self._design
+        if not isinstance(design, sb.Design) or design.box != "vented" or design.fb <= 0:
+            return tr("The measured tuning is {f} Hz.").format(f=round(tuning["fb"], 1))
+        advice = sb.port_advice(design, tuning["fb"])
+        words = tr("Measured tuning {fb_m} Hz, designed {fb_d} Hz: make the port {n} mm "
+                   "{what} ({l} mm).").format(
+                       fb_m=round(tuning["fb"], 1), fb_d=round(advice["fb_design"], 1),
+                       n=round(abs(advice["change_mm"]), 1),
+                       what=tr("longer") if advice["change_mm"] >= 0 else tr("shorter"),
+                       l=round(advice["lphys_new"], 1))
+        if advice["too_short"]:
+            words += (f' <span style="color:{theme.color("warn")}">'
+                      + tr("That makes the port shorter than nothing: it does not fit in this "
+                           "box; a wider port or a bigger box would tune it there.")
+                      + "</span>")
+        elif advice["too_long"]:
+            words += (f' <span style="color:{theme.color("warn")}">'
+                      + tr("That tube is longer than this box can hold; the port does not fit.")
+                      + "</span>")
+        return words
+
     def _export_curves(self):
         """The curves of this cabinet as the files a loudspeaker program reads.
 
@@ -5919,6 +6008,9 @@ class SpeakerCabinetDialog(QDialog):
         # midbass stands on a horn
         ported = not horn and not hl_top and not sealed and not passive
         self.tabs.setTabVisible(self._port_tab, ported)
+        # the measured impedance is about the tuning of a port, so it belongs to a vented box
+        self.b_box_zma.setVisible(ported)
+        self.b_box_zma_clear.setVisible(ported)
         self.b_port_flow.setEnabled(ported)
         self.b_port_flow.setToolTip(
             tr("See the air of this port move on the grid the solver works on, at the speed the "
@@ -6850,14 +6942,21 @@ class SpeakerCabinetDialog(QDialog):
                        "dips. With its phase the load heats the amplifier at worst like a "
                        "resistor of {v} ohm: the EPDR of the cabinet.").format(
                 v=f"{sb.epdr(self._curves['impedance']):.1f}")
+        elif key == "impedance" and self._box_zma is not None:
+            words = self._box_tuning_words()
         message = ""
         if self._curves is None:
             message = self._error or tr("Nothing to draw yet.")
         elif key == "port_ms" and not horn and (sealed or not bool(np.any(
                 np.abs(np.asarray(self._curves["port_ms"], dtype=float)) > 1e-9))):
             message = tr("This cabinet has no port.")
+        curves = self._curves
+        if key == "impedance" and curves is not None and self._box_zma is not None:
+            measured = self._measured_impedance()
+            if measured is not None:
+                curves = dict(curves, measured_impedance=measured)
         self._set_graph_note(words)
-        self.graph.set_curve(None if message and self._curves is not None else self._curves,
+        self.graph.set_curve(None if message and self._curves is not None else curves,
                              key, unit, limit, message, self._reference_series(),
                              limits=limits, digital=self._digital_curve(key))
 
