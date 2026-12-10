@@ -16,6 +16,10 @@ What changed in each version of Volura. Downloads are on the
   real tuning from the dip between the two peaks. The note under the graph says how many
   millimetres longer or shorter to make the port to land on the designed tuning, and warns when
   that tube would not fit.
+- **The measured response of a built box**: *Measured response of the box…* loads an FRD and
+  draws it on the response graph beside the model, brought to the model's level between 200 and
+  500 Hz (a measurement is taken at another distance and drive level), with the measured and the
+  designed -3 dB point under the graph.
 
 ## 0.2.95 — 2026-12-10
 
