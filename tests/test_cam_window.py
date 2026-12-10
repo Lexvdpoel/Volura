@@ -6,8 +6,10 @@ box in the CNC tab, add a cutter and two passes through the same code the button
 compute in the background and check that the tree loses its stale marks, that a changed
 step-down marks only its own operation and stops the G-code from being saved, that the file
 written is the one `cam_job.gcode` gives, that moving, duplicating and removing change the
-tree and the job alike, that a cutter in use stays, that the job travels with the document
-and that closing the window takes the toolpaths away from the model.
+tree and the job alike, that a cutter in use stays, that the job travels with the document,
+that **Simulate** shows the stock as the job leaves it over the model and takes it away
+again when a number changes, a recompute runs or the window closes, and that closing the
+window takes the toolpaths away from the model.
 
 Run with:  python -m pytest tests/test_cam_window.py
 """
@@ -372,6 +374,76 @@ def test_the_preview_shows_the_selected_operation_or_all_of_them(win):
     cw.b_show_all.setChecked(True)
     assert len(win.view.overlay_lines) == (len(rough.result["paths"])
                                           + len(finish.result["paths"]))
+
+
+# ------------------------------------------------------------------ the simulation
+
+def simulate_on(cw):
+    """Check Simulate and wait for the background job to hand its result over."""
+    cw.b_simulate.setChecked(True)
+    job = cw._sim_job
+    assert job.wait(), job.error
+    assert job.error is None, job.error
+    return cw
+
+
+def test_simulate_waits_for_a_computed_job(win):
+    cnc_3d(win)
+    cw = workspace(win)
+    job_of(cw)
+    assert not cw.b_simulate.isEnabled()          # nothing is computed yet
+    computed(cw)
+    assert cw.b_simulate.isEnabled()
+
+
+def test_simulate_shows_the_stock_over_the_model(win):
+    cnc_3d(win)
+    cw = workspace(win)
+    job_of(cw)
+    computed(cw)
+    simulate_on(cw)
+    assert win.view.overlay_solid is not None     # the stock stands over the model
+    assert win.view.overlay_lines == []           # instead of the paths
+    assert "cm3" in cw.summary.text()
+    assert cw._sim_summary["removed_mm3"] > 0
+    assert cw._sim_summary["gouges"] == 0
+
+
+def test_a_changed_number_takes_the_simulation_away(win):
+    cnc_3d(win)
+    cw = workspace(win)
+    job_of(cw)
+    computed(cw)
+    simulate_on(cw)
+    select(cw, op_item(cw, 0))
+    cw.o_step_down.setValue(1.0)
+    assert not cw.b_simulate.isChecked()
+    assert win.view.overlay_solid is None
+    assert win.view.overlay_lines                 # the paths are back
+
+
+def test_a_recompute_takes_the_simulation_away(win):
+    cnc_3d(win)
+    cw = workspace(win)
+    job_of(cw)
+    computed(cw)
+    simulate_on(cw)
+    assert win.view.overlay_solid is not None
+    computed(cw)                                  # Compute again: the tick goes off
+    assert not cw.b_simulate.isChecked()
+    assert win.view.overlay_solid is None
+    assert win.view.overlay_lines                 # the paths are back
+
+
+def test_closing_the_workspace_clears_the_simulation(win):
+    cnc_3d(win)
+    cw = workspace(win)
+    job_of(cw)
+    computed(cw)
+    simulate_on(cw)
+    assert win.view.overlay_solid is not None
+    cw.done(0)
+    assert win.view.overlay_solid is None
 
 
 # ------------------------------------------------------------------ the cutter library

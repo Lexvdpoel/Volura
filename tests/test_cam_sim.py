@@ -12,7 +12,9 @@ that the finishing points as they were before the toolpath3d fix gouge the edge 
 box - which is what the fix repairs and the simulator sees - that a straight pass removes
 the analytic swept volume of its cutter, that a holder of 30 mm crashes in a 10 mm deep
 pocket unless it sticks out far enough, and that the volumes of the operations add up to
-the total.
+the total, that `stock_mesh` builds what stands after the job as one closed solid in the
+stock box whose volume is the stock minus what was removed and whose downsampled field
+keeps a thin slot, and that `summary` puts the answers of it all in one dict.
 
 Run with:  python -m pytest tests/test_cam_sim.py
 """
@@ -216,6 +218,81 @@ def test_a_holder_crashes_in_a_pocket_unless_it_sticks_out():
     assert z <= 0.0 and depth > 0
     _crashes, total_far = cam_sim.holder_crashes(job, model, 30.0, 20.0)
     assert total_far == 0
+
+
+# ------------------------------------------------------------------ the solid and the summary
+
+def closed(verts, tris):
+    """Whether every edge of the triangle soup is shared by exactly two triangles."""
+    edges = {}
+    for t in tris:
+        for a, b in ((t[0], t[1]), (t[1], t[2]), (t[2], t[0])):
+            key = (min(int(a), int(b)), max(int(a), int(b)))
+            edges[key] = edges.get(key, 0) + 1
+    return edges and all(count == 2 for count in edges.values())
+
+
+def soup_volume(verts, tris):
+    """The signed volume of a closed triangle soup with outward winding."""
+    p0, p1, p2 = verts[tris[:, 0]], verts[tris[:, 1]], verts[tris[:, 2]]
+    return float(np.sum(np.einsum("ij,ij->i", p0, np.cross(p1 - p0, p2 - p0))) / 6.0)
+
+
+def test_the_solid_of_the_stock_is_closed_and_stands_in_the_stock_box():
+    doc, job, _rough, _finish = computed_box_job(margin=20.0)
+    sim = cam_sim.simulate(job, 0.5)
+    _model, stock = model_of(doc, job)
+    verts, tris = cam_sim.stock_mesh(sim)
+    assert closed(verts, tris)
+    lo, hi = verts.min(axis=0), verts.max(axis=0)
+    assert np.allclose(lo, (stock.x0, stock.y0, stock.z0))
+    assert np.allclose(hi[:2], (stock.x1, stock.y1))      # the footprint of the stock
+    assert hi[2] <= stock.z1 + 1e-9                       # its top is milled away
+    # simulate counts what it removed on its sample grid - one cell per sample point -
+    # so the solid and `box - removed` differ by the ring of samples along the edge of
+    # the stock; 2 % of the stock leaves room for that ring and for the triangulated top
+    box = (stock.x1 - stock.x0) * (stock.y1 - stock.y0) * (stock.z1 - stock.z0)
+    volume = soup_volume(verts, tris)
+    assert volume > 0
+    assert abs(volume - (box - sim["removed_mm3"])) <= 0.02 * box
+
+
+def test_downsampling_a_large_field_keeps_a_thin_slot():
+    stock = toolpath3d.Stock(x0=0.0, y0=0.0, z0=-10.0, x1=250.0, y1=250.0, z1=0.0)
+    res = 0.5
+    nx = int((stock.x1 - stock.x0) / res) + 1             # 501 points, 500 cells a side
+    xs = stock.x0 + np.arange(nx) * res
+    z = np.full((nx, nx), float(stock.z1))
+    z[:, 250] = -5.0                                      # a slot one cell wide
+    sim = {"xs": xs, "ys": xs, "z": z, "removed_mm3": 0.0,
+           "operations": {}, "stock": stock}
+    verts, tris = cam_sim.stock_mesh(sim)
+    assert len(xs) > 201                                  # the field had to be downsampled
+    top = verts[:len(verts) - 4]                          # the four bottom corners aside
+    assert top[:, 2].min() == pytest.approx(-5.0)         # the slot is still in the solid
+    assert closed(verts, tris)
+
+
+def test_the_summary_of_the_box_job():
+    doc, job, _rough, _finish = computed_box_job()
+    sim = cam_sim.simulate(job, 0.5)
+    model, _stock = model_of(doc, job)
+    got = cam_sim.summary(sim, model, job)
+    assert got["removed_mm3"] == pytest.approx(sim["removed_mm3"])
+    assert got["removed_mm3"] > 0
+    assert got["gouges"] == 0 and got["gouge_depth_mm"] == 0.0
+    assert got["left_mm3"] >= 0.0 and got["left_peak_mm"] >= 0.0
+    assert got["holder_crashes"] == 0                     # the cutters know no holder
+
+
+def test_the_summary_checks_the_holder_only_when_a_cutter_carries_one():
+    job, op, model = pocket_job()
+    sim = cam_sim.simulate(job, 0.5)
+    assert cam_sim.summary(sim, model, job)["holder_crashes"] == 0
+    tool = job.tool(op.tool_id)
+    tool.holder_d = 30.0
+    tool.stickout = 5.0
+    assert cam_sim.summary(sim, model, job)["holder_crashes"] > 0
 
 
 # ------------------------------------------------------------------ the edges

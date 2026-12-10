@@ -6274,6 +6274,16 @@ TRANSLATIONS = {
     'Show all': 'Alles tonen',
     'The paths of every operation over the model, not only of the one that is selected':
         'De paden van elke bewerking over het model, niet alleen van degene die je selecteerde',
+    'Simulate': 'Simuleren',
+    'The stock as the job leaves it, over the model, instead of the paths':
+        'Het materiaal zoals de taak het achterlaat, over het model, in plaats van de paden',
+    'Simulating the stock…': 'Het materiaal simuleren…',
+    'Removed {v} cm3 - {r} mm left above the model at most - {g} gouges':
+        '{v} cm3 verwijderd - {r} mm blijft maximaal boven het model staan - {g} insneden',
+    '{g} places cut into the part, up to {d} mm deep':
+        '{g} plaatsen zijn in het onderdeel gesneden, tot {d} mm diep',
+    'The stock is large: simulated on {res} mm cells.':
+        'Het blok is groot: gesimuleerd op cellen van {res} mm.',
     '{kind} cutter, {d} mm, {n} flutes': '{kind} frees, {d} mm, {n} sneden',
     '! {name}': '! {name}',
     'About {t} of cutting, {cut} m of path': 'Ongeveer {t} snijden, {cut} m pad',

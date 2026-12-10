@@ -6,7 +6,8 @@ left the tree of the job - **Stock**, the **Cutters** that stand in the mill and
 its toolpaths are no longer the ones of the model - and on the right the numbers of
 whatever is selected there. **Compute** runs every operation that is on and out of date in
 the background (`volura/background.py`, as the 3D mill dialog does), draws the paths over
-the model - roughing gray, finishing blue - and **Save G-code…** writes the whole job as one
+the model - roughing gray, finishing blue - **Simulate** shows the stock as the job leaves
+it (`volura/cam_sim.py`) in their place, and **Save G-code…** writes the whole job as one
 program for the machine.
 
 The job lives in the document (`doc.cam`) and travels with the .volura file, so every change
@@ -25,7 +26,8 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QF
                                QMenu, QMessageBox, QPushButton, QScrollArea, QSpinBox,
                                QSplitter, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
-from . import background, cam_job, cam_tools, ops, panels, theme
+from . import background, cam_job, cam_sim, cam_tools, ops, panels, theme, toolpath3d
+from .geom import MeshData, manifold_from_mesh, mesh_arrays
 from .i18n import tr, tr_noop
 from .mill3d_dialog import DIRECTIONS, FINISH_COLOR, FIELDS, RESOLUTIONS, ROUGH_COLOR
 from .sheet_dialogs import EXPORT_FILTERS, fmt_time
@@ -56,6 +58,12 @@ STOCK_SIDES = (("x", 1.0, 2000.0, 5.0), ("y", 1.0, 2000.0, 5.0), ("z", 1.0, 500.
 #: the cutter a new operation gets when the mill is still empty
 NEW_CUTTER = ("flat", 6.0)
 
+#: the colour of the simulated stock over the model: the brown of wood
+SIM_STOCK_COLOR = (0.76, 0.60, 0.42)
+
+#: the stock above this in X or Y is simulated on coarser cells, so the field stays small
+SIM_LARGE_STOCK_MM = 300.0
+
 
 def _clear(lay):
     """Every row of a layout is gone, so a panel can be filled again for another item."""
@@ -69,6 +77,28 @@ def _clear(lay):
         elif item.layout() is not None:     # a row that is a layout of its own: its fields too
             _clear(item.layout())
             item.layout().deleteLater()
+
+
+def _model_heights(doc, stock, res):
+    """The height map of the model on the grid of the simulation, as the operations read
+    it; None when the model has no solid left in it."""
+    parts = [p for p in ops.parts(doc) if getattr(p, "manifold", None) is not None]
+    if not parts:
+        return None
+    vertices, triangles = mesh_arrays(ops.union_all([p.manifold for p in parts]))
+    if not len(vertices):
+        return None
+    return toolpath3d.height_map(vertices, triangles, stock.x0, stock.y0,
+                                 stock.x1, stock.y1, res)
+
+
+def _stock_solid(sim):
+    """The simulated stock as the see-through solid of the viewport, or None when there
+    is no stock left to draw."""
+    vertices, triangles = cam_sim.stock_mesh(sim)
+    if not len(triangles):
+        return None
+    return MeshData(manifold_from_mesh(vertices, triangles))
 
 
 class CamWorkspace(QDialog):
@@ -85,6 +115,12 @@ class CamWorkspace(QDialog):
         self.notes = []                 # what the last Compute had to say
         self._closed = False
         self._building = False          # the fields are being filled: no edit comes from them
+        self._sim = None                # what the last Simulate computed, or None
+        self._sim_summary = None        # the summary of that simulation
+        self._sim_res = None            # the cell size that simulation ran on
+        self._sim_solid = None          # that stock as the solid of the viewport
+        self._sim_job = None            # the background job of a simulation that still runs
+        self._solid_shown = False       # the viewport shows the solid of this window
         self.setWindowTitle(tr("CAM Workspace"))
         lay = QVBoxLayout(self)
         lay.addWidget(panels.note(tr("The job is kept with the model. A number you change marks "
@@ -401,14 +437,20 @@ class CamWorkspace(QDialog):
         self.b_show_all = QCheckBox(tr("Show all"))
         self.b_show_all.setToolTip(tr("The paths of every operation over the model, not only of "
                                       "the one that is selected"))
+        self.b_simulate = QCheckBox(tr("Simulate"))
+        self.b_simulate.setToolTip(tr("The stock as the job leaves it, over the model, instead "
+                                      "of the paths"))
         bottom.addWidget(self.b_compute)
         bottom.addWidget(self.b_save)
         bottom.addWidget(self.b_show_all)
+        bottom.addWidget(self.b_simulate)
         bottom.addStretch(1)
         self.b_save.setEnabled(False)
+        self.b_simulate.setEnabled(False)
         self.b_compute.clicked.connect(self.compute)
         self.b_save.clicked.connect(self.save)
         self.b_show_all.toggled.connect(self._preview)
+        self.b_simulate.toggled.connect(self._simulate)
 
         lay = QVBoxLayout()
         lay.addLayout(top)
@@ -691,6 +733,9 @@ class CamWorkspace(QDialog):
         self.b_down.setEnabled(an_op)
         self.b_remove.setEnabled(key is not None and key[0] in ("tool", "op"))
         self.b_save.setEnabled(self.can_save())
+        self.b_simulate.setEnabled(any(op.result is not None for op in self.job.operations))
+        if self.b_simulate.isChecked() and self.out_of_date():
+            self.b_simulate.setChecked(False)   # the paths under it are out of date now
         self._summary()
         self._preview()
 
@@ -704,7 +749,20 @@ class CamWorkspace(QDialog):
         if self.job.operations and self.out_of_date():
             text.append(tr("Some operations are out of date; compute them again."))
         text += self.notes
-        self.summary.setText(" ".join(text) if text else tr("Nothing is computed yet."))
+        if self._sim_summary is not None:
+            sim_sum = self._sim_summary
+            text.append("\n" + tr("Removed {v} cm3 - {r} mm left above the model at most - "
+                           "{g} gouges").format(
+                               v=f"{sim_sum['removed_mm3'] / 1000.0:.1f}",
+                               r=f"{sim_sum['left_peak_mm']:.1f}", g=sim_sum["gouges"]))
+            if sim_sum["gouges"] > 0:
+                text.append(tr("{g} places cut into the part, up to {d} mm deep").format(
+                    g=sim_sum["gouges"], d=f"{sim_sum['gouge_depth_mm']:.1f}"))
+            if self._sim_res and self._sim_res > 0.5:
+                text.append(tr("The stock is large: simulated on {res} mm cells.").format(
+                    res=f"{self._sim_res:g}"))
+        self.summary.setText(" ".join(text).replace(" \n", "\n") if text
+                             else tr("Nothing is computed yet."))
         tips = [tr("{name}: {t}").format(name=op.name, t=fmt_time(got["operations"][op.id]))
                 for op in self.job.operations if got["operations"].get(op.id)]
         self.summary.setToolTip("\n".join(tips))
@@ -730,6 +788,8 @@ class CamWorkspace(QDialog):
             return
         self.b_compute.setEnabled(True)
         self.notes = list(notes or [])
+        if self.b_simulate.isChecked():
+            self.b_simulate.setChecked(False)   # a simulation is of the paths from before
         self.refresh()
         self.win.hint.setText(self.notes[0] if self.notes
                               else tr("The toolpaths of the job are computed."))
@@ -740,10 +800,91 @@ class CamWorkspace(QDialog):
         self.b_compute.setEnabled(True)
         QMessageBox.critical(self, tr("CAM Workspace"), str(exc))
 
+    # ------------------------------------------------------------------ the simulation
+    def simulate(self):
+        """The Simulate tick: what is left of the stock after the job, in the background,
+        as Compute runs the toolpaths. The job is returned, so a caller can wait for it."""
+        def prepare(report):
+            report(0.0, tr("Simulating the stock…"))
+            stock = next((op.result["stock"] for op in self.job.operations
+                          if op.enabled and op.result and op.result.get("stock") is not None),
+                         None)
+            if stock is None:
+                return None
+            res = (1.0 if stock.x1 - stock.x0 > SIM_LARGE_STOCK_MM
+                   or stock.y1 - stock.y0 > SIM_LARGE_STOCK_MM else 0.5)
+            sim = cam_sim.simulate(self.job, res)
+            report(0.4, tr("Reading the model…"))
+            heights = _model_heights(self.win.doc, stock, res)
+            report(0.7, tr("Simulating the stock…"))
+            return sim, cam_sim.summary(sim, heights, self.job), res
+
+        self.b_simulate.setEnabled(False)
+        self._sim_job = background.run(self.win, prepare, text=tr("Simulating the stock…"),
+                                       on_done=self._simulated, on_error=self._sim_failed,
+                                       on_cancel=self._sim_cancelled)
+        return self._sim_job
+
+    def _simulate(self, checked):
+        """The Simulate tick: the stock as the job leaves it over the model, or the paths
+        again when it goes off."""
+        if checked:
+            self.simulate()
+            return
+        self._sim = None
+        self._sim_summary = None
+        self._sim_res = None
+        self._sim_solid = None
+        self._preview()
+        self._summary()
+
+    def _simulated(self, result):
+        """The simulation is there: the stock stands over the model in the colour of wood,
+        instead of the paths."""
+        if not background.alive(self):
+            return
+        self.b_simulate.setEnabled(True)
+        self._sim_job = None
+        if result is None:
+            self.b_simulate.setChecked(False)   # a job without a 3D stock has nothing to show
+            return
+        if not self.b_simulate.isChecked():
+            return                      # switched off or cancelled while it ran: nothing to show
+        sim, summary, res = result
+        self._sim = sim
+        self._sim_summary = summary
+        self._sim_res = res
+        self._sim_solid = _stock_solid(sim)
+        self._preview()
+        self._summary()
+
+    def _sim_failed(self, exc):
+        if not background.alive(self):
+            return
+        self.b_simulate.setEnabled(True)
+        self._sim_job = None
+        QMessageBox.critical(self, tr("CAM Workspace"), str(exc))
+
+    def _sim_cancelled(self):
+        if not background.alive(self):
+            return
+        self.b_simulate.setEnabled(True)
+        self._sim_job = None
+        self.b_simulate.setChecked(False)
+
     # ------------------------------------------------------------------ the preview
     def _preview(self, *_):
         """The paths over the model, the way the 3D mill dialog draws them: the selected
-        operation, or all of them with "Show all"."""
+        operation, or all of them with "Show all". With Simulate on it is the stock as the
+        job leaves it instead: one see-through solid in the colour of wood."""
+        if self._sim_solid is not None:
+            self.win.view.set_overlay_lines(())
+            self.win.view.set_overlay_solid(self._sim_solid, color=SIM_STOCK_COLOR, alpha=0.85)
+            self._solid_shown = True
+            return
+        if self._solid_shown:           # only the solid this window put there goes away
+            self.win.view.set_overlay_solid(None)
+            self._solid_shown = False
         whole = self.b_show_all.isChecked()
         chosen = self.operation()
         lines = []
@@ -756,7 +897,13 @@ class CamWorkspace(QDialog):
 
     def clear_preview(self):
         """What this window drew over the model is gone again."""
+        self._sim = None
+        self._sim_summary = None
+        self._sim_solid = None
         self.win.view.clear_overlay_lines()
+        if self._solid_shown:
+            self.win.view.clear_overlay_solid()
+            self._solid_shown = False
 
     # ------------------------------------------------------------------ the result
     def save(self):

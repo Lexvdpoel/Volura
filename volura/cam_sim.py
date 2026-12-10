@@ -17,6 +17,9 @@ the model (`toolpath3d.height_map`):
 - `holder_crashes` walks the moves again and asks whether the holder - a cylinder above
   the cutter tip - ever meets stock or model that still stands at that moment.
 
+`stock_mesh` builds the stock that stands after the job as one closed solid to draw, and
+`summary` puts the answers of all of them in one dict for the CAM workspace to show.
+
 Z = 0 stays the top of the stock, as everywhere in this program (see `toolpath3d.py`);
 the heights in and out of here are absolute, like the Z of the toolpaths.
 """
@@ -147,14 +150,15 @@ def simulate(job, res=0.5) -> dict:
     its footprint, and every move of every enabled, computed operation stamps its cutter
     into it, in the order of the job.
 
-    {"xs", "ys", "z", "removed_mm3", "operations"} with `z` the remaining stock heights
-    shaped (len(ys), len(xs)), `removed_mm3` the cubic millimetres the whole job took and
-    `operations` that volume per operation id. A job without a computed operation comes
-    back as an empty field that nothing was removed from.
+    {"xs", "ys", "z", "removed_mm3", "operations", "stock"} with `z` the remaining stock
+    heights shaped (len(ys), len(xs)), `removed_mm3` the cubic millimetres the whole job
+    took, `operations` that volume per operation id and `stock` the block the job cuts,
+    for `stock_mesh` to build a solid of. A job without a computed operation comes back
+    as an empty field that nothing was removed from and without a stock.
     """
     stock = _stock_of_job(job)
     sim = {"xs": np.empty(0), "ys": np.empty(0), "z": np.empty((0, 0)),
-           "removed_mm3": 0.0, "operations": {}}
+           "removed_mm3": 0.0, "operations": {}, "stock": None}
     if stock is None:
         return sim
     nx = int((stock.x1 - stock.x0) / res) + 1
@@ -174,7 +178,8 @@ def simulate(job, res=0.5) -> dict:
             removed += took
             per_op[op.id] = per_op.get(op.id, 0.0) + took
     sim.update(xs=xs, ys=ys, z=z, removed_mm3=removed * res * res,
-               operations={op_id: took * res * res for op_id, took in per_op.items()})
+               operations={op_id: took * res * res for op_id, took in per_op.items()},
+               stock=stock)
     return sim
 
 
@@ -293,3 +298,138 @@ def holder_crashes(job, model_heights, holder_d, stickout, res=0.5, max_report=_
             if len(crashes) < max_report:
                 crashes.append((op.id, move, (x, y, tip), depth))
     return crashes, total
+
+
+# --------------------------------------------------------------------------
+#  the stock as a solid
+# --------------------------------------------------------------------------
+
+#: at most this many cells per side that the solid of `stock_mesh` carries; a wider field
+#: is downsampled by the minimum per block of cells, so a thin cut stays a thin cut
+_MAX_CELLS = 200
+
+
+def _blocks(n, limit):
+    """The index groups that bring `n` points of a grid down to at most `limit + 1`, the
+    first and the last point kept as points of their own, so the solid reaches the same
+    bounds as the field it comes from. A field that already fits keeps every point."""
+    if n <= limit + 1:
+        return [np.arange(k, k + 1) for k in range(n)]
+    inner = limit - 1
+    step = int(math.ceil((n - 2) / float(inner)))
+    middle = [np.arange(a, min(a + step, n - 1)) for a in range(1, n - 1, step)]
+    return [np.arange(1)] + middle + [np.arange(n - 1, n)]
+
+
+def stock_mesh(sim):
+    """The simulated stock as one closed solid: (vertices, triangles).
+
+    The top surface is the height field of `simulate` over its grid - the heights clipped
+    at the bottom of the stock, where a cut went through what there was - the four side
+    walls pull that surface straight down to the bottom of the stock and the bottom closes
+    it, so the solid is the material that stands after the job and a viewer can draw it
+    over the model. A field wider than `_MAX_CELLS` cells per side is downsampled by the
+    minimum per block of cells, so a thin cut stays visible in the solid instead of being
+    averaged away; the bounds of the solid are the bounds of the stock. A simulation
+    without a stock gives empty arrays back.
+    """
+    z = np.asarray(sim["z"], dtype=np.float64)
+    stock = sim.get("stock")
+    if z.size == 0 or stock is None or len(sim["xs"]) < 2 or len(sim["ys"]) < 2:
+        return np.empty((0, 3)), np.empty((0, 3), dtype=np.int64)
+    xs = np.asarray(sim["xs"], dtype=np.float64)
+    ys = np.asarray(sim["ys"], dtype=np.float64)
+    zb = float(stock.z0)
+    xb = _blocks(len(xs), _MAX_CELLS)
+    yb = _blocks(len(ys), _MAX_CELLS)
+    zs = np.empty((len(yb), len(xb)))
+    for a, jb in enumerate(yb):
+        for b, ib in enumerate(xb):
+            zs[a, b] = z[np.ix_(jb, ib)].min()
+    zs = np.maximum(zs, zb)
+    gx = np.array([xs[ib[0]] for ib in xb])
+    gy = np.array([ys[jb[0]] for jb in yb])
+    gx[-1], gy[-1] = float(stock.x1), float(stock.y1)
+    ny, nx = zs.shape
+    verts = np.empty((ny * nx + 4, 3))
+    verts[:ny * nx, 0] = np.tile(gx, ny)
+    verts[:ny * nx, 1] = np.repeat(gy, nx)
+    verts[:ny * nx, 2] = zs.ravel()
+    x0, y0 = float(stock.x0), float(stock.y0)
+    verts[ny * nx:] = ((x0, y0, zb), (float(stock.x1), y0, zb),
+                       (float(stock.x1), float(stock.y1), zb), (x0, float(stock.y1), zb))
+    tris = []
+    for j in range(ny - 1):                                   # the top surface
+        for i in range(nx - 1):
+            v = j * nx + i
+            tris += [(v, v + 1, v + nx + 1), (v, v + nx + 1, v + nx)]
+    b00, b10, b11, b01 = ny * nx, ny * nx + 1, ny * nx + 2, ny * nx + 3
+    tris += [(b00, b11, b10), (b00, b01, b11)]                # the bottom, seen from below
+    for i in range(nx - 1):                                   # the wall at y = y0
+        tris.append((b10, i + 1, i))
+    tris.append((b00, b10, 0))
+    for j in range(ny - 1):                                   # the wall at x = x1
+        e0, e1 = j * nx + nx - 1, (j + 1) * nx + nx - 1
+        tris.append((b10, e1, e0))
+    tris.append((b10, b11, (ny - 1) * nx + nx - 1))
+    for i in range(nx - 1):                                   # the wall at y = y1
+        tris.append((b01, (ny - 1) * nx + i, (ny - 1) * nx + i + 1))
+    tris.append((b01, (ny - 1) * nx + nx - 1, b11))
+    for j in range(ny - 1):                                   # the wall at x = x0
+        tris.append((b00, j * nx, (j + 1) * nx))
+    tris.append((b00, (ny - 1) * nx, b01))
+    return verts, np.array(tris, dtype=np.int64)
+
+
+# --------------------------------------------------------------------------
+#  the summary of a simulation
+# --------------------------------------------------------------------------
+
+def _cell(sim):
+    """The size of one cell of the simulation grid in millimetres, 0.0 when there is none."""
+    xs = np.asarray(sim["xs"], dtype=np.float64)
+    return float(xs[1] - xs[0]) if len(xs) > 1 else 0.0
+
+
+def _holder(job):
+    """The holder of the first cutter of the job that carries one: (diameter, stickout),
+    both 0.0 when no cutter knows a holder, and the crash check is skipped then."""
+    for op in job.operations:
+        tool = (op.result or {}).get("tool")
+        if tool is None:
+            tool = job.tool(op.tool_id)
+        if tool is None:
+            continue
+        holder_d = float(getattr(tool, "holder_d", 0.0) or 0.0)
+        stickout = float(getattr(tool, "stickout", 0.0) or 0.0)
+        if holder_d > 0.0 and stickout > 0.0:
+            return holder_d, stickout
+    return 0.0, 0.0
+
+
+def summary(sim, model_heights, job) -> dict:
+    """What the simulation says about the job in one dict, for the window to show.
+
+    `removed_mm3` the cubic millimetres the job took, `left_mm3` and `left_peak_mm` the
+    stock that still stands above the model in cubic millimetres and at its thickest
+    point, `gouges` and `gouge_depth_mm` how many cells the cutter cut into the part and
+    how deep the worst of them is, and `holder_crashes` how often the holder met what
+    still stands - the last only when the cutters of the job carry a holder diameter and
+    a stickout, and 0 when they do not. A `model_heights` of None stands for no model at
+    all, a flat one.
+    """
+    if model_heights is None:
+        model_heights = np.zeros(np.shape(sim["z"]))
+    res = _cell(sim)
+    left, peak, _mean = remaining(sim, model_heights)
+    count, worst = gouges(sim, model_heights)
+    holder_d, stickout = _holder(job)
+    crashes = 0
+    if holder_d > 0.0 and stickout > 0.0:
+        crashes = holder_crashes(job, model_heights, holder_d, stickout, res=res)[1]
+    return {"removed_mm3": float(sim.get("removed_mm3", 0.0)),
+            "left_mm3": float(left.sum()) * res * res,
+            "left_peak_mm": float(peak),
+            "gouges": int(count),
+            "gouge_depth_mm": float(worst),
+            "holder_crashes": int(crashes)}

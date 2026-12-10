@@ -1086,10 +1086,12 @@ gets for free.
   they are cut, each with a tick to switch it off and a **!** when its toolpaths are no
   longer the ones of the model. Change a number on the right and only the operations that
   use it are marked out of date; **Compute** runs them all again in the background, draws
-  the paths of the selected operation over the model (or all of them with *Show all*) and
-  **Save G-code…** writes the whole job as one program, with an `M6 T<n>` where the cutter
-  changes. The job travels with the .volura file; the toolpaths are computed again from the
-  model every time. The stock names its **material**, a **cutter library** keeps the
+  the paths of the selected operation over the model (or all of them with *Show all*),
+  *Simulate* shows the stock as the job leaves it over the model in the colour of wood and
+  says how much was removed, how much is left above the model at most and where the cutter
+  gouged, and **Save G-code…** writes the whole job as one program, with an `M6 T<n>` where
+  the cutter changes. The job travels with the .volura file; the toolpaths are computed again
+  from the model every time. The stock names its **material**, a **cutter library** keeps the
   cutters you use between jobs (add one with *Add cutter > From library…*, keep one with
   *Save to library*, tend the shelf with *Cutter library…*); and *Feeds and speeds from
   the material* puts the chip-load numbers of that material - spindle, feed, plunge, step
