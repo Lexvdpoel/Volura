@@ -24,7 +24,7 @@ import pytest  # noqa: E402
 from volura import cam_job, fileio, ops  # noqa: E402
 from volura.geom import mesh_arrays  # noqa: E402
 from volura.model import Document  # noqa: E402
-from volura.toolpath3d import (Tool, finishing, height_map, roughing,  # noqa: E402
+from volura.toolpath3d import (Surface, Tool, finishing, height_map, roughing,  # noqa: E402
                                to_gcode)
 from volura.vector2d import Drawing  # noqa: E402
 
@@ -68,7 +68,9 @@ def expected(job, op, doc):
                          p["leave"])
     else:
         paths = finishing(Z, xs, ys, p["res"], cutter, p["angle"], p["stepover"])
-    return to_gcode(paths, cutter, p["feed"], p["plunge"], p["rpm"], p["safe_z"], stock)
+    surface = Surface(Z, p["res"], float(xs[0]), float(ys[0]), cutter)
+    return to_gcode(paths, cutter, p["feed"], p["plunge"], p["rpm"], p["safe_z"], stock,
+                    surface=surface)
 
 
 def worksheet():

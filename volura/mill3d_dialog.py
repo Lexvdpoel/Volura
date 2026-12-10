@@ -112,16 +112,18 @@ def mill_parts(parts, o: dict, report=None) -> dict:
     finish = toolpath3d.Tool(o["finish_kind"], o["finish_d"]) if o["finish"] else None
     if rough is None and finish is None:
         raise ValueError(tr("Choose at least one operation: roughing or finishing."))
+    surfaces: list = []                       # the tool surface of every path, for to_gcode
     paths, angles, stock, kinds = toolpath3d.indexed(
         vertices, triangles, (0.0, 180.0) if o["fourth"] else (0.0,),
         rough_tool=rough, finish_tool=finish, res=o["res"], step_down=o["step_down"],
         stepover=o["rough_stepover"], stock_to_leave=o["leave"],
         finish_stepover=o["finish_stepover"], finish_angle=o["finish_angle"],
-        margin=o["margin"], report=report)
+        margin=o["margin"], report=report, surfaces=surfaces)
     if not paths:
         raise ValueError(tr("The cutters are too big for the stock; nothing is left to mill."))
     text = toolpath3d.to_gcode(paths, finish or rough, o["feed"], o["plunge"], o["rpm"],
-                               o["safe_z"], stock, angles=angles if o["fourth"] else None)
+                               o["safe_z"], stock, angles=angles if o["fourth"] else None,
+                               surface=surfaces)
     return {"gcode": text, "paths": paths, "kinds": kinds, "angles": angles,
             "stock": stock, "triangles": len(triangles),
             "info": toolpath3d.estimate(paths, o["feed"], o["plunge"], RAPID)}

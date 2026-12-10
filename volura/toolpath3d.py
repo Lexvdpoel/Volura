@@ -47,6 +47,10 @@ from .gcode import _num
 #: how far a point may stand off a straight line before it is kept in the G-code (mm)
 COLLINEAR_TOL = 0.01
 
+#: how far a straight move may pass below the tool surface before the path gets a point
+#: there to lift it back above (mm)
+SURFACE_TOL = 0.01
+
 #: the height of the stock above the highest point of the model (mm)
 STOCK_TOP_CLEARANCE = 1.0
 
@@ -204,6 +208,153 @@ def tool_surface(Z, res, tool):
     return _max_filter(Z, tool_offsets(res, tool))
 
 
+@dataclass
+class Surface:
+    """The tool surface as data: the height map, its grid and the cutter it belongs to.
+
+    `tool_surface` gives the highest tip Z per cell, but a mill moves in a straight line
+    between two points of a path and that line can pass below the surface in between,
+    where the surface rises steeply - the convex edge of a box, for one - and cut the
+    part. `tip_floor` answers that question at any point, also between the cells, the
+    same way the drop cutter does at the cell centres: the maximum over the footprint of
+    the tool of the model Z minus the profile of the tool at the true distance of the
+    cell centre from the point. `roughing` and `finishing` keep their paths above it and
+    `to_gcode` keeps the points that do when it drops the collinear ones.
+    """
+
+    Z: np.ndarray
+    res: float
+    x0: float
+    y0: float
+    tool: Tool
+
+    def __post_init__(self):
+        self.Z = np.asarray(self.Z, dtype=np.float64)
+        offsets = tool_offsets(self.res, self.tool)
+        self.di = np.array([o[0] for o in offsets], dtype=np.int64)
+        self.dj = np.array([o[1] for o in offsets], dtype=np.int64)
+        self.drop = np.array([o[2] for o in offsets], dtype=np.float64)
+
+    def tip_floor(self, x, y):
+        """The highest tool tip Z at the points (x, y) that keeps the tool out of the model.
+
+        The drop cutter evaluated between the cells: for every point the maximum over the
+        cells of the footprint of the tool - the cell centres within its radius of the
+        point, as `tool_offsets` lists them - of the model Z minus the profile of the
+        tool at the true distance of that centre from the point.
+        """
+        x = np.atleast_1d(np.asarray(x, dtype=np.float64))
+        y = np.atleast_1d(np.asarray(y, dtype=np.float64))
+        i = np.round((x - self.x0) / self.res).astype(np.int64)
+        j = np.round((y - self.y0) / self.res).astype(np.int64)
+        radius = self.tool.radius
+        ny, nx = self.Z.shape
+        ii = i[:, None] + self.di[None, :]
+        jj = j[:, None] + self.dj[None, :]
+        dx = ii * self.res - (x - self.x0)[:, None]
+        dy = jj * self.res - (y - self.y0)[:, None]
+        d2 = dx * dx + dy * dy
+        near = ((ii >= 0) & (ii < nx) & (jj >= 0) & (jj < ny)
+                & (d2 <= (radius + 1e-9) ** 2))
+        z = self.Z[np.clip(jj, 0, ny - 1), np.clip(ii, 0, nx - 1)]
+        if self.tool.kind == "ball":
+            z = z - radius + np.sqrt(np.maximum(radius * radius - d2, 0.0))
+        else:
+            z = z - self.drop[None, :]
+        return np.where(near, z, -np.inf).max(axis=1)
+
+
+def _chord_safe(a, b, surf, tol=SURFACE_TOL):
+    """Whether the straight move from a to b stays above the tool surface within `tol`.
+
+    The move is sampled along the straight line in steps of at most res/10 millimetres -
+    the length of the move in three dimensions, as the machine travels it - and at every
+    sample the tip floor is asked; the move is safe when the floor never stands more than
+    `tol` above the tip.
+    A cheap bound saves the sampling for the moves over flat ground: when the highest
+    model point in the cells around the move stands no more than `tol` above the lowest
+    tip of the move, no sample of it can violate.
+    """
+    a = np.asarray(a, dtype=np.float64)
+    b = np.asarray(b, dtype=np.float64)
+    Z = surf.Z
+    if Z.size == 0:
+        return True
+    radius = surf.tool.radius
+    ny, nx = Z.shape
+    i0 = max(int(math.floor((min(a[0], b[0]) - radius - surf.x0) / surf.res)), 0)
+    i1 = min(int(math.ceil((max(a[0], b[0]) + radius - surf.x0) / surf.res)), nx - 1)
+    j0 = max(int(math.floor((min(a[1], b[1]) - radius - surf.y0) / surf.res)), 0)
+    j1 = min(int(math.ceil((max(a[1], b[1]) + radius - surf.y0) / surf.res)), ny - 1)
+    if i1 < i0 or j1 < j0:
+        return True
+    if float(Z[j0:j1 + 1, i0:i1 + 1].max()) <= min(a[2], b[2]) + tol:
+        return True
+    step = max(surf.res / 10.0, 1e-9)
+    length = math.sqrt(float((b - a) @ (b - a)))
+    n = max(int(math.ceil(length / step)), 1)
+    t = np.arange(1, n, dtype=np.float64) / n
+    if not t.size:
+        return True
+    px = a[0] + t * (b[0] - a[0])
+    py = a[1] + t * (b[1] - a[1])
+    pz = a[2] + t * (b[2] - a[2])
+    return bool(np.all(surf.tip_floor(px, py) - pz <= tol))
+
+
+def _lift_segment(a, b, surf, tol=SURFACE_TOL, budget=64):
+    """The points of the move a -> b, with the points inserted where it cuts the part.
+
+    The move is sampled along the straight line in steps of at most res/10 millimetres;
+    where the tool surface stands more than `tol` above the straight tip, the sample with
+    the highest surface goes in as a new point at that surface, and both halves are
+    checked the same way until the whole move stays above the surface. `budget` caps the
+    insertions of one move, so a path of any shape still ends.
+    """
+    a = np.asarray(a, dtype=np.float64)
+    b = np.asarray(b, dtype=np.float64)
+    if budget <= 0 or surf.Z.size == 0:
+        return [a, b]
+    step = max(surf.res / 10.0, 1e-9)
+    length = math.sqrt(float((b - a) @ (b - a)))
+    n = max(int(math.ceil(length / step)), 1)
+    t = np.arange(1, n, dtype=np.float64) / n
+    if not t.size:
+        return [a, b]
+    px = a[0] + t * (b[0] - a[0])
+    py = a[1] + t * (b[1] - a[1])
+    pz = a[2] + t * (b[2] - a[2])
+    viol = surf.tip_floor(px, py) - pz
+    k = int(np.argmax(viol))
+    if not float(viol[k]) > tol:
+        return [a, b]
+    mid = np.array([px[k], py[k], float(pz[k] + viol[k])])
+    return (_lift_segment(a, mid, surf, tol, budget - 1)[:-1]
+            + _lift_segment(mid, b, surf, tol, budget - 1))
+
+
+def _lift_path(path, surf, tol=SURFACE_TOL):
+    """The polyline with the points inserted where a straight move would pass below the surface.
+
+    A mill moves in a straight line from one point of a path to the next, and between two
+    points of the tool surface that line can pass below the surface where it rises steeply
+    and cut the part. Every segment of the path is checked here and gets the points it
+    needs to stay above the surface, so the machine follows a path that cuts what it
+    should and nothing of the model.
+    """
+    pts = np.asarray(path, dtype=np.float64)
+    if len(pts) < 2 or surf.Z.size == 0:
+        return pts
+    out = [pts[0]]
+    for k in range(len(pts) - 1):
+        a, b = pts[k], pts[k + 1]
+        if _chord_safe(a, b, surf, tol):
+            out.append(b)
+        else:
+            out.extend(_lift_segment(a, b, surf, tol)[1:])
+    return np.array(out)
+
+
 # --------------------------------------------------------------------------
 #  the lines
 # --------------------------------------------------------------------------
@@ -242,6 +393,11 @@ def roughing(Z, xs, ys, res, stock, tool, step_down=2.0, stepover=0.4,
     A line is split where the tool has to stop, and every piece comes out as its own
     polyline, in the order the mill visits them; `to_gcode` brings the cutter up to the
     safe height between the pieces.
+
+    A mill moves in a straight line between two points of a line, and that line can pass
+    below the tool surface where the surface rises steeply - so after a pass is built
+    every segment is checked against the surface (`Surface`) and gets the points it
+    needs to stay above it within `SURFACE_TOL`, also where it stays inside one cell.
     """
     surface = tool_surface(Z, res, tool)
     rows = _line_indices(len(ys), res, stepover * tool.diameter)
@@ -264,6 +420,9 @@ def roughing(Z, xs, ys, res, stock, tool, step_down=2.0, stepover=0.4,
                                  np.full(i1 - i0 + 1, level)], axis=1)
                 paths.append(np.ascontiguousarray(line[::-1] if not forward else line))
             forward = not forward
+    if Z.size and len(xs) and len(ys):
+        surf = Surface(Z, res, float(xs[0]), float(ys[0]), tool)
+        paths = [_lift_path(p, surf) for p in paths]
     return paths
 
 
@@ -275,6 +434,11 @@ def finishing(Z, xs, ys, res, tool, angle=0, stepover=None):
     because a line that goes on over the waste board burns nothing but time. `stepover`
     is in millimetres here and not a fraction of the diameter: it is the scallop that
     stands between two lines, and a tenth of the diameter is what a ball nose leaves.
+
+    A mill moves in a straight line between two points of a line, and where the surface
+    rises steeply - the convex edge of a box - that line passes below the surface and
+    cuts the part; so after a pass is built every segment is checked against the surface
+    (`Surface`) and gets the points it needs to stay above it within `SURFACE_TOL`.
     """
     if stepover is None:
         stepover = max(tool.diameter * 0.1, 0.3)
@@ -297,6 +461,9 @@ def finishing(Z, xs, ys, res, tool, angle=0, stepover=None):
                 seg = np.stack([xs[cells], np.full(i1 - i0 + 1, ys[line]),
                                 surface[line, cells]], axis=1)
                 paths.append(np.ascontiguousarray(seg[::-1] if not forward else seg))
+    if Z.size and len(xs) and len(ys):
+        surf = Surface(Z, res, float(xs[0]), float(ys[0]), tool)
+        paths = [_lift_path(p, surf) for p in paths]
     return paths
 
 
@@ -304,13 +471,17 @@ def finishing(Z, xs, ys, res, tool, angle=0, stepover=None):
 #  the text for the machine
 # --------------------------------------------------------------------------
 
-def _drop_collinear(points):
+def _drop_collinear(points, surface=None):
     """The points that are not on a straight line, within COLLINEAR_TOL millimetres.
 
     A finishing line over a flat top is thousands of points that all say the same thing;
     the machine does not need them and the file becomes needlessly big with them in it.
     A point is only dropped against the last point that was kept, so a gentle curve keeps
-    the points it needs even when every three of them look like a straight line.
+    the points it needs even when every three of them look like a straight line. With a
+    `surface` given, a point is only dropped when it is collinear *and* not needed: the
+    straight line from the kept point before it to the point after it is checked against
+    the tool surface too, so the points `Surface` lifted a path above the surface stay in
+    the G-code.
     """
     pts = np.asarray(points, dtype=np.float64)
     if len(pts) < 3:
@@ -327,20 +498,26 @@ def _drop_collinear(points):
             continue
         ux, uy, uz = bx - ax, by - ay, bz - az
         gx, gy, gz = uy * ez - uz * ey, uz * ex - ux * ez, ux * ey - uy * ex
-        if math.sqrt(gx * gx + gy * gy + gz * gz) / length > COLLINEAR_TOL:
+        straight = math.sqrt(gx * gx + gy * gy + gz * gz) / length <= COLLINEAR_TOL
+        if not straight or (surface is not None
+                            and not _chord_safe((ax, ay, az), (cx, cy, cz), surface)):
             keep.append(i)
             ax, ay, az = coords[i]
     keep.append(len(coords) - 1)
     return pts[keep]
 
 
-def to_gcode(paths, tool, feed, plunge, rpm, safe_z, stock, angles=None):
+def to_gcode(paths, tool, feed, plunge, rpm, safe_z, stock, angles=None, surface=None):
     """The toolpaths as G-code for a GRBL mill, with Z = 0 on the top of the stock.
 
     Between two polylines the cutter goes up to `safe_z`, travels and plunges at the
     plunge feed; along a polyline it cuts at `feed`. `angles` holds the A angle of every
     polyline for indexed 4th-axis work, and a `G0 A` line is written whenever that angle
-    changes - the machine stops there and waits for the part to be turned.
+    changes - the machine stops there and waits for the part to be turned. `surface` is
+    the `Surface` of the cutter over the model, or a list with the `Surface` of every
+    polyline when they belong to different cutters or sides (see `indexed`); with it, the
+    collinear points that the straight moves need to stay above the tool surface are kept in
+    the program.
     """
     lines = [f"; Volura {__version__}",
              f"; {tool.kind} tool {_num(tool.diameter)} mm",
@@ -348,7 +525,8 @@ def to_gcode(paths, tool, feed, plunge, rpm, safe_z, stock, angles=None):
              f"M3 S{int(round(rpm))}", "G4 P2"]
     last_angle = None
     for n, path in enumerate(paths):
-        pts = _drop_collinear(path)
+        own = surface[n] if isinstance(surface, (list, tuple)) else surface
+        pts = _drop_collinear(path, own)
         if len(pts) < 2:
             continue
         if angles is not None:
@@ -421,7 +599,7 @@ def rotate_about_x(vertices, degrees):
 
 def indexed(vertices, triangles, angles, rough_tool=None, finish_tool=None, res=0.5,
             step_down=2.0, stepover=0.4, stock_to_leave=0.3, finish_stepover=None,
-            finish_angle=0, margin=2.0, report=None):
+            finish_angle=0, margin=2.0, report=None, surfaces=None):
     """One side per A angle, each milled from the top: the first step towards multi-axis.
 
     The model is turned about the X axis to every angle in `angles` - 0 and 180 for a
@@ -429,7 +607,9 @@ def indexed(vertices, triangles, angles, rough_tool=None, finish_tool=None, res=
     stock is the box around the model in **all** of its positions, so Z = 0 stays the
     same top for every side and the operator only zeroes once.
 
-    `report(fraction)` may be given to follow the sides on a progress bar.
+    `report(fraction)` may be given to follow the sides on a progress bar. A list given as
+    `surfaces` is filled with the `Surface` of every polyline - the cutter and the side it was
+    computed for - so `to_gcode` keeps the points that hold the moves above the model.
 
     (paths, angles, stock, kinds) with one A angle and one kind per polyline
     """
@@ -453,6 +633,8 @@ def indexed(vertices, triangles, angles, rough_tool=None, finish_tool=None, res=
             paths += side
             path_angles += [a] * len(side)
             kinds += [kind] * len(side)
+            if surfaces is not None:
+                surfaces += [Surface(Z, res, float(xs[0]), float(ys[0]), tool)] * len(side)
         if report is not None:
             report((n + 1) / len(sides))
     return paths, path_angles, stock, kinds

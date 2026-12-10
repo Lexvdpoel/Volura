@@ -443,8 +443,10 @@ def _compute_one(job, op, parts, drawing) -> list:
                                     p["stepover"], p["leave"])
     else:
         paths = toolpath3d.finishing(Z, xs, ys, p["res"], cutter, p["angle"], p["stepover"])
+    surface = (toolpath3d.Surface(Z, p["res"], float(xs[0]), float(ys[0]), cutter)
+               if Z.size and len(xs) and len(ys) else None)
     op.result = {"paths": paths, "stock": stock, "tool": tool,
-                 "lines": _lines_3d(paths, cutter, p, stock),
+                 "lines": _lines_3d(paths, cutter, p, stock, surface),
                  "info": toolpath3d.estimate(paths, p["feed"], p["plunge"], RAPID)}
     op.stale = False
     if not paths:
@@ -504,10 +506,10 @@ def _strip(text, head, foot) -> list:
     return lines
 
 
-def _lines_3d(paths, cutter, p, stock) -> list:
+def _lines_3d(paths, cutter, p, stock, surface=None) -> list:
     """The cutting lines of one 3D operation, as `toolpath3d.to_gcode` writes them."""
     text = toolpath3d.to_gcode(paths, cutter, p["feed"], p["plunge"], p["rpm"], p["safe_z"],
-                               stock)
+                               stock, surface=surface)
     return _strip(text, _head_3d(cutter, p), _footer(p["safe_z"]))
 
 

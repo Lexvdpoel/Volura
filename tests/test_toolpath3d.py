@@ -20,8 +20,8 @@ import manifold3d as mf  # noqa: E402
 import numpy as np  # noqa: E402
 
 from volura.geom import mesh_arrays  # noqa: E402
-from volura.toolpath3d import (Stock, Tool, estimate, finishing, height_map, indexed,  # noqa: E402
-                               rotate_about_x, roughing, stock_around, to_gcode,
+from volura.toolpath3d import (Stock, Surface, Tool, estimate, finishing, height_map,  # noqa: E402
+                               indexed, rotate_about_x, roughing, stock_around, to_gcode,
                                tool_surface)
 
 # a box of corners x + 2y + 4z, its faces counter-clockwise seen from outside
@@ -247,6 +247,44 @@ def test_finishing_does_not_run_over_the_waste_board():
         assert np.all(out <= 1.5 + 0.5)                  # no further than the ball reaches
 
 
+def worst_dip(paths, surf, res):
+    """How far the tip of a path drops below the tool surface on its straight moves.
+
+    A mill cuts the straight line from one point of a path to the next, so every segment
+    is sampled at res/10 along the line in three dimensions and the deepest (floor - tip)
+    over all of them is returned.
+    """
+    worst = -np.inf
+    step = max(res / 10.0, 1e-9)
+    for path in paths:
+        pts = np.asarray(path, dtype=np.float64)
+        for k in range(len(pts) - 1):
+            a, b = pts[k], pts[k + 1]
+            length = math.sqrt(float((b - a) @ (b - a)))
+            n = max(int(math.ceil(length / step)), 1)
+            t = np.arange(0, n + 1, dtype=np.float64) / n
+            px = a[0] + t * (b[0] - a[0])
+            py = a[1] + t * (b[1] - a[1])
+            pz = a[2] + t * (b[2] - a[2])
+            worst = max(worst, float(np.max(surf.tip_floor(px, py) - pz)))
+    return worst
+
+
+def test_every_segment_of_a_finishing_pass_stays_above_the_tool_surface():
+    """The lift in `finishing` keeps the straight moves of a pass above the surface:
+    sampled at res/10 the tip never drops more than 0.01 mm below the tool surface,
+    over the convex edge of a box and over the steep rim of a sphere."""
+    cases = [(box(20.0, 20.0, 4.0), 0.5), (hemisphere(10.0), 0.2)]
+    for (vs, tris), res in cases:
+        tool = Tool("ball", 3.0)
+        s = stock_around(vs, margin=4.0)
+        xs, ys, Z = height_map(vs, tris, s.x0, s.y0, s.x1, s.y1, res)
+        paths = finishing(Z, xs, ys, res, tool)
+        assert paths
+        surf = Surface(Z, res, float(xs[0]), float(ys[0]), tool)
+        assert worst_dip(paths, surf, res) <= 0.01
+
+
 # ------------------------------------------------------------------ the G-code
 
 def gcode_of_box(tool=Tool("ball", 3.0), **kw):
@@ -339,3 +377,38 @@ def test_indexed_stock_holds_every_side():
                                          finish_tool=Tool("ball", 3.0), res=1.0, margin=2.0)
     assert s.z1 >= 12.0 + 1.0 - 1e-9 and s.z0 <= 1e-9
     assert s.x0 <= -2.0 + 1e-9 and s.x1 >= 22.0 - 1e-9
+
+
+def test_the_3d_mill_job_keeps_its_moves_above_the_model():
+    """The G-code of indexed() - the 3D Mill Job - goes through to_gcode with the surface of
+    every path, so dropping collinear points never opens a chord that dips into the part."""
+    import manifold3d as mf
+    from volura.geom import mesh_arrays
+    v, t = mesh_arrays(mf.Manifold.cube((20.0, 16.0, 8.0)))
+    surfaces = []
+    paths, angles, stock, kinds = indexed(v, t, (0.0,), finish_tool=Tool("ball", 3.0), res=0.5,
+                                          surfaces=surfaces)
+    assert len(surfaces) == len(paths)
+    text = to_gcode(paths, Tool("ball", 3.0), 800, 300, 10000, 5.0, stock, surface=surfaces)
+    runs, pts = [], None
+    for line in text.splitlines():
+        if line.startswith("G0 Z") and pts:
+            runs.append(pts)
+            pts = None
+        elif line.startswith("G1 X"):
+            w = dict((p[0], float(p[1:])) for p in line.split()[1:4])
+            pts = (pts or []) + [(w["X"], w["Y"], w["Z"] + stock.z1)]
+    assert len(runs) == len(paths)
+    worst = 0.0
+    s = np.linspace(0.0, 1.0, 21)[1:-1, None, None]
+    for surf, run in zip(surfaces, runs):
+        if len(run) < 2:
+            continue
+        run = np.asarray(run)
+        q = (run[:-1] + s * (run[1:] - run[:-1])).reshape(-1, 3)
+        # the program rounds X and Y to 0.001 mm: where the ball touches a wall the tool
+        # surface is vertical, so allow the cutter that rounding sideways
+        floor = np.min([surf.tip_floor(q[:, 0] + dx, q[:, 1] + dy)
+                        for dx in (-5e-4, 0.0, 5e-4) for dy in (-5e-4, 0.0, 5e-4)], axis=0)
+        worst = max(worst, float(np.max(floor - q[:, 2])))
+    assert worst <= 0.011, f"a straight move of the 3D Mill Job dips {worst:.3f} mm into the part"
