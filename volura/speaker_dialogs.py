@@ -35,7 +35,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
                                QSizePolicy, QSpinBox, QTabBar, QTableWidget, QTableWidgetItem,
                                QTabWidget, QVBoxLayout, QWidget)
 
-from . import (background, cabinet_hardware, port_flow_run as pfr, port_flow_window,
+from . import (background, cabinet_hardware, horn_flow_run as hfr, port_flow_run as pfr,
+               port_flow_window,
                speaker_air as sa, speaker_array as sarr, speaker_box as sb, speaker_baffle,
                speaker_build,
                speaker_dsp as sdsp, speaker_horn as sh, speaker_hornload as shl, speaker_kit,
@@ -4044,6 +4045,13 @@ class SpeakerCabinetDialog(QDialog):
         lay.addRow(tr("Width"), self.horn_width)
         lay.addRow(tr("Depth"), self.horn_depth)
         lay.addRow(tr("Height"), self.horn_height)
+        self.b_horn_flow = QPushButton(tr("Watch the air in the horn"))
+        self.b_horn_flow.clicked.connect(self._watch_horn)
+        self.b_horn_flow.setToolTip(tr("See the air of this horn move through its folds on the "
+                                       "grid the solver works on, at the corner the horn plays "
+                                       "down to and at the speed the throat runs at the power of "
+                                       "this cabinet"))
+        lay.addRow(self.b_horn_flow)
         return page
 
     def _top_page(self) -> QWidget:
@@ -5867,6 +5875,31 @@ class SpeakerCabinetDialog(QDialog):
         window.raise_()
         window.activateWindow()
 
+    def _watch_horn(self):
+        """Open the window with the air of this horn, or say why there is none to run.
+
+        The window is modeless and keeps its run in a thread of its own, so this dialog stays
+        open and alive while the horn is worked out and while the air moves; one at a time, and
+        the last one asked for is the one that stays.
+        """
+        try:
+            design = self.design()
+            if not isinstance(design, sh.Design):
+                raise ValueError(tr("This cabinet is no horn, so there is no air of a horn to "
+                                    "watch."))
+            hfr.horn_shape(design)               # says in words whether there is a horn to run
+        except ValueError as e:
+            QMessageBox.warning(self, tr("The air in the horn"), str(e))
+            return
+        old = getattr(self, "_horn_flow", None)
+        if old is not None:
+            old.reject()                         # stops the run of the window that goes
+            old.deleteLater()
+        self._horn_flow = window = port_flow_window.HornFlowDialog(self, design)
+        window.show()
+        window.raise_()
+        window.activateWindow()
+
     def _enable_fields(self):
         """Only what the chosen box and alignment can use is open for the hand."""
         box = str(self.box.currentData())
@@ -5900,6 +5933,7 @@ class SpeakerCabinetDialog(QDialog):
             self._box_pair = None     # the transform of the page has no box to divide out
         self.dsp_page.refresh()
         self.tabs.setTabVisible(self._horn_tab, horn)
+        self.b_horn_flow.setEnabled(horn)
         self.tabs.setTabVisible(self._top_tab, top or hl_top)
         self.tabs.setTabVisible(self._hl_top_tab, hl_top)
         # the search plays the two branches of a two-way top against one another; the crossover

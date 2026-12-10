@@ -27,6 +27,7 @@ from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QHBoxLayout, QHeaderView,
                                QLabel, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout)
 
+from . import horn_flow_run as hfr
 from . import port_flow_run as pfr
 from .i18n import tr
 
@@ -123,6 +124,9 @@ class PortFlowThread(QThread):
     hands that run on, and then steps it and hands on a picture every
     ``1 / FRAMES_PER_PERIOD`` of a period - until the window is paused, or closed.
 
+    `factory` is the class of the run: ``port_flow_run.PortRun`` for the air of a port and
+    ``horn_flow_run.HornRun`` for the air of a horn, so the same thread carries both.
+
     Nothing here may touch a widget: the pictures travel to the window by signal, and the run is
     only read there for the numbers beside the picture.
     """
@@ -132,9 +136,10 @@ class PortFlowThread(QThread):
     progress = Signal(float, str)
     failed = Signal(str)
 
-    def __init__(self, design, parent=None):
+    def __init__(self, design, parent=None, factory=None):
         super().__init__(parent)
         self.design = design
+        self.factory = factory if factory is not None else pfr.PortRun
         self._pause = threading.Event()
         self._pause.set()                            # a run starts out going
 
@@ -154,7 +159,7 @@ class PortFlowThread(QThread):
     # ---- the thread itself
     def run(self):
         try:
-            flow = pfr.PortRun(self.design)
+            flow = self.factory(self.design)
             flow.calibrate(report=self._report)
         except _Stopped:
             return                                   # the window went away while it worked
@@ -189,10 +194,11 @@ class PortFlowDialog(QDialog):
     while both happen.
     """
 
-    def __init__(self, win, design):
+    def __init__(self, win, design, factory=None):
         super().__init__(win)
         self.win = win
         self.design = design
+        self.factory = factory if factory is not None else pfr.PortRun
         self.flow = None                    # the run, once the thread has calibrated it
         self.table = None                   # the row of numbers under the picture
         self._chunk = 1                     # the steps of the run between two pictures
@@ -238,7 +244,7 @@ class PortFlowDialog(QDialog):
         lay.addLayout(buttons)
         self.play.toggled.connect(self._play_toggled)
         self.what.currentIndexChanged.connect(self._what_changed)
-        self.thread = PortFlowThread(design, self)
+        self.thread = PortFlowThread(design, self, self.factory)
         self.thread.ready.connect(self._ready)
         self.thread.frame.connect(self._frame)
         self.thread.progress.connect(self._progress)
@@ -317,10 +323,14 @@ class PortFlowDialog(QDialog):
     def _failed(self, text: str):
         """What the cabinet asked for cannot be run: the window says so and has no picture."""
         self.flow = None
-        self.info.setText(tr("The air of this port could not be run: {error}").format(error=text))
+        self.info.setText(self._fail_message(text))
         self.play.setEnabled(False)
         self.what.setEnabled(False)
         self._fill_table()
+
+    def _fail_message(self, text: str) -> str:
+        """The words the window uses when the run could not be built; a horn says *horn*."""
+        return tr("The air of this port could not be run: {error}").format(error=text)
 
     # ---- what the hand asks
     def _play_toggled(self, going: bool):
@@ -343,3 +353,43 @@ class PortFlowDialog(QDialog):
             thread.requestInterruption()
             thread.wait()
         super().done(result)
+
+
+class HornFlowDialog(PortFlowDialog):
+    """The air of a folded horn, moving.
+
+    Opened from the Horn tab of "Speaker Cabinet…" for a folded or tapped horn, it is the window
+    of the port on the run of ``horn_flow_run``: the side section of the cabinet of the design -
+    its boards, its folds, its chamber - with the air of it swinging at the corner the horn plays
+    down to and at the speed the throat really runs at the power of the design, the free air in
+    front of the mouth open so the air can leave. The picture is the speed of the air or the
+    vorticity of it, Play and Pause hold the run and let it go, and the row of numbers under it
+    says what the horn is, the speed it was driven to, the speed it reached and how many steps a
+    second the run makes.
+
+    The run works in a thread of its own, exactly as the window of the port does: calibrating the
+    force takes seconds and drawing a picture takes more, and the dialog that opened this stays
+    open and alive while both happen.
+    """
+
+    def __init__(self, win, design):
+        super().__init__(win, design, factory=hfr.HornRun)
+        self.setWindowTitle(tr("The air in the horn"))
+        self.view.setToolTip(tr("The air through the folds of the horn: the room in front of the "
+                                "mouth on the left, the boards of the cabinet dark and the air of "
+                                "the path in colour, from the chamber of the cone to the mouth"))
+        self.note.setText(tr("The cone drives the air at the corner the horn plays down to and "
+                             "the air runs the folds to the mouth. Where it is brightest at a "
+                             "turn or at the mouth the air speeds up and lets go of the board, "
+                             "and that is where a horn gets noisy; a fold that shows more colour "
+                             "than its neighbour carries more of the air. The picture is the side "
+                             "section through the middle of the width of the cabinet: the boards "
+                             "as the boards they are, and the room in front of the mouth on the "
+                             "left."))
+        self.info.setText(tr("Working out the air in the horn…"))
+        self.table.setHorizontalHeaderLabels([tr("Horn"), tr("Target peak (m/s)"),
+                                             tr("Reached peak (m/s)"), tr("Steps per second")])
+        self.table.setAccessibleName(tr("The horn"))
+
+    def _fail_message(self, text: str) -> str:
+        return tr("The air of this horn could not be run: {error}").format(error=text)

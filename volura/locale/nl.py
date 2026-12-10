@@ -6107,6 +6107,39 @@ TRANSLATIONS = {
     'The air swings in and out of the port at the tuning of the box. Where it is brightest at the ends of the port it lets go of the wall, and that is where a port starts to chuff; rounded ends make those spots smaller. The picture is a flat slot through the axis of the port: a round port has more wall around its air, so the real friction is a little higher.':
         'De lucht slingert op de afstemfrequentie van de kast de poort in en uit. Waar hij aan de uiteinden het felst is, laat hij de wand los, en daar begint een poort te blazen; afgeronde uiteinden maken die plekken kleiner. Het beeld is een platte sleuf door de as van de poort: een ronde poort heeft meer wand rond zijn lucht, dus de echte wrijving is iets hoger.',
 
+    # the air of a folded horn, watched the way the air of a port is watched
+    # (volura/horn_flow_run.py, port_flow_window.py, speaker_dialogs.py)
+    'This horn has no corner to drive it at, so there is no flow to watch.':
+        'Deze hoorn heeft geen ondergrens om op te drijven, dus er is geen stroom om naar te kijken.',
+    'The cell size must be a real number of millimetres, larger than 0.':
+        'De celgrootte moet een echt getal in millimeters zijn, groter dan 0.',
+    'The cut through the middle of this horn came out empty, so there is no section to watch.':
+        'De snede door het midden van deze hoorn kwam leeg uit, dus er is geen snede om naar te kijken.',
+    'The cells of this picture are too coarse for the folds of this horn, so there is no air of it to watch.':
+        'De cellen van dit beeld zijn te grof voor de vouwen van deze hoorn, dus er is geen lucht van hem om naar te kijken.',
+    'Calibrating the air in the horn…':
+        'De lucht in de hoorn afstellen…',
+    'The air of this horn does not move at all, so there is nothing to calibrate the force to.':
+        'De lucht van deze hoorn beweegt niet, dus er is niets om de kracht op af te stellen.',
+    'The air in the horn':
+        'De lucht in de hoorn',
+    'Working out the air in the horn…':
+        'De lucht in de hoorn aan het berekenen…',
+    'The horn':
+        'De hoorn',
+    'The air of this horn could not be run: {error}':
+        'De lucht van deze hoorn kon niet gedraaid worden: {error}',
+    'Watch the air in the horn':
+        'De lucht in de hoorn bekijken',
+    'See the air of this horn move through its folds on the grid the solver works on, at the corner the horn plays down to and at the speed the throat runs at the power of this cabinet':
+        'Zien hoe de lucht van deze hoorn door zijn vouwen beweegt op het raster waarop de solver rekent, op de laagste toon waarop de hoorn speelt en met de snelheid die de keel bij dit vermogen van deze kast haalt',
+    'This cabinet is no horn, so there is no air of a horn to watch.':
+        'Deze kast is geen hoorn, dus er is geen lucht van een hoorn om naar te kijken.',
+    'The air through the folds of the horn: the room in front of the mouth on the left, the boards of the cabinet dark and the air of the path in colour, from the chamber of the cone to the mouth':
+        'De lucht door de vouwen van de hoorn: de ruimte voor de monding links, de panelen van de kast donker en de lucht van het pad in kleur, van de kamer van de kegel tot de monding',
+    'The cone drives the air at the corner the horn plays down to and the air runs the folds to the mouth. Where it is brightest at a turn or at the mouth the air speeds up and lets go of the board, and that is where a horn gets noisy; a fold that shows more colour than its neighbour carries more of the air. The picture is the side section through the middle of the width of the cabinet: the boards as the boards they are, and the room in front of the mouth on the left.':
+        'De kegel drijft de lucht aan op de laagste toon waarop de hoorn speelt en de lucht loopt de vouwen uit naar de monding. Waar hij het felst is bij een bocht of bij de monding, versnelt de lucht en laat hij de plank los, en daar wordt een hoorn luid; een vouw die meer kleur toont dan zijn buur draagt meer van de lucht. Het beeld is de zijaanzichtsnede door het midden van de breedte van de kast: de panelen als de panelen die ze zijn, en de ruimte voor de monding links.',
+
     'Costs': 'Kosten',
     'Reset prices': 'Prijzen terugzetten',
     'Take the prices back to the ones Volura starts with':
