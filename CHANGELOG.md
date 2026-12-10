@@ -11,6 +11,11 @@ What changed in each version of Volura. Downloads are on the
   with a smaller cutter only what the wider cutter before it could not reach - a slot or an inside
   corner. On a box with a slot the simulation finds no cut into the part for roughing, rest and
   waterline together. Part of [#6](https://github.com/Lexvdpoel/Volura/issues/6).
+- **Check the tuning of a built vented box**: *Measured impedance of the box…* on the box page
+  loads a ZMA of the box as it was built, draws it beside the designed impedance and reads the
+  real tuning from the dip between the two peaks. The note under the graph says how many
+  millimetres longer or shorter to make the port to land on the designed tuning, and warns when
+  that tube would not fit.
 
 ## 0.2.95 — 2026-12-10
 
