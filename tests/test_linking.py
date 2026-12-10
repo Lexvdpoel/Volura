@@ -69,7 +69,7 @@ def placed(manifold, R, t):
 # ---------------------------------------------------------------- fit_rigid
 
 def test_fit_rigid_recovers_rotation_and_translation():
-    src = [rect(40, 20), rect(8, 6, 12, 7)]
+    src = [rect(40, 20), rect(8, 6, 12, 4)]  # off the middle line: no mirror fits as well
     R, t = turn(math.radians(37.0)), np.array([13.0, -4.0])
     dst = [l @ R.T + t for l in src]
     M, rms = linking.fit_rigid(src, dst)
