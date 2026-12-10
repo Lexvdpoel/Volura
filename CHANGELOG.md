@@ -3,6 +3,15 @@
 What changed in each version of Volura. Downloads are on the
 [releases page](https://github.com/Lexvdpoel/Volura/releases).
 
+## Unreleased
+
+### New
+- **Waterline finishing and rest roughing in the CAM workspace**: a *waterline* follows steep
+  walls level by level, where parallel finishing lines leave scallops, and a *rest roughing* mills
+  with a smaller cutter only what the wider cutter before it could not reach - a slot or an inside
+  corner. On a box with a slot the simulation finds no cut into the part for roughing, rest and
+  waterline together. Part of [#6](https://github.com/Lexvdpoel/Volura/issues/6).
+
 ## 0.2.95 — 2026-12-10
 
 ### New
