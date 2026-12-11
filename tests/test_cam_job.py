@@ -3,7 +3,8 @@
 `volura/cam_job.py` is the data a CNC workspace works on, without Qt: one block of material,
 the cutters in the mill and the passes over the model. These tests compute such a job over a
 box - roughing with a 6 mm end mill and finishing with a 3 mm ball nose - and check that the
-G-code is the one `volura/toolpath3d.py` writes for the same settings, that a changed number
+G-code is the one `volura/toolpath3d.py` writes for the same settings, that a pencil pass
+follows the corners the finish left without cutting the part, that a changed number
 marks only its own operation stale, that a cutter in use stays in the mill, and that the job
 comes back from a .volura file as it went in.
 
@@ -21,7 +22,7 @@ import manifold3d as mf  # noqa: E402
 import numpy as np  # noqa: E402
 import pytest  # noqa: E402
 
-from volura import cam_job, fileio, ops  # noqa: E402
+from volura import cam_job, cam_sim, fileio, ops  # noqa: E402
 from volura.geom import mesh_arrays  # noqa: E402
 from volura.model import Document  # noqa: E402
 from volura.toolpath3d import (Surface, Tool, finishing, height_map, rest_roughing,  # noqa: E402
@@ -71,6 +72,22 @@ def rest_job(margin=12.0):
     rough = job.add_operation(cam_job.ROUGH_3D, wide.id)
     rest = job.add_operation(cam_job.REST_3D, small.id)
     return doc, job, rough, rest
+
+
+def slot_box_job(margin=8.0):
+    """A box of 40 x 30 x 12 with a slot of 4 x 20 down to 5 mm: a 6 mm end mill roughing it,
+    a 6 mm ball nose finishing it and a 2 mm ball nose that follows the corners they left."""
+    doc = Document()
+    part = (mf.Manifold.cube((40.0, 30.0, 12.0))
+            - mf.Manifold.cube((4.0, 20.0, 8.0)).translate((18.0, 5.0, 5.0)))
+    ops.group_from_manifold(doc, part, "#88aacc", "Slot box")
+    job = cam_job.CamJob()
+    job.set_stock(cam_job.CamStock(kind="box_around", margin=margin))
+    job.add_operation(cam_job.ROUGH_3D, job.add_tool("6 mm", "flat", diameter=6.0).id)
+    job.add_operation(cam_job.FINISH_3D, job.add_tool("6 mm ball", "ball", diameter=6.0).id)
+    pencil = job.add_operation(cam_job.PENCIL_3D,
+                               job.add_tool("2 mm ball", "ball", diameter=2.0).id)
+    return doc, job, pencil
 
 
 def cuts(text):
@@ -245,6 +262,49 @@ def test_a_waterline_operation_follows_the_walls():
     assert cuts(cam_job.gcode(job)) == (cuts(expected(job, rough, doc))
                                         + cuts(expected(job, finish, doc))
                                         + cuts(expected(job, walls, doc)))
+
+
+# ------------------------------------------------------------------ the pencil
+
+def test_a_pencil_pass_follows_the_corners_the_finish_left():
+    """The slot box roughed, finished and pencilled: the job computes without a note, the
+    pencil has paths along the corners the 6 mm ball nose could not reach, and the simulation
+    of the whole job cuts not one cell of the part."""
+    doc, job, pencil = slot_box_job()
+    assert cam_job.compute(job, ops.parts(doc)) == []
+    assert pencil.result["paths"] and not pencil.stale
+
+    sim = cam_sim.simulate(job, 0.5)
+    v, t = mesh_arrays(ops.parts(doc)[0].manifold)
+    stock = cam_job.stock_of(job, v)
+    hx, hy, Z = height_map(v, t, stock.x0, stock.y0, stock.x1, stock.y1, 0.5)
+    count, depth = cam_sim.gouges(sim, (hx, hy, Z))
+    assert count == 0, f"{count} cells of the part are cut, the deepest {depth:.2f} mm"
+
+
+def test_a_pencil_pass_without_a_finishing_before_it_says_so():
+    """A pencil that names no cutter and stands alone in the job computes nothing, and says why."""
+    doc = box_doc()
+    job = cam_job.CamJob()
+    job.set_stock(cam_job.CamStock(kind="box_around", margin=12.0))
+    small = job.add_tool("2 mm ball", "ball", diameter=2.0)
+    passes = job.add_operation(cam_job.PENCIL_3D, small.id)
+    notes = cam_job.compute(job, ops.parts(doc))
+    assert len(notes) == 1 and "earlier finishing" in notes[0]
+    assert passes.result is None and passes.stale
+
+
+def test_a_pencil_pass_can_name_the_cutter_it_follows():
+    """The pencil names a cutter of the job: it then follows that one and not the finishing
+    before it, whatever the height map says of the corners that cutter left."""
+    doc, job, _rough, _finish = box_job()
+    fine = job.add_tool("2 mm ball", "ball", diameter=2.0)
+    passes = job.add_operation(cam_job.PENCIL_3D, fine.id, "Corners")
+    wide = job.add_tool("6 mm ball", "ball", diameter=6.0)
+    job.set_param(passes.id, "previous_tool", wide.id)
+    notes = cam_job.compute(job, ops.parts(doc))
+    assert notes == []
+    assert passes.result["paths"] and not passes.stale
 
 
 # ------------------------------------------------------------------ editing

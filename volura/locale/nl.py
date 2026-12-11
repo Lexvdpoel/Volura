@@ -6347,6 +6347,17 @@ TRANSLATIONS = {
         'ruwbewerking zolang je er geen kiest',
     '{op}: rest roughing needs an earlier roughing operation.':
         '{op}: rest ruw frezen heeft een eerdere ruwbewerking nodig.',
+    'Pencil': 'Potloodgang',
+    'Pencil from': 'Potlood van',
+    'Earlier finishing': 'Eerdere afwerking',
+    'The cutter this pass follows; the nearest earlier finishing operation when none is chosen':
+        'De frees die deze gang volgt; de naaste eerdere afwerking zolang je er geen kiest',
+    'Tolerance': 'Tolerantie',
+    'How much material the previous cutter may leave in a corner before this pass comes for it':
+        'Hoeveel materiaal de vorige frees in een hoek mag laten voordat deze gang erlangs '
+        'komt',
+    '{op}: a pencil pass needs an earlier finishing to follow.':
+        '{op}: een potloodgang heeft een eerdere afwerking nodig om te volgen.',
     'Flutes': 'Sneden',
     'The kind of an operation is fixed when it is made.':
         'Het soort van een bewerking is vast als je hem maakt.',

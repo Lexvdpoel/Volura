@@ -52,6 +52,7 @@ OPERATION_KINDS = ((cam_job.ROUGH_3D, tr_noop("Rough 3D")),
                    (cam_job.FINISH_3D, tr_noop("Finish 3D")),
                    (cam_job.WATERLINE_3D, tr_noop("Waterline")),
                    (cam_job.REST_3D, tr_noop("Rest roughing")),
+                   (cam_job.PENCIL_3D, tr_noop("Pencil")),
                    (cam_job.MILL_2D, tr_noop("2.5D from the worksheet")))
 
 #: the sides of a box stock, in millimetres: which one, lowest, highest and the step of the wheel
@@ -391,6 +392,26 @@ class CamWorkspace(QDialog):
             self.o_slope.valueChanged.connect(lambda v: self._recut(op, "min_slope", v))
             form.addRow(tr("Step down"), self.o_step_down)
             form.addRow(tr("Minimum slope"), self.o_slope)
+        elif op.kind == cam_job.PENCIL_3D:
+            self.o_stepover = self._spin("finish_stepover")
+            self.o_stepover.setValue(p["stepover"])
+            self.o_stepover.valueChanged.connect(lambda v: self._recut(op, "stepover", v))
+            form.addRow(tr("Finishing stepover"), self.o_stepover)
+            self.o_before = self._combo([(0, tr_noop("Earlier finishing"))]
+                                        + [(t.id, t.name) for t in self.job.tools])
+            self.o_before.setToolTip(
+                tr("The cutter this pass follows; the nearest earlier finishing operation "
+                   "when none is chosen"))
+            self._choose(self.o_before, p["previous_tool"])
+            self.o_before.currentIndexChanged.connect(
+                lambda: self._recut(op, "previous_tool", self.o_before.currentData()))
+            form.addRow(tr("Pencil from"), self.o_before)
+            self.o_tol = self._number(p["tol"], 0.0, 2.0, 0.01)
+            self.o_tol.setToolTip(
+                tr("How much material the previous cutter may leave in a corner before this "
+                   "pass comes for it"))
+            self.o_tol.valueChanged.connect(lambda v: self._recut(op, "tol", v))
+            form.addRow(tr("Tolerance"), self.o_tol)
         else:
             self.o_stepover = self._spin("finish_stepover")
             self.o_angle = self._combo(DIRECTIONS)

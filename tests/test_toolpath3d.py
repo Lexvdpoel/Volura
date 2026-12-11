@@ -1,11 +1,12 @@
 """3D toolpaths from the model: the height map, the drop cutter, roughing, finishing, the
-waterline and the rest.
+waterline, the rest and the pencil.
 
 `volura/toolpath3d.py` is the core without Qt. A height map of the model is the highest
 point in every cell of a grid; `tool_surface` slides the shape of the tool over it and
-says how high the tip has to stay; `roughing` takes the stock away level by level,
-`finishing` runs lines over the surface, `rest_roughing` takes the rest a wider cutter
-left and `waterline` follows the walls at one height. `to_gcode` writes it with Z = 0 on
+says how high the tip has to stay, `envelope` what the tool leaves behind; `roughing` takes
+the stock away level by level, `finishing` runs lines over the surface, `rest_roughing` takes
+the rest a wider cutter left, `pencil` runs a smaller ball along the corners the finish left
+and `waterline` follows the walls at one height. `to_gcode` writes it with Z = 0 on
 the top of the stock, and `indexed` turns the model about the X axis for a 4th axis that
 is turned by hand between the sides.
 
@@ -22,9 +23,10 @@ import manifold3d as mf  # noqa: E402
 import numpy as np  # noqa: E402
 
 from volura.geom import mesh_arrays  # noqa: E402
-from volura.toolpath3d import (Stock, Surface, Tool, _contours, _floor_levels, estimate,  # noqa: E402
-                               finishing, height_map, indexed, rest_roughing, rotate_about_x,
-                               roughing, stock_around, to_gcode, tool_surface, waterline)
+from volura.toolpath3d import (Stock, Surface, Tool, _contours, _floor_levels, envelope,  # noqa: E402
+                               estimate, finishing, height_map, indexed, pencil,
+                               rest_roughing, rotate_about_x, roughing, stock_around, to_gcode,
+                               tool_surface, waterline)
 
 # a box of corners x + 2y + 4z, its faces counter-clockwise seen from outside
 CORNERS = np.array([(x, y, z) for z in (0, 1) for y in (0, 1) for x in (0, 1)], dtype=float)
@@ -436,6 +438,23 @@ def test_rest_roughing_mills_the_slot_a_wide_cutter_could_not_reach():
                                                    # the floor of the slot at 0.0 + 0.3
 
 
+def test_rest_roughing_of_a_slot_along_x_stays_in_the_slot():
+    """The same slot turned to run along X, away from the first row of the map: the lines go
+    along X and every one of them stays in the slot (a region that does not start at row 0
+    once read the wrong rows of its mask)."""
+    plate = mf.Manifold.batch_boolean(
+        [mf.Manifold.cube((20.0, 30.0, 6.0)),
+         mf.Manifold.cube((24.0, 4.0, 8.0)).translate((-2.0, 13.0, -1.0))], mf.OpType.Subtract)
+    vs, tris = mesh_arrays(plate)
+    s = stock_around(vs, margin=0.0)
+    xs, ys, Z = height_map(vs, tris, s.x0, s.y0, s.x1, s.y1, 0.25)
+    paths = rest_roughing(Z, xs, ys, 0.25, s, Tool("flat", 3.0), Tool("flat", 6.0),
+                          step_down=2.0, stepover=0.4)
+    assert paths
+    for path in paths:
+        assert np.all(np.abs(path[:, 1] - 15.0) <= 2.0 + 1e-9)     # in the slot
+
+
 def test_rest_roughing_of_a_cutter_that_is_not_larger_gives_nothing():
     """The rest of a cutter that is not larger than the one before it: there is no rest at
     all, so no pass comes out and no error either."""
@@ -447,6 +466,78 @@ def test_rest_roughing_of_a_cutter_that_is_not_larger_gives_nothing():
         == []
     assert rest_roughing(Z, xs, ys, 0.25, s, Tool("flat", 8.0), Tool("flat", 6.0), 2.0, 0.4) \
         == []
+
+
+# ------------------------------------------------------------------ the envelope and the pencil
+
+def box_on_the_floor(size=(40.0, 30.0, 12.0), margin=8.0, res=0.5):
+    """A box of `size` standing on the floor, the way a job sees it: the height map over the
+    stock around it, with the floor of the model at 0 all around the box."""
+    vs, tris = mesh_arrays(mf.Manifold.cube(size))
+    s = stock_around(vs, margin)
+    return height_map(vs, tris, s.x0, s.y0, s.x1, s.y1, res), s
+
+
+def reach_from_the_outline(path, hi=(40.0, 30.0)):
+    """How far the points of a path stand from the outline of the box in XY: the distance to
+    the four walls of it, outside the box and inside it alike."""
+    x, y = path[:, 0], path[:, 1]
+    inside = (x >= 0.0) & (x <= hi[0]) & (y >= 0.0) & (y <= hi[1])
+    out = np.hypot(np.maximum(np.maximum(-x, x - hi[0]), 0.0),
+                   np.maximum(np.maximum(-y, y - hi[1]), 0.0))
+    near = np.maximum(np.minimum(np.minimum(x, hi[0] - x), np.minimum(y, hi[1] - y)), 0.0)
+    return np.where(inside, near, out)
+
+
+def test_the_envelope_of_a_cutter_is_the_model_on_a_floor_and_on_a_slope():
+    """The surface a cutter leaves is not the surface of its tip: on a flat map and on a plane
+    ramp the envelope of a 6 mm ball nose is the model itself, because the ball touches it
+    there, and only in the inside corner of a step does it stand above the model."""
+    xs = np.arange(41) * 0.5
+    inner = (slice(6, -6), slice(6, -6))
+    ball = Tool("ball", 6.0)
+    flat = np.zeros((41, 41))
+    assert np.allclose(envelope(flat, 0.5, ball)[inner], flat[inner], atol=0.02)
+    ramp = 0.5 * xs[None, :] * np.ones((41, 41))
+    assert np.allclose(envelope(ramp, 0.5, ball)[inner], ramp[inner], atol=0.02)
+    step = np.zeros((41, 41))
+    step[:, 20:] = 5.0                                    # a step up, its foot at y = 10
+    env = envelope(step, 0.5, ball)
+    assert float((env - step).max()) > 2.0                # the ball cannot come down in there
+    assert np.all(env[:, :6] == 0.0)                      # and on the floor it leaves nothing
+
+
+def test_a_pencil_pass_runs_along_the_corners_a_ball_nose_leaves():
+    """A box of 40 x 30 x 12 on the floor: a 2 mm ball nose after a 6 mm one runs along the
+    foot of every wall, within the radius of the wide cutter of its outline, on the floor and
+    nowhere else - not on the flat top of the box and not out on the open floor."""
+    (xs, ys, Z), _s = box_on_the_floor()
+    small = Tool("ball", 2.0)
+    paths = pencil(Z, xs, ys, 0.5, small, Tool("ball", 6.0))
+    assert paths
+    surf = Surface(Z, 0.5, float(xs[0]), float(ys[0]), small)
+    for path in paths:
+        assert float(reach_from_the_outline(path).max()) <= 3.0 + 0.5
+        i = np.clip(np.round((path[:, 0] - xs[0]) / 0.5).astype(int), 0, Z.shape[1] - 1)
+        j = np.clip(np.round((path[:, 1] - ys[0]) / 0.5).astype(int), 0, Z.shape[0] - 1)
+        assert np.all(Z[j, i] == 0.0)                     # every point stands on the floor
+        assert worst_dip([path], surf, 0.5) <= 0.01       # and no move dips into the part
+
+
+def test_a_pencil_pass_needs_a_wider_cutter_before_it():
+    """A pencil pass with no cutter before it, with one that is no wider and with one that is
+    no end mill or ball nose computes nothing; a floor without a corner has nothing to clean."""
+    (xs, ys, Z), _s = box_on_the_floor()
+    small = Tool("ball", 2.0)
+    assert pencil(Z, xs, ys, 0.5, small, None) == []
+    assert pencil(Z, xs, ys, 0.5, small, small) == []
+    assert pencil(Z, xs, ys, 0.5, Tool("ball", 6.0), Tool("ball", 6.0)) == []
+    assert pencil(Z, xs, ys, 0.5, small, Tool("vbit", 8.0)) == []
+    assert pencil(np.zeros((1, 1)), np.zeros(1), np.zeros(1), 0.5, small,
+                  Tool("ball", 6.0)) == []
+    flat = np.zeros((21, 21))
+    grid = np.arange(21) * 0.5
+    assert pencil(flat, grid, grid, 0.5, small, Tool("ball", 6.0)) == []
 
 
 # ------------------------------------------------------------------ the G-code

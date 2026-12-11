@@ -392,6 +392,24 @@ def test_the_rest_operation_rests_from_a_cutter_of_the_job(win):
     assert rest.params["previous_tool"] == cw.job.tools[0].id and rest.stale
 
 
+def test_the_pencil_operation_follows_a_cutter_of_the_job(win):
+    """The pencil operation comes with the numbers of a finishing pass, with the tolerance of
+    the corners it follows and with a combo of the cutters: its first entry lets it follow the
+    finishing before it."""
+    cnc_3d(win)
+    cw = workspace(win)
+    job_of(cw)
+    passes = cw.add_operation(cam_job.PENCIL_3D)
+    assert cw.o_kind.text() == "Pencil"
+    assert cw.o_stepover.value() == 0.3 and cw.o_tol.value() == 0.05
+    assert cw.o_before.count() == 1 + len(cw.job.tools)
+    assert cw.o_before.currentData() == 0 and passes.params["previous_tool"] == 0
+    cw.o_before.setCurrentIndex(1)
+    assert passes.params["previous_tool"] == cw.job.tools[0].id and passes.stale
+    cw.o_tol.setValue(0.1)
+    assert passes.params["tol"] == pytest.approx(0.1) and passes.stale
+
+
 def test_a_waterline_and_a_rest_of_a_job_compute_and_draw(win):
     """A job with a roughing, a rest and a waterline computes over the model, and the preview
     colours the rest as the roughing and the waterline as the finishing."""

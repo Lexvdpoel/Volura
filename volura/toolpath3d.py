@@ -205,6 +205,25 @@ def _max_filter(Z, offsets):
     return out
 
 
+def _min_filter(Z, offsets):
+    """The minimum of Z over the given (di, dj, drop) offsets, one shifted minimum each.
+
+    The mirror of `_max_filter`, with the same loop over the offsets of the tool and not over
+    the cells of the map. Where the drop cutter asks how high the tip has to stay, this asks
+    how low the surface of the tool comes: what a cutter leaves on the model is not the
+    surface of its tip but the surface it lays down over it. The padding is `+inf`, so a cell
+    near the edge of the map takes the minimum over the offsets that stay on it and no more.
+    """
+    ny, nx = Z.shape
+    n = max(max(abs(di) for di, _, _ in offsets), max(abs(dj) for _, dj, _ in offsets))
+    pad = np.full((ny + 2 * n, nx + 2 * n), np.inf, dtype=np.float64)
+    pad[n:n + ny, n:n + nx] = Z
+    out = np.full(Z.shape, np.inf, dtype=np.float64)
+    for di, dj, drop in offsets:
+        np.minimum(out, pad[n + dj:n + dj + ny, n + di:n + di + nx] + drop, out=out)
+    return out
+
+
 def _dilate(mask, offsets):
     """The mask grown by the footprint of the tool: every True cell and the cells within the
     footprint of it.
@@ -232,6 +251,20 @@ def tool_surface(Z, res, tool):
     is always part of the footprint, so the surface never stands below the model.
     """
     return _max_filter(Z, tool_offsets(res, tool))
+
+
+def envelope(Z, res, tool):
+    """The surface a cutter leaves on the model: the material that still stands after it.
+
+    `tool_surface` says how high the tip of the cutter may go, the envelope what is left
+    under it: at every cell the lowest point the footprint of the cutter can lay down over
+    the whole surface it is allowed to stand on. On a flat floor and on any slope that is the
+    model itself, because the cutter touches it there; only in a concave corner tighter than
+    the radius of the cutter - the foot of a wall, the inside of a slot - does it stand above
+    the model. The rest between two cutters, the material only the smaller one can take, is
+    the difference of their envelopes (`pencil`).
+    """
+    return _min_filter(tool_surface(Z, res, tool), tool_offsets(res, tool))
 
 
 @dataclass
@@ -618,7 +651,7 @@ def rest_roughing(Z, xs, ys, res, stock, tool, prev_tool, step_down, stepover,
             else:                                       # the longer side is X: lines in X
                 for j in _line_indices(height, res, stepover * tool.diameter):
                     row = j0 + j
-                    for c0, c1 in _runs(sub[row], shortest=1):
+                    for c0, c1 in _runs(sub[j], shortest=1):
                         n = c1 - c0 + 1
                         line = np.stack([xs[i0 + c0:i0 + c1 + 1],
                                         np.full(n, ys[row]),
@@ -670,6 +703,86 @@ def finishing(Z, xs, ys, res, tool, angle=0, stepover=None):
         surf = Surface(Z, res, float(xs[0]), float(ys[0]), tool)
         paths = [_lift_path(p, surf) for p in paths]
     return paths
+
+
+def _band_lines(sub, i0, j0, xs, ys, surface, res, spacing, shortest, along_y):
+    """The lines of `pencil` over one region `sub` of the band, whose corner is cell (i0, j0):
+    in Y when `along_y`, else in X, `spacing` millimetres apart, every run of at least
+    `shortest` cells at the tool surface of its cells, zig-zag."""
+    paths = []
+    forward = True
+    height, width = sub.shape
+    if along_y:
+        for i in _line_indices(width, res, spacing):
+            col = i0 + i
+            for r0, r1 in _runs(sub[:, i], shortest=shortest):
+                cells = slice(j0 + r0, j0 + r1 + 1)
+                line = np.stack([np.full(r1 - r0 + 1, xs[col]), ys[cells],
+                                 surface[cells, col]], axis=1)
+                paths.append(np.ascontiguousarray(line if forward else line[::-1]))
+            forward = not forward
+    else:
+        for j in _line_indices(height, res, spacing):
+            row = j0 + j
+            for c0, c1 in _runs(sub[j], shortest=shortest):
+                cells = slice(i0 + c0, i0 + c1 + 1)
+                line = np.stack([xs[cells], np.full(c1 - c0 + 1, ys[row]),
+                                 surface[row, cells]], axis=1)
+                paths.append(np.ascontiguousarray(line if forward else line[::-1]))
+            forward = not forward
+    return paths
+
+
+def pencil(Z, xs, ys, res, tool, prev_tool, tol=0.05, stepover=None):
+    """The corners a ball nose leaves: a smaller ball along the inside corners it cannot reach.
+
+    A finishing pass leaves material in every concave corner and fillet that is tighter than
+    its radius - the foot of a wall, the inside of a slot - because a ball cannot come down
+    into it. What it leaves is the difference of the two envelopes (`envelope`): the surface
+    the previous cutter lays down minus the one this cutter lays down, and the cells where
+    that stands more than `tol` above are the material only the smaller cutter can take.
+
+    Those bands are cut per connected region of the mask with lines in X and in Y, keeping
+    only the runs longer than the previous cutter is wide: so a band along a wall is cut
+    along it, and no line crosses a band and leaves a bead between two crossings. A small
+    region with no such run is cut along the longer side of its bounding box. Every point of
+    a line stands at the tool surface of this cutter and follows it, as `finishing` does,
+    and not at one flat level. Every path goes through `_lift_path` with
+    the surface of this cutter, so a straight move between two points of a band never dips
+    into the part where the surface rises steeply.
+
+    Nothing comes out when `prev_tool` is no end mill or ball nose, when it is not larger than
+    `tool` - then there is no rest at all - or when no cell has material left for this
+    cutter. `stepover` is the distance between the lines in millimetres and a fraction of the
+    diameter when it is left out.
+    """
+    if prev_tool is None or tool is None or prev_tool.kind not in ("flat", "ball"):
+        return []
+    if float(prev_tool.diameter) <= float(tool.diameter) + 1e-9:
+        return []
+    Z = np.asarray(Z, dtype=np.float64)
+    if Z.ndim != 2 or min(Z.shape) < 2 or not len(xs) or not len(ys):
+        return []
+    band = envelope(Z, res, prev_tool) - envelope(Z, res, tool) > float(tol)
+    if not band.any():
+        return []
+    surface = tool_surface(Z, res, tool)
+    spacing = max(float(stepover) if stepover else float(tool.diameter) * 0.4, res)
+    long_run = max(2, int(math.ceil(float(prev_tool.diameter) / res)))
+    paths = []
+    for sub, i0, i1, j0, j1 in _regions(band):
+        width, height = i1 - i0 + 1, j1 - j0 + 1
+        # a band along a wall is cut along it: lines in Y keep only the runs longer than the
+        # wider cutter, lines in X the same, so no line crosses a band and leaves a bead
+        # between two crossings; a small region with no such run is cut along its longer side
+        region = (_band_lines(sub, i0, j0, xs, ys, surface, res, spacing, long_run, True)
+                  + _band_lines(sub, i0, j0, xs, ys, surface, res, spacing, long_run, False))
+        if not region:
+            region = _band_lines(sub, i0, j0, xs, ys, surface, res, spacing, 1,
+                                 height >= width)
+        paths += region
+    surf = Surface(Z, res, float(xs[0]), float(ys[0]), tool)
+    return [_lift_path(p, surf) for p in paths]
 
 
 # --------------------------------------------------------------------------
