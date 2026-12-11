@@ -49,6 +49,7 @@ LIBRARY_TOOL_KINDS = (("flat", tr_noop("Flat end mill")), ("ball", tr_noop("Ball
 
 #: what an operation does, in the "Add operation" menu
 OPERATION_KINDS = ((cam_job.ROUGH_3D, tr_noop("Rough 3D")),
+                   (cam_job.OFFSET_3D, tr_noop("Offset roughing")),
                    (cam_job.FINISH_3D, tr_noop("Finish 3D")),
                    (cam_job.WATERLINE_3D, tr_noop("Waterline")),
                    (cam_job.REST_3D, tr_noop("Rest roughing")),
@@ -357,7 +358,7 @@ class CamWorkspace(QDialog):
         self.o_res.currentIndexChanged.connect(lambda: self._recut(op, "res",
                                                                    self.o_res.currentData()))
         form.addRow(tr("Resolution"), self.o_res)
-        if op.kind in (cam_job.ROUGH_3D, cam_job.REST_3D):
+        if op.kind in (cam_job.ROUGH_3D, cam_job.OFFSET_3D, cam_job.REST_3D):
             self.o_step_down = self._spin("step_down")
             self.o_stepover = self._spin("rough_stepover", suffix=" %")
             self.o_leave = self._spin("leave")
@@ -936,8 +937,8 @@ class CamWorkspace(QDialog):
         for op in self.job.operations:
             if not op.result or not (whole or op is chosen):
                 continue
-            colour = (ROUGH_COLOR if op.kind in (cam_job.ROUGH_3D, cam_job.REST_3D)
-                      else FINISH_COLOR)
+            rough = op.kind in (cam_job.ROUGH_3D, cam_job.OFFSET_3D, cam_job.REST_3D)
+            colour = ROUGH_COLOR if rough else FINISH_COLOR
             lines += [(path, colour, 1.2) for path in (op.result.get("paths") or ())]
         self.win.view.set_overlay_lines(lines)
 

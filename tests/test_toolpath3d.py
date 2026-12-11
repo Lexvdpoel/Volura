@@ -24,9 +24,9 @@ import numpy as np  # noqa: E402
 
 from volura.geom import mesh_arrays  # noqa: E402
 from volura.toolpath3d import (Stock, Surface, Tool, _contours, _floor_levels, envelope,  # noqa: E402
-                               estimate, finishing, height_map, indexed, pencil,
-                               rest_roughing, rotate_about_x, roughing, stock_around, to_gcode,
-                               tool_surface, waterline)
+                               estimate, finishing, height_map, indexed, offset_roughing,
+                               pencil, rest_roughing, rotate_about_x, roughing, stock_around,
+                               to_gcode, tool_surface, waterline)
 
 # a box of corners x + 2y + 4z, its faces counter-clockwise seen from outside
 CORNERS = np.array([(x, y, z) for z in (0, 1) for y in (0, 1) for x in (0, 1)], dtype=float)
@@ -198,6 +198,96 @@ def test_roughing_splits_a_line_where_the_tool_has_to_stop():
             continue                                   # a row that misses the wall
         for p in pieces:                               # no piece runs through it
             assert p[0, 0] < 13.0 or p[-1, 0] > 17.0
+
+
+# ------------------------------------------------------------------ offset roughing
+
+def test_offset_roughing_cuts_rings_around_the_box():
+    """A box of 40 x 30 x 12 on the floor with a 6 mm end mill: every path stands at one
+    level, and the ring of the last level - the one that hugs the part - stays within the
+    radius of the cutter, the skin and a stepover of the box outline, never comes into the
+    part, and goes all the way round it."""
+    (xs, ys, Z), _s = box_on_the_floor()
+    paths = offset_roughing(Z, xs, ys, 0.5, _s, Tool("flat", 6.0), step_down=4.0)
+    assert paths
+    for path in paths:
+        assert np.all(path[:, 2] == path[0, 2])                 # one level per path
+    low = min(float(p[0, 2]) for p in paths)
+    ring = [p for p in paths if float(p[0, 2]) == low][-1]      # the ring that hugs the part
+    assert ring[:, 0].max() - ring[:, 0].min() > 40.0           # all the way round the box
+    assert ring[:, 1].max() - ring[:, 1].min() > 30.0
+    reach = reach_from_the_outline(ring)
+    assert reach.max() <= 0.5 + 3.0 + 0.3 + 0.5 + 1e-9          # a stepover of the outline
+    assert reach.min() >= 3.0 + 0.3 - 0.05                      # and out of the part
+
+
+def test_an_open_level_takes_its_rings_in_from_the_edge_of_the_stock():
+    """A plate of 20 x 20 x 2 in a stock of 36 x 36: at the level of its top every cell is
+    open, so the rings run inward from the edge of the stock instead of around the plate,
+    and every one of them stays inside the stock."""
+    vs, tris = box(20.0, 20.0, 2.0)
+    s = stock_around(vs, 8.0)
+    xs, ys, Z = height_map(vs, tris, s.x0, s.y0, s.x1, s.y1, 0.5)
+    paths = offset_roughing(Z, xs, ys, 0.5, s, Tool("flat", 6.0), step_down=2.0)
+    top = [p for p in paths if abs(float(p[0, 2]) - 2.3) < 1e-9]
+    assert len(top) > 3
+    for path in top:
+        assert np.all(path[:, 0] >= s.x0) and np.all(path[:, 0] <= s.x1)
+        assert np.all(path[:, 1] >= s.y0) and np.all(path[:, 1] <= s.y1)
+    spans = sorted({round(float(p[:, 0].max() - p[:, 0].min()), 3) for p in top}, reverse=True)
+    assert spans[0] > (s.x1 - s.x0) - 2.0                       # the outermost at the edge
+    assert spans[-1] < 4.0                                      # and they run inward
+    assert all(b < a for a, b in zip(spans, spans[1:]))
+
+
+def _signed_area(path):
+    x, y = path[:, 0], path[:, 1]
+    return float(np.sum(x[:-1] * y[1:] - x[1:] * y[:-1]))
+
+
+def test_offset_roughing_climbs_round_a_boss_and_in_from_the_edge():
+    """A spindle turns clockwise, so the cutter climbs with the material on its right: the
+    rings that hug the box run clockwise round it, and the rings of an open level, with the
+    material between them and the edge, run counter-clockwise."""
+    (xs, ys, Z), _s = box_on_the_floor()
+    paths = offset_roughing(Z, xs, ys, 0.5, _s, Tool("flat", 6.0), step_down=4.0)
+    low = min(float(p[0, 2]) for p in paths)
+    closed = [p for p in paths if float(p[0, 2]) == low and np.allclose(p[0], p[-1])
+              and p[:, 0].max() - p[:, 0].min() < 50.0]             # round the box only
+    assert closed
+    assert all(_signed_area(p) < 0 for p in closed)                  # clockwise
+    vs, tris = box(20.0, 20.0, 2.0)
+    s = stock_around(vs, 8.0)
+    xs, ys, Z = height_map(vs, tris, s.x0, s.y0, s.x1, s.y1, 0.5)
+    paths = offset_roughing(Z, xs, ys, 0.5, s, Tool("flat", 6.0), step_down=2.0)
+    top = [p for p in paths if abs(float(p[0, 2]) - 2.3) < 1e-9 and np.allclose(p[0], p[-1])
+           and abs(_signed_area(p)) > 1.0]
+    assert top
+    assert all(_signed_area(p) > 0 for p in top)                     # counter-clockwise
+
+
+def test_offset_roughing_with_a_stepover_of_nothing_still_ends():
+    """A stepover of nothing: the rings grow a cell at a time all the same, so the pass ends
+    instead of going on for ever."""
+    vs, tris = box(6.0, 6.0, 2.0)
+    s = stock_around(vs, 2.0)
+    xs, ys, Z = height_map(vs, tris, s.x0, s.y0, s.x1, s.y1, 0.5)
+    paths = offset_roughing(Z, xs, ys, 0.5, s, Tool("flat", 3.0), step_down=2.0, stepover=0.0)
+    assert paths
+    for path in paths:
+        assert np.all(path[:, 2] == path[0, 2])
+
+
+def test_offset_roughing_of_a_level_where_nothing_may_be_cut_gives_nothing():
+    """A level under the floor of the model: the tool surface stands above it everywhere, so
+    the level is skipped and no path comes out; a map that is too small for a ring gives
+    nothing either."""
+    flat = np.zeros((9, 9))
+    grid = np.arange(9, dtype=np.float64)
+    under = Stock(x0=0.0, y0=0.0, z0=-5.0, x1=8.0, y1=8.0, z1=-1.0)
+    assert offset_roughing(flat, grid, grid, 1.0, under, Tool("flat", 3.0)) == []
+    assert offset_roughing(np.zeros((1, 1)), np.zeros(1), np.zeros(1), 0.5, Stock(),
+                           Tool("flat", 3.0)) == []
 
 
 # ------------------------------------------------------------------ finishing

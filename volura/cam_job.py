@@ -42,17 +42,20 @@ STOCK_ORIGINS = ("stock_top_corner", "stock_top_centre")
 #: what an operation does: the model roughed, the model finished, the walls followed at one
 #: height, the rest the earlier cutter left, or the worksheet milled
 ROUGH_3D = "rough_3d"
+OFFSET_3D = "offset"
 FINISH_3D = "finish_3d"
 WATERLINE_3D = "waterline"
 REST_3D = "rest"
 PENCIL_3D = "pencil"
 MILL_2D = "mill_2d"
-OPERATION_KINDS = (ROUGH_3D, FINISH_3D, WATERLINE_3D, REST_3D, PENCIL_3D, MILL_2D)
+OPERATION_KINDS = (ROUGH_3D, OFFSET_3D, FINISH_3D, WATERLINE_3D, REST_3D, PENCIL_3D, MILL_2D)
 
 #: the numbers an operation works with, by kind: the same as the 3D mill dialog starts with
 DEFAULT_PARAMS = {
     ROUGH_3D: {"res": 0.5, "step_down": 2.0, "stepover": 0.4, "leave": 0.3,
                "feed": 800.0, "plunge": 300.0, "rpm": 10000, "safe_z": 5.0},
+    OFFSET_3D: {"res": 0.5, "step_down": 2.0, "stepover": 0.4, "leave": 0.3,
+                "feed": 800.0, "plunge": 300.0, "rpm": 10000, "safe_z": 5.0},
     FINISH_3D: {"res": 0.5, "stepover": 0.3, "angle": 0,
                 "feed": 800.0, "plunge": 300.0, "rpm": 10000, "safe_z": 5.0},
     WATERLINE_3D: {"res": 0.5, "step_down": 0.5, "min_slope": 30,
@@ -184,9 +187,10 @@ def _tool_name(kind) -> str:
 
 def _kind_name(kind) -> str:
     """The name a pass gets when the user gave it none."""
-    return {ROUGH_3D: tr("Roughing"), FINISH_3D: tr("Finishing"),
-            WATERLINE_3D: tr("Waterline"), REST_3D: tr("Rest roughing"),
-            PENCIL_3D: tr("Pencil"), MILL_2D: tr("2.5D mill")}[kind]
+    return {ROUGH_3D: tr("Roughing"), OFFSET_3D: tr("Offset roughing"),
+            FINISH_3D: tr("Finishing"), WATERLINE_3D: tr("Waterline"),
+            REST_3D: tr("Rest roughing"), PENCIL_3D: tr("Pencil"),
+            MILL_2D: tr("2.5D mill")}[kind]
 
 
 def _free_name(name, job) -> str:
@@ -431,7 +435,7 @@ def compute(job, doc_parts, report=None, drawing=None) -> list:
     return notes
 
 
-def _previous_cutter(job, op, chosen_id, kinds=(ROUGH_3D,)):
+def _previous_cutter(job, op, chosen_id, kinds=(ROUGH_3D, OFFSET_3D)):
     """The cutter an operation rests from: the one it names, when the job still has it, and
     otherwise the one of the nearest earlier operation of one of `kinds` - the roughing of a
     rest roughing, a finishing of a pencil pass."""
@@ -466,6 +470,9 @@ def _compute_one(job, op, parts, drawing) -> list:
     if op.kind == ROUGH_3D:
         paths = toolpath3d.roughing(Z, xs, ys, p["res"], stock, cutter, p["step_down"],
                                     p["stepover"], p["leave"])
+    elif op.kind == OFFSET_3D:
+        paths = toolpath3d.offset_roughing(Z, xs, ys, p["res"], stock, cutter, p["step_down"],
+                                           p["stepover"], p["leave"])
     elif op.kind == WATERLINE_3D:
         paths = toolpath3d.waterline(Z, xs, ys, p["res"], cutter, p["step_down"], p["min_slope"])
     elif op.kind == REST_3D:

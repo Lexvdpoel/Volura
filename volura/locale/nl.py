@@ -6331,6 +6331,7 @@ TRANSLATIONS = {
     'Top middle over the model': 'Bovenmidden op het model',
     'Size {side}': 'Maat {side}',
     'Rough 3D': '3D ruw frezen',
+    'Offset roughing': 'Contour ruw frezen',
     'Finish 3D': '3D afwerken',
     'Waterline': 'Waterlijn',
     'Rest roughing': 'Rest ruw frezen',

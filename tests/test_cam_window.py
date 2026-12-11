@@ -429,6 +429,34 @@ def test_a_waterline_and_a_rest_of_a_job_compute_and_draw(win):
     assert {line[1] for line in win.view.overlay_lines} == {FINISH_COLOR}
 
 
+def test_the_offset_operation_has_the_numbers_of_the_roughing(win):
+    """The "Add operation" menu has an offset roughing: it comes with the step down, the
+    stepover and the stock to leave of the roughing, and a change to any of them marks it
+    stale."""
+    cnc_3d(win)
+    cw = workspace(win)
+    job_of(cw)
+    offset = cw.add_operation(cam_job.OFFSET_3D)
+    assert cw.o_kind.text() == "Offset roughing" and offset.name in names(cw)
+    assert (cw.o_step_down.value(), cw.o_stepover.value(), cw.o_leave.value()) == (2.0, 40.0, 0.3)
+    cw.o_leave.setValue(0.5)
+    assert offset.params["leave"] == pytest.approx(0.5) and offset.stale
+    assert marks(cw)[-1] == "! " + offset.name
+
+
+def test_an_offset_roughing_of_a_job_computes_and_draws_as_a_roughing(win):
+    """A job with an offset roughing over the slot box computes it, and the preview colours
+    its rings as the roughing and not as the finishing."""
+    cnc_3d(win)
+    cw = workspace(win, model=slot_model)
+    cw.add_cutter("flat", 6.0, "6 mm")
+    offset = cw.add_operation(cam_job.OFFSET_3D)
+    computed(cw)
+    assert offset.result["paths"] and not offset.stale
+    select(cw, op_item(cw, 0))
+    assert {line[1] for line in win.view.overlay_lines} == {ROUGH_COLOR}
+
+
 # ------------------------------------------------------------------ closing and the preview
 
 def test_closing_the_workspace_clears_the_preview(win):

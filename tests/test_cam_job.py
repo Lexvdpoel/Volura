@@ -25,8 +25,8 @@ import pytest  # noqa: E402
 from volura import cam_job, cam_sim, fileio, ops  # noqa: E402
 from volura.geom import mesh_arrays  # noqa: E402
 from volura.model import Document  # noqa: E402
-from volura.toolpath3d import (Surface, Tool, finishing, height_map, rest_roughing,  # noqa: E402
-                               roughing, to_gcode, waterline)
+from volura.toolpath3d import (Surface, Tool, finishing, height_map, offset_roughing,  # noqa: E402
+                               rest_roughing, roughing, to_gcode, waterline)
 from volura.vector2d import Drawing  # noqa: E402
 
 
@@ -90,6 +90,20 @@ def slot_box_job(margin=8.0):
     return doc, job, pencil
 
 
+def offset_rest_job(margin=8.0):
+    """A box of 40 x 30 x 12 with a slot of 4 x 20 down to 5 mm, roughed with rings by a
+    6 mm end mill and rested in the slot by a 3 mm one; the part itself comes back with it."""
+    doc = Document()
+    part = (mf.Manifold.cube((40.0, 30.0, 12.0))
+            - mf.Manifold.cube((4.0, 20.0, 8.0)).translate((18.0, 5.0, 5.0)))
+    ops.group_from_manifold(doc, part, "#88aacc", "Slot box")
+    job = cam_job.CamJob()
+    job.set_stock(cam_job.CamStock(kind="box_around", margin=margin))
+    job.add_operation(cam_job.OFFSET_3D, job.add_tool("6 mm", "flat", diameter=6.0).id)
+    rest = job.add_operation(cam_job.REST_3D, job.add_tool("3 mm", "flat", diameter=3.0).id)
+    return doc, job, job.operations[0], rest, part
+
+
 def cuts(text):
     """The lines that cut, in order: the numbers a machine follows."""
     return [line for line in text.splitlines() if line.startswith("G1 X")]
@@ -107,6 +121,9 @@ def expected(job, op, doc, before=None):
     if op.kind == cam_job.ROUGH_3D:
         paths = roughing(Z, xs, ys, p["res"], stock, cutter, p["step_down"], p["stepover"],
                          p["leave"])
+    elif op.kind == cam_job.OFFSET_3D:
+        paths = offset_roughing(Z, xs, ys, p["res"], stock, cutter, p["step_down"], p["stepover"],
+                                p["leave"])
     elif op.kind == cam_job.REST_3D:
         paths = rest_roughing(Z, xs, ys, p["res"], stock, cutter, before, p["step_down"],
                               p["stepover"], p["leave"])
@@ -249,6 +266,54 @@ def test_a_rest_roughing_whose_cutter_is_gone_rests_from_the_roughing_before_it(
     assert cuts(cam_job.gcode(job)) == (cuts(expected(job, rough, doc))
                                         + cuts(expected(job, rest, doc,
                                                           before=Tool("flat", 6.0))))
+
+
+def test_an_offset_roughing_writes_the_rings_toolpath3d_gives():
+    """A job of an offset roughing and a rest over the slot box: the G-code is what
+    `toolpath3d.offset_roughing` writes for the same numbers, and the rest rests from the
+    cutter of that roughing."""
+    doc, job, offset, rest, _part = offset_rest_job()
+    notes = cam_job.compute(job, ops.parts(doc))
+    assert notes == []
+    assert offset.result["paths"] and rest.result["paths"]
+    assert cuts(cam_job.gcode(job)) == (cuts(expected(job, offset, doc))
+                                        + cuts(expected(job, rest, doc,
+                                                        before=Tool("flat", 6.0))))
+
+
+def test_a_rest_roughing_rests_from_an_offset_roughing():
+    """A rest roughing after an offset roughing finds its cutter in that operation and mills
+    the rest of it; it does not ask for a roughing of its own."""
+    doc = slot_box_doc()
+    job = cam_job.CamJob()
+    job.set_stock(cam_job.CamStock(kind="box_around", margin=12.0))
+    job.add_operation(cam_job.OFFSET_3D, job.add_tool("6 mm", "flat", diameter=6.0).id)
+    rest = job.add_operation(cam_job.REST_3D, job.add_tool("3 mm", "flat", diameter=3.0).id)
+    assert cam_job.compute(job, ops.parts(doc)) == []
+    assert rest.result["paths"] and not rest.stale
+
+
+def test_an_offset_roughing_and_a_rest_leave_the_stock_near_the_model():
+    """The slot box roughed in rings and rested in its slot: the job computes without a note,
+    the simulation cuts not one cell of the part, and the stock that stands outside the box
+    - as far from it as the cutter can come - is on average the skin the roughing left."""
+    doc, job, offset, rest, part = offset_rest_job()
+    assert cam_job.compute(job, ops.parts(doc)) == []
+    assert offset.result["paths"] and rest.result["paths"]
+
+    sim = cam_sim.simulate(job, 0.5)
+    v, t = mesh_arrays(part)
+    stock = cam_job.stock_of(job, v)
+    hx, hy, Z = height_map(v, t, stock.x0, stock.y0, stock.x1, stock.y1, 0.5)
+    count, depth = cam_sim.gouges(sim, (hx, hy, Z))
+    assert count == 0, f"{count} cells of the part are cut, the deepest {depth:.2f} mm"
+    left, _peak, mean = cam_sim.remaining(sim, (hx, hy, Z))
+    assert mean <= 0.3 + 0.6
+    x, y = sim["xs"], sim["ys"]
+    reach = 3.0 + 0.3                                  # as far as the cutter can come
+    outside = ((x[None, :] < -reach) | (x[None, :] > 40.0 + reach)
+               | (y[:, None] < -reach) | (y[:, None] > 30.0 + reach))
+    assert float(left[outside].max()) <= 0.3 + 0.6
 
 
 def test_a_waterline_operation_follows_the_walls():

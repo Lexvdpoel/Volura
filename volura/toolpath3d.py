@@ -561,6 +561,136 @@ def roughing(Z, xs, ys, res, stock, tool, step_down=2.0, stepover=0.4,
     return paths
 
 
+def _disc(res, radius):
+    """The cell offsets within `radius` millimetres of the centre, for `_dilate`."""
+    return tool_offsets(res, Tool("flat", 2.0 * max(float(radius), 0.0)))
+
+
+def _in_stock(points, stock):
+    """Whether the points (x, y) stand inside the stock rectangle."""
+    return ((points[:, 0] >= stock.x0) & (points[:, 0] <= stock.x1)
+            & (points[:, 1] >= stock.y0) & (points[:, 1] <= stock.y1))
+
+
+def _clip_to_stock(loop, stock):
+    """The pieces of a closed loop that stand inside the stock, cut off where it leaves it;
+    a piece of one point is no piece."""
+    points = np.asarray(loop, dtype=np.float64)
+    return [piece for piece in _pieces(points, _in_stock(points, stock))
+            if len(piece) >= 2]
+
+
+def _climbing(points, free, xs, ys, res):
+    """The points of a ring the way the cutter climbs it: with the free side on its left.
+
+    A spindle turns clockwise seen from above, so the cutter climbs when the material stands
+    on the right of its way. What is still to come off a ring lies on its blocked side - the
+    part side round a boss, the wall side in a pocket - so a ring runs clockwise round a
+    boss and counter-clockwise in a pocket. Which side is free is read off the grid a little
+    to the left and to the right of a few of its segments; a vote, so a segment along the
+    stock edge or through a corner of a cell does not decide alone.
+    """
+    a, b = points[:-1], points[1:]
+    d = b - a
+    length = np.hypot(d[:, 0], d[:, 1])
+    keep = length > 1e-12
+    if not keep.any():
+        return points
+    a, d, length = a[keep], d[keep], length[keep]
+    pick = np.linspace(0, len(a) - 1, min(len(a), 16)).round().astype(int)
+    mid = a[pick] + 0.5 * d[pick]
+    left = np.column_stack([-d[pick, 1], d[pick, 0]]) / length[pick, None] * (0.75 * res)
+    ny, nx = free.shape
+
+    def free_at(p):
+        i = np.clip(np.round((p[:, 0] - xs[0]) / res).astype(int), 0, nx - 1)
+        j = np.clip(np.round((p[:, 1] - ys[0]) / res).astype(int), 0, ny - 1)
+        return free[j, i]
+
+    vote = int(np.sum(free_at(mid + left) & ~free_at(mid - left))) \
+        - int(np.sum(free_at(mid - left) & ~free_at(mid + left)))
+    return points if vote >= 0 else points[::-1]
+
+
+def _rings(free, xs, ys, res, stock):
+    """The outlines of the free cells of one ring: the loops of the grid at 0.5, clipped to
+    the stock and turned so the cutter climbs them (`_climbing`).
+
+    The grid gets one row and one column of 1.0 on every side, and the axes one cell more,
+    so a ring that runs off the stock closes there instead of breaking open at its edge;
+    what stands outside the stock is cut off again afterwards, and the pieces of a
+    ring that runs off it are the part of it that is still over the material.
+    """
+    pad = np.ones((free.shape[0] + 2, free.shape[1] + 2), dtype=np.float64)
+    pad[1:-1, 1:-1] = free.astype(np.float64)
+    pxs = np.concatenate(([float(xs[0]) - res], np.asarray(xs, dtype=np.float64),
+                          [float(xs[-1]) + res]))
+    pys = np.concatenate(([float(ys[0]) - res], np.asarray(ys, dtype=np.float64),
+                          [float(ys[-1]) + res]))
+    out = []
+    for loop in _contours(pad, pxs, pys, 0.5):
+        for piece in _clip_to_stock(loop, stock):
+            out.append(_climbing(piece, free, xs, ys, res))
+    return out
+
+
+def offset_roughing(Z, xs, ys, res, stock, tool, step_down=2.0, stepover=0.4,
+                    stock_to_leave=0.3):
+    """The stock away, level by level: closed rings that follow the part instead of lines.
+
+    The levels are the ones of `roughing` - the step-down levels down to the bottom of the
+    model plus the flat floors of the tool surface - and so is the test of the cells the
+    tool may cut at a level: the tool surface plus `stock_to_leave` at or below it. What
+    may not be cut there is blocked, and **ring k** is the outline of the cells that stand
+    `k` stepovers of the diameter further away from it: the loops at 0.5 of the free cells
+    once the blocked cells have grown by one cell and then by the stepover k times (each
+    ring grows the one before it, so a ring costs the same however far out it lies),
+    clipped to the stock. The
+    rings are cut from the outside in, the largest `k` first down to the ring that hugs the
+    part, so the cutter takes about the same width all the way round. A level where nothing
+    may be cut is skipped; a level where everything may - an open floor - takes its rings
+    inward from the edge of the map instead, blocked being a one-cell border.
+
+    Every loop is one polyline at its level, turned so the cutter climbs it, and
+    every one goes through `_lift_path` with the surface of the tool, as `roughing` does.
+    """
+    Z = np.asarray(Z, dtype=np.float64)
+    if Z.ndim != 2 or min(Z.shape) < 2 or not len(xs) or not len(ys):
+        return []
+    surface = tool_surface(Z, res, tool)
+    steps = _steps(stock.z1 - step_down, stock.z0, step_down)
+    floors = [h for h in _floor_levels(surface, stock_to_leave, stock.z0, stock.z1)
+              if all(abs(h - s) >= 0.05 for s in steps)]
+    paths = []
+    spacing = max(float(stepover) * float(tool.diameter), res)   # a ring grows a cell
+    for level in sorted(set(steps + floors), reverse=True):     # top to bottom
+        allowed = surface + stock_to_leave <= level + 1e-9
+        if not allowed.any():
+            continue
+        if allowed.all():                       # an open level: rings in from the map edge
+            blocked = np.zeros(Z.shape, dtype=bool)
+            blocked[0, :] = blocked[-1, :] = True
+            blocked[:, 0] = blocked[:, -1] = True
+        else:
+            blocked = ~allowed
+        rings = []
+        grown = _dilate(blocked, _disc(res, res))
+        step = _disc(res, spacing)
+        while True:
+            free = ~grown
+            if not free.any():
+                break
+            rings += _rings(free, xs, ys, res, stock)
+            grown = _dilate(grown, step)
+        paths += [np.column_stack([ring[:, 0], ring[:, 1],
+                                   np.full(len(ring), float(level))])
+                  for ring in reversed(rings)]                  # the outermost ring first
+    if Z.size and len(xs) and len(ys):
+        surf = Surface(Z, res, float(xs[0]), float(ys[0]), tool)
+        paths = [_lift_path(p, surf) for p in paths]
+    return paths
+
+
 def _regions(mask):
     """The connected regions of a 2D True mask, each a (mask, i0, i1, j0, j1) of its cells.
 
