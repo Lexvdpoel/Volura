@@ -10,7 +10,9 @@ What changed in each version of Volura. Downloads are on the
   walls level by level, where parallel finishing lines leave scallops, and a *rest roughing* mills
   with a smaller cutter only what the wider cutter before it could not reach - a slot or an inside
   corner. On a box with a slot the simulation finds no cut into the part for roughing, rest and
-  waterline together. Part of [#6](https://github.com/Lexvdpoel/Volura/issues/6).
+  waterline together. Roughing and rest roughing also cut just above every flat floor, so a
+  floor between two step-down levels keeps only the stock you asked to leave. Part of
+  [#6](https://github.com/Lexvdpoel/Volura/issues/6).
 - **Check the tuning of a built vented box**: *Measured impedance of the box…* on the box page
   loads a ZMA of the box as it was built, draws it beside the designed impedance and reads the
   real tuning from the dip between the two peaks. The note under the graph says how many
