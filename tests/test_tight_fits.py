@@ -544,6 +544,10 @@ def test_the_other_colours_win(win):
     win.a_thin_walls.trigger()
     win.a_tight_fits.trigger()
     checked(win, thin, thick, under, over)
+    # the wall thickness is a job of its own and may land after the tight fits
+    assert pump_until(lambda: all(win.view._thin_mask_of(e) is not None
+                                  for e in (thin, thick, under, over))), \
+        "the wall thickness never came to an end"
     assert win.hint.text() == ("Overhangs: 4 faces need support (over {limit}°) · "
                                "Thin walls: {t} faces under {w} mm · "
                                "Tight fits: {f} faces closer than {mm} mm to another part"
