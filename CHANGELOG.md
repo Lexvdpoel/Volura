@@ -9,6 +9,10 @@ What changed in each version of Volura. Downloads are on the
 - **CAM: pencil passes.** A smaller ball nose runs along the inside corners and fillets the
   finishing cutter could not reach, such as the foot of a wall or the inside of a slot. It runs
   along those corners, not across them, and the simulation finds no cut into the part (#6).
+- **CAM: offset roughing.** Instead of zig-zag lines it cuts closed rings that follow the part, a
+  stepover apart, from the outside in, so the cutter takes about the same width all the way round
+  and ends with a ring that hugs the part. The rings run so the cutter climbs. A rest roughing can
+  rest from it as from a roughing (#6).
 
 ### Fixed
 - Rest roughing no longer reads the wrong rows of a region whose lines run in X, so its lines stay
