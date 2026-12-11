@@ -436,6 +436,45 @@ def _steps(first, last, step):
     return levels
 
 
+#: how many flat cells of one height make a floor that `_floor_levels` gives a level of its own
+FLOOR_CELLS = 4
+
+
+def _floor_levels(surface, stock_to_leave, z0, z1):
+    """The heights of the flat floors of the tool surface, with the skin left over.
+
+    A flat floor is a height the surface keeps over an area: the floor of a slot, a shelf,
+    the top of a part - and a level-by-level pass walks past those, so a floor that stands
+    between two levels keeps up to a whole `step_down` of material above the model. A cell
+    is flat when both its neighbours along X or along Y stand at its own height and none of
+    the four stands lower, so a ramp, which falls on one side, gives no floors; every height (rounded to a thousandth of a
+    millimetre) that at least `FLOOR_CELLS` flat cells share is a floor. The floor plus
+    `stock_to_leave` is the level, and only the levels between `z0` and `z1` are kept,
+    because the bottom and the top of the stock bound the pass.
+    """
+    surface = np.asarray(surface, dtype=np.float64)
+    if surface.ndim != 2 or min(surface.shape) < 3:
+        return []
+    mid = surface[1:-1, 1:-1]
+    near = [surface[:-2, 1:-1], surface[2:, 1:-1], surface[1:-1, :-2], surface[1:-1, 2:]]
+    same = [np.abs(n - mid) < 1e-6 for n in near]
+    lower = np.zeros(mid.shape, dtype=bool)
+    for n, s in zip(near, same):
+        lower |= (n < mid) & ~s
+    # level along Y or along X, and nothing around it lower: a floor, the bottom of a narrow
+    # slot whose walls rise on both sides included, but no ramp, which falls on one side
+    flat = ((same[0] & same[1]) | (same[2] & same[3])) & ~lower
+    unique, counts = np.unique(np.round(mid[flat], 3), return_counts=True)
+    levels = set()
+    for v, n in zip(unique, counts):
+        if int(n) < FLOOR_CELLS:               # a spot is no floor
+            continue
+        h = round(float(v) + float(stock_to_leave), 3)
+        if z0 < h < z1:
+            levels.add(h)
+    return sorted(levels, reverse=True)        # top to bottom
+
+
 def _line_indices(n, res, spacing):
     """The grid indices of the parallel lines, `spacing` millimetres apart over the grid.
 
@@ -467,11 +506,18 @@ def roughing(Z, xs, ys, res, stock, tool, step_down=2.0, stepover=0.4,
     below the tool surface where the surface rises steeply - so after a pass is built
     every segment is checked against the surface (`Surface`) and gets the points it
     needs to stay above it within `SURFACE_TOL`, also where it stays inside one cell.
+
+    The levels are the step-down levels plus the flat floors of the tool surface, because a
+    floor between two levels keeps up to a whole `step_down` of material and the step-down
+    levels alone walk past it (`_floor_levels`).
     """
     surface = tool_surface(Z, res, tool)
     rows = _line_indices(len(ys), res, stepover * tool.diameter)
+    steps = _steps(stock.z1 - step_down, stock.z0, step_down)
+    floors = [h for h in _floor_levels(surface, stock_to_leave, stock.z0, stock.z1)
+              if all(abs(h - s) >= 0.05 for s in steps)]   # a floor on a level is a step
     paths = []
-    for level in _steps(stock.z1 - step_down, stock.z0, step_down):
+    for level in sorted(set(steps + floors), reverse=True):     # top to bottom
         allowed = surface + stock_to_leave <= level + 1e-9
         if not allowed.any():
             continue
@@ -535,7 +581,9 @@ def rest_roughing(Z, xs, ys, res, stock, tool, prev_tool, step_down, stepover,
     as the connected regions of it, along the longer side of the bounding box of each
     region, with lines a stepover of the diameter apart and a zig-zag as `roughing` does.
     Nothing comes out when `prev_tool` is not larger than `tool`, because then there is no
-    rest at all.
+    rest at all. The levels are the step-down levels plus the flat floors of the tool
+    surface, the same as in `roughing`, because a floor between two levels keeps up to a
+    whole `step_down` of material of the rest (`_floor_levels`).
     """
     if prev_tool is None or float(prev_tool.diameter) <= float(tool.diameter) + 1e-9:
         return []
@@ -543,8 +591,11 @@ def rest_roughing(Z, xs, ys, res, stock, tool, prev_tool, step_down, stepover,
     before = tool_surface(Z, res, prev_tool)
     tool_off = tool_offsets(res, tool)
     prev_off = tool_offsets(res, prev_tool)
+    steps = _steps(stock.z1 - step_down, stock.z0, step_down)
+    floors = [h for h in _floor_levels(surface, stock_to_leave, stock.z0, stock.z1)
+              if all(abs(h - s) >= 0.05 for s in steps)]
     paths = []
-    for level in _steps(stock.z1 - step_down, stock.z0, step_down):
+    for level in sorted(set(steps + floors), reverse=True):
         new = surface + stock_to_leave <= level + 1e-9
         old = before + stock_to_leave <= level + 1e-9
         rest = _dilate(new, tool_off) & ~_dilate(old, prev_off)

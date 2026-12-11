@@ -22,9 +22,9 @@ import manifold3d as mf  # noqa: E402
 import numpy as np  # noqa: E402
 
 from volura.geom import mesh_arrays  # noqa: E402
-from volura.toolpath3d import (Stock, Surface, Tool, _contours, estimate, finishing,  # noqa: E402
-                               height_map, indexed, rest_roughing, rotate_about_x, roughing,
-                               stock_around, to_gcode, tool_surface, waterline)
+from volura.toolpath3d import (Stock, Surface, Tool, _contours, _floor_levels, estimate,  # noqa: E402
+                               finishing, height_map, indexed, rest_roughing, rotate_about_x,
+                               roughing, stock_around, to_gcode, tool_surface, waterline)
 
 # a box of corners x + 2y + 4z, its faces counter-clockwise seen from outside
 CORNERS = np.array([(x, y, z) for z in (0, 1) for y in (0, 1) for x in (0, 1)], dtype=float)
@@ -432,7 +432,8 @@ def test_rest_roughing_mills_the_slot_a_wide_cutter_could_not_reach():
         assert np.all(np.abs(path[:, 0] - 15.0) <= 2.0 + 1e-9)     # in the slot
         assert np.all(path[:, 2] >= s.z0)
     levels = {round(float(p[0, 2]), 6) for p in paths}
-    assert levels == {1.0, 3.0, 5.0}                # the levels of a 2 mm step down
+    assert levels == {0.3, 1.0, 3.0, 5.0}            # the levels of a 2 mm step down and
+                                                   # the floor of the slot at 0.0 + 0.3
 
 
 def test_rest_roughing_of_a_cutter_that_is_not_larger_gives_nothing():
@@ -575,3 +576,50 @@ def test_the_3d_mill_job_keeps_its_moves_above_the_model():
                         for dx in (-5e-4, 0.0, 5e-4) for dy in (-5e-4, 0.0, 5e-4)], axis=0)
         worst = max(worst, float(np.max(floor - q[:, 2])))
     assert worst <= 0.011, f"a straight move of the 3D Mill Job dips {worst:.3f} mm into the part"
+
+
+# ------------------------------------------------------------------ the levels of the floors
+
+def test_a_floor_between_two_levels_gets_a_level_of_its_own():
+    """A shelf at 5 mm and a floor at 0: each plus the skin is a level of its own, whatever the
+    step down is, and a ramp gives none at all."""
+    surface = np.zeros((20, 20))
+    surface[:, 10:] = 5.0                                # a shelf at 5 mm, the floor at 0
+    assert _floor_levels(surface, 0.3, 0.0, 12.0) == [5.3, 0.3]
+    ramp = np.tile(np.arange(20) * 0.5, (20, 1))         # rises 0.5 mm per cell in X
+    assert _floor_levels(ramp, 0.3, -1.0, 20.0) == []     # a ramp has no floor
+    assert _floor_levels(surface, 0.3, 1.0, 5.0) == []   # outside the stock: no level
+
+
+def test_rest_roughing_reaches_down_to_the_floor_of_the_slot():
+    """A box of 40 x 30 x 12 with a slot of 4 x 20 down to 5 mm: the rest is cut at the floor
+    of the slot plus the skin as well, so the simulation leaves no more than that skin on the
+    floor and cuts nothing of the part."""
+    from volura import cam_job, cam_sim, ops
+    from volura.model import Document
+
+    part = (mf.Manifold.cube((40.0, 30.0, 12.0))
+            - mf.Manifold.cube((4.0, 20.0, 8.0)).translate((18.0, 5.0, 5.0)))
+    doc = Document()
+    ops.group_from_manifold(doc, part, "#88aacc", "Slot box")
+    job = cam_job.CamJob()
+    job.set_stock(cam_job.CamStock(kind="box_around", margin=8.0))
+    wide = job.add_tool("6 mm", "flat", diameter=6.0)
+    small = job.add_tool("3 mm", "flat", diameter=3.0)
+    job.add_operation(cam_job.ROUGH_3D, wide.id)
+    rest = job.add_operation(cam_job.REST_3D, small.id)
+    assert cam_job.compute(job, ops.parts(doc)) == []
+
+    in_slot = [p for p in rest.result["paths"]
+               if abs(float(p[0, 2]) - 5.3) < 0.01 and 18.0 <= float(p[0, 0]) <= 22.0]
+    assert in_slot, "the rest takes the floor of the slot plus the skin"
+
+    sim = cam_sim.simulate(job, 0.5)
+    xs, ys = sim["xs"], sim["ys"]
+    cols = (xs >= 19.0) & (xs <= 21.0)            # the reach of the 3 mm cutter at x = 20
+    rows = (ys >= 6.0) & (ys <= 24.0)
+    assert float(sim["z"][np.ix_(rows, cols)].mean()) <= 5.3 + 0.1
+    v, t = mesh_arrays(part)
+    stock = cam_job.stock_of(job, v)
+    hx, hy, Z = height_map(v, t, stock.x0, stock.y0, stock.x1, stock.y1, 0.5)
+    assert cam_sim.gouges(sim, (hx, hy, Z))[0] == 0
