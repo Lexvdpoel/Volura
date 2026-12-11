@@ -3,7 +3,7 @@
 What changed in each version of Volura. Downloads are on the
 [releases page](https://github.com/Lexvdpoel/Volura/releases).
 
-## Unreleased
+## 0.2.96 — 2026-12-11
 
 ### New
 - **Waterline finishing and rest roughing in the CAM workspace**: a *waterline* follows steep
