@@ -3,6 +3,17 @@
 What changed in each version of Volura. Downloads are on the
 [releases page](https://github.com/Lexvdpoel/Volura/releases).
 
+## Unreleased
+
+### New
+- **CAM: pencil passes.** A smaller ball nose runs along the inside corners and fillets the
+  finishing cutter could not reach, such as the foot of a wall or the inside of a slot. It runs
+  along those corners, not across them, and the simulation finds no cut into the part (#6).
+
+### Fixed
+- Rest roughing no longer reads the wrong rows of a region whose lines run in X, so its lines stay
+  in a slot that runs along X.
+
 ## 0.2.96 — 2026-12-11
 
 ### New
