@@ -3,7 +3,7 @@
 What changed in each version of Volura. Downloads are on the
 [releases page](https://github.com/Lexvdpoel/Volura/releases).
 
-## Unreleased
+## 0.2.97 — 2026-12-11
 
 ### New
 - **CAM: pencil passes.** A smaller ball nose runs along the inside corners and fillets the
