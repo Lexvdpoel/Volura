@@ -124,9 +124,12 @@ def test_the_window_draws_the_vorticity_when_it_is_asked_for(window):
     window.what.setCurrentIndex(1)
     assert window.what.currentData() == "vorticity"
     assert window._top == 1.0                        # the two fields are not of the same size
-    assert pump(until=lambda: len(drawn) >= 4, seconds=20)
-    # the air of a port turns a good deal faster than it moves: hundreds of 1/s against a few m/s
-    assert max(drawn) > 10.0 * slow
+    # a frame of the speed may still be on its way when the choice changes, so wait for the
+    # frames after it: the air of a port turns a good deal faster than it moves - hundreds of
+    # 1/s against a few m/s
+    switched = len(drawn)
+    assert pump(until=lambda: max(drawn[switched:], default=0.0) > 10.0 * slow, seconds=20), \
+        "the vorticity was never drawn"
 
 
 def test_pause_holds_the_run_and_play_lets_it_go(window):
