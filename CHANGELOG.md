@@ -13,7 +13,7 @@ What changed in each version of Volura. Downloads are on the
   the entry of a level and along the stock's own edge; at 0 % (the default) the limit is what a
   straight cut at the stepover takes. On an L-shaped test part the largest engagement drops from
   0.64 with offset roughing to 0.48 (limit 0.44), and the simulation finds no cut into the part
-  (#6).
+  (#6, thanks to @LdV-JC).
 
 ## 0.2.98 — 2026-12-14
 
