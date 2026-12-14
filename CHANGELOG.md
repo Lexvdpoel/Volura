@@ -3,7 +3,7 @@
 What changed in each version of Volura. Downloads are on the
 [releases page](https://github.com/Lexvdpoel/Volura/releases).
 
-## Unreleased
+## 0.2.99 — 2026-12-14
 
 ### New
 - **CAM: adaptive clearing.** It cuts the rings of offset roughing, but wherever a ring would bite
