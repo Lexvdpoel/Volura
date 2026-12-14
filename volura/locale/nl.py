@@ -6212,6 +6212,26 @@ TRANSLATIONS = {
         'STEP-bestanden kunnen hier niet worden gelezen: de STEP-lezer (cascadio) ontbreekt.',
     'This STEP file could not be read: {error}': 'Dit STEP-bestand kon niet worden gelezen: {error}',
     'This STEP file could not be read.': 'Dit STEP-bestand kon niet worden gelezen.',
+    # reading SketchUp files (volura/skp.py, volura/mesh_formats.py read_skp)
+    'This SketchUp file was saved by SketchUp 2020 or older, which Volura cannot read yet. Open '
+    'it in SketchUp 2021 or newer and save it again, or export it from SketchUp as COLLADA '
+    '(.dae) or STL.':
+        'Dit SketchUp-bestand is opgeslagen met SketchUp 2020 of ouder, dat Volura nog niet kan '
+        'lezen. Open het in SketchUp 2021 of nieuwer en sla het opnieuw op, of exporteer het '
+        'vanuit SketchUp als COLLADA (.dae) of STL.',
+    'This SketchUp file could not be read: {error}':
+        'Dit SketchUp-bestand kon niet worden gelezen: {error}',
+    'This is not a SketchUp file.': 'Dit is geen SketchUp-bestand.',
+    'The SketchUp file nests deeper than Volura reads.':
+        'Het SketchUp-bestand is dieper genest dan Volura leest.',
+    'The SketchUp file is damaged (a record runs past its end).':
+        'Het SketchUp-bestand is beschadigd (een record loopt voorbij het einde).',
+    'The SketchUp file is damaged (no model inside).':
+        'Het SketchUp-bestand is beschadigd (er zit geen model in).',
+    'The SketchUp file is damaged (an unknown model layout).':
+        'Het SketchUp-bestand is beschadigd (een onbekende opbouw van het model).',
+    'The SketchUp file expands into too many parts.':
+        'Het SketchUp-bestand levert te veel onderdelen op.',
 
 
     # the build order of a cabinet (volura/speaker_build.py)

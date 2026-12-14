@@ -3,6 +3,17 @@
 What changed in each version of Volura. Downloads are on the
 [releases page](https://github.com/Lexvdpoel/Volura/releases).
 
+## Unreleased
+
+### New
+- **Import SketchUp files (.skp).** File > Import reads models saved by SketchUp 2021 and newer
+  directly, without SketchUp. Every group and component comes in as a part of its own, in place
+  (moved, turned and scaled as in the model) and in the colour it was painted; a painted group
+  passes its colour on to what is inside. Faces with holes are filled around the holes, and hidden
+  things, hidden tags and images stay out. A file from SketchUp 2020 or older gets a message saying
+  how to convert it. The reader is Volura's own, written from the file format notes of the
+  OpenSKP project.
+
 ## 0.2.97 — 2026-12-11
 
 ### New

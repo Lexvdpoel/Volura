@@ -2448,7 +2448,8 @@ class Settings:
 
 #: one file-dialog filter per 3D format Volura imports
 MESH_FILTERS = ["STL (*.stl)", "OBJ (*.obj)", "3MF (*.3mf)", "PLY (*.ply)", "OFF (*.off)",
-                "AMF (*.amf)", "glTF (*.glb *.gltf)", "COLLADA (*.dae)", "STEP (*.step *.stp)"]
+                "AMF (*.amf)", "glTF (*.glb *.gltf)", "COLLADA (*.dae)", "STEP (*.step *.stp)",
+                "SketchUp (*.skp)"]
 
 
 def mesh_filter():

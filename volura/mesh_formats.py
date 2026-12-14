@@ -1,4 +1,5 @@
-"""Reading 3D mesh files: STL, OBJ, 3MF, PLY, OFF, AMF, glTF/GLB and COLLADA (DAE).
+"""Reading 3D mesh files: STL, OBJ, 3MF, PLY, OFF, AMF, glTF/GLB, COLLADA (DAE), STEP and
+SketchUp (SKP).
 
 Every reader returns a :class:`MeshFile`: the parts of the file -- a name, a triangle
 soup and a color when the file has one -- in millimetres with Z up, the way Volura
@@ -26,7 +27,7 @@ from .i18n import tr
 
 #: the extensions `read_mesh` understands, with the reader for each
 MESH_EXTENSIONS = (".stl", ".obj", ".3mf", ".ply", ".off", ".amf", ".glb", ".gltf", ".dae",
-                   ".step", ".stp")
+                   ".step", ".stp", ".skp")
 
 #: millimetres per unit of the unit names of 3MF and AMF
 UNIT_MM = {"micron": 0.001, "millimeter": 1.0, "centimeter": 10.0, "meter": 1000.0,
@@ -66,7 +67,8 @@ def read_mesh(path, progress=None) -> MeshFile:
     ext = os.path.splitext(str(path))[1].lower()
     reader = {".stl": read_stl_file, ".obj": read_obj, ".3mf": read_3mf, ".ply": read_ply,
               ".off": read_off, ".amf": read_amf, ".glb": read_gltf, ".gltf": read_gltf,
-              ".dae": read_dae, ".step": read_step, ".stp": read_step}.get(ext)
+              ".dae": read_dae, ".step": read_step, ".stp": read_step,
+              ".skp": read_skp}.get(ext)
     if reader is None:
         raise ValueError(tr("Volura cannot import {ext} files.").format(ext=ext or path))
     out = reader(path, progress or _no_progress)
@@ -859,6 +861,26 @@ def read_step(path, progress):
             label = name if len(pieces) == 1 else f"{name} {k}"
             parts.append(MeshPart(label, verts, tris, part.color))
     out.parts = parts
+    return out
+
+
+def read_skp(path, progress):
+    """SketchUp (.skp) from SketchUp 2021 on: the loose geometry and every group and component
+    are parts, each with the color most of its faces have (see `volura.skp`). A file from
+    SketchUp 2020 or older is refused with how to convert it."""
+    from . import skp
+    try:
+        parts = skp.read_skp_parts(path, progress)
+    except skp.SkpError as e:
+        if str(e) == skp.CLASSIC:
+            raise ValueError(tr(
+                "This SketchUp file was saved by SketchUp 2020 or older, which Volura cannot read "
+                "yet. Open it in SketchUp 2021 or newer and save it again, or export it from "
+                "SketchUp as COLLADA (.dae) or STL.")) from e
+        raise ValueError(tr("This SketchUp file could not be read: {error}").format(
+            error=tr(str(e)))) from e
+    out = MeshFile([MeshPart(p.name, p.verts, p.tris, p.color) for p in parts])
+    _number_duplicates(out.parts)
     return out
 
 

@@ -74,8 +74,8 @@ The interface is in English and Dutch (*Window > Preferences > General > Languag
     <td width="50%" valign="top">
       <img src="docs/website/img/en/project_box.png" alt="A project box with a lid, made in a few clicks">
       <b>Made for makers</b><br>
-      Imports STL, OBJ, 3MF, PLY, glTF, STEP, SVG and DXF; repairs broken meshes; exports STL, 3MF,
-      OBJ, STEP, SVG, DXF and G-code. Free and open source under the MIT license.
+      Imports STL, OBJ, 3MF, PLY, glTF, STEP, SketchUp, SVG and DXF; repairs broken meshes;
+      exports STL, 3MF, OBJ, STEP, SVG, DXF and G-code. Free and open source under the MIT license.
     </td>
   </tr>
 </table>
@@ -895,9 +895,13 @@ gets for free.
   printer's format. **Hollowing** makes a large part a shell 1.5 to 6 mm thick with two drain
   holes near the bottom, so the resin inside can run out and the print uses far less resin
 - Native file format `.volura` (files from version 0.1 are converted), unlimited undo
-- **3D import**: STL, OBJ, 3MF, PLY, OFF, AMF, glTF/GLB, COLLADA (DAE) and STEP (.step/.stp),
-  with a progress bar. A STEP file of a component comes in at its true size in millimetres,
-  every separate body as a part of its own, with the colours of the file. Every closed part becomes a group in its own color; slicer projects (PrusaSlicer,
+- **3D import**: STL, OBJ, 3MF, PLY, OFF, AMF, glTF/GLB, COLLADA (DAE), STEP (.step/.stp) and
+  SketchUp (.skp, saved by SketchUp 2021 or newer), with a progress bar. A STEP file of a
+  component comes in at its true size in millimetres, every separate body as a part of its
+  own, with the colours of the file. A SketchUp model comes in with every group and component
+  as a part of its own, in place and in the colour it was painted; hidden things and hidden
+  tags stay out. Files from SketchUp 2020 and older are not read yet: save them again in
+  SketchUp 2021 or newer, or export them as COLLADA. Every closed part becomes a group in its own color; slicer projects (PrusaSlicer,
   Bambu Studio, OrcaSlicer) keep their parts and filament colors. A model that is not closed
   is repaired on import where possible: faces on both sides or the wrong way round, holes,
   parts touching along an edge, small knots and the inner walls of SketchUp models. A model
@@ -1365,7 +1369,9 @@ Python, Qt 6 (PySide6), OpenGL and the [Manifold](https://github.com/elalish/man
 for robust boolean operations with guaranteed closed results.
 
 Volura is an independent implementation that mimics the workflow of SketchUp 2017. It contains no
-SketchUp code and is not affiliated with SketchUp.
+SketchUp code and is not affiliated with SketchUp. Its reader for .skp files is its own, written
+from the file format notes of the [OpenSKP](https://github.com/iamahsanmehmood/openskp) project
+(MIT); a few of OpenSKP's sample files are part of Volura's tests.
 
 ## Community
 
