@@ -307,3 +307,43 @@ def test_blocks_saved_by_sketchup_come_in_as_closed_solids():
         assert v.manifold.num_tri() == 12
         assert 0.5 * np.prod(size) < v.manifold.volume() < np.prod(size)
         assert math.isclose(size[0], 3505.82, abs_tol=0.01)
+
+
+# ---------------------------------------------------------------- in the window
+
+def test_the_window_imports_a_sketchup_file_as_groups(monkeypatch, tmp_path):
+    from PySide6.QtWidgets import QApplication
+
+    from volura import app as app_module
+
+    QApplication.instance() or QApplication(sys.argv[:1])
+
+    class Box:
+        asked = []
+
+        def critical(self, *args, **kwargs):
+            self.asked.append(args[1:])
+
+    monkeypatch.setattr(app_module.errors, "log_dir", lambda: str(tmp_path))
+    monkeypatch.setattr(app_module, "autosave_path", lambda: str(tmp_path / "autosave.volura"))
+    monkeypatch.setattr(app_module, "QMessageBox", Box())
+    w = app_module.MainWindow()
+    try:
+        job = w.import_file(turned_cubes(str(tmp_path / "cubes.skp")))
+        job.wait()
+        assert job.error is None, job.error
+        assert Box.asked == []
+        groups = {g.name: g for g in w.doc.groups}
+        assert set(groups) == {"Plain", "Turned", "Big"}
+        assert groups["Turned"].color == "#c81e14"
+        side = 10 * INCH
+        assert groups["Big"].ents.to_manifold().volume() == pytest.approx(8 * side ** 3, rel=1e-6)
+        shot = os.environ.get("VOLURA_SKP_SHOT")
+        if shot:
+            w.resize(1100, 750)
+            w.show()
+            w.view.zoom_extents()
+            w.grab().save(shot)
+    finally:
+        w.doc.dirty = False
+        w.close()
