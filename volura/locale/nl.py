@@ -6352,6 +6352,12 @@ TRANSLATIONS = {
     'Size {side}': 'Maat {side}',
     'Rough 3D': '3D ruw frezen',
     'Offset roughing': 'Contour ruw frezen',
+    'Adaptive clearing': 'Adaptief ruimen',
+    'Max engagement': 'Max. aangrijping',
+    "The largest share of the cutter's edge that may be in material; 0 picks the engagement "
+    'of a straight cut at the stepover':
+        'Het grootste deel van de snijkant van de frees dat in het materiaal mag staan; 0 kiest '
+        'de aangrijping van een rechte snede bij de zijdelingse stap',
     'Finish 3D': '3D afwerken',
     'Waterline': 'Waterlijn',
     'Rest roughing': 'Rest ruw frezen',

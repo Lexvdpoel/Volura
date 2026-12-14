@@ -50,6 +50,7 @@ LIBRARY_TOOL_KINDS = (("flat", tr_noop("Flat end mill")), ("ball", tr_noop("Ball
 #: what an operation does, in the "Add operation" menu
 OPERATION_KINDS = ((cam_job.ROUGH_3D, tr_noop("Rough 3D")),
                    (cam_job.OFFSET_3D, tr_noop("Offset roughing")),
+                   (cam_job.ADAPTIVE_3D, tr_noop("Adaptive clearing")),
                    (cam_job.FINISH_3D, tr_noop("Finish 3D")),
                    (cam_job.WATERLINE_3D, tr_noop("Waterline")),
                    (cam_job.REST_3D, tr_noop("Rest roughing")),
@@ -358,7 +359,8 @@ class CamWorkspace(QDialog):
         self.o_res.currentIndexChanged.connect(lambda: self._recut(op, "res",
                                                                    self.o_res.currentData()))
         form.addRow(tr("Resolution"), self.o_res)
-        if op.kind in (cam_job.ROUGH_3D, cam_job.OFFSET_3D, cam_job.REST_3D):
+        if op.kind in (cam_job.ROUGH_3D, cam_job.OFFSET_3D, cam_job.ADAPTIVE_3D,
+                       cam_job.REST_3D):
             self.o_step_down = self._spin("step_down")
             self.o_stepover = self._spin("rough_stepover", suffix=" %")
             self.o_leave = self._spin("leave")
@@ -371,6 +373,15 @@ class CamWorkspace(QDialog):
             form.addRow(tr("Step down"), self.o_step_down)
             form.addRow(tr("Roughing stepover"), self.o_stepover)
             form.addRow(tr("Stock to leave"), self.o_leave)
+            if op.kind == cam_job.ADAPTIVE_3D:
+                self.o_engagement = self._number(float(p["max_engagement"]) * 100.0, 0.0,
+                                                 100.0, 5.0, decimals=0, suffix=" %")
+                self.o_engagement.setToolTip(
+                    tr("The largest share of the cutter's edge that may be in material; 0 "
+                       "picks the engagement of a straight cut at the stepover"))
+                self.o_engagement.valueChanged.connect(
+                    lambda v: self._recut(op, "max_engagement", v / 100.0))
+                form.addRow(tr("Max engagement"), self.o_engagement)
             if op.kind == cam_job.REST_3D:
                 self.o_before = self._combo([(0, tr_noop("Earlier roughing"))]
                                             + [(t.id, t.name) for t in self.job.tools])
@@ -937,7 +948,8 @@ class CamWorkspace(QDialog):
         for op in self.job.operations:
             if not op.result or not (whole or op is chosen):
                 continue
-            rough = op.kind in (cam_job.ROUGH_3D, cam_job.OFFSET_3D, cam_job.REST_3D)
+            rough = op.kind in (cam_job.ROUGH_3D, cam_job.OFFSET_3D, cam_job.ADAPTIVE_3D,
+                                cam_job.REST_3D)
             colour = ROUGH_COLOR if rough else FINISH_COLOR
             lines += [(path, colour, 1.2) for path in (op.result.get("paths") or ())]
         self.win.view.set_overlay_lines(lines)

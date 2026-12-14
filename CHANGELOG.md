@@ -3,6 +3,18 @@
 What changed in each version of Volura. Downloads are on the
 [releases page](https://github.com/Lexvdpoel/Volura/releases).
 
+## Unreleased
+
+### New
+- **CAM: adaptive clearing.** It cuts the rings of offset roughing, but wherever a ring would bite
+  deeper than the *Max engagement* - in an inside corner of the material, where a ring around the
+  part turns towards it - it first cuts extra pieces in between, halving the step up to three
+  times. The share of the cutter's edge in material then stays under the limit everywhere except at
+  the entry of a level and along the stock's own edge; at 0 % (the default) the limit is what a
+  straight cut at the stepover takes. On an L-shaped test part the largest engagement drops from
+  0.64 with offset roughing to 0.48 (limit 0.44), and the simulation finds no cut into the part
+  (#6).
+
 ## 0.2.98 — 2026-12-14
 
 ### New

@@ -664,27 +664,207 @@ def offset_roughing(Z, xs, ys, res, stock, tool, step_down=2.0, stepover=0.4,
     paths = []
     spacing = max(float(stepover) * float(tool.diameter), res)   # a ring grows a cell
     for level in sorted(set(steps + floors), reverse=True):     # top to bottom
-        allowed = surface + stock_to_leave <= level + 1e-9
-        if not allowed.any():
-            continue
-        if allowed.all():                       # an open level: rings in from the map edge
-            blocked = np.zeros(Z.shape, dtype=bool)
-            blocked[0, :] = blocked[-1, :] = True
-            blocked[:, 0] = blocked[:, -1] = True
-        else:
-            blocked = ~allowed
-        rings = []
-        grown = _dilate(blocked, _disc(res, res))
-        step = _disc(res, spacing)
-        while True:
-            free = ~grown
-            if not free.any():
-                break
-            rings += _rings(free, xs, ys, res, stock)
-            grown = _dilate(grown, step)
+        rings = _level_rings(surface, Z, xs, ys, res, stock, spacing, level, stock_to_leave)
         paths += [np.column_stack([ring[:, 0], ring[:, 1],
                                    np.full(len(ring), float(level))])
-                  for ring in reversed(rings)]                  # the outermost ring first
+                  for _grown, ring in rings]
+    if Z.size and len(xs) and len(ys):
+        surf = Surface(Z, res, float(xs[0]), float(ys[0]), tool)
+        paths = [_lift_path(p, surf) for p in paths]
+    return paths
+
+
+def _level_rings(surface, Z, xs, ys, res, stock, spacing, level, stock_to_leave):
+    """The rings of one level of the ring roughing, the outermost first, each with the mask
+    of blocked cells it stands on.
+
+    The rings of `offset_roughing` and of `adaptive_roughing` are the same ones, so they are
+    built here once. **Ring k** is the outline of the free cells once the blocked cells have
+    grown by one cell and then by the stepover k times, each ring growing the one before it,
+    so a ring costs the same however far out it lies. The mask comes back with every ring:
+    `offset_roughing` needs nothing of it, but adaptive clearing puts a piece in between two
+    rings where one would bite too deep, and the outline of the free cells halfway between
+    two rings is the mask of the one inside grown by half a step.
+    """
+    allowed = surface + stock_to_leave <= level + 1e-9
+    if not allowed.any():
+        return []
+    if allowed.all():                       # an open level: rings in from the map edge
+        blocked = np.zeros(Z.shape, dtype=bool)
+        blocked[0, :] = blocked[-1, :] = True
+        blocked[:, 0] = blocked[:, -1] = True
+    else:
+        blocked = ~allowed
+    grown = _dilate(blocked, _disc(res, res))
+    step = _disc(res, spacing)
+    rings = []
+    while True:
+        free = ~grown
+        if not free.any():
+            break
+        rings += [(grown, ring) for ring in _rings(free, xs, ys, res, stock)]
+        grown = _dilate(grown, step)
+    return list(reversed(rings))            # the outermost ring first
+
+
+def _stock_cells(xs, ys, stock):
+    """The cells whose centre stands inside the rectangle of the stock: the material and
+    nothing else of the map."""
+    x = np.asarray(xs, dtype=np.float64)[None, :]
+    y = np.asarray(ys, dtype=np.float64)[:, None]
+    return (x >= stock.x0) & (x <= stock.x1) & (y >= stock.y0) & (y <= stock.y1)
+
+
+def _straight_engagement(stepover):
+    """The share of the rim of the cutter in material on a straight wall at this stepover:
+    the arc of its footprint the next ring overlaps with the one before it."""
+    return math.acos(min(max(1.0 - 2.0 * float(stepover), -1.0), 1.0)) / math.pi
+
+
+def _rim(res, radius):
+    """The offsets of the footprint of the cutter that stand on its rim - the cells at least
+    `res` inside the radius - the ones the engagement of a cut is measured over."""
+    return [(di, dj) for di, dj, _ in _disc(res, radius)
+            if math.hypot(di * res, dj * res) >= radius - res]
+
+
+def _at(grid, points, xs, ys, res):
+    """The values of a grid at the points (x, y), a point off the grid taking the cell of the
+    edge nearest to it."""
+    i = np.clip(np.round((points[:, 0] - float(xs[0])) / res).astype(np.int64),
+                0, grid.shape[1] - 1)
+    j = np.clip(np.round((points[:, 1] - float(ys[0])) / res).astype(np.int64),
+                0, grid.shape[0] - 1)
+    return grid[j, i]
+
+
+def _engagement(points, cut, material, xs, ys, res, rim):
+    """The share of the rim of the cutter in material at every point of a path: how much of
+    its rim stands outside what is cleared already and inside the stock."""
+    busy = np.zeros(len(points), dtype=np.int64)
+    i = np.round((points[:, 0] - float(xs[0])) / res).astype(np.int64)
+    j = np.round((points[:, 1] - float(ys[0])) / res).astype(np.int64)
+    for di, dj in rim:
+        ii, jj = i + di, j + dj
+        on = (ii >= 0) & (ii < cut.shape[1]) & (jj >= 0) & (jj < cut.shape[0])
+        ii = np.clip(ii, 0, cut.shape[1] - 1)
+        jj = np.clip(jj, 0, cut.shape[0] - 1)
+        busy += on & ~cut[jj, ii] & material[jj, ii]        # off the map is air
+    return busy / float(len(rim))
+
+
+def _cells_under(path, xs, ys, res):
+    """The cells a path stands over: its points with a point at most a cell after another,
+    each of them rounded to the cell it is nearest to."""
+    pts = np.asarray(path, dtype=np.float64)
+    if len(pts) < 2:
+        return np.zeros(0, dtype=np.int64), np.zeros(0, dtype=np.int64)
+    out = [pts[:1]]
+    for a, b in zip(pts[:-1], pts[1:]):
+        d = b - a
+        n = int(math.ceil(math.hypot(d[0], d[1]) / res))
+        if n < 1:
+            continue
+        t = np.arange(1, n + 1, dtype=np.float64) / n
+        out.append(a[None, :] + t[:, None] * d[None, :])
+    pts = np.concatenate(out)
+    return (np.round((pts[:, 0] - float(xs[0])) / res).astype(np.int64),
+            np.round((pts[:, 1] - float(ys[0])) / res).astype(np.int64))
+
+
+def _mask_of(shape, i, j):
+    """The grid that is True on the cells (i, j) and nowhere else; the ones off the grid are
+    left out."""
+    keep = (i >= 0) & (i < shape[1]) & (j >= 0) & (j < shape[0])
+    out = np.zeros(shape, dtype=bool)
+    out[j[keep], i[keep]] = True
+    return out
+
+
+def _clear(cut, path, xs, ys, res, footprint):
+    """The map of what is cleared after the cutter has run over `path`: the cells under it
+    grown by the footprint of the tool, joined to what was cleared before."""
+    i, j = _cells_under(path, xs, ys, res)
+    return cut | _dilate(_mask_of(cut.shape, i, j), footprint)
+
+
+def _stretches(line, keep):
+    """The runs of a ring where `keep` holds. A closed ring may wrap round its seam
+    (`_pieces`); a ring the stock edge cut open may not, or its last point would be joined
+    straight to its first, right through the material."""
+    pts = np.asarray(line, dtype=np.float64)
+    if len(pts) >= 2 and np.allclose(pts[0], pts[-1]):
+        return _pieces(pts, keep)
+    return [pts[a:b + 1] for a, b in _runs(np.asarray(keep, dtype=bool))]
+
+
+def adaptive_roughing(Z, xs, ys, res, stock, tool, step_down=2.0, stepover=0.4,
+                      stock_to_leave=0.3, max_engagement=None):
+    """The stock away, level by level in rings, and never more of the cutter in material
+    than asked for.
+
+    The levels and the rings are the ones of `offset_roughing` - `_level_rings` builds them
+    for both - and they are cut in the same order, the outermost ring first. A ring alone
+    takes one stepover along a straight wall but a much wider bite where it turns round an
+    inside corner of the material, the ring bending towards the part. **The engagement** of
+    a point of a ring is the share of the rim of the cutter - the cells of its footprint on
+    its rim - that stands in material and is not cleared yet, and `max_engagement` says how
+    much of it a cut may take; None takes the engagement of a straight cut at the stepover,
+    `acos(1 - 2 * stepover) / pi`. Where a ring runs over that, a piece is cut first along
+    the outline of the free cells halfway between this ring and the one outside it - the mask
+    of it grown by half a step - over the over-engaged stretch alone, and the ring follows;
+    that piece is halved again at most three times and never finer than a cell.
+
+    What a piece or a ring clears is remembered per level: the cells under the path grown by
+    the footprint of the tool, on top of the cells outside the stock, so the engagement of
+    the next cut reads what is left and not what stood there at the start of the level.
+    Every path climbs (`_climbing`) and goes through `_lift_path`, as in `offset_roughing`.
+    """
+    Z = np.asarray(Z, dtype=np.float64)
+    if Z.ndim != 2 or min(Z.shape) < 2 or not len(xs) or not len(ys):
+        return []
+    surface = tool_surface(Z, res, tool)
+    steps = _steps(stock.z1 - step_down, stock.z0, step_down)
+    floors = [h for h in _floor_levels(surface, stock_to_leave, stock.z0, stock.z1)
+              if all(abs(h - s) >= 0.05 for s in steps)]
+    spacing = max(float(stepover) * float(tool.diameter), res)   # a ring grows a cell
+    limit = (_straight_engagement(stepover) if max_engagement is None
+             else float(max_engagement))
+    material = _stock_cells(xs, ys, stock)
+    rim = _rim(res, tool.radius)
+    footprint = _disc(res, tool.radius)
+    reach = _disc(res, tool.radius + spacing)
+    paths = []
+    for level in sorted(set(steps + floors), reverse=True):     # top to bottom
+        rings = _level_rings(surface, Z, xs, ys, res, stock, spacing, level, stock_to_leave)
+        if not rings:
+            continue
+        cut = ~material                                         # nothing is cleared yet
+        for grown, ring in rings:
+            ring = np.asarray(ring, dtype=np.float64)
+            busy = _engagement(ring, cut, material, xs, ys, res, rim)
+            half = spacing / 2.0
+            for _ in range(4):                      # the piece, and three halvings of it
+                over = busy > limit + 1e-12
+                if not over.any() or half < res:
+                    break
+                i = np.round((ring[over, 0] - float(xs[0])) / res).astype(np.int64)
+                j = np.round((ring[over, 1] - float(ys[0])) / res).astype(np.int64)
+                near = _dilate(_mask_of(cut.shape, i, j), reach)
+                for loop in _rings(~_dilate(grown, _disc(res, half)), xs, ys, res, stock):
+                    for piece in _stretches(loop, _at(near, loop, xs, ys, res)):
+                        if len(piece) < 2:
+                            continue
+                        piece_path = np.column_stack([piece[:, 0], piece[:, 1],
+                                                      np.full(len(piece), float(level))])
+                        paths.append(piece_path)
+                        cut = _clear(cut, piece_path, xs, ys, res, footprint)
+                busy = _engagement(ring, cut, material, xs, ys, res, rim)
+                half /= 2.0
+            path = np.column_stack([ring[:, 0], ring[:, 1],
+                                    np.full(len(ring), float(level))])
+            paths.append(path)
+            cut = _clear(cut, path, xs, ys, res, footprint)
     if Z.size and len(xs) and len(ys):
         surf = Surface(Z, res, float(xs[0]), float(ys[0]), tool)
         paths = [_lift_path(p, surf) for p in paths]

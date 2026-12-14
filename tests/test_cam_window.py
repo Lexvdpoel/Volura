@@ -627,3 +627,22 @@ def test_the_library_dialog_adds_duplicates_and_removes(win, monkeypatch, tmp_pa
     assert dialog.list.count() == 8
     dialog.done(0)
     assert any(t.name == "Dialog cutter" for t in cam_tools.Library.load().tools)
+
+def test_adaptive_clearing_has_a_max_engagement_that_recuts(win):
+    """The "Add operation" menu has adaptive clearing: the numbers of the roughing plus the
+    max engagement, 0 % (automatic) at first; a change marks it stale, and the job computes
+    it and draws it as a roughing."""
+    cnc_3d(win)
+    cw = workspace(win, model=slot_model)
+    cw.add_cutter("flat", 6.0, "6 mm")
+    adaptive = cw.add_operation(cam_job.ADAPTIVE_3D)
+    assert cw.o_kind.text() == "Adaptive clearing" and adaptive.name in names(cw)
+    assert (cw.o_step_down.value(), cw.o_stepover.value(), cw.o_leave.value()) == (2.0, 40.0, 0.3)
+    assert cw.o_engagement.value() == 0.0
+    computed(cw)
+    assert adaptive.result["paths"] and not adaptive.stale
+    cw.o_engagement.setValue(30.0)
+    assert adaptive.params["max_engagement"] == pytest.approx(0.3) and adaptive.stale
+    computed(cw)
+    select(cw, op_item(cw, 0))
+    assert {line[1] for line in win.view.overlay_lines} == {ROUGH_COLOR}

@@ -804,3 +804,90 @@ def test_rest_roughing_reaches_down_to_the_floor_of_the_slot():
     stock = cam_job.stock_of(job, v)
     hx, hy, Z = height_map(v, t, stock.x0, stock.y0, stock.x1, stock.y1, 0.5)
     assert cam_sim.gouges(sim, (hx, hy, Z))[0] == 0
+
+
+# ------------------------------------------------------------------ adaptive clearing
+
+def l_part():
+    """An L of two boxes, 40 x 10 and 10 x 30, 10 high, on the floor: the material round it
+    has an inside corner, where a ring around the part bites deeper than along a wall."""
+    from volura import toolpath3d as tp
+
+    part = mf.Manifold.cube((40.0, 10.0, 10.0)) + mf.Manifold.cube((10.0, 30.0, 10.0))
+    vs, tris = mesh_arrays(part)
+    s = stock_around(vs, 8.0)
+    xs, ys, Z = height_map(vs, tris, s.x0, s.y0, s.x1, s.y1, 0.5)
+    return tp, xs, ys, Z, s
+
+
+def worst_engagement(tp, paths, xs, ys, s, tool, res=0.5):
+    """The paths replayed in order on a grid, a level at a time: the largest share of the
+    rim of the cutter that stood in uncut stock anywhere along them. Left out are the first
+    path of a level - the entry, which starts in full material whatever the strategy - and
+    the points within the cutter's radius of the edge of the stock, where the outermost
+    ring runs with half the cutter over the air."""
+    material = tp._stock_cells(xs, ys, s)
+    rim = tp._rim(res, tool.radius)
+    footprint = tp._disc(res, tool.radius)
+    worst, cut, level, first = 0.0, None, None, True
+    for p in paths:
+        z = round(float(np.median(p[:, 2])), 3)
+        if z != level:
+            cut, level, first = ~material, z, True
+        i, j = tp._cells_under(p[:, :2], xs, ys, res)
+        at = np.column_stack([xs[0] + i * res, ys[0] + j * res])
+        e = tp._engagement(at, cut, material, xs, ys, res, rim)
+        inner = ((at[:, 0] > s.x0 + tool.radius) & (at[:, 0] < s.x1 - tool.radius)
+                 & (at[:, 1] > s.y0 + tool.radius) & (at[:, 1] < s.y1 - tool.radius))
+        if not first and inner.any():
+            worst = max(worst, float(e[inner].max()))
+        first = False
+        cut = tp._clear(cut, p[:, :2], xs, ys, res, footprint)
+    return worst
+
+
+def test_adaptive_clearing_never_bites_deeper_than_its_limit_where_offset_rings_do():
+    tp, xs, ys, Z, s = l_part()
+    tool = Tool("flat", 6.0)
+    limit = tp._straight_engagement(0.4)
+    assert abs(limit - math.acos(0.2) / math.pi) < 1e-12
+    rings = offset_roughing(Z, xs, ys, 0.5, s, tool, step_down=5.0)
+    adaptive = tp.adaptive_roughing(Z, xs, ys, 0.5, s, tool, step_down=5.0)
+    assert len(adaptive) > len(rings)
+    ring_worst = worst_engagement(tp, rings, xs, ys, s, tool)
+    adaptive_worst = worst_engagement(tp, adaptive, xs, ys, s, tool)
+    # a cell of the grid is worth about 0.04 of the rim of a 6 mm cutter
+    assert adaptive_worst <= limit + 0.06
+    assert ring_worst > adaptive_worst + 0.1
+
+
+def test_adaptive_clearing_takes_a_lower_limit_with_more_pieces():
+    tp, xs, ys, Z, s = l_part()
+    tool = Tool("flat", 6.0)
+    loose = tp.adaptive_roughing(Z, xs, ys, 0.5, s, tool, step_down=5.0, max_engagement=0.9)
+    tight = tp.adaptive_roughing(Z, xs, ys, 0.5, s, tool, step_down=5.0, max_engagement=0.3)
+    # a limit no ring reaches: just the rings of the offset roughing
+    rings = offset_roughing(Z, xs, ys, 0.5, s, tool, step_down=5.0)
+    assert len(loose) == len(rings)
+    assert len(tight) > len(tp.adaptive_roughing(Z, xs, ys, 0.5, s, tool, step_down=5.0))
+
+
+def test_adaptive_clearing_never_cuts_into_the_part():
+    tp, xs, ys, Z, s = l_part()
+    tool = Tool("flat", 6.0)
+
+    surf = Surface(Z, 0.5, float(xs[0]), float(ys[0]), tool)
+    for path in tp.adaptive_roughing(Z, xs, ys, 0.5, s, tool, step_down=5.0):
+        assert len(path) >= 2
+        assert worst_dip([path], surf, 0.5) <= 1e-6
+
+
+
+def test_adaptive_pieces_never_jump_across_the_material():
+    """A ring the stock edge cut open is no loop: a piece of it must not join its last point
+    to its first, which would be a straight cut right through the stock. Every move of the
+    pass is a step along the outline, at most a diagonal of two cells."""
+    tp, xs, ys, Z, s = l_part()
+    for path in tp.adaptive_roughing(Z, xs, ys, 0.5, s, Tool("flat", 6.0), step_down=5.0):
+        steps = np.hypot(*np.diff(path[:, :2], axis=0).T)
+        assert steps.max() <= 2 * 0.5 + 1e-9

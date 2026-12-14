@@ -544,3 +544,46 @@ def test_an_empty_model_gives_a_note_and_no_toolpaths():
     notes = cam_job.compute(job, [])
     assert len(notes) == 1 and "no solid" in notes[0]
     assert op.result is None and op.stale
+
+def test_adaptive_clearing_and_a_rest_mill_the_slot_box_without_touching_the_part():
+    """The slot box cleared adaptively by a 6 mm end mill and rested by a 3 mm one: the job
+    computes without a note, the rest finds its cutter in the adaptive clearing, the
+    G-code is what `toolpath3d.adaptive_roughing` gives, and the simulation cuts not one
+    cell of the part."""
+    doc, job, _offset, rest, part = offset_rest_job()
+    job.operations[0].kind = cam_job.ADAPTIVE_3D
+    adaptive = job.operations[0]
+    assert cam_job.compute(job, ops.parts(doc)) == []
+    assert adaptive.result["paths"] and rest.result["paths"]
+    sim = cam_sim.simulate(job, 0.5)
+    v, t = mesh_arrays(part)
+    stock = cam_job.stock_of(job, v)
+    hx, hy, Z = height_map(v, t, stock.x0, stock.y0, stock.x1, stock.y1, 0.5)
+    count, depth = cam_sim.gouges(sim, (hx, hy, Z))
+    assert count == 0, f"{count} cells of the part are cut, the deepest {depth:.2f} mm"
+    from volura import toolpath3d
+    p = cam_job._numbers(adaptive)
+    xs, ys, Zop = height_map(v, t, stock.x0, stock.y0, stock.x1, stock.y1, p["res"])
+    paths = toolpath3d.adaptive_roughing(Zop, xs, ys, p["res"], stock, Tool("flat", 6.0),
+                                         p["step_down"], p["stepover"], p["leave"], None)
+    assert len(adaptive.result["paths"]) == len(paths)
+
+
+def test_the_max_engagement_of_adaptive_clearing_is_kept_and_used():
+    """0 means automatic; another value is the limit itself and makes more pieces as it gets
+    smaller, and it survives saving the job."""
+    doc, job, _offset, rest, _part = offset_rest_job()
+    job.operations.remove(rest)
+    adaptive = job.operations[0]
+    adaptive.kind = cam_job.ADAPTIVE_3D
+    assert cam_job._numbers(adaptive)["max_engagement"] == 0.0
+    assert cam_job.compute(job, ops.parts(doc)) == []
+    automatic = len(adaptive.result["paths"])
+    adaptive.params["max_engagement"] = 0.25
+    adaptive.stale = True
+    assert cam_job.compute(job, ops.parts(doc)) == []
+    assert len(adaptive.result["paths"]) > automatic
+    again = cam_job.from_dict(json.loads(json.dumps(cam_job.to_dict(job))))
+    assert again.operations[0].kind == cam_job.ADAPTIVE_3D
+    assert again.operations[0].params["max_engagement"] == 0.25
+    assert cam_job._kind_name(cam_job.ADAPTIVE_3D) == "Adaptive clearing"
