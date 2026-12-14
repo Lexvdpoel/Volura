@@ -3,7 +3,7 @@
 What changed in each version of Volura. Downloads are on the
 [releases page](https://github.com/Lexvdpoel/Volura/releases).
 
-## Unreleased
+## 0.2.98 — 2026-12-14
 
 ### New
 - **Import SketchUp files (.skp).** File > Import reads models saved by SketchUp 2021 and newer
