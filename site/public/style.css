@@ -115,7 +115,7 @@ html[data-lang="en"] [lang="nl"]:not(html), html[data-lang="nl"] [lang="en"]:not
 .link-arrow:hover::after { transform: translateX(3px); }
 
 /* ------------------------------------------------------------------ hero */
-.hero { position: relative; padding: 72px 0 0; overflow: hidden; text-align: center; }
+.hero { position: relative; padding: 72px 0 64px; overflow: hidden; text-align: center; }
 .hero::before {
   content: ""; position: absolute; inset: -200px 0 auto 0; height: 760px; z-index: -1;
   background:
@@ -140,15 +140,15 @@ html[data-lang="en"] [lang="nl"]:not(html), html[data-lang="nl"] [lang="en"]:not
 .platforms .chip-link { color: var(--muted); text-decoration: none; }
 .platforms .chip-link:hover { color: var(--fg); }
 .shot {
-  margin: 56px auto 0; max-width: 1080px; border-radius: 14px 14px 0 0; overflow: hidden;
-  border: 1px solid var(--line); border-bottom: 0; box-shadow: var(--shadow-lg); background: var(--card);
+  margin: 56px auto 0; max-width: 1080px; border-radius: 14px; overflow: hidden;
+  border: 1px solid var(--line); box-shadow: var(--shadow-lg); background: var(--card);
 }
 .shot .bar { display: flex; gap: 6px; padding: 10px 14px; border-bottom: 1px solid var(--line); background: var(--bg-2); }
 .shot .bar i { width: 10px; height: 10px; border-radius: 50%; background: var(--line-2); }
 @media (max-width: 600px) {
-  .hero { padding-top: 44px; }
+  .hero { padding: 44px 0 40px; }
   .hero .cta .btn { flex: 1 1 100%; }
-  .shot { margin-top: 36px; border-radius: 10px 10px 0 0; }
+  .shot { margin-top: 36px; border-radius: 10px; }
 }
 
 /* ------------------------------------------------------------------ sections */
