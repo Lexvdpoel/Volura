@@ -39,7 +39,7 @@ from volura import (bag_clip, battery_holder, bearing_block, bin_rack, bit_holde
                     plant_pot, pulley, screw_jar, snap_fit, soap_dish, spool_adapter,
                     standoff, storage_bin,
                     stringing_test,
-                    text3d, tie_mount, wall_hook)
+                    text3d, tie_mount, tool_insert, wall_hook)
 from volura import ops  # noqa: E402
 from volura.model import Document  # noqa: E402
 from volura.vector2d import VPath  # noqa: E402
@@ -178,6 +178,16 @@ def stamped(**kw):
     return [cookie_cutter.cookie_cutter(cookie_cutter.Spec(**kw))]
 
 
+def insert(**kw):
+    """A tool insert of two tools on the worksheet, which is the source that needs no fonts."""
+    kw.setdefault("source", "sheet")
+    kw.setdefault("sheet", (VPath(np.array([[0.0, 0.0], [60.0, 0.0], [60.0, 20.0], [0.0, 20.0]]),
+                                  True),
+                            VPath(np.array([[70.0, 0.0], [90.0, 0.0], [90.0, 20.0], [70.0, 20.0]]),
+                                  True)))
+    return [tool_insert.tool_insert(tool_insert.Spec(**kw))]
+
+
 CASES = [
     ("project box default", lambda: box()),
     ("project box small", lambda: box(length=40, width=30, height=25, wall=1.6, floor=1.6,
@@ -264,6 +274,16 @@ CASES = [
     ("gridfinity baseplate default", lambda: [gridfinity.gridfinity_baseplate()]),
     ("gridfinity baseplate one cell", lambda: [gridfinity.gridfinity_baseplate(1, 1)]),
     ("gridfinity baseplate large", lambda: [gridfinity.gridfinity_baseplate(6, 4)]),
+
+    ("tool insert default", lambda: insert(kind="gridfinity", cols=3, rows=1, units=4)),
+    ("tool insert bin with magnets at half scale", lambda: insert(
+        kind="gridfinity", cols=3, rows=2, units=5, magnets=True, scale=0.5)),
+    ("tool insert for a drawer without notches", lambda: insert(
+        kind="drawer", length=150.0, width=60.0, height=25.0, notches=False)),
+    ("tool insert for a drawer the tools nearly fill", lambda: insert(
+        kind="drawer", length=150.0, width=50.0, height=30.0)),
+    ("tool insert with pockets as deep as a low drawer has", lambda: insert(
+        kind="drawer", length=150.0, width=60.0, height=15.0, depth=60.0)),
 
     ("pegboard hook default", lambda: [pegboard.pegboard_part()]),
     ("pegboard hook thin board", lambda: [pegboard.pegboard_part(

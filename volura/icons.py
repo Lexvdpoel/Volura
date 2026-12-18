@@ -676,6 +676,16 @@ SVG = {
     "gridfinity": f'<path d="M2.5 13 L21.5 13 L21.5 21 L2.5 21 Z" fill="#eef2f7" {S()}/>'
                   f'<path d="M12 13 L12 21 M2.5 17 L21.5 17" {N} {S(w=1.2)}/>'
                   f'<path d="M4 4 L11 4 L11 15 L4 15 Z" fill="#cfe0f5" {S(w=1.4)}/>',
+    # tool insert: a tray with two pockets in its top, one shaped like a screwdriver and one a
+    # tape, and a finger notch beside the first of them
+    "tool_insert": f'<path d="M2.5 8 L21.5 8 L21.5 20 L2.5 20 Z" fill="#eef2f7" {S()}/>'
+                   f'<rect x="4.5" y="10.4" width="10" height="3.4" rx="1.7" fill="#cfe0f5" '
+                   f'{S(w=1.3)}/>'
+                   f'<rect x="14.5" y="10.4" width="5" height="3.4" rx="1.7" fill="#cfe0f5" '
+                   f'{S(w=1.3)}/>'
+                   f'<circle cx="9.5" cy="16.8" r="2.4" fill="#cfe0f5" {S(w=1.3)}/>'
+                   f'<path d="M4.5 8 A2.6 2.6 0 0 0 9.7 8" {N} stroke="#3b7dd8" '
+                   f'stroke-width="1.6"/>',
     # cable chain: three links in a gentle bend, with a pin in each joint
     "cable_chain": f'<path d="M2.5 9 L8.5 7.5 L9.5 12 L3.5 13.5 Z M8.5 7.5 L14.5 7.5 L14.5 12 '
                    f'L9.5 12 M14.5 7.5 L20 10 L18.2 14.2 L14.5 12" fill="#cfe0f5" {S(w=1.4)}/>'

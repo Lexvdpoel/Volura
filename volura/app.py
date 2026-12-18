@@ -40,6 +40,7 @@ from . import (__version__, background, bag_clip, ball_joint, battery_holder, be
                plates, printer_link, print_history, print_queue, print_watch,
                sheet3d, sheettools, slice_presets, svg,
                spacemouse, spool_adapter, spools, spring, standoff, storage_bin, text3d, theme, threads, tie_mount,
+               tool_insert,
                vector_export, vector_import, wall_hook, workers, workspaces)
 from .brep import Entities
 from .inference import GeoCache
@@ -207,7 +208,7 @@ PART_CATEGORIES = (
     (tr_noop("&Storage"), ("a_battery_holder", "a_bin_rack", "a_bit_holder",
                            "a_drawer_organizer", "a_gridfinity", "a_hex_key_holder",
                            "a_card_holder", "a_pegboard", "a_project_box", "a_screw_jar",
-                           "a_storage_bin")),
+                           "a_storage_bin", "a_tool_insert")),
     (tr_noop("&Home and Desk"), ("a_bag_clip", "a_braille_label", "a_coaster", "a_cookie_cutter",
                                  "a_desk_hook", "a_door_wedge", "a_french_cleat", "a_label_plate",
                                  "a_lamp_shade",
@@ -1904,6 +1905,40 @@ class Settings:
             except (TypeError, ValueError):
                 value = default
             setattr(self, key, max(lo, min(hi, value)))
+        self.tool_insert_source = str(self.q.value("tool_insert_source",
+                                                   tool_insert.DEFAULT_SOURCE))
+        if self.tool_insert_source not in tool_insert.SOURCES:
+            self.tool_insert_source = tool_insert.DEFAULT_SOURCE
+        self.tool_insert_kind = str(self.q.value("tool_insert_kind", tool_insert.KINDS[0]))
+        if self.tool_insert_kind not in tool_insert.KINDS:
+            self.tool_insert_kind = tool_insert.KINDS[0]
+        self.tool_insert_file = str(self.q.value("tool_insert_file", "") or "")
+        self.tool_insert_notches = self._bool("tool_insert_notches", True)
+        self.tool_insert_magnets = self._bool("tool_insert_magnets", False)
+        for key, default, lo, hi in (
+                ("tool_insert_cols", 2, gridfinity.COLS_MIN, gridfinity.COLS_MAX),
+                ("tool_insert_rows", 1, gridfinity.COLS_MIN, gridfinity.COLS_MAX),
+                ("tool_insert_units", 4, gridfinity.UNITS_MIN, gridfinity.UNITS_MAX)):
+            try:
+                value = int(float(self.q.value(key, default)))
+            except (TypeError, ValueError):
+                value = default
+            setattr(self, key, max(lo, min(hi, value)))
+        for key, default, lo, hi in (
+                ("tool_insert_length", 200.0, drawer_organizer.LENGTH_MIN,
+                 drawer_organizer.LENGTH_MAX),
+                ("tool_insert_width", 150.0, drawer_organizer.WIDTH_MIN,
+                 drawer_organizer.WIDTH_MAX),
+                ("tool_insert_height", 30.0, drawer_organizer.HEIGHT_MIN,
+                 drawer_organizer.HEIGHT_MAX),
+                ("tool_insert_clearance", 1.0, tool_insert.CLEAR_MIN, tool_insert.CLEAR_MAX),
+                ("tool_insert_depth", 15.0, tool_insert.DEPTH_MIN, tool_insert.DEPTH_MAX),
+                ("tool_insert_scale", 1.0, tool_insert.SCALE_MIN, tool_insert.SCALE_MAX)):
+            try:
+                value = float(self.q.value(key, default))
+            except (TypeError, ValueError):
+                value = default
+            setattr(self, key, max(lo, min(hi, value)))
         self.filament_clip_filament = str(
             self.q.value("filament_clip_filament", filament_clip.FILAMENTS[0]))
         if self.filament_clip_filament not in filament_clip.FILAMENTS:
@@ -2454,6 +2489,12 @@ class Settings:
                     "cookie_cutter_wall", "cookie_cutter_height", "cookie_cutter_flange",
                     "cookie_cutter_flange_thickness", "cookie_cutter_edge",
                     "cookie_cutter_stamp"):
+            self.q.setValue(key, getattr(self, key))
+        for key in ("tool_insert_source", "tool_insert_kind", "tool_insert_file",
+                    "tool_insert_cols", "tool_insert_rows", "tool_insert_units",
+                    "tool_insert_length", "tool_insert_width", "tool_insert_height",
+                    "tool_insert_clearance", "tool_insert_depth", "tool_insert_scale",
+                    "tool_insert_notches", "tool_insert_magnets"):
             self.q.setValue(key, getattr(self, key))
         for key in ("filament_clip_flange", "filament_clip_filament", "filament_clip_count",
                     "filament_clip_thickness"):
@@ -3813,6 +3854,15 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                               tr("Add a Gridfinity bin or baseplate to the model: the open "
                                  "storage grid of 42 mm, whose bins stand on any Gridfinity "
                                  "baseplate and on each other"))
+        # ---- tool insert
+        self.a_tool_insert = A(tr("Tool Insert…"),
+                               lambda checked=False: self.tool_insert_dialog(), None,
+                               "tool_insert", False,
+                               tr("Add a bin or a drawer insert with a pocket shaped like every "
+                                  "tool: a closed outline of the worksheet or of a drawing, traced "
+                                  "as it is drawn, becomes a pocket the tool drops into, with a "
+                                  "notch beside it so you can lift it out; it prints with the "
+                                  "pockets open upwards, without support"))
         # ---- pegboard
         self.a_pegboard = A(tr("Pegboard…"), lambda checked=False: self.pegboard_dialog(),
                             None, "pegboard", False,

@@ -43,7 +43,7 @@ from . import (background, bag_clip, ball_joint, battery_holder, bearing_block, 
                print_queue, pulley, qr, retraction_test, screw_jar, snap_fit, soap_dish, slicer,
                spool_adapter, spring,
                standoff, storage_bin, stringing_test, temperature_tower, text3d, theme, threads,
-               tie_mount, wall_hook)
+               tie_mount, tool_insert, wall_hook)
 from . import gcode_preview, gcode_thumbnail
 from .print_preview import FILAMENT_STYLE, PrintPreviewDialog
 from .app_dialogs import SimplifyDialog
@@ -67,7 +67,7 @@ from .part_dialogs import (BagClipDialog, BallJointDialog, BatteryHolderDialog, 
                            QRCodeTagDialog, ScrewJarDialog,
                            SnapFitDialog, SoapDishDialog, SpoolAdapterDialog, SpringDialog,
                            StandoffDialog, StorageBinDialog,
-                           Text3DDialog, TieMountDialog, WallHookDialog)
+                           Text3DDialog, TieMountDialog, ToolInsertDialog, WallHookDialog)
 
 
 TOOL_INFO = [
@@ -4180,6 +4180,70 @@ class PrintMixin:
             self.view.set_status(tr("Gridfinity failed: {error}").format(error=exc))
 
         background.run(self, work, text=tr("Building the Gridfinity part…"), on_done=done,
+                       on_error=failed)
+
+    # ------------------------------------------------------------ tool insert
+    def tool_insert_dialog(self):
+        """Draw > Parts > Storage > Tool Insert…: a bin or a block with a pocket for every tool."""
+        dlg = ToolInsertDialog(self)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        for key in ("source", "file", "kind", "cols", "rows", "units", "length", "width",
+                    "height", "clearance", "depth", "notches", "magnets", "scale"):
+            setattr(self.settings, "tool_insert_" + key, options[key])
+        self.settings.save()
+        made = self.make_tool_insert_model(options)
+        self.setFocus()
+        return made
+
+    def make_tool_insert_model(self, options):
+        """The insert as it prints: one undo step, the middle of the bed, with the pockets up.
+
+        A drawing of a tool is thousands of points and every pocket is an offset of all of them cut
+        out of a bin, so the insert is built in the background like the cookie cutter and the window
+        keeps responding. The drawing is read there too, while the shapes of the worksheet were
+        taken when the dialog opened, so nothing of the model is read while the insert is built and
+        the worksheet can go on being edited. It stands in the middle of the free bed, because that
+        is where it prints.
+        """
+        self.set_mode("3d")
+        doc = self.doc
+        if str(options["source"]) == "sheet" and not options["shapes"]:
+            self.view.set_status(tr("The tool insert needs closed shapes selected on the "
+                                    "worksheet."))
+            return None
+        spec = tool_insert.Spec(source=str(options["source"]), file=str(options["file"]),
+                                sheet=tuple(options["shapes"]), kind=str(options["kind"]),
+                                cols=int(options["cols"]), rows=int(options["rows"]),
+                                units=int(options["units"]), length=float(options["length"]),
+                                width=float(options["width"]), height=float(options["height"]),
+                                clearance=float(options["clearance"]),
+                                depth=float(options["depth"]), notches=bool(options["notches"]),
+                                magnets=bool(options["magnets"]), scale=float(options["scale"]))
+        bx, by, _bz = self.settings.bed_size
+
+        def work(report):
+            report(0.1, tr("Building the tool insert…"))
+            m = tool_insert.tool_insert(spec)
+            if m.status() != mf.Error.NoError or m.is_empty():
+                raise ValueError(tr("the result is not a valid volume"))
+            lo, hi = np.asarray(m.bounding_box()[:3]), np.asarray(m.bounding_box()[3:])
+            mid = 0.5 * (lo + hi)
+            return m.translate((0.5 * bx - mid[0], 0.5 * by - mid[1], -lo[2]))
+
+        def done(m):
+            doc.checkpoint()                # one undo takes the insert away again
+            g = ops.group_from_manifold(doc, m, self.settings.current_color, tr("Tool insert"))
+            doc.set_selection([("g", g.id, g.id)])
+            doc.notify()
+            self.view.set_status(tr("Tool insert added."))
+
+        def failed(exc):
+            self.view.set_status(tr("Tool insert failed: {error}").format(error=exc))
+
+        background.run(self, work, text=tr("Building the tool insert…"), on_done=done,
                        on_error=failed)
 
     # ------------------------------------------------------------ cable chain

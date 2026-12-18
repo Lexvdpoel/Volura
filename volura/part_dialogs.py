@@ -30,7 +30,7 @@ from . import (bag_clip, ball_joint, battery_holder, bearing_block, bin_rack, bi
                kicad_board, knob, label_plate, lamp_shade, lithophane, loft, pegboard, pen_cup,
                phone_stand, planetary, plant_label, plant_pot, pulley, qr, screw_jar, snap_fit,
                soap_dish, spool_adapter, spring, standoff, storage_bin, text3d, theme, threads,
-               tie_mount, vector_import, wall_hook)
+               tie_mount, tool_insert, vector_import, wall_hook)
 from .geom import MeshData
 from .i18n import tr, trn
 from .panels import swatch
@@ -5722,3 +5722,217 @@ class PlanetaryGearboxDialog(QDialog):
                 "input": str(self.input.currentData()),
                 "shaft": round(self.shaft.value(), 6),
                 "output": str(self.output.currentData())}
+
+
+class ToolInsertDialog(QDialog):
+    """The "Tool Insert…" dialog: a bin or a drawer insert with a pocket for every tool.
+
+    The outlines come from the place a cookie cutter takes them - the closed shapes that are
+    selected on the worksheet, which can only be picked while there are some, or a drawing off your
+    computer - and they are used as they were drawn: `scale` is what the drawing is traced at and
+    1.0 is 1:1, because a pocket that has to hold a screwdriver of 120 mm is made 120 mm wide and
+    is not scaled to the bed. The kind says whether the insert is a Gridfinity bin, with its
+    columns, rows and height units, or a block for a drawer, with its length, width and height;
+    what only one of them has is out of the way for the other.
+
+    Under the fields the line says what the tools need and whether the insert has room for them: a
+    group that does not fit is said there in the warning colour and takes OK away, because the way
+    out of that is a bigger insert and not smaller tools. The values come from Settings and are
+    remembered.
+    """
+
+    def __init__(self, win):
+        super().__init__(win)
+        s = win.settings
+        self.setWindowTitle(tr("Tool insert"))
+        lay = QFormLayout(self)
+
+        def spin(lo, hi, value, step=1.0, decimals=1, suffix=" mm"):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(decimals)
+            sp.setSingleStep(step)
+            sp.setSuffix(suffix)
+            sp.setValue(float(value))
+            return sp
+
+        def count(lo, hi, value, tip):
+            sp = QSpinBox()
+            sp.setRange(lo, hi)
+            sp.setValue(int(value))
+            sp.setToolTip(tip)
+            return sp
+
+        #: the closed shapes of the worksheet selection, as they stood when the dialog opened
+        self.sheet_paths = tuple(p for p in win.sheet_view.selected_paths()
+                                 if p.closed and len(p.pts) >= 3)
+        self.source = QComboBox()
+        for label, key in ((tr("Selected shapes on the worksheet"), "sheet"),
+                           (tr("An SVG or DXF file"), "file")):
+            self.source.addItem(label, key)
+        self.source.setToolTip(tr("Where the outlines of the tools come from"))
+        self._allow_source("sheet", bool(self.sheet_paths),
+                           tr("Select one or more closed shapes on the worksheet first."))
+        start = self.source.findData(str(s.tool_insert_source))
+        if start < 0 or not self.source.model().item(start).isEnabled():
+            start = self.source.findData(tool_insert.DEFAULT_SOURCE)
+        self.source.setCurrentIndex(max(0, start))
+        self.file = QLineEdit(str(s.tool_insert_file))
+        self.file.setPlaceholderText(tr("An SVG or DXF file"))
+        self.file.setToolTip(tr("The drawing the tools are traced from; every outer outline in it "
+                                "is one pocket, and the holes within them are filled"))
+        self.browse = QPushButton(tr("Browse…"))
+        self.browse.setToolTip(tr("Look for the drawing on your computer"))
+        self.browse.clicked.connect(self._browse)
+        self.drawing_row = QWidget()
+        row = QHBoxLayout(self.drawing_row)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(self.file)
+        row.addWidget(self.browse)
+        self.kind = QComboBox()
+        self.kind.addItem(tr("Gridfinity bin"), "gridfinity")
+        self.kind.addItem(tr("Drawer insert"), "drawer")
+        self.kind.setCurrentIndex(max(0, self.kind.findData(str(s.tool_insert_kind))))
+        self.kind.setToolTip(tr("What the insert is: a bin of the Gridfinity grid of 42 mm, which "
+                                "stands on any baseplate and on each other, or a block that drops "
+                                "into a drawer"))
+        self.cols = count(gridfinity.COLS_MIN, gridfinity.COLS_MAX, s.tool_insert_cols,
+                          tr("How many squares of 42 mm across the bin is"))
+        self.rows = count(gridfinity.COLS_MIN, gridfinity.COLS_MAX, s.tool_insert_rows,
+                          tr("How many squares of 42 mm deep the bin is"))
+        self.units = count(gridfinity.UNITS_MIN, gridfinity.UNITS_MAX, s.tool_insert_units,
+                           tr("How high the bin is in units of 7 mm, the foot included"))
+        self.magnets = QCheckBox(tr("Magnet holes"))
+        self.magnets.setChecked(bool(s.tool_insert_magnets))
+        self.magnets.setToolTip(tr("Four pockets of 6.5 by 2.4 mm in the bottom of every foot, for "
+                                   "magnets that hold the bin on a steel plate"))
+        self.length = spin(drawer_organizer.LENGTH_MIN, drawer_organizer.LENGTH_MAX,
+                           s.tool_insert_length, 5.0)
+        self.length.setToolTip(tr("How long the block for the drawer is"))
+        self.width = spin(drawer_organizer.WIDTH_MIN, drawer_organizer.WIDTH_MAX,
+                          s.tool_insert_width, 5.0)
+        self.width.setToolTip(tr("How wide the block for the drawer is"))
+        self.height = spin(drawer_organizer.HEIGHT_MIN, drawer_organizer.HEIGHT_MAX,
+                           s.tool_insert_height, 5.0)
+        self.height.setToolTip(tr("How high the block for the drawer is; a pocket never comes "
+                                  "within {floor:g} mm of the bottom of it".format(
+                                      floor=tool_insert.FLOOR)))
+        self.clearance = spin(tool_insert.CLEAR_MIN, tool_insert.CLEAR_MAX,
+                              s.tool_insert_clearance, 0.1, 2)
+        self.clearance.setToolTip(tr("The room every tool has around itself, so it drops into its "
+                                     "pocket and comes out again without forcing"))
+        self.depth = spin(tool_insert.DEPTH_MIN, tool_insert.DEPTH_MAX, s.tool_insert_depth)
+        self.depth.setToolTip(tr("How deep the pockets reach down from the top: deep enough to "
+                                 "hold the tool and shallow enough that the insert keeps its floor"))
+        self.scale = spin(tool_insert.SCALE_MIN, tool_insert.SCALE_MAX, s.tool_insert_scale, 0.1,
+                          2, "")
+        self.scale.setToolTip(tr("What the drawing is traced at: 1 is a drawing at 1:1 and is used "
+                                 "as it is, 0.5 makes the tools half as big and 2 twice as big"))
+        self.notches = QCheckBox(tr("Finger notches"))
+        self.notches.setChecked(bool(s.tool_insert_notches))
+        self.notches.setToolTip(tr("A notch of 20 mm beside every tool, at the middle of its longer "
+                                   "side, so you get a finger down beside it and lift it out"))
+        self.info = QLabel()
+        self.info.setWordWrap(True)
+        lay.addRow(tr("Source"), self.source)
+        lay.addRow(tr("Drawing file"), self.drawing_row)
+        lay.addRow(tr("Kind"), self.kind)
+        lay.addRow(tr("Columns"), self.cols)
+        lay.addRow(tr("Rows"), self.rows)
+        lay.addRow(tr("Height units"), self.units)
+        lay.addRow("", self.magnets)
+        lay.addRow(tr("Length"), self.length)
+        lay.addRow(tr("Width"), self.width)
+        lay.addRow(tr("Height"), self.height)
+        lay.addRow(tr("Clearance"), self.clearance)
+        lay.addRow(tr("Depth"), self.depth)
+        lay.addRow(tr("Scale factor"), self.scale)
+        lay.addRow("", self.notches)
+        lay.addRow("", self.info)
+        self.source.currentIndexChanged.connect(self._changed)
+        self.kind.currentIndexChanged.connect(self._changed)
+        for w in (self.cols, self.rows, self.units, self.length, self.width, self.height,
+                  self.clearance, self.depth, self.scale):
+            w.valueChanged.connect(self._changed)
+        self.file.textChanged.connect(self._changed)
+        self.magnets.toggled.connect(self._changed)
+        self.notches.toggled.connect(self._changed)
+        self.buttonBox = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        self.buttonBox.accepted.connect(self.accept)
+        self.buttonBox.rejected.connect(self.reject)
+        lay.addRow(self.buttonBox)
+        self._changed()
+
+    def _allow_source(self, key, allowed, why):
+        """Grey out a source that has nothing to offer, and say why in the tooltip of its entry."""
+        item = self.source.model().item(self.source.findData(key))
+        item.setEnabled(bool(allowed))
+        item.setToolTip("" if allowed else why)
+
+    def _browse(self):
+        """The two formats a drawing comes in, the same ones an import takes."""
+        path, _filter = QFileDialog.getOpenFileName(
+            self, tr("Drawing file"), os.path.dirname(self.file.text().strip()),
+            tr("Vector drawings") + " (" + " ".join("*" + ext
+                                                    for ext in vector_import.VECTOR_EXTENSIONS)
+            + ")")
+        if path:
+            self.file.setText(path)
+
+    def _note(self, text, bad):
+        """A line under the fields: amber when something is off, plain when it is gone again."""
+        self.info.setStyleSheet(f"color: {theme.color('warn')};" if bad else "")
+        self.info.setText(text)
+
+    def spec(self) -> tool_insert.Spec:
+        """What the insert is made of now, as the core of the feature reads it."""
+        return tool_insert.Spec(source=str(self.source.currentData()),
+                                file=self.file.text().strip(), sheet=self.sheet_paths,
+                                kind=str(self.kind.currentData()),
+                                cols=int(self.cols.value()), rows=int(self.rows.value()),
+                                units=int(self.units.value()),
+                                length=round(self.length.value(), 6),
+                                width=round(self.width.value(), 6),
+                                height=round(self.height.value(), 6),
+                                clearance=round(self.clearance.value(), 6),
+                                depth=round(self.depth.value(), 6),
+                                notches=bool(self.notches.isChecked()),
+                                magnets=bool(self.magnets.isChecked()),
+                                scale=round(self.scale.value(), 6))
+
+    def _changed(self, *_):
+        """The rows the kind needs, what the tools need and whether they fit, and OK when they do.
+
+        A source with nothing closed in it - the worksheet selection gone again, a file that is not
+        there - and a group of tools that does not fit in the insert are both said in the same line
+        as the figures are, and both take OK away: there would be nothing to build.
+        """
+        spec = self.spec()
+        grid = spec.kind == "gridfinity"
+        self.layout().setRowVisible(self.drawing_row, spec.source == "file")
+        for w in (self.cols, self.rows, self.units, self.magnets):
+            self.layout().setRowVisible(w, grid)
+        for w in (self.length, self.width, self.height):
+            self.layout().setRowVisible(w, not grid)
+        try:
+            s = tool_insert.sizes(spec)
+        except ValueError as exc:
+            self._note(str(exc), True)
+            self.buttonBox.button(QDialogButtonBox.Ok).setEnabled(False)
+            return
+        self._note(trn("{n} tool needs {x:.1f} by {y:.1f} mm and fits; the pocket is {d:.1f} mm "
+                       "deep.",
+                       "{n} tools need {x:.1f} by {y:.1f} mm and fit; the pockets are {d:.1f} mm "
+                       "deep.",
+                       s["tools"]).format(n=s["tools"], x=s["need_x"], y=s["need_y"],
+                                          d=s["depth"]), False)
+        self.buttonBox.button(QDialogButtonBox.Ok).setEnabled(True)
+
+    def options(self) -> dict:
+        """What was picked, together with the worksheet shapes the dialog was opened on."""
+        spec = self.spec()
+        return {"source": spec.source, "file": spec.file, "shapes": spec.sheet,
+                "kind": spec.kind, "cols": spec.cols, "rows": spec.rows, "units": spec.units,
+                "length": spec.length, "width": spec.width, "height": spec.height,
+                "clearance": spec.clearance, "depth": spec.depth, "notches": spec.notches,
+                "magnets": spec.magnets, "scale": spec.scale}

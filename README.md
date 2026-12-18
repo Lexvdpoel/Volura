@@ -398,6 +398,14 @@ gets for free.
   other. A bin can have a finger scoop, the rounding between the floor and the inside of the front
   wall so you slide small parts out with a finger, and a label shelf under the top of the inside of
   the back wall, at 45 degrees, in which a printed label stands
+- **Tool Insert** (Draw > Parts): a bin or a block for a drawer with a pocket shaped like every
+  tool, so the tools stand where you can see them and reach them. The outlines come from the
+  closed shapes selected on the worksheet or from an SVG or DXF drawing, read the way the cookie
+  cutter reads them, and each becomes a pocket of its tool grown by the clearance you choose and
+  cut down from the top to the depth you choose. A Gridfinity bin has its inside filled first, so
+  the pockets are cut into solid plastic, or you take a drawer insert of the length, width and
+  height of your drawer. Every pocket gets a finger notch beside the tool, and a drawing is traced
+  at the scale you choose
 - **Pegboard** (Draw > Parts): a pegboard of 1/4 inch holes at 1 inch with a rim and screw bosses
   that hold it off the wall, and hooks, shelves with a brace and round tool holders for it. A part
   hangs like a steel pegboard hook: a round upper peg bends up behind the board into a tip, with
