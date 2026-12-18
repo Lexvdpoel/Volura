@@ -1243,18 +1243,21 @@ def primitive(kind, a, b=0.0, c=0.0, segments=64):
 # ------------------------------------------------------------- printing
 
 #: what a group can be in a print: a part that prints, a volume that support may not enter
-#: (CuraEngine's `anti_overhang_mesh`) or a volume that becomes support (its `support_mesh`).
+#: (CuraEngine's `anti_overhang_mesh`), a volume that becomes support (its `support_mesh`) or a
+#: volume the parts inside it slice with the settings of (its `infill_mesh`).
 #: The role of a group lives in `g.meta["role"]`; a group that says nothing prints.
-ROLE_PART, ROLE_BLOCKER, ROLE_ENFORCER = "part", "blocker", "enforcer"
+ROLE_PART, ROLE_BLOCKER, ROLE_ENFORCER, ROLE_MODIFIER = "part", "blocker", "enforcer", "modifier"
 #: the roles in the order Entity Info shows them
-ROLES = (ROLE_PART, ROLE_BLOCKER, ROLE_ENFORCER)
+ROLES = (ROLE_PART, ROLE_BLOCKER, ROLE_ENFORCER, ROLE_MODIFIER)
 ROLE_LABELS = {ROLE_PART: tr_noop("Part"), ROLE_BLOCKER: tr_noop("Support blocker"),
-               ROLE_ENFORCER: tr_noop("Support enforcer")}
-#: the settings every mesh of another role brings with it on CuraEngine's command line. Neither is
-#: printed, and an enforcer works without `support_enable`: CuraEngine sees a support mesh in the
-#: scene and builds support from that one volume alone
+               ROLE_ENFORCER: tr_noop("Support enforcer"), ROLE_MODIFIER: tr_noop("Modifier volume")}
+#: the settings every mesh of another role brings with it on CuraEngine's command line. None is
+#: printed, an enforcer works without `support_enable` (CuraEngine sees a support mesh in the
+#: scene and builds support from that one volume alone) and a modifier replaces the settings of
+#: every printed mesh where they overlap with its own
 ROLE_SETTINGS = {ROLE_BLOCKER: {"anti_overhang_mesh": True},
-                 ROLE_ENFORCER: {"support_mesh": True, "support_mesh_drop_down": True}}
+                 ROLE_ENFORCER: {"support_mesh": True, "support_mesh_drop_down": True},
+                 ROLE_MODIFIER: {"infill_mesh": True}}
 
 
 def group_role(g) -> str:
@@ -1330,11 +1333,12 @@ def parts(doc: Document, only_selected=False, plate=None, bed=None):
 
 
 def role_parts(doc: Document, only_selected=False, plate=None, bed=None):
-    """The support blockers and enforcers of the model, as `parts` gives its parts.
+    """The support blockers, enforcers and modifier volumes of the model, as `parts` gives its parts.
 
     Every one of them carries the settings of its role on its own mesh, above what the group itself
     asks for (see `ROLE_SETTINGS`), and slices with those: a blocker is a volume the support of the
-    print may not enter and an enforcer is a volume that becomes support. Neither is ever exported
+    print may not enter, an enforcer is a volume that becomes support and a modifier hands its own
+    slice settings to every printed part where they overlap. None is ever exported
     or counted as a part, so a print that hangs over a blocker gets no support there and one under
     an enforcer gets it even when support is off in File > Slice. Like `parts`, `plate` and `bed`
     leave out the volumes that stand on another bed."""
@@ -1347,8 +1351,9 @@ def role_parts(doc: Document, only_selected=False, plate=None, bed=None):
     return out
 
 
-#: the cube that 3D Printing > Add Support Blocker and Add Support Enforcer put in the model, in
-#: millimetres: big enough to grab with Move and Scale, small enough to stand on one arm of a part
+#: the cube that 3D Printing > Add Support Blocker, Add Support Enforcer and Add Modifier Volume
+#: put in the model, in millimetres: big enough to grab with Move and Scale, small enough to stand
+#: on one arm of a part
 SUPPORT_VOLUME_MM = 20.0
 
 

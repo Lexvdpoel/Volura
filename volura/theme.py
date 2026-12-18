@@ -73,6 +73,7 @@ COLORS = {
     "collision": ("#c1121f", "#ff5c5c"),      # what two parts have in common (View > Collisions)
     "blocker": ("#d1242f", "#ff6b6b"),         # a support blocker, see 3D Printing
     "enforcer": ("#1a7f37", "#51cf66"),        # a support enforcer, see 3D Printing
+    "modifier": ("#0ca678", "#38d9a9"),        # a modifier volume, see 3D Printing
     "section": ("#7f8b9e", "#9aa5b8"),         # the cut surface of View > Section
     "edge": ("#0d0d0d", "#0d0d0d", "#ffffff"),   # the edges between the faces of the 3D view
 }

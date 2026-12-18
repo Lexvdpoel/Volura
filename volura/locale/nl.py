@@ -2936,18 +2936,26 @@ TRANSLATIONS = {
     'Support': 'Support',
     'Support blocker': 'Supportblokkade',
     'Support enforcer': 'Supportmaker',
+    'Modifier volume': 'Aanpasvolume',
     'Add Support Blocker': 'Supportblokkade toevoegen',
     'Add Support Enforcer': 'Supportmaker toevoegen',
+    'Add Modifier Volume': 'Aanpasvolume toevoegen',
     'A cube that keeps the support of the print out of the space it hangs over; the slicer never prints it':
         'Een blok dat de support van de print buiten de ruimte houdt waar het over hangt; de slicer print het nooit',
     'A cube that becomes support where it touches a part, even when the print has support switched off':
         'Een blok dat support wordt waar het een onderdeel raakt, zelfs als de print support uit heeft',
+    'A cube the parts inside it slice with the settings of their own, e.g. solid plastic around a screw hole':
+        'Een blok waarvan de onderdelen erin slicen met hun eigen instellingen, bijvoorbeeld massief plastic rond een schroefgat',
     'Role': 'Rol',
     '<b>Group ({role})</b>': '<b>Groep ({role})</b>',
     'Part: this group prints. Support blocker: the support of the print may not come in this volume. '
-    'Support enforcer: this volume becomes support, also when the print has support switched off.':
+    'Support enforcer: this volume becomes support, also when the print has support switched off. '
+    'Modifier volume: the parts inside this volume slice with its Slice Settings.':
         'Onderdeel: deze groep print. Supportblokkade: de support van de print mag dit volume niet in. '
-        'Supportmaker: dit volume wordt support, ook als de print support uit heeft.',
+        'Supportmaker: dit volume wordt support, ook als de print support uit heeft. '
+        'Aanpasvolume: de onderdelen in dit volume slicen met de Slice-instellingen hiervan.',
+    'Not printed: the parts inside it slice with its Slice Settings.':
+        'Niet geprint: de onderdelen erin slicen met de Slice-instellingen hiervan.',
     '{role} added. Move or scale it onto the place you mean.':
         '{role} toegevoegd. Verplaats of schaalf hem naar de plek die je bedoelt.',
     'This support volume is no closed volume:\n\n{volumes}\n\nIt blocks no support and becomes no '

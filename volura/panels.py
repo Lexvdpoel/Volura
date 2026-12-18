@@ -450,7 +450,8 @@ class EntityInfoPanel(QWidget):
         roles.setCurrentIndex(max(0, roles.findData(role)))
         roles.setToolTip(tr("Part: this group prints. Support blocker: the support of the print may "
                             "not come in this volume. Support enforcer: this volume becomes support, "
-                            "also when the print has support switched off."))
+                            "also when the print has support switched off. Modifier volume: the "
+                            "parts inside this volume slice with its Slice Settings."))
 
         def retype(i):
             group, value = doc.group(g.id), roles.itemData(i)
@@ -458,6 +459,8 @@ class EntityInfoPanel(QWidget):
                 self._apply(lambda: ops.set_group_role(group, value))
         roles.currentIndexChanged.connect(retype)
         form.addRow(tr("Role"), roles)
+        if role == ops.ROLE_MODIFIER:
+            form.addRow(note(tr("Not printed: the parts inside it slice with its Slice Settings.")))
         bb = g.bbox()
         if bb is None:
             return

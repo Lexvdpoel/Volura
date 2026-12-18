@@ -3456,6 +3456,11 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                                     False,
                                     tr("A cube that becomes support where it touches a part, even "
                                        "when the print has support switched off"))
+        self.a_modifier_volume = A(tr("Add Modifier Volume"),
+                                   lambda checked=False: self.add_modifier_volume(), None, None,
+                                   False,
+                                   tr("A cube the parts inside it slice with the settings of their "
+                                      "own, e.g. solid plastic around a screw hole"))
         self.a_elephant = A(tr("Elephant Foot Chamfer…"),
                             lambda checked=False: self.elephant_foot_chamfer(), None, None, False,
                             tr("A small chamfer along the bottom edges, so the first printed "
@@ -4239,7 +4244,7 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                       self.a_orient_print, self.a_drop, self.a_center, self.a_arrange,
                       self.a_arrange_plates, None,
                       self.a_cutplane, self.a_cut_join, None,
-                      self.a_support_blocker, self.a_support_enforcer,
+                      self.a_support_blocker, self.a_support_enforcer, self.a_modifier_volume,
                       self.a_elephant, self.a_mouse_ears, None,
                       self.a_clearance_test, self.a_overhang_test, self.a_calibration_cube,
                       self.a_bridge_test, self.a_stringing_test, self.a_first_layer_test,

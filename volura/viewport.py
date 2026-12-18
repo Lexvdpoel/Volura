@@ -30,7 +30,8 @@ FRONT = (1.0, 1.0, 1.0)                # the front of a face is white, like Sket
 BACK = (0.64, 0.70, 0.78)              # the back of a face is blue grey
 # the two support volumes of 3D Printing: always in the colour of their role and see-through, so a
 # volume in the model is never mistaken for a part of it (the colours live in theme.py)
-ROLE_COLORS = {ops.ROLE_BLOCKER: "blocker", ops.ROLE_ENFORCER: "enforcer"}
+ROLE_COLORS = {ops.ROLE_BLOCKER: "blocker", ops.ROLE_ENFORCER: "enforcer",
+               ops.ROLE_MODIFIER: "modifier"}
 ROLE_ALPHA = 0.35                      # as translucent as the hidden faces of the model
 
 # The SketchUp background: a light blue grey sky that fades to almost white at the
@@ -115,9 +116,9 @@ def edge_color() -> tuple:
 def _role_of(g):
     """The role a group takes in the print, or None when it is a printed part.
 
-    A support blocker or enforcer is drawn in the see-through colour of its role and is no part of
-    the print: its faces are never counted among its overhangs, thin walls, tight fits or
-    collisions."""
+    A support blocker, enforcer or modifier volume is drawn in the see-through colour of its role
+    and is no part of the print: its faces are never counted among its overhangs, thin walls, tight
+    fits or collisions."""
     role = ops.group_role(g) if g is not None else None
     return role if role in ROLE_COLORS else None
 

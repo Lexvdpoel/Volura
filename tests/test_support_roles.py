@@ -475,7 +475,8 @@ def labels_of(menu):
 def test_the_two_commands_are_in_the_print_tools_menu(win):
     labels = labels_of(win.print_tools_menu)
     assert labels[labels.index("Add Support Blocker") + 1] == "Add Support Enforcer"
-    assert labels[labels.index("Add Support Enforcer") + 1] == "Elephant Foot Chamfer"
+    assert labels[labels.index("Add Support Enforcer") + 1] == "Add Modifier Volume"
+    assert labels[labels.index("Add Modifier Volume") + 1] == "Elephant Foot Chamfer"
 
 
 def test_add_support_blocker_stands_a_cube_against_the_selected_face(win):

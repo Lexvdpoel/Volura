@@ -4425,8 +4425,13 @@ class PrintMixin:
         has support switched off."""
         self._add_support_volume(ops.ROLE_ENFORCER)
 
+    def add_modifier_volume(self):
+        """3D Printing > Add Modifier Volume: a volume the parts inside it slice with its own Slice
+        Settings, starting at 100 % infill so a cube around a screw hole makes that spot solid."""
+        self._add_support_volume(ops.ROLE_MODIFIER)
+
     def _add_support_volume(self, role):
-        """The cube both support commands put in the model: `ops.SUPPORT_VOLUME_MM` millimetres
+        """The cube all three volume commands put in the model: `ops.SUPPORT_VOLUME_MM` millimetres
         wide, against the first selected face - or standing on the middle of the bed when no face is
         selected - as one group with that role, selected so Move and Scale have something to grab at
         once. One undo step takes the whole volume back out of the model."""
@@ -4443,6 +4448,8 @@ class PrintMixin:
                                     f"{name} {self.doc.group_counter}")
         self.doc.group_counter += 1
         ops.set_group_role(g, role)
+        if role == ops.ROLE_MODIFIER:
+            g.meta["mesh_settings"] = {"infill_sparse_density": 100}
         self.doc.active = ROOT
         self.doc.set_selection([("g", g.id, g.id)])
         self.doc.notify()
