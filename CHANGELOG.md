@@ -3,6 +3,34 @@
 What changed in each version of Volura. Downloads are on the
 [releases page](https://github.com/Lexvdpoel/Volura/releases).
 
+## 0.2.101 — 2026-12-18
+
+### New
+- **Bandpass subwoofers.** The speaker dialog has a new cabinet type, *Bandpass*, in three kinds:
+  a 4th order (sealed rear chamber, front port), a 6th order (a port on both chambers) and one
+  whose front chamber opens into a short horn mouth. Leave the alignment on automatic and Volura
+  searches the two chambers, their tunings and their ports for the flattest band, or fill them in
+  yourself; the line under the fields gives the pass band. Curves, summary, cut list, compare, the
+  sketch, the worksheet and the 3D model work as for every other type, and a port longer than its
+  chamber folds into a slot along the wall.
+- **A project box that fits a KiCad board.** In *Project Box…* pick a `.kicad_pcb`: the inside
+  follows the board outline with 1 mm of room, a standoff stands under every mounting hole with the
+  screw its diameter asks for, and the walls get an opening for every connector at the edge of the
+  board (USB, barrel jack, headers, ...), kept below the lip of the lid. KiCad 5 to 8 boards are
+  read directly, arcs and rotated footprints included.
+- **Modifier volumes.** *3D Printing > Add Modifier Volume* puts a box in the model that is not
+  printed: the parts where it overlaps slice with its own Slice Settings from Entity Info - more
+  infill or walls around a screw hole, for example. It starts at 100 % infill.
+- **French cleats** (*Draw > Parts > Home and Desk*): a 45 degree wall rail of 12 or 18 mm with
+  countersunk screw holes - 18 mm matches plywood ripped at 45 degrees - and a hook, a rod for
+  spools and rolls and a bin that hang on it. Every piece prints flat without support.
+- **Bearing blocks** (*Draw > Parts > Mechanical*): a pillow block or a two- or four-hole flange
+  housing for ball bearings 623 to 6205, with a press, snug or loose fit for a printed seat. It
+  prints on its back with the seat open upwards, without support.
+
+### Website
+- The screenshot at the top of volura.dev has some room below it.
+
 ## 0.2.100 — 2026-12-18
 
 ### Website
