@@ -6524,4 +6524,8 @@ TRANSLATIONS = {
     'The picked cutter off the shelf': 'De gekozen frees van de plank',
     'The shelf as it is now, back in the library file':
         'De plank zoals die nu is, terug in het bibliotheekbestand',
+    'This is not a KiCad board file.': 'Dit is geen KiCad-bordbestand.',
+    'The board has no outline on {layer}.': 'Het bord heeft geen omtrek op {layer}.',
+    'the board outline is not closed near ({x:g}, {y:g}).':
+        'de omtrek van het bord is niet dicht bij ({x:g}, {y:g}).',
 }
