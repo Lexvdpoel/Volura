@@ -700,6 +700,9 @@ class Settings:
             self.box3d_board_height = 5.0
         self.box3d_board_height = max(enclosure.BOARD_HEIGHT_MIN,
                                       min(enclosure.BOARD_HEIGHT_MAX, self.box3d_board_height))
+        self.project_box_kicad = str(self.q.value("project_box_kicad", "") or "")
+        if self.project_box_kicad and not os.path.isfile(self.project_box_kicad):
+            self.project_box_kicad = ""      # the file is gone: no board, quietly
         try:
             self.knob_diameter = float(self.q.value("knob_diameter", 30.0))
         except (TypeError, ValueError):
@@ -2195,6 +2198,7 @@ class Settings:
         self.q.setValue("box3d_vents", self.box3d_vents)
         self.q.setValue("box3d_board", self.box3d_board)
         self.q.setValue("box3d_board_height", self.box3d_board_height)
+        self.q.setValue("project_box_kicad", self.project_box_kicad)
         self.q.setValue("knob_diameter", self.knob_diameter)
         self.q.setValue("knob_height", self.knob_height)
         self.q.setValue("knob_grip", self.knob_grip)

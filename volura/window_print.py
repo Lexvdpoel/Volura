@@ -35,7 +35,7 @@ from . import (background, bag_clip, ball_joint, battery_holder, bin_rack, bit_h
                enclosure, face_text, fan_guard, fileio, filament_clip, first_layer_test,
                flow_rate_test, french_cleat, gears, gridfinity, grommet, hex_key_holder, hinge, hinge_place, hose_adapter,
                hose_clamp,
-               joints, knob, label_plate, lamp_shade, lithophane, loft, max_speed_test, ops, paint_split,
+               joints, kicad_board, knob, label_plate, lamp_shade, lithophane, loft, max_speed_test, ops, paint_split,
                part_favourites, pegboard,
                pen_cup, phone_stand, planetary, plant_label, plant_pot, plates,
                pressure_advance_test,
@@ -218,6 +218,7 @@ class PrintMixin:
         self.settings.box3d_vents = int(options.get("vents", 0) or 0)
         self.settings.box3d_board = str(options.get("board", "") or "")
         self.settings.box3d_board_height = float(options.get("board_height", 5.0))
+        self.settings.project_box_kicad = str(options.get("kicad", "") or "")
         self.settings.save()
         made = self.make_project_box_model(options)
         self.setFocus()
@@ -239,6 +240,7 @@ class PrintMixin:
         screws = str(options.get("screws", "") or "")
         vents = int(options.get("vents", 0) or 0)
         board = str(options.get("board", "") or "")
+        kicad = str(options.get("kicad", "") or "")
         board_height = float(options.get("board_height", 5.0))
         bb = doc.model_bbox()
         bx, by, _bz = self.settings.bed_size
@@ -248,7 +250,9 @@ class PrintMixin:
 
         def work(report):
             report(0.1, tr("Building the project box…"))
-            base, lid = enclosure.project_box(**size, screws=screws, vents=vents, board=board,
+            # a KiCad board is read here, off the GUI thread, like the booleans that follow
+            which = kicad_board.read_board(kicad) if kicad else board
+            base, lid = enclosure.project_box(**size, screws=screws, vents=vents, board=which,
                                               board_height=board_height)
             for m in (base, lid):
                 if m.status() != mf.Error.NoError or m.is_empty():

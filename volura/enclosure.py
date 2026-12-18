@@ -30,14 +30,17 @@ down, so the lid never covers them and the air inside the box can change.
 With `board` the floor gets **board standoffs**: one round standoff with a pilot hole under
 every mounting hole of a common circuit board (`BOARDS`), `board_height` millimetres high, so
 the board is screwed down with its parts clear of the floor. The board lies in the middle of
-the box, along its length, or turned a quarter when it only fits that way.
+the box, along its length, or turned a quarter when it only fits that way. `board` is also a
+:class:`kicad_board.Board`, read from a `.kicad_pcb` file: then every hole picks its own screw
+from its diameter and the walls get an **opening** for every connector at the edge of the
+board, sized by :func:`connector_openings` and clamped below the lip of the lid.
 """
 from __future__ import annotations
 
 import manifold3d as mf
 
 from .i18n import tr
-from . import threads
+from . import kicad_board, threads
 
 #: the thinnest wall, floor and lid that still print as more than one line of plastic
 WALL_MIN, FLOOR_MIN, LID_MIN = 0.8, 0.4, 0.4
@@ -77,6 +80,15 @@ BOARDS = {
 }
 #: mm of standoff under a board: the lowest that keeps the pins under it off the floor
 BOARD_HEIGHT_MIN, BOARD_HEIGHT_MAX = 2.0, 30.0
+#: how high the board stands above the floor when nothing else says (mm), as project_box defaults
+BOARD_HEIGHT_DEFAULT = 5.0
+#: the inside height a box around a board is never lower than (mm)
+BOARD_BOX_HEIGHT_MIN = 15.0
+#: mm an opening for a connector is wider than its courtyard at both ends and higher than the
+#: connector, so the housing of the plug finds room in the wall and not only its tip
+OPENING_MARGIN = 1.0
+#: the sides of the box a connector on the board ends up on when the board is turned a quarter
+_TURNED_SIDES = {"left": "bottom", "bottom": "right", "right": "top", "top": "left"}
 
 
 def rounded_rect(length, width, radius) -> mf.CrossSection:
@@ -116,24 +128,147 @@ def _vent_slots(centres, height, z, depth) -> mf.Manifold:
          .translate((x - 0.5 * VENT_WIDTH, -0.5 * depth, z)) for x in centres], mf.OpType.Add)
 
 
+def _screw_for(diameter) -> float:
+    """The nominal screw diameter for a mounting hole of `diameter`: a hole of at most 2.4 mm
+    takes an M2, of at most 2.9 an M2.5, of at most 3.5 an M3 and a bigger one an M4."""
+    for limit, nominal in ((2.4, 2.0), (2.9, 2.5), (3.5, 3.0)):
+        if diameter <= limit:
+            return nominal
+    return 4.0
+
+
+def _board_holes(board) -> tuple:
+    """(width, height, holes) of a board: `holes` are (x, y, nominal) in the frame of the
+    board, the nominal the screw that goes through the hole. A board of `BOARDS` takes the one
+    screw of its entry; a :class:`kicad_board.Board` picks the screw for every hole from the
+    hole's own diameter. A name that is not in `BOARDS` is refused with a ValueError."""
+    if not isinstance(board, str):
+        bl, bw = board.size
+        return float(bl), float(bw), [(x, y, _screw_for(d)) for x, y, d in board.holes]
+    if board not in BOARDS:
+        raise ValueError(tr("unknown board {board}").format(board=board))
+    bl, bw, holes, screw = BOARDS[board]
+    nominal = float(screw[1:])
+    return bl, bw, [(x, y, nominal) for x, y in holes]
+
+
 def board_places(board, length, width) -> list:
     """The mounting holes of `board` in a box of `length` by `width` inside, centred on the origin.
 
-    The board lies in the middle along the length of the box, or turned a quarter when only
-    that way fits; a board that fits neither way, or one that is not in `BOARDS`, is refused
-    with a ValueError.
+    `board` is a name of `BOARDS` or a :class:`kicad_board.Board`. The board lies in the middle
+    along the length of the box, or turned a quarter when only that way fits; a board that fits
+    neither way, or one that is not in `BOARDS`, is refused with a ValueError.
     """
-    if board not in BOARDS:
-        raise ValueError(tr("unknown board {board}").format(board=board))
-    bl, bw, holes, _screw = BOARDS[board]
+    bl, bw, holes = _board_holes(board)
     L, W = float(length), float(width)
     if bl <= L and bw <= W:
-        return [(x - 0.5 * bl, y - 0.5 * bw) for x, y in holes]
+        return [(x - 0.5 * bl, y - 0.5 * bw) for x, y, _n in holes]
     if bw <= L and bl <= W:
         # a quarter turn: the length of the board along the width of the box
-        return [(0.5 * bw - y, x - 0.5 * bl) for x, y in holes]
-    raise ValueError(tr("The {board} ({l:g} x {w:g} mm) does not fit in this box.")
-                     .format(board=board, l=bl, w=bw))
+        return [(0.5 * bw - y, x - 0.5 * bl) for x, y, _n in holes]
+    if isinstance(board, str):
+        raise ValueError(tr("The {board} ({l:g} x {w:g} mm) does not fit in this box.")
+                         .format(board=board, l=bl, w=bw))
+    raise ValueError(tr("The board ({l:g} x {w:g} mm) does not fit in this box.")
+                     .format(l=bl, w=bw))
+
+
+def board_box_size(board, gap=1.0, height=None) -> dict:
+    """The inside of the box a board needs, as a dict of length, width and height in mm.
+
+    `board` is a :class:`kicad_board.Board` or a name of `BOARDS`. The board lies flat with
+    `gap` millimetres of room on every side, so the length and the width are the board plus
+    twice the gap. The height, when it is not given, is the standoffs
+    (:data:`BOARD_HEIGHT_DEFAULT` millimetres) plus the board with its thickness plus the
+    tallest connector at its edge, with 5 mm of room above; it is never lower than
+    :data:`BOARD_BOX_HEIGHT_MIN` millimetres.
+    """
+    if isinstance(board, str):
+        if board not in BOARDS:
+            raise ValueError(tr("unknown board {board}").format(board=board))
+        bl, bw = BOARDS[board][0], BOARDS[board][1]
+        thickness, tallest = kicad_board.THICKNESS_DEFAULT, 0.0
+    else:
+        bl, bw = board.size
+        thickness = board.thickness
+        tallest = max([con.z_top for con in board.connectors] or [0.0])
+    if height is None:
+        height = max(BOARD_BOX_HEIGHT_MIN,
+                     BOARD_HEIGHT_DEFAULT + thickness + max(tallest, 0.0) + 5.0)
+    return {"length": bl + 2.0 * float(gap), "width": bw + 2.0 * float(gap),
+            "height": float(height)}
+
+
+def _connector_ends(con, bl, bw, m=OPENING_MARGIN) -> list:
+    """The two points of the courtyard of a connector on its side of the board, `m`
+    millimetres past each end, in the frame of the board."""
+    if con.side == "left":
+        return [(0.0, con.start - m), (0.0, con.end + m)]
+    if con.side == "right":
+        return [(bl, con.start - m), (bl, con.end + m)]
+    if con.side == "bottom":
+        return [(con.start - m, 0.0), (con.end + m, 0.0)]
+    return [(con.start - m, bw), (con.end + m, bw)]
+
+
+def connector_openings(board, length, width, board_height, floor, gap=1.0,
+                       wall=2.0, lip=3.0, height=None) -> list:
+    """The openings the edge connectors of a :class:`kicad_board.Board` need in the walls of
+    the box, one box-shaped cut per connector, as a dict each.
+
+    The board is centred in the box, or turned a quarter when only that way fits, so `gap`
+    (the room between the board and the wall) sets no position here; it is there because the
+    box is sized around the board with it. Every dict holds the side of the box the cut goes
+    through, the bounds of the cut (`x0`, `x1`, `y0`, `y1`, `z0`, `z1`), the `kind` of the
+    connector and a `note`: "" or the text that the opening was lowered to stay under the lid.
+
+    The cut runs along the side of the connector from `OPENING_MARGIN` before its start to as
+    far past its end, and from the top of the board (a connector on the back of it, from below
+    the board up to it) up to the height of its opening and `OPENING_MARGIN` more, and through the wall of `wall` millimetres
+    plus 1 mm on both sides. When the opening would reach above where the lip of the lid comes
+    down - `height` and `lip` say where that is - it is clamped below the lip and the `note`
+    says so; with `height` None nothing is clamped.
+    """
+    bl, bw = float(board.size[0]), float(board.size[1])
+    L, W = float(length), float(width)
+    if bl <= L and bw <= W:
+        turn = False
+    elif bw <= L and bl <= W:
+        turn = True
+    else:
+        raise ValueError(tr("The board ({l:g} x {w:g} mm) does not fit in this box.")
+                         .format(l=bl, w=bw))
+    t, f, bh = float(wall), float(floor), float(board_height)
+    top = None if height is None else f + float(height) - float(lip)
+    out = []
+    for con in board.connectors:
+        side = _TURNED_SIDES[con.side] if turn else con.side
+        # the two ends of the courtyard, mapped to the box the way the holes are
+        ends = [(0.5 * bw - y, x - 0.5 * bl) if turn else (x - 0.5 * bl, y - 0.5 * bw)
+                for x, y in _connector_ends(con, bl, bw)]
+        if side in ("left", "right"):
+            y0, y1 = sorted(e[1] for e in ends)
+            x0, x1 = ((-(0.5 * L + t) - 1.0, -(0.5 * L) + 1.0) if side == "left"
+                      else (0.5 * L - 1.0, 0.5 * L + t + 1.0))
+        else:
+            x0, x1 = sorted(e[0] for e in ends)
+            y0, y1 = ((-(0.5 * W + t) - 1.0, -(0.5 * W) + 1.0) if side == "bottom"
+                      else (0.5 * W - 1.0, 0.5 * W + t + 1.0))
+        if con.z_top >= 0.0:                     # the connector stands over the board
+            z0 = f + bh + board.thickness - 0.5
+            z1 = z0 + con.z_top + 0.5 + OPENING_MARGIN
+        else:                                    # it hangs below the board, on its back
+            z0 = max(f, f + bh - abs(con.z_top))
+            z1 = f + bh
+        note = ""
+        if top is not None and z1 > top:
+            z1, note = top, tr("the {kind} opening was lowered to stay under the lid") \
+                .format(kind=con.kind if con.kind != "other" else con.ref)
+        if z1 <= z0:                             # no room left under the lid at all
+            continue
+        out.append({"side": side, "x0": x0, "x1": x1, "y0": y0, "y1": y1,
+                    "z0": z0, "z1": z1, "kind": con.kind, "note": note})
+    return out
 
 
 def project_box(length=80, width=50, height=30, wall=2.0, floor=2.0, radius=3.0,
@@ -153,7 +288,9 @@ def project_box(length=80, width=50, height=30, wall=2.0, floor=2.0, radius=3.0,
     base gets a round post in every inside corner and the lid a clearance hole above it.
     `vents` is the number of slots cut through each of the two long walls, 0 for a box with
     closed walls. `board` is None or "" for an empty floor, or one of `BOARDS`: then a standoff
-    of `board_height` millimetres with a pilot hole stands under every mounting hole of it.
+    of `board_height` millimetres with a pilot hole stands under every mounting hole of it. It
+    is also a :class:`kicad_board.Board`: then every hole picks its screw from its own
+    diameter and the walls get an opening for every connector at the edge of the board.
 
     Both parts stand on `z = 0` and are centred on the origin in plan. The base is the tray
     with its open top up; the lid is flipped for printing, so its flat top lies on the bed
@@ -189,7 +326,7 @@ def project_box(length=80, width=50, height=30, wall=2.0, floor=2.0, radius=3.0,
     post_d = POST_OVER_SCREW * nominal
     if size and post_d > 0.5 * min(L, W):
         raise ValueError(tr("The screw posts do not fit in this box."))
-    board = str(board or "").strip()
+    board = board if not isinstance(board, str) else str(board or "").strip()
     places = board_places(board, L, W) if board else []
     board_h = float(board_height)
     if places and not (BOARD_HEIGHT_MIN <= board_h <= BOARD_HEIGHT_MAX and board_h < H):
@@ -221,11 +358,27 @@ def project_box(length=80, width=50, height=30, wall=2.0, floor=2.0, radius=3.0,
 
     if places:
         # a standoff under every mounting hole of the board, as wide as a corner post for the
-        # same screw and with the same pilot hole, so a self-tapping screw holds the board
-        b_nominal = float(BOARDS[board][3][1:])
-        base = base + _cylinders(places, board_h, 0.5 * POST_OVER_SCREW * b_nominal, f) \
-            - _cylinders(places, board_h + 1.0, 0.5 * PILOT_OVER_SCREW * b_nominal,
-                         f + min(POST_FLOOR, 0.5 * board_h))
+        # same screw and with the same pilot hole, so a self-tapping screw holds the board; a
+        # KiCad board picks the screw of every hole from the hole itself
+        specs = _board_holes(board)[2]
+        posts = mf.Manifold.batch_boolean(
+            [mf.Manifold.cylinder(board_h, 0.5 * POST_OVER_SCREW * n, 0.5 * POST_OVER_SCREW * n,
+                                  SEGMENTS).translate((x, y, f))
+             for (x, y), (_hx, _hy, n) in zip(places, specs)], mf.OpType.Add)
+        pilots = mf.Manifold.batch_boolean(
+            [mf.Manifold.cylinder(board_h + 1.0, 0.5 * PILOT_OVER_SCREW * n,
+                                  0.5 * PILOT_OVER_SCREW * n, SEGMENTS)
+             .translate((x, y, f + min(POST_FLOOR, 0.5 * board_h)))
+             for (x, y), (_hx, _hy, n) in zip(places, specs)], mf.OpType.Add)
+        base = base + posts - pilots
+
+    if isinstance(board, kicad_board.Board):
+        # an opening through the wall for every connector at the edge of the board, kept
+        # below the lip of the lid
+        for op in connector_openings(board, L, W, board_h, f, wall=t, lip=lip_h, height=H):
+            base = base - mf.Manifold.cube([op["x1"] - op["x0"], op["y1"] - op["y0"],
+                                            op["z1"] - op["z0"]]) \
+                .translate((op["x0"], op["y0"], op["z0"]))
 
     # the vent slots go straight through both long walls, so the air in the box can change;
     # they stop where the lip of the lid comes down, and the lid itself is not touched

@@ -268,8 +268,10 @@ gets for free.
   vertical slots through them, evenly spaced and centred, so the air inside the box can
   change. Pick a circuit board (Arduino Uno or Mega, Raspberry Pi 4 / 5, Zero or Pico) and the
   floor gets a standoff with a pilot hole under every mounting hole of it, the board in the
-  middle of the box. Base and lid land side by side on the bed, the lid flipped over so both print
-  without support
+  middle of the box; the **KiCad board…** button takes a .kicad_pcb file instead and the box
+  then fits that board: the inside is the board with a gap on every side, standoffs under its
+  mounting holes and openings in the walls for its edge connectors. Base and lid land side by
+  side on the bed, the lid flipped over so both print without support
 - **Knob** (Draw > Parts): a printable thumb knob that turns on a bolt or a shaft: the
   diameter and the height, the grip of the rim (knurled ribs, rounded lobes or smooth) and the
   mount (a hexagonal pocket for a nut, a counterbore for the head of a socket head bolt, or a

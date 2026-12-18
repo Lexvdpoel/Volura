@@ -26,8 +26,8 @@ from . import (bag_clip, ball_joint, battery_holder, bin_rack, bit_holder, brack
                cable_chain, cable_clip, cable_comb, cable_gland, cable_winder, card_holder, coaster,
                cookie_cutter, desk_hook, door_wedge, drawer_organizer, enclosure, face_text,
                fan_guard, filament_clip, fonts, french_cleat, gears, gridfinity, grommet,
-               hex_key_holder,
-               hinge, hinge_place, hose_adapter, hose_clamp, knob, label_plate, lamp_shade, lithophane, loft, pegboard, pen_cup,
+               hex_key_holder, hinge, hinge_place, hose_adapter, hose_clamp, kicad_board, knob,
+               label_plate, lamp_shade, lithophane, loft, pegboard, pen_cup,
                phone_stand, planetary, plant_label, plant_pot, pulley, qr, screw_jar, snap_fit,
                soap_dish, spool_adapter, spring, standoff, storage_bin, text3d, theme, threads,
                tie_mount, vector_import, wall_hook)
@@ -452,7 +452,9 @@ class ProjectBoxDialog(QDialog):
     this printer already proved. With a screw size the base also gets a post in every corner
     with a pilot hole, and the lid a hole above it; with vent slots the two long walls get
     slots through them, so the air inside can change. The other values come from Settings and
-    are remembered.
+    are remembered. The **KiCad board…** button takes the board from a `.kicad_pcb` file: the
+    combo shows its file name, the inside is sized around it and a line under the fields says
+    what the board holds; the path is remembered like the other values.
     """
 
     def __init__(self, win):
@@ -514,23 +516,92 @@ class ProjectBoxDialog(QDialog):
         lay.addRow(tr("Screws"), self.screws)
         lay.addRow(tr("Vent slots"), self.vents)
         self.board = QComboBox()
+        self.info = QLabel()
+        self.info.setWordWrap(True)
         self.board.addItem(tr("None"), "")
         for name in enclosure.BOARDS:
             self.board.addItem(name, name)
         self.board.setCurrentIndex(max(0, self.board.findData(s.box3d_board)))
         self.board.setToolTip(tr("Standoffs on the floor under the mounting holes of this "
                                  "board, so it is screwed down"))
+        self.kicad_boards = {}                # the .kicad_pcb files picked here, by path
+        remembered = str(s.project_box_kicad or "")
+        if remembered:
+            try:
+                self.kicad_boards[remembered] = kicad_board.read_board(remembered)
+            except ValueError:
+                self.kicad_boards.clear()     # the file is gone or broken: no board
+        for path in self.kicad_boards:
+            self.board.addItem(os.path.basename(path), path)
+        if remembered in self.kicad_boards:
+            self.board.setCurrentIndex(self.board.findData(remembered))
+            self.info.setText(self._kicad_summary(remembered))
+        self.kicad = QPushButton(tr("KiCad board…"))
+        self.kicad.setToolTip(tr("Take the board from a .kicad_pcb file: the box is then sized "
+                                 "around it, with a standoff under every mounting hole and an "
+                                 "opening in the wall for every connector at its edge"))
+        row = QWidget()
+        row_lay = QHBoxLayout(row)
+        row_lay.setContentsMargins(0, 0, 0, 0)
+        row_lay.addWidget(self.board)
+        row_lay.addWidget(self.kicad)
+        self.board.currentIndexChanged.connect(self._board_changed)
+        self.kicad.clicked.connect(self._pick_kicad)
         self.board_height = spin(enclosure.BOARD_HEIGHT_MIN, enclosure.BOARD_HEIGHT_MAX,
                                  s.box3d_board_height)
         self.board_height.setToolTip(tr("How high the board stands above the floor"))
-        lay.addRow(tr("Circuit board"), self.board)
+        lay.addRow(tr("Circuit board"), row)
         lay.addRow(tr("Board standoffs"), self.board_height)
+        lay.addRow(self.info)
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         bb.accepted.connect(self.accept)
         bb.rejected.connect(self.reject)
         lay.addRow(bb)
 
+    def _kicad_summary(self, path) -> str:
+        """One line about a KiCad board: its size, its mounting holes and its edge connectors."""
+        board = self.kicad_boards[path]
+        return tr("{name}: {w:g} × {h:g} mm, {holes} mounting holes, {conn} connectors at the edge") \
+            .format(name=os.path.basename(path), w=board.size[0], h=board.size[1],
+                    holes=len(board.holes), conn=len(board.connectors))
+
+    def _pick_kicad(self):
+        """The "KiCad board…" button: read the .kicad_pcb file the user picks and size the box
+        around it; a file that is no board says why, in the line under the fields."""
+        path, _filter = QFileDialog.getOpenFileName(self, tr("KiCad board"), "",
+                                                    tr("KiCad boards") + " (*.kicad_pcb)")
+        if not path:
+            return
+        try:
+            board = kicad_board.read_board(path)
+        except ValueError as exc:
+            self.info.setStyleSheet(f"color: {theme.color('warn')};")
+            self.info.setText("<i>" + str(exc) + "</i>")
+            return
+        self.info.setStyleSheet("")
+        self.kicad_boards[path] = board
+        if self.board.findData(path) < 0:
+            self.board.addItem(os.path.basename(path), path)
+        self.board.setCurrentIndex(self.board.findData(path))
+        self.info.setText(self._kicad_summary(path))
+        size = enclosure.board_box_size(board)
+        self.length.setValue(size["length"])
+        self.width.setValue(size["width"])
+        self.height.setValue(size["height"])
+
+    def _board_changed(self, *_):
+        """The line under the fields belongs to the KiCad board; it goes with any other choice."""
+        path = str(self.board.currentData() or "")
+        if path not in self.kicad_boards:
+            self.info.setText("")
+            self.info.setStyleSheet("")
+        else:
+            self.info.setStyleSheet("")
+            self.info.setText(self._kicad_summary(path))
+
     def options(self) -> dict:
+        data = str(self.board.currentData() or "")
+        kicad = data if data in self.kicad_boards else ""
         return {"length": round(self.length.value(), 6),
                 "width": round(self.width.value(), 6),
                 "height": round(self.height.value(), 6),
@@ -542,8 +613,9 @@ class ProjectBoxDialog(QDialog):
                 "clearance": round(self.clearance.value(), 6),
                 "screws": str(self.screws.currentData() or ""),
                 "vents": int(self.vents.value()),
-                "board": str(self.board.currentData() or ""),
-                "board_height": round(self.board_height.value(), 6)}
+                "board": "" if kicad else data,
+                "board_height": round(self.board_height.value(), 6),
+                "kicad": kicad}
 
 
 class KnobDialog(QDialog):
