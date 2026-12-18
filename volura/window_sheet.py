@@ -21,9 +21,9 @@ import numpy as np
 from PySide6.QtWidgets import QDialog
 
 from . import (background, boxgen, cam, collisions, dxf, errors, gcode, gcode_mill, gears,
-               linking, nesting, ops, sheet3d, sheet_image, sheettools, speaker_box,
-               speaker_dialogs, speaker_horn, speaker_hornload, speaker_schematic, speaker_top,
-               svg, vector_export)
+               linking, nesting, ops, sheet3d, sheet_image, sheettools, speaker_bandpass,
+               speaker_bandpass_cab, speaker_box, speaker_dialogs, speaker_horn,
+               speaker_hornload, speaker_schematic, speaker_top, svg, vector_export)
 from .brep import Entities
 from .i18n import tr, tr_noop, trn
 from .icons import icon
@@ -65,7 +65,7 @@ SPEAKER_CLASH_COLOR = "#c62828"
 SPEAKER_DUMMY_TOL = 0.5
 
 
-def _speaker_source(design):
+def _speaker_source(design, alignment: str = "automatic"):
     """The module a design belongs to and the design its panels, drawing and volumes come from.
 
     A cabinet is drawn from the box it is really built as - the port may have been refused -
@@ -73,7 +73,8 @@ def _speaker_source(design):
     itself and the search behind it is done only once. A top builds the same way: its box is
     aligned by ``speaker_top`` itself, on every call, so the design is handed on as it is. A
     horn-loaded top comes back with the alignment it settled on, so its panels, its flare and
-    its printed waveguide all follow the horn that is really built.
+    its printed waveguide all follow the horn that is really built. A bandpass is drawn from the
+    two chambers its rules fill in, so the design it asks for is the one that is built.
     """
     if isinstance(design, speaker_horn.Design):
         return speaker_horn, design
@@ -81,6 +82,8 @@ def _speaker_source(design):
         return speaker_top, design
     if isinstance(design, speaker_hornload.Design):
         return speaker_hornload, speaker_hornload.built_design(design)
+    if isinstance(design, speaker_bandpass.Design):
+        return speaker_bandpass_cab, speaker_dialogs.bandpass_built(design, alignment)
     return speaker_box, speaker_box.built_design(design)
 
 
@@ -402,8 +405,9 @@ class SheetMixin:
         def work(report):
             report(0.05, tr("Building the speaker cabinet…"))
             design = speaker_dialogs.design_from_options(options)
-            mod, geom = _speaker_source(design)
-            cab = mod.cabinet(design)
+            mod, geom = _speaker_source(design, options.get("bp_alignment", "automatic"))
+            # a bandpass leaves its chambers at 0 until its rules fill them in: build from that
+            cab = mod.cabinet(geom if mod is speaker_bandpass_cab else design)
             report(0.45, tr("Drawing the panels…"))
             drawing = mod.cabinet_drawing(
                 geom, layer=layer, label_layer=label_layer,
@@ -490,8 +494,9 @@ class SheetMixin:
         def work(report):
             report(0.05, tr("Building the speaker cabinet…"))
             design = speaker_dialogs.design_from_options(options)
-            mod, geom = _speaker_source(design)
-            cab = mod.cabinet(design)
+            mod, geom = _speaker_source(design, options.get("bp_alignment", "automatic"))
+            # a bandpass leaves its chambers at 0 until its rules fill them in: build from that
+            cab = mod.cabinet(geom if mod is speaker_bandpass_cab else design)
             panels = mod.design_panels(geom)
             report(0.25, tr("Building the panels…"))
             manifolds = mod.cabinet_manifolds(geom)
@@ -511,6 +516,12 @@ class SheetMixin:
                 trim = _speaker_trim(panels, moved, ("front", "iso"))
                 drivers = _speaker_group_names(
                     _speaker_solids(speaker_box.driver_solids(geom, cab), shift, trim=trim))
+            elif mod is speaker_bandpass_cab:
+                # the drivers and the ducts of the two ports of a bandpass stand in the chambers
+                # of its own cabinet, so nothing has to be trimmed off them
+                report(0.55, tr("Placing the drivers…"))
+                drivers = _speaker_group_names(
+                    _speaker_solids(mod.driver_solids(geom), shift))
             elif mod in (speaker_top, speaker_hornload):
                 # the midbass of a horn-loaded top stands on the throat plate inside the cabinet
                 # instead of on the front, so that panel has to come off its dummy as well

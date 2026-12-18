@@ -5820,6 +5820,60 @@ TRANSLATIONS = {
         'De voorkamer is maar {h} mm hoog, maar deze luidspreker is {d} mm diep: hij kan niet '
         'omhoog uit zijn zitting door het deksel, maak de voorkamer hoger.',
 
+    # the bandpass as a cabinet type in the speaker dialog
+    # (volura/speaker_dialogs.py)
+    'Bandpass': 'Bandpass',
+    '4th order': '4e orde',
+    '6th order': '6e orde',
+    'With horn mouth': 'Met hoornmond',
+    'Rear volume': 'Volume achterkamer',
+    'Front volume': 'Volume voorkamer',
+    'Rear tuning': 'Afstemming achterkamer',
+    'Front tuning': 'Afstemming voorkamer',
+    'Rear port area': 'Oppervlak achterste poort',
+    'Horn mouth': 'Hoornmond',
+    'Pass band': 'Bandbreedte',
+    'Port of the {chamber}': 'Poort van de {chamber}',
+    '{a} cm2, {l} mm long': '{a} cm2, {l} mm lang',
+    '{lo} - {hi} Hz': '{lo} - {hi} Hz',
+    'The pass band is {lo} - {hi} Hz, and the level moves {r} dB over it.':
+        'De band loopt van {lo} tot {hi} Hz, en het niveau loopt {r} dB over die band.',
+    'A 4th order has a sealed rear chamber and radiates through its front port alone; a 6th '
+    'order has a second, lower port behind the cone and stops a little deeper for it; with a '
+    'horn mouth the front chamber opens into a short duct instead':
+        'Een 4e orde heeft een afgesloten achterkamer en straalt alleen door zijn voorste poort; '
+        'een 6e orde heeft achter de kegel nog een tweede, lager afgestemde poort en zakt daardoor '
+        'dieper door; met hoornmond opent de voorkamer in een kort kanaal in plaats van in een '
+        'poort',
+    'The chamber behind the cone: it sets the low end of the band, so the more air it has the '
+    'lower the box goes':
+        'De kamer achter de kegel: die bepaalt de onderkant van de band, dus hoe meer lucht hij '
+        'heeft hoe lager de kast komt',
+    'The small stiff chamber in front of the cone that its port pushes against; it is the top of '
+    'the band':
+        'De kleine starre kamer voor de kegel waar zijn poort tegenaan duwt; die bepaalt de '
+        'bovenkant van de band',
+    'The note the front chamber and its port ring at; it decides how high the band goes':
+        'De toon waarop de voorkamer met zijn poort klinkt; die bepaalt hoe hoog de band komt',
+    'The note of the rear port of a 6th order; it is tuned under the front one, which is what '
+    'lets the box stop deeper':
+        'De toon van de achterste poort van een 6e orde; die wordt lager afgestemd dan de '
+        'voorste, en dat is wat de kast dieper laat doorgaan',
+    'The area of the mouth of the front port; 0 takes the area the speed of the air in it asks '
+    'for':
+        'Het oppervlak van de monding van de voorste poort; 0 neemt het oppervlak dat de snelheid '
+        'van de lucht daarin vraagt',
+    'The area of the mouth of the rear port of a 6th order':
+        'Het oppervlak van de monding van de achterste poort van een 6e orde',
+    'The length of the duct of the horn mouth, from its throat to the room':
+        'De lengte van het kanaal van de hoornmond, van zijn keel tot de kamer',
+    'The area the duct of the horn mouth opens into':
+        'Het oppervlak waar het kanaal van de hoornmond in opent',
+    'Volura searches the two chambers, their tunings and their ports that give the flattest '
+    'band; you can also fill them in yourself':
+        'Volura zoekt de twee kamers, hun afstemming en hun poorten die de vlakste band geven; je '
+        'mag ze ook zelf invullen',
+
     # the air the cabinet is calculated in, the mass on the cone and the cable to the
     # amplifier (volura/speaker_air.py and the tabs of the speaker dialog)
     'Room and cable': 'Ruimte en kabel',

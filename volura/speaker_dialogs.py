@@ -37,8 +37,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
 
 from . import (background, cabinet_hardware, horn_flow_run as hfr, port_flow_run as pfr,
                port_flow_window,
-               speaker_air as sa, speaker_array as sarr, speaker_box as sb, speaker_baffle,
-               speaker_build,
+               speaker_air as sa, speaker_array as sarr, speaker_bandpass as bp,
+               speaker_bandpass_cab as bpc, speaker_box as sb, speaker_baffle, speaker_build,
                speaker_dsp as sdsp, speaker_horn as sh, speaker_hornload as shl, speaker_kit,
                speaker_measure as smeas, speaker_modes as sm, speaker_optimize,
                speaker_schematic, speaker_sketch, speaker_top as st, theme)
@@ -96,6 +96,11 @@ TOP_GRAPHS = ("spl", "max_spl", "baffle_db", "phase_deg", "delay_ms", "impedance
 HORN_GRAPHS = ("spl", "max_spl", "excursion_mm", "port_ms", "phase_deg", "delay_ms",
                "impedance")
 
+#: of these the curves a bandpass subwoofer has: its two chambers are worked out as a lumped
+#: circuit, which knows the cone, the port and the impedance, but carries neither a maximum of
+#: its own nor a phase or a group delay
+BANDPASS_GRAPHS = ("spl", "excursion_mm", "port_ms", "impedance")
+
 #: the graphs that show more than one curve: the key of the curve in the response, the word of
 #: its legend, its colour, and whether it has an axis of its own at the right; the current of an
 #: amplifier is two powers of ten below the watts that go with it and would be a flat line on the
@@ -135,6 +140,13 @@ HORN_BOXES = {"front_horn": "front", "tapped_horn": "tapped"}
 TOP_BOX = "top"
 #: the cabinet type of a horn-loaded top: a midbass on a straight horn, horn driver on top
 HORN_TOP_BOX = "hl_top"
+#: the cabinet type of a bandpass subwoofer: the cone between two chambers, each with a port
+BANDPASS_BOX = "bandpass"
+
+#: the three bandpass alignments, as the dialog names them; the identifiers are those of
+#: ``speaker_bandpass.KINDS`` and stay as they are
+BANDPASS_KINDS = (("4th", tr("4th order")), ("6th", tr("6th order")),
+                  ("horn", tr("With horn mouth")))
 
 
 def is_horn(kind) -> bool:
@@ -152,12 +164,23 @@ def is_horn_top(kind) -> bool:
     return str(kind) == HORN_TOP_BOX
 
 
-#: the choices of the cabinet type combo: the two boxes of part 1, the two horns and the top
+def is_bandpass(kind) -> bool:
+    """Is this cabinet type the bandpass subwoofer?"""
+    return str(kind) == BANDPASS_BOX
+
+
+#: the words of the three bandpass alignments, as the summary and the Compare page show them
+BANDPASS_LABELS = dict(BANDPASS_KINDS)
+
+
+#: the choices of the cabinet type combo: the two boxes of part 1, the two horns, the two tops
+#: and the bandpass subwoofer
 BOX_CHOICES = (tuple((key, str(sb.BOX_LABELS[key])) for key in sb.BOX_TYPES)
                + tuple((box, tr("{h} horn").format(h=str(sh.HORN_LABELS[kind])))
                        for box, kind in HORN_BOXES.items())
                + ((TOP_BOX, tr("Top (two-way)")),)
-               + ((HORN_TOP_BOX, tr("Top (horn-loaded)")),))
+               + ((HORN_TOP_BOX, tr("Top (horn-loaded)")),)
+               + ((BANDPASS_BOX, tr("Bandpass")),))
 
 #: the number boxes: field, default, lowest, highest and the step of the wheel
 FIELDS = {"count": (1, 1, 4, 1),
@@ -212,6 +235,16 @@ FIELDS = {"count": (1, 1, 4, 1),
           "hl_length": (shl.LENGTH_DEFAULT, 0.0, shl.LENGTH_MAX, 10.0),
           "hl_vtc": (0.0, 0.0, 500.0, 0.5),
           "hl_vrc": (0.0, 0.0, 500.0, 0.5),
+          # the two chambers of a bandpass subwoofer and their ports; 0 in a volume, a tuning or
+          # an area is the value the rules of `speaker_bandpass` fill in from the driver
+          "bp_vr": (0.0, 0.0, 600.0, 1.0),
+          "bp_vf": (0.0, 0.0, 300.0, 0.5),
+          "bp_fb": (0.0, 0.0, 200.0, 0.5),
+          "bp_fr": (0.0, 0.0, 200.0, 0.5),
+          "bp_af": (0.0, 0.0, 200000.0, 100.0),
+          "bp_ar": (0.0, 0.0, 200000.0, 100.0),
+          "bp_length": (0.0, 0.0, 2000.0, 10.0),
+          "bp_mouth": (0.0, 0.0, 500000.0, 100.0),
           "bed_w": (st.BED_DEFAULT[0], 10.0, 4000.0, 5.0),
           "bed_d": (st.BED_DEFAULT[1], 10.0, 4000.0, 5.0),
           "bed_h": (st.BED_DEFAULT[2], 10.0, 4000.0, 5.0),
@@ -247,6 +280,13 @@ CHOICES = {"wiring": ("parallel", (("parallel", tr("parallel")), ("series", tr("
            # the midbass horn of a horn-loaded top has alignments of its own
            "hl_alignment": ("automatic", tuple((key, str(shl.ALIGN_LABELS[key]))
                                                for key in shl.ALIGNS)),
+           # the alignment of a bandpass subwoofer: a sealed or a vented rear chamber, or a
+           # horn mouth instead of the front port
+           "bp_kind": ("4th", BANDPASS_KINDS),
+           # and whether its chambers are the ones the fields say or the flattest band Volura
+           # can find over what they left at 0
+           "bp_alignment": ("automatic", (("automatic", tr("Automatic")),
+                                          ("manual", tr("Manual")))),
            "joints": ("butt", JOINT_CHOICES),
            "material": ("birch", tuple((key, str(sb.MATERIAL_LABELS[key]))
                                        for key in sb.MATERIALS)),
@@ -315,13 +355,14 @@ NUMBER_BOXES = ("count", "qtc", "vb", "fb", "thickness", "lock_width", "lock_hei
                 "th_h", "th_v", "f_ctrl", "wg_length", "wg_roll", "fx", "pad", "cd_offset",
                 "wire", "crest",
                 "hl_fc", "hl_compression", "hl_length", "hl_vtc", "hl_vrc",
+                "bp_vr", "bp_vf", "bp_fb", "bp_fr", "bp_af", "bp_ar", "bp_length", "bp_mouth",
                 "bed_w", "bed_d", "bed_h", "edge_r", "recess",
                 "air_temp", "air_hum", "air_press", "added_mass", "distance_m", "cable_len",
                 "cable_mm2", "arr_n", "arr_spacing", "arr_target")
-CHOICE_BOXES = ("wiring", "isobaric", "kind", "box", "alignment", "hl_alignment", "joints",
-                "material", "shape", "port_kind", "port_side", "pr_side", "flare", "hl_flare",
-                "space", "cabinet_space", "top_box", "order", "wg_joint", "edge",
-                "core", "cap_type", "arr_layout", "kit_sheet")
+CHOICE_BOXES = ("wiring", "isobaric", "kind", "box", "alignment", "hl_alignment", "bp_kind",
+                "bp_alignment", "joints", "material", "shape", "port_kind", "port_side",
+                "pr_side", "flare", "hl_flare", "space", "cabinet_space", "top_box", "order",
+                "wg_joint", "edge", "core", "cap_type", "arr_layout", "kit_sheet")
 
 
 #: the blocks of the chain, in the words of the page; the kinds themselves are those of
@@ -837,6 +878,33 @@ def _hl_top_design(o: dict, driver) -> shl.Design:
                       recess=o.get("recess", 0.0))
 
 
+def _bandpass_design(o: dict, driver) -> bp.Design:
+    """The Design of a bandpass subwoofer from the options dict.
+
+    The dialog asks the areas of the ports in cm2 and the area of the horn mouth in cm2, while
+    the Design wants m2 of **one** of them; a volume, a tuning or an area of 0 is left for the
+    rules of ``speaker_bandpass``, which fill it in from the driver, and ``align`` may then
+    search it. The count, the wiring, the power and the room are those the other types have.
+    """
+    def area(key: str) -> float:
+        return _value(o.get(key), 0.0) / 1e4
+
+    return bp.Design(driver.with_qts(),
+                     kind=str(o.get("bp_kind", "4th")),
+                     count=o.get("count", 1),
+                     wiring=o.get("wiring", "parallel"),
+                     vr=_value(o.get("bp_vr"), 0.0),
+                     vf=_value(o.get("bp_vf"), 0.0),
+                     fb=_value(o.get("bp_fb"), 0.0),
+                     fr=_value(o.get("bp_fr"), 0.0),
+                     af=area("bp_af"),
+                     ar=area("bp_ar"),
+                     horn_length=_value(o.get("bp_length"), 0.0),
+                     horn_mouth=area("bp_mouth"),
+                     power=o.get("power", 0.0),
+                     **_extras(o))
+
+
 def _horn_design(o: dict, driver) -> sh.Design:
     """The Design of a horn from the options dict.
 
@@ -879,14 +947,16 @@ def _horn_design(o: dict, driver) -> sh.Design:
 
 
 def design_from_options(options: dict):
-    """The Design of an options dict: a horn box gives a horn, either top its design, the rest
-    a box."""
+    """The Design of an options dict: a horn box gives a horn, either top its design, a
+    bandpass a bandpass, the rest a box."""
     o = dict(options or {})
     driver = driver_named(o.get("driver"))
     if is_top(o.get("box")):
         return _top_design(o, driver)
     if is_horn_top(o.get("box")):
         return _hl_top_design(o, driver)
+    if is_bandpass(o.get("box")):
+        return _bandpass_design(o, driver)
     if is_horn(o.get("box")):
         return _horn_design(o, driver)
     fields = {key: o[key] for key in OPTION_FIELDS if key in o}
@@ -920,12 +990,58 @@ def top_built(design) -> "st.Design":
     return design.with_(vb=box.vb, fb=box.fb)
 
 
-def built_design(design):
-    """The design as it is really built, be it a box, a horn or one of the two tops."""
+def bandpass_built(design, alignment: str = "automatic"):
+    """The bandpass as it is really built: what its rules fill in, or the flattest band that
+    ``speaker_bandpass.align`` searches over what the fields left at 0.
+
+    A bandpass carries no alignment in its Design the way a box of part 1 does; the alignment
+    of its page says which of the two this is. Manual is what the hand filled in and nothing
+    else; automatic is the search, which never touches a field the hand filled in and only
+    looks for the chambers and the tunings that make the band flat.
+    """
+    return bp.rules(design) if str(alignment) == "manual" else bp.align(design)
+
+
+def bandpass_summary(built) -> list:
+    """The bandpass as rows for the dialog: (name, value), both ready to show.
+
+    The shape ``speaker_box.summary`` gives, over what ``speaker_bandpass`` and
+    ``speaker_bandpass_cab`` know: the two chambers with their tunings, the ports that are cut
+    for them, the band the box plays and the boards it is built of.
+    """
+    cab = bpc.cabinet(built)
+    band = bp.bandwidth(built)
+    bw, bd, bh = cab["inner"]
+    d = built
+    rows = [(tr("Driver"), f"{d.driver.brand} {d.driver.name}".strip() or tr("unknown")),
+            (tr("Drivers"), str(d.count)),
+            (tr("Cabinet type"), tr("Bandpass")),
+            (tr("Kind"), str(BANDPASS_LABELS.get(d.kind, d.kind))),
+            (tr("Rear volume"), tr("{v} litre").format(v=round(d.vr, 1))),
+            (tr("Front volume"), tr("{v} litre").format(v=round(d.vf, 1))),
+            (tr("Front tuning"), tr("{f} Hz").format(f=round(d.fb, 1)))]
+    if d.kind == "6th":
+        rows.append((tr("Rear tuning"), tr("{f} Hz").format(f=round(d.fr, 1))))
+    for port in cab["ports"]:
+        chamber = str(tr("front chamber")) if port["chamber"] == "front" else str(
+            tr("rear chamber"))
+        rows.append((tr("Port of the {chamber}").format(chamber=chamber),
+                     tr("{a} cm2, {l} mm long").format(a=round(port["area"] * 1e4),
+                                                       l=round(port["length"]))))
+    rows.append((tr("Cabinet size"), "{0:g} x {1:g} x {2:g} mm".format(bw, bd, bh)))
+    rows.append((tr("Pass band"), tr("{lo} - {hi} Hz").format(lo=round(band["f3_lo"]),
+                                                              hi=round(band["f3_hi"]))))
+    return rows
+
+
+def built_design(design, alignment: str = "automatic"):
+    """The design as it is really built, be it a box, a horn, a bandpass or one of the two tops."""
     if isinstance(design, shl.Design):
         return shl.built_design(design)
     if isinstance(design, st.Design):
         return top_built(design)
+    if isinstance(design, bp.Design):
+        return bandpass_built(design, alignment)
     mod = sh if isinstance(design, sh.Design) else sb
     return mod.built_design(design)
 
@@ -937,13 +1053,17 @@ def design_and_response(options: dict) -> tuple:
     every design that was kept as a reference go through here, so a reference can never be
     drawn with another model than the one the dialog would have made of it.
     """
-    design = design_from_options(options)
+    o = dict(options or {})
+    design = design_from_options(o)
     if isinstance(design, shl.Design):
         built = shl.built_design(design)
         return design, built, shl.response(built)
     if isinstance(design, st.Design):
         built = top_built(design)
         return design, built, st.response(built)
+    if isinstance(design, bp.Design):
+        built = bandpass_built(design, o.get("bp_alignment", "automatic"))
+        return design, built, bp.response(built)
     if isinstance(design, sh.Design):
         built = sh.built_design(design)
         return design, built, sh.response(built.driver, built)
@@ -1020,6 +1140,28 @@ def _peak(curves: dict, key: str) -> float | None:
     return peak if math.isfinite(peak) else None
 
 
+def _bandpass_edges(curves: dict) -> tuple:
+    """Hz, where the band of a bandpass falls 3 and 10 dB below the level of the band itself.
+
+    A box of part 1 is a low-pass with its plateau at the top of the range, so its low end is
+    read against that plateau; the band of a bandpass lies in the middle of the curve - the
+    rear chamber is the high-pass at the bottom, the front chamber and its port the low-pass
+    at the top - and its level is the loudest point of the band, the way
+    ``speaker_bandpass.bandwidth`` counts it. A bandpass read against the stop band above it
+    takes the edge of the graph for its low end.
+    """
+    f = np.asarray(curves["freqs"], dtype=float)
+    s = np.asarray(curves["spl"], dtype=float)
+    keep = (f >= bp.BAND_LO) & (f <= bp.BAND_HI)
+    if not keep.any():                      # a band the curve does not even cover
+        keep = np.ones(f.shape, dtype=bool)
+    level = float(np.max(s[keep]))
+    # from the first note of the band down over the whole curve: the band of a bandpass starts
+    # on its rising side, so a band cut out of the curve would stop at that first note
+    i0 = int(np.argmax(keep))
+    return sb.edge(f, s, i0, level, 3.0), sb.edge(f, s, i0, level, 10.0)
+
+
 def boards_mass(rows: list, material) -> float:
     """kg, the board of a cut list: every panel times the density of the wood it is sawn from."""
     rho = float(sb.MATERIALS.get(str(material), sb.MATERIALS[sb.BRACE_MATERIAL])["rho"])
@@ -1027,19 +1169,21 @@ def boards_mass(rows: list, material) -> float:
                * max(1, int(row.get("qty") or 1)) * 1e-9 * rho for row in rows)
 
 
-def compare_rows(options: dict, got: tuple = None) -> list:
+def compare_rows(options: dict, got: tuple = None, built=None) -> list:
     """The numbers of one design for the "Compare" tab, as the (name, value) rows of the summary.
 
     `got` is what ``reference_curves`` gave for this design; the job that draws the references
-    works out their numbers in the same run, so a design is never computed twice. A design that
-    cannot be computed carries its reason in every cell - a compare never has a half column - and
-    a number the design does not have is a dash.
+    works out their numbers in the same run, so a design is never computed twice. `built` is the
+    design as it is really built, when the caller already has it - the alignment of a bandpass
+    and of a horn-loaded top is a search, and a column is not worth a second one of those. A
+    design that cannot be computed carries its reason in every cell - a compare never has a half
+    column - and a number the design does not have is a dash.
     """
     try:
         curves, why = reference_curves(options) if got is None else tuple(got)
         if not curves:
             return [(name, why or tr("Nothing to compare.")) for name in COMPARE_ROWS]
-        return _compare_values(options, curves)
+        return _compare_values(options, curves, built)
     except ValueError as e:                       # what was kept cannot be built any more
         return [(name, str(e)) for name in COMPARE_ROWS]
     except Exception as e:                        # the model must never crash the dialog
@@ -1047,10 +1191,13 @@ def compare_rows(options: dict, got: tuple = None) -> list:
         return [(name, reason) for name in COMPARE_ROWS]
 
 
-def _compare_values(options: dict, curves: dict) -> list:
+def _compare_values(options: dict, curves: dict, built=None) -> list:
     """The rows of the "Compare" tab of a design that is there: the numbers, ready to show."""
     design = design_from_options(options)
-    built = built_design(design)
+    if built is None:
+        built = built_design(design, (options or {}).get("bp_alignment", "automatic"))
+    if isinstance(design, bp.Design):
+        return _compare_bandpass(options, built, curves)
     top = isinstance(design, (st.Design, shl.Design))
     mod = (shl if isinstance(design, shl.Design) else st if isinstance(design, st.Design)
            else sh if isinstance(design, sh.Design) else sb)
@@ -1084,13 +1231,47 @@ def _compare_values(options: dict, curves: dict) -> list:
     ]
 
 
+def _compare_bandpass(options: dict, built, curves: dict) -> list:
+    """The rows of the "Compare" tab of a bandpass, from the model of the bandpass itself.
+
+    A bandpass is no box of part 1, so it has neither an air volume nor a sensitivity of
+    ``speaker_box``; what it is built of are its two chambers, and its level is quoted at one
+    watt and one metre, as a sensitivity always is. There is no maximum of its own, because
+    the lumped circuit says nothing about where the cone or the port stops.
+    """
+    cab = bpc.cabinet(built)
+    f3, f10 = _bandpass_edges(curves)
+    sens = float(np.max(bp.response(built.with_(distance=1.0), power=1.0)["spl"]))
+    xmax = float(getattr(getattr(built, "driver", None), "xmax", 0.0) or 0.0)
+    excursion = _peak(curves, "excursion_mm")
+    port = _peak(curves, "port_ms")
+    w, d, h = (float(v) for v in cab["outer"])
+    return [
+        (tr("Low end -3 dB"), tr("{f} Hz").format(f=round(f3, 1))),
+        (tr("Low end -10 dB"), tr("{f} Hz").format(f=round(f10, 1))),
+        (tr("Sensitivity"), tr("{v} dB SPL 1 W / 1 m").format(v=round(sens, 1))),
+        (tr("Maximum SPL"), NO_NUMBER),
+        (tr("Outer size"), "{0} x {1} x {2} mm".format(round(w), round(d), round(h))),
+        (tr("Net volume"), tr("{v} litre").format(v=round(built.vr + built.vf, 1))),
+        (tr("Boards"), tr("{v} kg").format(v=round(boards_mass(cut_list_rows(options),
+                                                              options.get("material")), 1))),
+        (tr("Peak excursion"), NO_NUMBER if not excursion
+         else tr("{v} mm, Xmax {x} mm").format(v=round(excursion, 1), x=round(xmax, 1))),
+        (tr("Port velocity"), NO_NUMBER if not port
+         else tr("{v} m/s").format(v=round(port, 1))),
+    ]
+
+
 def cut_list_rows(options: dict) -> list:
-    """The panels to saw, as the rows of the cut list of the box, the horn or the top."""
+    """The panels to saw, as the rows of the cut list of the box, the horn, the bandpass or the
+    top."""
     design = design_from_options(options)
     if isinstance(design, shl.Design):
         return shl.cut_list(design)
     if isinstance(design, st.Design):
         return top_cut_list_rows(design)
+    if isinstance(design, bp.Design):
+        return bpc.cut_list(design)
     mod = sh if isinstance(design, sh.Design) else sb
     return mod.cut_list(design)
 
@@ -3732,6 +3913,7 @@ class SpeakerCabinetDialog(QDialog):
         self._horn_tab = self.tabs.addTab(self._horn_page(), tr("Horn"))
         self._top_tab = self.tabs.addTab(self._top_page(), tr("Top cabinet"))
         self._hl_top_tab = self.tabs.addTab(self._hl_top_page(), tr("Horn"))
+        self._bandpass_tab = self.tabs.addTab(self._bandpass_page(), tr("Bandpass"))
         self._room_tab = self.tabs.addTab(self._room_page(), tr("Room and cable"))
         self.tabs.setMaximumWidth(430)
         return self.tabs
@@ -4325,6 +4507,70 @@ class SpeakerCabinetDialog(QDialog):
         lay.addRow(tr("Horn length"), self.hl_length)
         lay.addRow(tr("Throat chamber"), self.hl_vtc)
         lay.addRow(tr("Rear chamber"), self.hl_vrc)
+        return page
+
+    def _bandpass_page(self) -> QWidget:
+        """The bandpass subwoofer: the cone between its two chambers and the port of every one
+        of them. A volume, a tuning or an area of 0 is what ``speaker_bandpass`` fills in from
+        the driver, so every field here starts at automatic."""
+        page = QWidget()
+        lay = QFormLayout(page)
+        self.bp_kind = self._combo("bp_kind")
+        self.bp_kind.setToolTip(tr("A 4th order has a sealed rear chamber and radiates through "
+                                   "its front port alone; a 6th order has a second, lower port "
+                                   "behind the cone and stops a little deeper for it; with a horn "
+                                   "mouth the front chamber opens into a short duct instead"))
+        self.bp_alignment = self._combo("bp_alignment")
+        self.bp_alignment.setToolTip(tr("Volura searches the two chambers, their tunings and "
+                                        "their ports that give the flattest band; you can also "
+                                        "fill them in yourself"))
+        self.bp_vr = self._spin("bp_vr", decimals=1, suffix=" l")
+        self.bp_vr.setSpecialValueText(tr("automatic"))
+        self.bp_vr.setToolTip(tr("The chamber behind the cone: it sets the low end of the band, so "
+                                 "the more air it has the lower the box goes"))
+        self.bp_vf = self._spin("bp_vf", decimals=1, suffix=" l")
+        self.bp_vf.setSpecialValueText(tr("automatic"))
+        self.bp_vf.setToolTip(tr("The small stiff chamber in front of the cone that its port "
+                                 "pushes against; it is the top of the band"))
+        self.bp_fb = self._spin("bp_fb", decimals=1, suffix=" Hz")
+        self.bp_fb.setSpecialValueText(tr("automatic"))
+        self.bp_fb.setToolTip(tr("The note the front chamber and its port ring at; it decides how "
+                                 "high the band goes"))
+        self.bp_fr = self._spin("bp_fr", decimals=1, suffix=" Hz")
+        self.bp_fr.setSpecialValueText(tr("automatic"))
+        self.bp_fr.setToolTip(tr("The note of the rear port of a 6th order; it is tuned under the "
+                                 "front one, which is what lets the box stop deeper"))
+        self.bp_af = self._spin("bp_af", decimals=0, suffix=" cm²")
+        self.bp_af.setSpecialValueText(tr("automatic"))
+        self.bp_af.setToolTip(tr("The area of the mouth of the front port; 0 takes the area the "
+                                 "speed of the air in it asks for"))
+        self.bp_ar = self._spin("bp_ar", decimals=0, suffix=" cm²")
+        self.bp_ar.setSpecialValueText(tr("automatic"))
+        self.bp_ar.setToolTip(tr("The area of the mouth of the rear port of a 6th order"))
+        self.bp_length = self._spin("bp_length", decimals=0, suffix=" mm")
+        self.bp_length.setSpecialValueText(tr("automatic"))
+        self.bp_length.setToolTip(tr("The length of the duct of the horn mouth, from its throat "
+                                     "to the room"))
+        self.bp_mouth = self._spin("bp_mouth", decimals=0, suffix=" cm²")
+        self.bp_mouth.setSpecialValueText(tr("automatic"))
+        self.bp_mouth.setToolTip(tr("The area the duct of the horn mouth opens into"))
+        self.bp_note = note("")
+        self.bp_note.setWordWrap(True)
+        lay.addRow(tr("Alignment"), self.bp_alignment)
+        lay.addRow(tr("Kind"), self.bp_kind)
+        lay.addRow(tr("Rear volume"), self.bp_vr)
+        lay.addRow(tr("Front volume"), self.bp_vf)
+        lay.addRow(tr("Front tuning"), self.bp_fb)
+        self.bp_fr_label = QLabel(tr("Rear tuning"))
+        lay.addRow(self.bp_fr_label, self.bp_fr)
+        lay.addRow(tr("Port area"), self.bp_af)
+        self.bp_ar_label = QLabel(tr("Rear port area"))
+        lay.addRow(self.bp_ar_label, self.bp_ar)
+        self.bp_length_label = QLabel(tr("Horn length"))
+        self.bp_mouth_label = QLabel(tr("Horn mouth"))
+        lay.addRow(self.bp_length_label, self.bp_length)
+        lay.addRow(self.bp_mouth_label, self.bp_mouth)
+        lay.addRow(self.bp_note)
         return page
 
     def _room_page(self) -> QWidget:
@@ -5487,7 +5733,8 @@ class SpeakerCabinetDialog(QDialog):
         """The cabinet of the fields as it is really built; the last one when it cannot be."""
         if self._design is not None:
             return self._design
-        return built_design(design_from_options(self.options()))
+        o = self.options()
+        return built_design(design_from_options(o), o.get("bp_alignment", "automatic"))
 
     def warnings(self) -> list:
         """What is wrong with the cabinet of the fields, as sentences."""
@@ -6076,6 +6323,8 @@ class SpeakerCabinetDialog(QDialog):
         horn = is_horn(box)
         top = is_top(box)
         hl_top = is_horn_top(box)
+        bandpass = is_bandpass(box)
+        bpk = str(self.bp_kind.currentData())
         sealed = (str(self.top_box.currentData()) if top else box) == "sealed"
         # a passive box is a box of part 1: the top and the two horns have no radiator of their
         # own here, and the fields of the radiator are those of the cabinet page
@@ -6085,9 +6334,9 @@ class SpeakerCabinetDialog(QDialog):
         kind = str(self.port_kind.currentData())
         lo, hi = _port_entry(kind)["count"]
         # the port page only for a box that has a port: not for a sealed box, a box with a
-        # radiator, a horn or a top whose woofer box is sealed, and never for a top whose
-        # midbass stands on a horn
-        ported = not horn and not hl_top and not sealed and not passive
+        # radiator, a horn, a top whose woofer box is sealed, and never for a top whose
+        # midbass stands on a horn; a bandpass has the ports of its two chambers on its own page
+        ported = not horn and not hl_top and not sealed and not passive and not bandpass
         self.tabs.setTabVisible(self._port_tab, ported)
         # the measured impedance is about the tuning of a port, so it belongs to a vented box; the
         # response of the box is about the box as a whole, and the Clear of both goes with it
@@ -6101,7 +6350,8 @@ class SpeakerCabinetDialog(QDialog):
         self.tabs.setTabVisible(self._passive_tab, passive)
         # a box takes one signal to the amplifier, so the chain of blocks belongs there; a horn
         # and a top filter their two branches their own way and have no room for a third chain
-        self.tabs.setTabVisible(self._dsp_tab, not horn and not top and not hl_top)
+        self.tabs.setTabVisible(self._dsp_tab, not horn and not top and not hl_top
+                                and not bandpass)
         if not sealed:
             self._box_pair = None     # the transform of the page has no box to divide out
         self.dsp_page.refresh()
@@ -6109,6 +6359,7 @@ class SpeakerCabinetDialog(QDialog):
         self.b_horn_flow.setEnabled(horn)
         self.tabs.setTabVisible(self._top_tab, top or hl_top)
         self.tabs.setTabVisible(self._hl_top_tab, hl_top)
+        self.tabs.setTabVisible(self._bandpass_tab, bandpass)
         # the search plays the two branches of a two-way top against one another; the crossover
         # fields on this page also serve the horn-loaded top, whose model is another one
         self.b_tune.setVisible(top)
@@ -6117,9 +6368,9 @@ class SpeakerCabinetDialog(QDialog):
         # the model of the horn-loaded top does not take the air and the cable yet
         self.tabs.setTabVisible(self._room_tab, not hl_top)
         # only the model of the box takes the hot coil so far
-        self.hot_coil.setVisible(not horn and not top and not hl_top)
+        self.hot_coil.setVisible(not horn and not top and not hl_top and not bandpass)
         pair = str(self.isobaric.currentData()) != "off"
-        self.isobaric.setEnabled(not horn and not top and not hl_top)
+        self.isobaric.setEnabled(not horn and not top and not hl_top and not bandpass)
         self.count.setToolTip(tr("How many isobaric pairs one cabinet holds; a pair is two "
                                  "drivers") if pair
                               else tr("How many of this driver one cabinet holds"))
@@ -6171,8 +6422,36 @@ class SpeakerCabinetDialog(QDialog):
             self.vb.setEnabled(False)
             self.fb.setEnabled(False)
             self.top_box.setEnabled(False)
+        if bandpass:
+            # a bandpass is its two chambers and their ports, all on its own page: what the
+            # cabinet page asks - the alignment of a box of part 1, its shape and its single
+            # volume and tuning - has nothing to say here
+            self.alignment.setEnabled(False)
+            self.shape.setEnabled(False)
+            self.lock_width.setEnabled(False)
+            self.lock_height.setEnabled(False)
+            self.qtc.setEnabled(False)
+            self.qtc_preset.setEnabled(False)
+            self.vb.setEnabled(False)
+            self.fb.setEnabled(False)
+            self.port_kind.setEnabled(False)
+            self.port_count.setEnabled(False)
+            self.port_area.setEnabled(False)
+            self.port_side.setEnabled(False)
+            self.printed_port.setEnabled(False)
+            # the rear chamber has a port only in a 6th order, and the horn kind opens its
+            # front chamber into a duct instead of a port
+            rear = bpk == "6th"
+            self.bp_fr.setVisible(rear)
+            self.bp_fr_label.setVisible(rear)
+            self.bp_ar.setVisible(rear)
+            self.bp_ar_label.setVisible(rear)
+            horn_mouth = bpk == "horn"
+            for widget in (self.bp_length, self.bp_length_label, self.bp_mouth,
+                           self.bp_mouth_label):
+                widget.setVisible(horn_mouth)
         self.result_tabs.setTabVisible(self._section_tab, horn)
-        waves = not horn and not hl_top
+        waves = not horn and not hl_top and not bandpass
         self.result_tabs.setTabVisible(self._modes_tab, waves)
         # a two-way top has one box per branch and no stack to place; a sub, a horn and a box of
         # either of them stand on a stage and are placed as a stack
@@ -6201,7 +6480,8 @@ class SpeakerCabinetDialog(QDialog):
         # the floor of the room belongs on the same graph as the edges of the front, so a cabinet
         # that has its floor drawn has that tab open to it as well
         floor = room and self.floor_bounce.isChecked()
-        only = TOP_GRAPHS if (top or hl_top) else (HORN_GRAPHS if horn else None)
+        only = (TOP_GRAPHS if (top or hl_top) else HORN_GRAPHS if horn
+                else BANDPASS_GRAPHS if bandpass else None)
         for n, (name, _label, _unit) in enumerate(GRAPHS):
             show = (only is None or name in only) and (name != "baffle_db" or standing or floor)
             # only a tab that changes is said to the bar: Qt keeps the wish to lay the tabs out
@@ -6354,13 +6634,27 @@ class SpeakerCabinetDialog(QDialog):
             self.pr_added.setValue(round(design.pr_added, 1))
             self.pr_added.blockSignals(blocked)
 
+    def _show_bandpass(self, design):
+        """The line under the fields of the bandpass: the band it plays and the ripple over it."""
+        if not isinstance(design, bp.Design):
+            self.bp_note.setText("")
+            return
+        band = bp.bandwidth(design)
+        self.bp_note.setText(tr("The pass band is {lo} - {hi} Hz, and the level moves {r} dB "
+                                "over it.").format(lo=round(band["f3_lo"]),
+                                                   hi=round(band["f3_hi"]),
+                                                   r=round(band["ripple"], 1)))
+
     # ------------------------------------------------------------------ recomputing
     def _recompute(self):
         """The cabinet of the fields: its curves, its warnings and its panels."""
         options = self.options()
         try:
             design, built, curves = design_and_response(options)
-            if isinstance(design, shl.Design):
+            if isinstance(design, bp.Design):
+                warns, rows = bpc.warnings(built), bandpass_summary(built)
+                cuts, advice, parts = bpc.cut_list(built), [], []
+            elif isinstance(design, shl.Design):
                 warns, rows = shl.warnings(built), shl.summary(built)
                 cuts, advice, parts = shl.cut_list(built), [], shl.elements(built)
             elif isinstance(design, st.Design):
@@ -6385,6 +6679,7 @@ class SpeakerCabinetDialog(QDialog):
         self._box_pair = sealed_pair(built)
         self.box_sketch.set_design(design)
         self._show_passive(built)
+        self._show_bandpass(built)
         self._curves = curves
         floor = self._floor_curve()
         if floor is not None:
@@ -6395,7 +6690,7 @@ class SpeakerCabinetDialog(QDialog):
         self._warnings = list(warns) + self._dsp_warnings(curves)
         self._cuts = list(cuts)
         self._error = ""
-        self._compare = compare_rows(options, (curves, ""))
+        self._compare = compare_rows(options, (curves, ""), built)
         self._show_summary(rows)
         self._show_modes(built)
         if not isinstance(design, (st.Design, shl.Design)):

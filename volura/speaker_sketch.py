@@ -19,12 +19,13 @@ from PySide6.QtCore import QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
-from . import (speaker_box as sb, speaker_horn as sh, speaker_hornload as hl,
-               speaker_top as st, theme)
+from . import (speaker_bandpass as bp, speaker_bandpass_cab as bpc, speaker_box as sb,
+               speaker_horn as sh, speaker_hornload as hl, speaker_top as st, theme)
 from .speaker_drivers import known_drivers
 
 #: the kinds the dialog offers, as its combo box names them
-KINDS = ("sealed", "vented", "passive", "front_horn", "tapped_horn", "top", "hl_top")
+KINDS = ("sealed", "vented", "passive", "front_horn", "tapped_horn", "top", "hl_top",
+         "bandpass")
 _DEFAULTS: dict = {}
 
 
@@ -62,6 +63,9 @@ def default_design(kind: str):
     elif kind == "hl_top":
         # a fixed flare: the picture of the type may not wait for the search of `align`
         out = hl.Design(mids[0], st.default_cd(), alignment="manual", length=450.0)
+    elif kind == "bandpass":
+        # a 4th order with the chambers the rules fill in, for the same reason
+        out = bp.Design(drv)
     else:
         out = st.Design(woofers[-1], st.default_cd())
     _DEFAULTS[kind] = out
@@ -356,6 +360,43 @@ def _hl_top(p: QPainter, rect: QRectF, design):
     _arrow(p, view, [(0.3 * plate, cz), (-t - 0.06 * D, cz)], c, lw)
 
 
+def _bandpass(p: QPainter, rect: QRectF, design):
+    """A bandpass from the side: one cabinet with an inner baffle between the two chambers, the
+    driver standing in it with its magnet in the rear one, and the port of every chamber out
+    through the board it is cut in."""
+    c = _colours()
+    cab = bpc.cabinet(design)
+    _bw, D, H = (float(v) for v in cab["inner"])
+    t = float(cab["thickness"])
+    view = _View(rect, -t, D + t, -t, H + t)
+    lw = max(1.0, 0.012 * min(rect.width(), rect.height()))
+    p.setPen(Qt.NoPen)
+    p.setBrush(c["air"])
+    p.drawRect(view.rect(0.0, 0.0, D, H))
+    _walls(p, view, c, D, H, t, 0.0)
+    z = float(cab["baffle_z"]) - t               # the baffle between the two chambers
+    _wood(p, c, view.rect(0.0, z, D, z + t))
+    drv = cab["design"].driver
+    seat = max(1.0, float(drv.cutout) or 0.4 * D)
+    depth = max(0.0, float(drv.depth) or 0.0)
+    cx = 0.5 * D
+    p.setBrush(c["cone"])                        # the cone above the baffle, its front up
+    p.drawRect(view.rect(cx - 0.5 * seat, z + t, cx + 0.5 * seat, z + t + 0.35 * seat))
+    p.setBrush(c["magnet"])                      # and the magnet that hangs in the rear one
+    p.drawRect(view.rect(cx - 0.4 * seat, max(0.0, z - depth), cx + 0.4 * seat, z))
+    for port in cab["ports"]:
+        front = port["chamber"] == "front"
+        wide = max(2.0, float(port.get("width") or port["diameter"]))
+        length = min(float(port["length"]), H)
+        u0 = 0.5 * float(cab["outer"][0]) - t - 0.5 * wide
+        v0, v1 = ((H - length, H) if front else (0.0, length))
+        p.setPen(QPen(c["edge"], 1.0))
+        p.setBrush(Qt.NoBrush)
+        p.drawRect(view.rect(u0, v0, u0 + wide, v1))
+        v_out = H + t + 0.06 * D if front else -t - 0.06 * D
+        _arrow(p, view, [(u0 + 0.5 * wide, 0.5 * (v0 + v1)), (u0 + 0.5 * wide, v_out)], c, lw)
+
+
 def draw_design(p: QPainter, rect: QRectF, design):
     """Paint the cut through this design's cabinet into `rect`."""
     p.save()
@@ -367,6 +408,8 @@ def draw_design(p: QPainter, rect: QRectF, design):
             _box(p, rect, design, top=True)
         elif isinstance(design, sh.Design):
             _horn(p, rect, design)
+        elif isinstance(design, bp.Design):
+            _bandpass(p, rect, design)
         else:
             _box(p, rect, design)
     finally:
@@ -413,6 +456,8 @@ class CabinetSketch(QWidget):
         self.design = design
         if isinstance(design, hl.Design):
             self.kind = "hl_top"
+        elif isinstance(design, bp.Design):
+            self.kind = "bandpass"
         elif isinstance(design, st.Design):
             self.kind = "top"
         elif isinstance(design, sh.Design):
