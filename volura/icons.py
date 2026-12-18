@@ -437,6 +437,11 @@ SVG = {
                  f'L19 20.5 L4 20.5 Z" fill="#cfe0f5" {S()}/>'
                  f'<circle cx="5.5" cy="7" r="1.2" fill="#fff" {S(w=1.1)}/>'
                  f'<circle cx="5.5" cy="13.5" r="1.2" fill="#fff" {S(w=1.1)}/>',
+    # french cleat: a rail on the wall with its top cut at 45 degrees, and a holder over it
+    "french_cleat": f'<path d="M2.5 2 L2.5 22" {N} stroke="#9a9a9a" stroke-width="1.4"/>'
+                    f'<path d="M4 20 L12 20 L12 9 L4 17 Z" fill="#eef2f7" {S()}/>'
+                    f'<path d="M5 15 L13 7 L13 3 L5 3 Z" fill="#cfe0f5" {S()}/>'
+                    f'<circle cx="7" cy="18.5" r="1.1" fill="#fff" {S(w=1.1)}/>',
     # phone stand: a phone leaning against a support on a base, with a lip at its foot
     "phone_stand": f'<rect x="2.5" y="16.5" width="19" height="4.5" rx="1.5" fill="#eef2f7" {S()}/>'
                    f'<path d="M9.5 16.5 L5.5 4.5" {N} stroke="#9a9a9a" stroke-width="3" '

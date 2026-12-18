@@ -31,7 +31,7 @@ from volura import (bag_clip, battery_holder, bin_rack, bit_holder, bracket, bri
                     card_holder, coaster, cookie_cutter, desk_hook, door_wedge, drawer_organizer,
                     enclosure,
                     fan_guard, filament_clip, first_layer_test,
-                    fonts, gears, gridfinity,
+                    fonts, french_cleat, gears, gridfinity,
                     grommet, hex_key_holder, hinge, hose_adapter, knob, lamp_shade, label_plate,
                     lithophane, loft,
                     pegboard, pen_cup,
@@ -346,6 +346,27 @@ CASES = [
         reach=80.0, rise=50.0, width=40.0, thickness=10.0, plate=150.0, screw="M5",
         countersink=True, holes=2)]),
 
+    ("french cleat rail default", lambda: [french_cleat.french_cleat()]),
+    ("french cleat rail thin, many holes", lambda: [french_cleat.french_cleat(
+        thickness=12.0, length=400.0, spacing=40.0, screw="3.5")]),
+    ("french cleat rail thick and short", lambda: [french_cleat.french_cleat(
+        thickness=18.0, height=120.0, length=50.0, spacing=200.0, screw="5")]),
+    ("french cleat hook default", lambda: [french_cleat.french_cleat(kind="hook")]),
+    ("french cleat hook small", lambda: [french_cleat.french_cleat(
+        kind="hook", thickness=12.0, height=30.0, width=20.0, reach=20.0)]),
+    ("french cleat hook large", lambda: [french_cleat.french_cleat(
+        kind="hook", thickness=18.0, height=120.0, width=150.0, reach=120.0)]),
+    ("french cleat rod default", lambda: [french_cleat.french_cleat(kind="rod")]),
+    ("french cleat rod thin and short", lambda: [french_cleat.french_cleat(
+        kind="rod", thickness=12.0, height=30.0, width=20.0, reach=20.0, rod_d=8.0)]),
+    ("french cleat rod thick and long", lambda: [french_cleat.french_cleat(
+        kind="rod", thickness=18.0, height=120.0, width=150.0, reach=120.0, rod_d=40.0)]),
+    ("french cleat bin default", lambda: [french_cleat.french_cleat(kind="bin")]),
+    ("french cleat bin small", lambda: [french_cleat.french_cleat(
+        kind="bin", thickness=12.0, height=30.0, width=20.0, reach=20.0, bin_h=20.0)]),
+    ("french cleat bin large", lambda: [french_cleat.french_cleat(
+        kind="bin", thickness=18.0, height=120.0, width=150.0, reach=120.0, bin_h=120.0)]),
+
     ("phone stand default", lambda: [phone_stand.phone_stand()]),
     ("phone stand small no cable", lambda: [phone_stand.phone_stand(
         width=30.0, angle=50.0, back=40.0, device=5.0, lip=4.0, cable=False)]),
@@ -567,6 +588,11 @@ def options():
                             % (size, "countersunk" if sink else "plain", width),
                             lambda size=size, sink=sink, width=width:
                             [wall_hook.wall_hook(width=width, screw=size, countersink=sink)]))
+    for kind in french_cleat.KINDS:
+        for size in french_cleat.SCREWS:
+            out.append(("french cleat %s with a %s mm screw" % (kind, size),
+                        lambda kind=kind, size=size:
+                        [french_cleat.french_cleat(kind=kind, screw=size)]))
     for size in bracket.SCREWS:
         for sink in (True, False):
             out.append(("corner bracket %s %s" % (size, "countersunk" if sink else "plain"),

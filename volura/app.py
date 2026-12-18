@@ -31,7 +31,7 @@ from . import (__version__, background, bag_clip, ball_joint, battery_holder, bi
                coaster, cookie_cutter,
                desk_hook, door_wedge, drawer_organizer,
                dxf, enclosure, errors, face_text, fan_guard, filament_clip,
-               fileio, gcode, gcode_mill, gcode_thumbnail, gears, gridfinity, grommet,
+               fileio, french_cleat, gcode, gcode_mill, gcode_thumbnail, gears, gridfinity, grommet,
                hex_key_holder, hinge, hinge_place, hose_adapter, hose_clamp, i18n, joints,
                keyschemes, knob, label_plate, lamp_shade, linking, lithophane, loft, soap_dish, screw_jar, snap_fit,
                nesting, ops, part_favourites, pegboard, pen_cup, phone_stand, planetary,
@@ -208,7 +208,8 @@ PART_CATEGORIES = (
                            "a_card_holder", "a_pegboard", "a_project_box", "a_screw_jar",
                            "a_storage_bin")),
     (tr_noop("&Home and Desk"), ("a_bag_clip", "a_braille_label", "a_coaster", "a_cookie_cutter",
-                                 "a_desk_hook", "a_door_wedge", "a_label_plate", "a_lamp_shade",
+                                 "a_desk_hook", "a_door_wedge", "a_french_cleat", "a_label_plate",
+                                 "a_lamp_shade",
                                  "a_lithophane",
                                  "a_pen_cup", "a_phone_stand", "a_plant_label", "a_plant_pot",
                                  "a_qr_code_tag", "a_soap_dish", "a_wall_hook")),
@@ -1560,6 +1561,34 @@ class Settings:
             self.wall_hook_screw = "M4"
         self.wall_hook_countersink = self._bool("wall_hook_countersink", True)
         for key, default, lo, hi in (
+                ("french_cleat_thickness", french_cleat.THICKNESS_DEFAULT,
+                 french_cleat.THICKNESS_MIN, french_cleat.THICKNESS_MAX),
+                ("french_cleat_height", french_cleat.HEIGHT_DEFAULT,
+                 french_cleat.HEIGHT_MIN, french_cleat.HEIGHT_MAX),
+                ("french_cleat_length", french_cleat.LENGTH_DEFAULT,
+                 french_cleat.LENGTH_MIN, french_cleat.LENGTH_MAX),
+                ("french_cleat_spacing", french_cleat.SPACING_DEFAULT,
+                 french_cleat.SPACING_MIN, french_cleat.SPACING_MAX),
+                ("french_cleat_width", french_cleat.WIDTH_DEFAULT,
+                 french_cleat.WIDTH_MIN, french_cleat.WIDTH_MAX),
+                ("french_cleat_reach", french_cleat.REACH_DEFAULT,
+                 french_cleat.REACH_MIN, french_cleat.REACH_MAX),
+                ("french_cleat_rod_d", french_cleat.ROD_D_DEFAULT,
+                 french_cleat.ROD_D_MIN, french_cleat.ROD_D_MAX),
+                ("french_cleat_bin_h", french_cleat.BIN_H_DEFAULT,
+                 french_cleat.BIN_H_MIN, french_cleat.BIN_H_MAX)):
+            try:
+                value = float(self.q.value(key, default))
+            except (TypeError, ValueError):
+                value = default
+            setattr(self, key, max(lo, min(hi, value)))
+        self.french_cleat_kind = str(self.q.value("french_cleat_kind", "rail"))
+        if self.french_cleat_kind not in french_cleat.KINDS:
+            self.french_cleat_kind = "rail"
+        self.french_cleat_screw = str(self.q.value("french_cleat_screw", french_cleat.SCREW_DEFAULT))
+        if self.french_cleat_screw not in french_cleat.SCREWS:
+            self.french_cleat_screw = french_cleat.SCREW_DEFAULT
+        for key, default, lo, hi in (
                 ("phone_stand_width", 70.0, phone_stand.WIDTH_MIN, phone_stand.WIDTH_MAX),
                 ("phone_stand_angle", 65.0, phone_stand.ANGLE_MIN, phone_stand.ANGLE_MAX),
                 ("phone_stand_back", 90.0, phone_stand.BACK_MIN, phone_stand.BACK_MAX),
@@ -2340,6 +2369,11 @@ class Settings:
         for key in ("wall_hook_reach", "wall_hook_rise", "wall_hook_width",
                     "wall_hook_thickness", "wall_hook_plate", "wall_hook_holes",
                     "wall_hook_screw", "wall_hook_countersink"):
+            self.q.setValue(key, getattr(self, key))
+        for key in ("french_cleat_kind", "french_cleat_thickness", "french_cleat_height",
+                    "french_cleat_length", "french_cleat_spacing", "french_cleat_screw",
+                    "french_cleat_width", "french_cleat_reach", "french_cleat_rod_d",
+                    "french_cleat_bin_h"):
             self.q.setValue(key, getattr(self, key))
         for key in ("phone_stand_width", "phone_stand_angle", "phone_stand_back",
                     "phone_stand_device", "phone_stand_lip", "phone_stand_cable"):
@@ -3819,6 +3853,15 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                                 "against it, the arm reaches out and the tip stops what hangs on "
                                 "it from sliding off; it prints on its side, so the layer lines "
                                 "run along the hook"))
+        # ---- french cleat
+        self.a_french_cleat = A(tr("French Cleat…"),
+                                lambda checked=False: self.french_cleat_dialog(), None,
+                                "french_cleat", False,
+                                tr("Add a wall rail with a 45 degree top and a holder that hangs "
+                                   "on it without a screw of its own: the rail is screwed to the "
+                                   "wall, the holder carries the same outline turned over and "
+                                   "hooks over the rail, and lifting it takes it off again; choose "
+                                   "a rail, a hook, a rod for a spool or a bin"))
         # ---- phone stand
         self.a_phone_stand = A(tr("Phone Stand…"),
                                lambda checked=False: self.phone_stand_dialog(), None,

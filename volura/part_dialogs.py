@@ -25,7 +25,8 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QColorDialog, QDialog, QDia
 from . import (bag_clip, ball_joint, battery_holder, bin_rack, bit_holder, bracket, braille,
                cable_chain, cable_clip, cable_comb, cable_gland, cable_winder, card_holder, coaster,
                cookie_cutter, desk_hook, door_wedge, drawer_organizer, enclosure, face_text,
-               fan_guard, filament_clip, fonts, gears, gridfinity, grommet, hex_key_holder,
+               fan_guard, filament_clip, fonts, french_cleat, gears, gridfinity, grommet,
+               hex_key_holder,
                hinge, hinge_place, hose_adapter, hose_clamp, knob, label_plate, lamp_shade, lithophane, loft, pegboard, pen_cup,
                phone_stand, planetary, plant_label, plant_pot, pulley, qr, screw_jar, snap_fit,
                soap_dish, spool_adapter, spring, standoff, storage_bin, text3d, theme, threads,
@@ -2930,6 +2931,124 @@ class WallHookDialog(QDialog):
                 "thickness": round(self.thickness.value(), 6),
                 "plate": round(self.plate.value(), 6), "holes": int(self.holes.value()),
                 "screw": str(self.screw.currentData()), "countersink": self.countersink.isChecked()}
+
+
+class FrenchCleatDialog(QDialog):
+    """The "French Cleat…" dialog: a wall rail with a 45 degree top and the pieces that hang on it.
+
+    The kind says which piece: the rail itself, a hook, a rod for a spool or a roll, or a bin. The
+    thickness is how deep the rail is, which is also how deep the cleat of a holder is, and the
+    height how tall the rail is and how tall the back plate of a holder is. A rail takes its length,
+    the spacing of its screw holes and the screw; a holder takes its width and its reach, the rod
+    its diameter and the bin its height. What a kind does not use is greyed out. Under the fields
+    stands the size of the piece that is made. The values come from Settings and are remembered.
+    """
+
+    def __init__(self, win):
+        super().__init__(win)
+        s = win.settings
+        self.setWindowTitle(tr("French cleat"))
+        lay = QFormLayout(self)
+
+        def spin(lo, hi, value, tip):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(1)
+            sp.setSingleStep(5.0)
+            sp.setSuffix(" mm")
+            sp.setValue(float(value))
+            sp.setToolTip(tip)
+            return sp
+
+        self.kind = QComboBox()
+        for kind, label in (("rail", tr("Wall rail")), ("hook", tr("Hook")),
+                            ("rod", tr("Rod for spools and rolls")), ("bin", tr("Bin"))):
+            self.kind.addItem(label, kind)
+        self.kind.setCurrentIndex(max(0, self.kind.findData(s.french_cleat_kind)))
+        self.thickness = QComboBox()
+        for t in (french_cleat.THICKNESS_MIN, french_cleat.THICKNESS_MAX):
+            self.thickness.addItem(f"{t:g} mm", f"{t:g}")
+        self.thickness.setCurrentIndex(
+            max(0, self.thickness.findData(f"{float(s.french_cleat_thickness):g}")))
+        self.thickness.setToolTip(tr("18 mm matches plywood ripped at 45 degrees"))
+        self.height = spin(french_cleat.HEIGHT_MIN, french_cleat.HEIGHT_MAX, s.french_cleat_height,
+                           tr("How tall the rail is, and how tall the back plate of a holder is"))
+        self.length = spin(french_cleat.LENGTH_MIN, french_cleat.LENGTH_MAX, s.french_cleat_length,
+                           tr("How long one piece of rail is; a longer wall takes several end to "
+                              "end"))
+        self.spacing = spin(french_cleat.SPACING_MIN, french_cleat.SPACING_MAX,
+                            s.french_cleat_spacing,
+                            tr("How far apart the screw holes in the rail are"))
+        self.screw = QComboBox()
+        for size in french_cleat.SCREWS:
+            self.screw.addItem(f"{size} mm", size)
+        self.screw.setCurrentIndex(max(0, self.screw.findData(s.french_cleat_screw)))
+        self.screw.setToolTip(tr("The wood screw that goes through the rail"))
+        self.width = spin(french_cleat.WIDTH_MIN, french_cleat.WIDTH_MAX, s.french_cleat_width,
+                          tr("How wide the back plate of the holder is"))
+        self.reach = spin(french_cleat.REACH_MIN, french_cleat.REACH_MAX, s.french_cleat_reach,
+                          tr("How far the hook, the rod or the bin comes out of the plate"))
+        self.rod_d = spin(french_cleat.ROD_D_MIN, french_cleat.ROD_D_MAX, s.french_cleat_rod_d,
+                          tr("The diameter of the rod, for a spool or a roll of tape"))
+        self.bin_h = spin(french_cleat.BIN_H_MIN, french_cleat.BIN_H_MAX, s.french_cleat_bin_h,
+                          tr("How tall the inside of the bin is, which is never more than the plate"))
+        self.info = QLabel()
+        lay.addRow(tr("Part"), self.kind)
+        lay.addRow(tr("Rail thickness"), self.thickness)
+        lay.addRow(tr("Height"), self.height)
+        lay.addRow(tr("Length"), self.length)
+        lay.addRow(tr("Spacing"), self.spacing)
+        lay.addRow(tr("Screw"), self.screw)
+        lay.addRow(tr("Width"), self.width)
+        lay.addRow(tr("Reach"), self.reach)
+        lay.addRow(tr("Rod diameter"), self.rod_d)
+        lay.addRow(tr("Bin height"), self.bin_h)
+        lay.addRow("", self.info)
+        for w in (self.height, self.length, self.spacing, self.width, self.reach, self.rod_d,
+                  self.bin_h):
+            w.valueChanged.connect(self._changed)
+        self.screw.currentIndexChanged.connect(self._changed)
+        self.thickness.currentIndexChanged.connect(self._changed)
+        self.kind.currentIndexChanged.connect(self._kind_changed)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        self.bb = bb
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        lay.addRow(bb)
+        self._kind_changed()
+
+    def _kind_changed(self, *_):
+        kind = str(self.kind.currentData())
+        for w in (self.length, self.spacing, self.screw):
+            w.setEnabled(kind == "rail")
+        for w in (self.width, self.reach):
+            w.setEnabled(kind != "rail")
+        self.rod_d.setEnabled(kind == "rod")
+        self.bin_h.setEnabled(kind == "bin")
+        self._changed()
+
+    def _changed(self, *_):
+        try:
+            s = french_cleat.sizes(**self.options())
+        except ValueError as e:
+            self.info.setText(str(e))
+            self.bb.button(QDialogButtonBox.Ok).setEnabled(False)
+            return
+        self.bb.button(QDialogButtonBox.Ok).setEnabled(True)
+        x, y, z = s["size"]
+        self.info.setText(tr("Piece {x:g} × {y:g} × {z:g} mm").format(x=x, y=y, z=z))
+
+    def options(self) -> dict:
+        return {"kind": str(self.kind.currentData()),
+                "thickness": float(self.thickness.currentData()),
+                "height": round(self.height.value(), 6),
+                "length": round(self.length.value(), 6),
+                "spacing": round(self.spacing.value(), 6),
+                "screw": str(self.screw.currentData()),
+                "width": round(self.width.value(), 6),
+                "reach": round(self.reach.value(), 6),
+                "rod_d": round(self.rod_d.value(), 6),
+                "bin_h": round(self.bin_h.value(), 6)}
 
 
 class PhoneStandDialog(QDialog):

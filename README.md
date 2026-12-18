@@ -444,6 +444,12 @@ gets for free.
   out and the tip stops what hangs on it from sliding off. Both inside bends are rounded, because
   a sharp inside corner is where a hook snaps, and the plate takes one or two countersunk screws.
   The hook prints on its side, so the layer lines run along the J, and its holes are teardrops
+- **French Cleat** (Draw > Parts): a wall rail with a 45 degree top and the pieces that hang on it
+  without a screw of their own. The rail is 12 or 18 mm deep and 50 to 400 mm long, with a
+  countersunk wood screw every 40 to 200 mm; a holder carries the same outline turned over, so its
+  slope rests on the rail's with 0.4 mm of play and it hooks over the rail until you lift it. Ask
+  for a hook, a rod for a spool or a roll of tape, or a bin. The rail prints on its back face and a
+  holder on its plate, with the cleat and the arm pulled straight up from the bed
 - **Phone Stand** (Draw > Parts): a stand a phone or a tablet leans in: the back support holds it
   at 50 to 80 degrees from the bed and a front lip keeps the foot of the device in a slot that is a
   millimetre wider than the device, its case included. The length of the base is computed from the

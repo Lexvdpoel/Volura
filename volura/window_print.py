@@ -33,7 +33,7 @@ from . import (background, bag_clip, ball_joint, battery_holder, bin_rack, bit_h
                calibration_cube, collisions,
                card_holder, coaster, cookie_cutter, desk_hook, door_wedge, drawer_organizer,
                enclosure, face_text, fan_guard, fileio, filament_clip, first_layer_test,
-               flow_rate_test, gears, gridfinity, grommet, hex_key_holder, hinge, hinge_place, hose_adapter,
+               flow_rate_test, french_cleat, gears, gridfinity, grommet, hex_key_holder, hinge, hinge_place, hose_adapter,
                hose_clamp,
                joints, knob, label_plate, lamp_shade, lithophane, loft, max_speed_test, ops, paint_split,
                part_favourites, pegboard,
@@ -56,7 +56,7 @@ from .part_dialogs import (BagClipDialog, BallJointDialog, BatteryHolderDialog, 
                            CableWinderDialog,
                            CardHolderDialog, CoasterDialog, CookieCutterDialog, DeskHookDialog,
                            DoorWedgeDialog, DrawerOrganizerDialog, FaceTextDialog,
-                           FanGuardDialog, FilamentClipDialog, FunnelAdapterDialog,
+                           FanGuardDialog, FilamentClipDialog, FrenchCleatDialog, FunnelAdapterDialog,
                            GridfinityDialog, GrommetDialog, HexKeyHolderDialog,
                            HingeDialog, HingeOnFacesDialog, HoseAdapterDialog, HoseClampDialog, KnobDialog,
                            LabelPlateDialog, LampShadeDialog,
@@ -2878,6 +2878,56 @@ class PrintMixin:
             self.view.set_status(tr("Wall hook failed: {error}").format(error=exc))
 
         background.run(self, work, text=tr("Building the wall hook…"), on_done=done,
+                       on_error=failed)
+
+    # ------------------------------------------------------------ french cleat
+    def french_cleat_dialog(self):
+        """Draw > Parts > Home and Desk > French Cleat…: a 45 degree wall rail and what hangs on
+           it."""
+        dlg = FrenchCleatDialog(self)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        for key in ("kind", "thickness", "height", "length", "spacing", "screw", "width", "reach",
+                    "rod_d", "bin_h"):
+            setattr(self.settings, "french_cleat_" + key, options[key])
+        self.settings.save()
+        made = self.make_french_cleat_model(options)
+        self.setFocus()
+        return made
+
+    def make_french_cleat_model(self, options):
+        """The piece on the bed as it prints: one undo step, next to the model."""
+        self.set_mode("3d")
+        doc = self.doc
+        keys = ("kind", "thickness", "height", "length", "spacing", "screw", "width", "reach",
+                "rod_d", "bin_h")
+        size = {k: options[k] for k in keys}
+        bb = doc.model_bbox()
+        bx, by, _bz = self.settings.bed_size
+
+        def work(report):
+            report(0.1, tr("Building the French cleat…"))
+            m = french_cleat.french_cleat(**size)
+            if m.status() != mf.Error.NoError or m.is_empty():
+                raise ValueError(tr("the result is not a valid volume"))
+            lo, hi = np.asarray(m.bounding_box()[:3]), np.asarray(m.bounding_box()[3:])
+            mid = 0.5 * (lo + hi)
+            x = 0.5 * bx if bb is None else float(bb[1][0]) + 10.0 + 0.5 * (hi[0] - lo[0])
+            return m.translate((x - mid[0], 0.5 * by - mid[1], -lo[2]))
+
+        def done(m):
+            doc.checkpoint()                # one undo takes the cleat away again
+            g = ops.group_from_manifold(doc, m, self.settings.current_color, tr("French cleat"))
+            doc.set_selection([("g", g.id, g.id)])
+            doc.notify()
+            self.view.set_status(tr("French cleat added."))
+
+        def failed(exc):
+            self.view.set_status(tr("French cleat failed: {error}").format(error=exc))
+
+        background.run(self, work, text=tr("Building the French cleat…"), on_done=done,
                        on_error=failed)
 
     # ------------------------------------------------------------ phone stand
