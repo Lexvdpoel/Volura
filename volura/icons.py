@@ -329,6 +329,14 @@ SVG = {
     "fit_test": f'<path d="M2.5 6 L5 6 L5 13 L6.2 13 L6.2 6 L9 6 L9 13 L10.6 13 L10.6 6 L13.5 6 '
                 f'L13.5 13 L15.5 13 L15.5 6 L18.5 6 L18.5 13 L21.5 13 L21.5 18 L2.5 18 Z" '
                 f'fill="#e8c897" {S(w=1.3)}/>',
+    # bearing block: a pillow block seen from the front, a ring on a web over a base with two bolts
+    "bearing_block": f'<rect x="8.5" y="10" width="7" height="8" fill="#cfe0f5" {S()}/>'
+                     f'<circle cx="12" cy="10.5" r="6.4" fill="#cfe0f5" {S()}/>'
+                     f'<circle cx="12" cy="10.5" r="3.6" fill="#fff" {S(w=1.2)}/>'
+                     f'<circle cx="12" cy="10.5" r="1.3" fill="#fff" {S(w=1.1)}/>'
+                     f'<rect x="2.5" y="17" width="19" height="4.5" rx="1.5" fill="#eef2f7" {S()}/>'
+                     f'<circle cx="5.6" cy="19.2" r="1.1" fill="#fff" {S(w=1.1)}/>'
+                     f'<circle cx="18.4" cy="19.2" r="1.1" fill="#fff" {S(w=1.1)}/>',
     # spur gear: a wheel with teeth and a bore
     "gear": f'<path d="M10.6 2.5 L13.4 2.5 L13.9 5.2 L16.1 6.1 L18.4 4.5 L20.4 6.5 L18.8 8.8 '
             f'L19.7 11 L22.5 11.5 L22.5 14.3 L19.7 14.8 L18.8 17 L20.4 19.3 L18.4 21.3 L16.1 19.7 '

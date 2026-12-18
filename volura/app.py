@@ -25,8 +25,8 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QColorDialog, QComboBox,
                                QTextBrowser, QWidget,
                                QToolBar, QToolButton, QVBoxLayout)
 
-from . import (__version__, background, bag_clip, ball_joint, battery_holder, bin_rack,
-               bit_holder, boxgen, bracket, braille,
+from . import (__version__, background, bag_clip, ball_joint, battery_holder, bearing_block,
+               bin_rack, bit_holder, boxgen, bracket, braille,
                cable_chain, cable_clip, cable_comb, cable_gland, cable_winder, calibrations, cam, card_holder,
                coaster, cookie_cutter,
                desk_hook, door_wedge, drawer_organizer,
@@ -194,7 +194,8 @@ PANELS = (PANEL_INFO, PANEL_COLORS, PANEL_MATERIALS, PANEL_OUTLINER, PANEL_PRINT
 # categories keep this order; a new part is added here, in its category, and the menu, the
 # shortcut paths and the tests of tests/test_parts_menu.py follow from the table.
 PART_CATEGORIES = (
-    (tr_noop("&Mechanical"), ("a_bracket", "a_grommet", "a_fan_guard", "a_filament_clip",
+    (tr_noop("&Mechanical"), ("a_bearing_block", "a_bracket", "a_grommet", "a_fan_guard",
+                              "a_filament_clip",
                               "a_funnel_adapter", "a_hinge_on_faces", "a_hose_adapter", "a_hose_clamp", "a_knob",
                               "a_planetary_gearbox",
                               "a_print_ball_joint", "a_print_hinge",
@@ -1579,7 +1580,10 @@ class Settings:
                 ("french_cleat_rod_d", french_cleat.ROD_D_DEFAULT,
                  french_cleat.ROD_D_MIN, french_cleat.ROD_D_MAX),
                 ("french_cleat_bin_h", french_cleat.BIN_H_DEFAULT,
-                 french_cleat.BIN_H_MIN, french_cleat.BIN_H_MAX)):
+                 french_cleat.BIN_H_MIN, french_cleat.BIN_H_MAX),
+                ("bearing_block_wall", 4.0, bearing_block.WALL_MIN, bearing_block.WALL_MAX),
+                ("bearing_block_lip", 1.5, bearing_block.LIP_MIN, bearing_block.LIP_MAX),
+                ("bearing_block_base", 6.0, bearing_block.BASE_MIN, bearing_block.BASE_MAX)):
             try:
                 value = float(self.q.value(key, default))
             except (TypeError, ValueError):
@@ -1591,6 +1595,14 @@ class Settings:
         self.french_cleat_screw = str(self.q.value("french_cleat_screw", french_cleat.SCREW_DEFAULT))
         if self.french_cleat_screw not in french_cleat.SCREWS:
             self.french_cleat_screw = french_cleat.SCREW_DEFAULT
+        for key, default, choices in (
+                ("bearing_block_bearing", bearing_block.BEARING, bearing_block.BEARINGS),
+                ("bearing_block_fit", bearing_block.FIT, bearing_block.FITS),
+                ("bearing_block_kind", bearing_block.KIND, bearing_block.KINDS),
+                ("bearing_block_screw", bearing_block.SCREW, bearing_block.SCREWS)):
+            value = str(self.q.value(key, default))
+            setattr(self, key, value if value in choices else default)
+        self.bearing_block_slots = self._bool("bearing_block_slots", False)
         for key, default, lo, hi in (
                 ("phone_stand_width", 70.0, phone_stand.WIDTH_MIN, phone_stand.WIDTH_MAX),
                 ("phone_stand_angle", 65.0, phone_stand.ANGLE_MIN, phone_stand.ANGLE_MAX),
@@ -2378,6 +2390,10 @@ class Settings:
                     "french_cleat_length", "french_cleat_spacing", "french_cleat_screw",
                     "french_cleat_width", "french_cleat_reach", "french_cleat_rod_d",
                     "french_cleat_bin_h"):
+            self.q.setValue(key, getattr(self, key))
+        for key in ("bearing_block_bearing", "bearing_block_fit", "bearing_block_kind",
+                    "bearing_block_wall", "bearing_block_lip", "bearing_block_base",
+                    "bearing_block_screw", "bearing_block_slots"):
             self.q.setValue(key, getattr(self, key))
         for key in ("phone_stand_width", "phone_stand_angle", "phone_stand_back",
                     "phone_stand_device", "phone_stand_lip", "phone_stand_cable"):
@@ -3661,6 +3677,16 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                             lambda checked=False: self.fit_test_dialog(), None, "fit_test", False,
                              tr("A comb of slots that shows which offset gives a good press "
                                 "fit for the sheet you are cutting"))
+        # ---- bearing block
+        self.a_bearing_block = A(tr("Bearing Block…"),
+                                 lambda checked=False: self.bearing_block_dialog(), None,
+                                 "bearing_block", False,
+                                 tr("Add a housing for one ball bearing: a pocket the outside of "
+                                    "the bearing is pressed into, a lip the axle stands on and a "
+                                    "shaft hole through it; a pillow block stands on a base with "
+                                    "two bolts through it, a flange is bolted from above with four "
+                                    "or with two holes, and it prints on its back with the pocket "
+                                    "open upwards"))
         # ---- spur gear
         self.a_spur_gear = A(tr("Spur Gear…"),
                              lambda checked=False: self.spur_gear_dialog(), None, "gear", False,

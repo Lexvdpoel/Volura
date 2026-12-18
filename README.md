@@ -466,6 +466,14 @@ gets for free.
   a rod of 5 to 30 mm or ask for a pocket that a 608 bearing presses into with the axle through
   under it; spokes hold the hub together where there is plastic to save. It prints flat on its
   flange, so the pockets are open at the top and nothing needs support
+- **Bearing Block** (Draw > Parts): the housing of one ball bearing, from a 623 to a 6205: a ring of
+  plastic round a pocket the outside of the bearing is pressed into, a lip it stands on and a shaft
+  hole for the axle through that lip. You choose the bearing and how the pocket holds it - a press,
+  a snug or a loose fit - and how it is bolted down: a pillow block with two horizontal holes
+  through its base, or a flange with vertical holes at its four corners or at two. The holes of a
+  pillow block are teardrops and close on a roof of 45 degrees, and a base that is too shallow for
+  the head of the screw is made deeper. It prints on its back face with the pocket open upwards, so
+  every layer is a ring and nothing needs support
 - **Spring** (Draw > Parts): a flat part that gives under a load and pushes back when the load goes
   away, as a zigzag that presses straight or as a spiral that turns round its hub. The zigzag has 2
   to 30 beams joined alternately at their ends and optional screw holes through its pads; its

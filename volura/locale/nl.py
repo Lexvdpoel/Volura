@@ -6575,4 +6575,58 @@ TRANSLATIONS = {
     'The board has no outline on {layer}.': 'Het bord heeft geen omtrek op {layer}.',
     'the board outline is not closed near ({x:g}, {y:g}).':
         'de omtrek van het bord is niet dicht bij ({x:g}, {y:g}).',
+    'Bearing Block…': 'Lagerblok…',
+    'Bearing block': 'Lagerblok',
+    'Add a housing for one ball bearing: a pocket the outside of the bearing is pressed into, a lip '
+    'the axle stands on and a shaft hole through it; a pillow block stands on a base with two bolts '
+    'through it, a flange is bolted from above with four or with two holes, and it prints on its '
+    'back with the pocket open upwards':
+        'Een behuizing toevoegen voor één kogellager: een lagerzitting waarin de buitenkant van het lager '
+        'geperst wordt, een rand waarop de as staat en een asgat erdoorheen; een staand lagerblok '
+        'staat op een voet met twee schroeven erdoorheen, een flens wordt van boven vastgezet met '
+        'vier of met twee gaten, en hij print op zijn rug met de lagerzitting naar boven',
+    'The ball bearing the block holds, as its bore, its outside and its width in millimetres':
+        'Het kogellager dat het blok vasthoudt, met zijn asgat, zijn buitenkant en zijn breedte in '
+        'millimeters',
+    'Pillow block': 'Staand lagerblok',
+    'Flange, 4 holes': 'Flens, 4 gaten',
+    'Flange, 2 holes': 'Flens, 2 gaten',
+    'How the block is bolted down: a pillow block stands on a base with two bolts through it, a '
+    'flange is bolted from above with four or with two holes':
+        'Hoe het blok vastgezet wordt: een staand lagerblok staat op een voet met twee schroeven '
+        'erdoorheen, een flens wordt van boven vastgezet met vier of met twee gaten',
+    'Press fit': 'Klemmend',
+    'Snug': 'Passend',
+    'Loose': 'Ruim',
+    'How much wider the pocket is than the outside of the bearing: a printed hole shrinks a little, '
+    'so a press fit is barely wider than the bearing and a loose one lets it out again':
+        'Hoeveel wijder de lagerzitting is dan de buitenkant van het lager: een geprint gat krimp een '
+        'beetje, dus een klemmend zit bijna net zo wijd als het lager en een ruim laat het er weer '
+        'uit',
+    'How much plastic stays around the pocket': 'Hoeveel plastic er rond de lagerzitting blijft',
+    'How thick the floor of the pocket is, which the outer ring of the bearing stands on':
+        'Hoe dik de bodem van de lagerzitting is, waarop de buitenring van het lager staat',
+    'How thick the base of a pillow block is, which its two bolts go through':
+        'Hoe dik de voet van een staand lagerblok is, waar zijn twee schroeven doorheen gaan',
+    'The screw the block is bolted down with; its head says how far the bolt holes stand off the '
+    'bearing':
+        'De schroef waarmee het blok vastgezet wordt; zijn kop zegt hoe ver de schroefgaten van het '
+        'lager af staan',
+    'The holes in the base are slots': 'De gaten in de voet zijn sleuven',
+    'The bolt holes of a pillow block are stretched along the base, so the block can be bolted down '
+    'with a little play along it':
+        'De schroefgaten van een staand lagerblok zijn langs de voet verlengd, zodat het blok met '
+        'een beetje speling langs de voet vastgezet kan worden',
+    'Bearing': 'Lager',
+    'Block {x:g} × {y:g} × {z:g} mm, pocket Ø{p:g} mm, shaft hole Ø{d:g} mm.':
+        'Blok {x:g} × {y:g} × {z:g} mm, lagerzitting Ø{p:g} mm, asgat Ø{d:g} mm.',
+    'The base is {f:g} mm deep, so the head of the screw has room in it.':
+        'De voet is {f:g} mm diep, zodat de kop van de schroef er ruimte in heeft.',
+    'Building the bearing block…': 'Lagerblok opbouwen…',
+    'Bearing block added.': 'Lagerblok toegevoegd.',
+    'Bearing block failed: {error}': 'Lagerblok mislukt: {error}',
+    'the {what} of a bearing block must be a number': 'de {what} van een lagerblok moet een getal zijn',
+    'the {what} of a bearing block must be between {lo:g} and {hi:g} mm':
+        'de {what} van een lagerblok moet tussen {lo:g} en {hi:g} mm zijn',
+    'unknown bearing block {what}: {value}': 'onbekende {what} van een lagerblok: {value}',
 }

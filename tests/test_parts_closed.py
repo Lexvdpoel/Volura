@@ -25,8 +25,8 @@ import numpy as np  # noqa: E402
 import pytest  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
-from volura import (bag_clip, battery_holder, bin_rack, bit_holder, bracket, bridge_test,  # noqa: E402
-                    cable_chain, cable_clip, cable_comb, cable_gland, cable_winder,
+from volura import (bag_clip, battery_holder, bearing_block, bin_rack, bit_holder, bracket,  # noqa: E402
+                    bridge_test, cable_chain, cable_clip, cable_comb, cable_gland, cable_winder,
                     calibration_cube,
                     card_holder, coaster, cookie_cutter, desk_hook, door_wedge, drawer_organizer,
                     enclosure,
@@ -379,6 +379,15 @@ CASES = [
     ("spool adapter large rod eight spokes", lambda: [spool_adapter.spool_adapter(
         hub=90.0, depth=40.0, lip=10.0, rod=30.0, spokes=8)]),
 
+    ("bearing block default", lambda: [bearing_block.bearing_block()]),
+    ("bearing block small pillow with slots", lambda: [bearing_block.bearing_block(
+        bearing="623", fit="press", kind="pillow", wall=2.0, lip=1.0, base=3.0, screw="M3",
+        slots=True)]),
+    ("bearing block large four hole flange", lambda: [bearing_block.bearing_block(
+        bearing="6205", fit="loose", kind="flange4", wall=10.0, lip=4.0, screw="M6")]),
+    ("bearing block two hole flange", lambda: [bearing_block.bearing_block(
+        bearing="6001", kind="flange2", wall=6.0, lip=2.0, screw="M5")]),
+
     ("drawer organizer default", lambda: [drawer_organizer.drawer_organizer()]),
     ("drawer organizer small two by two", lambda: [drawer_organizer.drawer_organizer(
         length=60.0, width=45.0, height=20.0, clearance=1.0, cols=2, rows=2, wall=1.6, floor=1.0,
@@ -593,6 +602,11 @@ def options():
             out.append(("french cleat %s with a %s mm screw" % (kind, size),
                         lambda kind=kind, size=size:
                         [french_cleat.french_cleat(kind=kind, screw=size)]))
+    for kind in bearing_block.KINDS:
+        for size in bearing_block.SCREWS:
+            out.append(("bearing block %s %s" % (kind, size),
+                        lambda kind=kind, size=size:
+                        [bearing_block.bearing_block(kind=kind, screw=size)]))
     for size in bracket.SCREWS:
         for sink in (True, False):
             out.append(("corner bracket %s %s" % (size, "countersunk" if sink else "plain"),

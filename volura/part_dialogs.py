@@ -22,12 +22,12 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QColorDialog, QDialog, QDia
                                QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton,
                                QSpinBox, QWidget)
 
-from . import (bag_clip, ball_joint, battery_holder, bin_rack, bit_holder, bracket, braille,
-               cable_chain, cable_clip, cable_comb, cable_gland, cable_winder, card_holder, coaster,
-               cookie_cutter, desk_hook, door_wedge, drawer_organizer, enclosure, face_text,
-               fan_guard, filament_clip, fonts, french_cleat, gears, gridfinity, grommet,
-               hex_key_holder, hinge, hinge_place, hose_adapter, hose_clamp, kicad_board, knob,
-               label_plate, lamp_shade, lithophane, loft, pegboard, pen_cup,
+from . import (bag_clip, ball_joint, battery_holder, bearing_block, bin_rack, bit_holder, bracket,
+               braille, cable_chain, cable_clip, cable_comb, cable_gland, cable_winder,
+               card_holder, coaster, cookie_cutter, desk_hook, door_wedge, drawer_organizer,
+               enclosure, face_text, fan_guard, filament_clip, fonts, french_cleat, gears,
+               gridfinity, grommet, hex_key_holder, hinge, hinge_place, hose_adapter, hose_clamp,
+               kicad_board, knob, label_plate, lamp_shade, lithophane, loft, pegboard, pen_cup,
                phone_stand, planetary, plant_label, plant_pot, pulley, qr, screw_jar, snap_fit,
                soap_dish, spool_adapter, spring, standoff, storage_bin, text3d, theme, threads,
                tie_mount, vector_import, wall_hook)
@@ -323,6 +323,120 @@ class PulleyDialog(QDialog):
                 "bore": round(self.bore.value(), 6), "flat": round(self.flat.value(), 6),
                 "nut": bool(self.screw.isChecked() and self._wheel()),
                 "bearing": bool(self.bearing.isChecked() and not self._wheel())}
+
+
+class BearingBlockDialog(QDialog):
+    """The "Bearing Block…" dialog: a housing for one ball bearing.
+
+    The bearing is what the block holds: its bore, its outside and its width come from a table, and
+    they set the shaft hole, the pocket and how deep the block is. The fit says how much wider the
+    pocket is than the outside of the bearing, because a printed hole shrinks a little: a press fit
+    holds the bearing fast, a snug one is pressed in by hand and a loose one lets it be pushed out
+    again. The wall is the plastic that stays around the pocket and the lip the floor it stands on.
+
+    The kind says how the block is bolted down: a pillow block stands on a base with two bolts
+    through it, a flange is bolted from above with four or with two holes. The base is only there
+    for a pillow block, and so are the slots that stretch its holes along the base; a base that is
+    too shallow for the head of its screw is made deeper, and the line under the fields says what
+    the block comes out at. The values come from Settings and are remembered.
+    """
+
+    def __init__(self, win):
+        super().__init__(win)
+        s = win.settings
+        self.setWindowTitle(tr("Bearing block"))
+        lay = QFormLayout(self)
+
+        def spin(lo, hi, value):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(1)
+            sp.setSingleStep(0.5)
+            sp.setSuffix(" mm")
+            sp.setValue(float(value))
+            return sp
+
+        self.bearing = QComboBox()
+        for name, (bore, outside, width) in bearing_block.BEARINGS.items():
+            self.bearing.addItem(f"{name} - {bore:g} x {outside:g} x {width:g} mm", name)
+        self.bearing.setCurrentIndex(max(0, self.bearing.findData(str(s.bearing_block_bearing))))
+        self.bearing.setToolTip(tr("The ball bearing the block holds, as its bore, its outside and "
+                                   "its width in millimetres"))
+        self.kind = QComboBox()
+        for value, label in (("pillow", tr("Pillow block")), ("flange4", tr("Flange, 4 holes")),
+                             ("flange2", tr("Flange, 2 holes"))):
+            self.kind.addItem(label, value)
+        self.kind.setCurrentIndex(max(0, self.kind.findData(str(s.bearing_block_kind))))
+        self.kind.setToolTip(tr("How the block is bolted down: a pillow block stands on a base "
+                                "with two bolts through it, a flange is bolted from above with four "
+                                "or with two holes"))
+        self.fit = QComboBox()
+        for value, label in (("press", tr("Press fit")), ("snug", tr("Snug")), ("loose", tr("Loose"))):
+            self.fit.addItem(label, value)
+        self.fit.setCurrentIndex(max(0, self.fit.findData(str(s.bearing_block_fit))))
+        self.fit.setToolTip(tr("How much wider the pocket is than the outside of the bearing: a "
+                               "printed hole shrinks a little, so a press fit is barely wider than "
+                               "the bearing and a loose one lets it out again"))
+        self.wall = spin(bearing_block.WALL_MIN, bearing_block.WALL_MAX, s.bearing_block_wall)
+        self.wall.setToolTip(tr("How much plastic stays around the pocket"))
+        self.lip = spin(bearing_block.LIP_MIN, bearing_block.LIP_MAX, s.bearing_block_lip)
+        self.lip.setToolTip(tr("How thick the floor of the pocket is, which the outer ring of the "
+                               "bearing stands on"))
+        self.base = spin(bearing_block.BASE_MIN, bearing_block.BASE_MAX, s.bearing_block_base)
+        self.base.setToolTip(tr("How thick the base of a pillow block is, which its two bolts go "
+                                "through"))
+        self.screw = QComboBox()
+        for size in bearing_block.SCREWS:
+            self.screw.addItem(size, size)
+        self.screw.setCurrentIndex(max(0, self.screw.findData(str(s.bearing_block_screw))))
+        self.screw.setToolTip(tr("The screw the block is bolted down with; its head says how far "
+                                 "the bolt holes stand off the bearing"))
+        self.slots = QCheckBox(tr("The holes in the base are slots"))
+        self.slots.setChecked(bool(s.bearing_block_slots))
+        self.slots.setToolTip(tr("The bolt holes of a pillow block are stretched along the base, so "
+                                 "the block can be bolted down with a little play along it"))
+        self.info = QLabel()
+        self.info.setWordWrap(True)
+        lay.addRow(tr("Bearing"), self.bearing)
+        lay.addRow(tr("Kind"), self.kind)
+        lay.addRow(tr("Fit"), self.fit)
+        lay.addRow(tr("Wall"), self.wall)
+        lay.addRow(tr("Lip"), self.lip)
+        lay.addRow(tr("Base"), self.base)
+        lay.addRow(tr("Screw"), self.screw)
+        lay.addRow("", self.slots)
+        lay.addRow(self.info)
+        for w in (self.wall, self.lip, self.base):
+            w.valueChanged.connect(self._changed)
+        for w in (self.bearing, self.kind, self.fit, self.screw):
+            w.currentIndexChanged.connect(self._changed)
+        self.slots.toggled.connect(self._changed)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        lay.addRow(bb)
+        self._changed()
+
+    def _changed(self, *_):
+        pillow = self.kind.currentData() == "pillow"
+        self.base.setEnabled(pillow)
+        self.slots.setEnabled(pillow)
+        n = bearing_block.sizes(**self.options())
+        x, y, z = n["outer"]
+        text = tr("Block {x:g} × {y:g} × {z:g} mm, pocket Ø{p:g} mm, shaft hole Ø{d:g} mm.") \
+            .format(x=x, y=y, z=z, p=n["pocket"], d=n["shaft"])
+        if pillow and n["foot"] > n["depth"] + 1e-9:
+            text += " " + tr("The base is {f:g} mm deep, so the head of the screw has room in it.") \
+                .format(f=n["foot"])
+        self.info.setText(text)
+
+    def options(self) -> dict:
+        return {"bearing": str(self.bearing.currentData()), "fit": str(self.fit.currentData()),
+                "kind": str(self.kind.currentData()), "wall": round(self.wall.value(), 6),
+                "lip": round(self.lip.value(), 6), "base": round(self.base.value(), 6),
+                "screw": str(self.screw.currentData()),
+                "slots": bool(self.slots.isChecked()
+                              and self.kind.currentData() == "pillow")}
 
 
 class CableGlandDialog(QDialog):

@@ -26,7 +26,8 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox,
                                QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton,
                                QSpinBox, QTextBrowser, QVBoxLayout)
 
-from . import (background, bag_clip, ball_joint, battery_holder, bin_rack, bit_holder, bracket,
+from . import (background, bag_clip, ball_joint, battery_holder, bearing_block, bin_rack,
+               bit_holder, bracket,
                braille,
                bridge_test, cabinet_hardware, cable_chain, cable_clip, cable_comb, cable_gland,
                cable_winder,
@@ -50,8 +51,8 @@ from .brep import Entities
 from .i18n import tr, tr_noop, trn
 from .inference import GeoCache
 from .model import ROOT
-from .part_dialogs import (BagClipDialog, BallJointDialog, BatteryHolderDialog, BinRackDialog,
-                           BitHolderDialog, BrailleLabelDialog, BracketDialog,
+from .part_dialogs import (BagClipDialog, BallJointDialog, BatteryHolderDialog, BearingBlockDialog,
+                           BinRackDialog, BitHolderDialog, BrailleLabelDialog, BracketDialog,
                            CableChainDialog, CableClipDialog, CableCombDialog, CableGlandDialog,
                            CableWinderDialog,
                            CardHolderDialog, CoasterDialog, CookieCutterDialog, DeskHookDialog,
@@ -2833,6 +2834,53 @@ class PrintMixin:
             self.view.set_status(tr("Memory card holder failed: {error}").format(error=exc))
 
         background.run(self, work, text=tr("Building the memory card holder…"), on_done=done,
+                       on_error=failed)
+
+    # ------------------------------------------------------------ bearing block
+    def bearing_block_dialog(self):
+        """Draw > Parts > Mechanical > Bearing Block…: a housing for one ball bearing."""
+        dlg = BearingBlockDialog(self)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        for key in ("bearing", "fit", "kind", "wall", "lip", "base", "screw", "slots"):
+            setattr(self.settings, "bearing_block_" + key, options[key])
+        self.settings.save()
+        made = self.make_bearing_block_model(options)
+        self.setFocus()
+        return made
+
+    def make_bearing_block_model(self, options):
+        """The block on the bed as it prints: one undo step, next to the model."""
+        self.set_mode("3d")
+        doc = self.doc
+        size = {k: options[k] for k in ("bearing", "fit", "kind", "wall", "lip", "base", "screw",
+                                        "slots")}
+        bb = doc.model_bbox()
+        bx, by, _bz = self.settings.bed_size
+
+        def work(report):
+            report(0.1, tr("Building the bearing block…"))
+            m = bearing_block.bearing_block(**size)
+            if m.status() != mf.Error.NoError or m.is_empty():
+                raise ValueError(tr("the result is not a valid volume"))
+            lo, hi = np.asarray(m.bounding_box()[:3]), np.asarray(m.bounding_box()[3:])
+            mid = 0.5 * (lo + hi)
+            x = 0.5 * bx if bb is None else float(bb[1][0]) + 10.0 + 0.5 * (hi[0] - lo[0])
+            return m.translate((x - mid[0], 0.5 * by - mid[1], -lo[2]))
+
+        def done(m):
+            doc.checkpoint()                # one undo takes the block away again
+            g = ops.group_from_manifold(doc, m, self.settings.current_color, tr("Bearing block"))
+            doc.set_selection([("g", g.id, g.id)])
+            doc.notify()
+            self.view.set_status(tr("Bearing block added."))
+
+        def failed(exc):
+            self.view.set_status(tr("Bearing block failed: {error}").format(error=exc))
+
+        background.run(self, work, text=tr("Building the bearing block…"), on_done=done,
                        on_error=failed)
 
     # ------------------------------------------------------------ wall hook
