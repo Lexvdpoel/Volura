@@ -109,8 +109,73 @@
   function showVersion(rel) {
     document.querySelectorAll("[data-version]").forEach(function (el) {
       el.textContent = rel.version + (rel.date ? " · " + rel.date : "");
-      el.closest("[data-version-row]") && el.closest("[data-version-row]").removeAttribute("hidden");
     });
+    document.querySelectorAll("[data-version-short]").forEach(function (el) {
+      el.textContent = rel.version;
+    });
+    document.querySelectorAll("[data-version-row]").forEach(function (el) {
+      el.removeAttribute("hidden");
+    });
+  }
+
+  // ---------------------------------------------------------------- feature filter
+
+  var filter = "";
+  var showAll = false;
+
+  // The buttons above the feature cards show one category (data-cat) at a time; they only
+  // appear when the cards carry a category (texts of older releases have none).
+  function applyFilter() {
+    var bar = document.querySelector(".filters");
+    var grid = document.querySelector('[data-remote="features"]');
+    if (!bar || !grid) return;
+    var cards = grid.querySelectorAll(".card");
+    var withCat = grid.querySelectorAll(".card[data-cat]").length;
+    bar.hidden = !withCat;
+    if (!withCat) filter = "";
+    // "All" starts folded: the first two cards of every category (or the first nine)
+    var folded = !filter && !showAll && cards.length > 12;
+    var seen = {}, n = 0;
+    cards.forEach(function (c) {
+      var cat = c.getAttribute("data-cat") || "";
+      var hide = !!filter && cat !== filter;
+      if (folded) {
+        seen[cat] = (seen[cat] || 0) + 1;
+        hide = withCat ? seen[cat] > 2 : ++n > 9;
+      }
+      c.hidden = hide;
+    });
+    // fill the last row of three: wide cards take a row of their own
+    if (folded) {
+      var small = function (c) { return !/grid-column/.test(c.getAttribute("style") || ""); };
+      var shown = Array.prototype.filter.call(cards, function (c) { return !c.hidden && small(c); }).length;
+      Array.prototype.forEach.call(cards, function (c) {
+        if (shown % 3 && c.hidden && small(c)) { c.hidden = false; shown++; }
+      });
+    }
+    var more = document.querySelector("[data-more]");
+    if (more) {
+      more.parentNode.hidden = !folded;
+      more.querySelectorAll("[data-count]").forEach(function (s) { s.textContent = cards.length; });
+    }
+    bar.querySelectorAll("button").forEach(function (b) {
+      b.setAttribute("aria-pressed", (b.dataset.filter || "") === filter ? "true" : "false");
+    });
+  }
+
+  // ---------------------------------------------------------------- download for this computer
+
+  function markOs() {
+    var dl = document.querySelector(".dl");
+    if (!dl) return;
+    var ua = navigator.userAgent || "";
+    var p = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || "";
+    var os = /win/i.test(p) || /Windows/.test(ua) ? "windows"
+           : (/linux/i.test(p) || /Linux|X11/.test(ua)) && !/Android/i.test(ua) ? "linux" : "";
+    var card = os && dl.querySelector('[data-os="' + os + '"]');
+    if (!card) return;
+    card.classList.add("yours");
+    dl.classList.add("picked");
   }
 
   // The loading message of `el` becomes a message with a link to the texts on GitHub.
@@ -157,6 +222,7 @@
       parts.forEach(function (el) {
         load(el, rel).then(function (html) {
           if (!replace(el, html)) { failed(el); return; }
+          if (el.getAttribute("data-remote") === "features") applyFilter();
           if (el.hasAttribute("data-has-toc")) {
             buildToc();
             // the page may have been opened on a section that has only now arrived
@@ -321,10 +387,30 @@
 
   function ready() {
     setLang(root.getAttribute("data-lang") || lang);     // now the buttons exist
+    var top = document.querySelector(".top");
+    var menu = document.querySelector(".top .menu");
+    function closeMenu() {
+      if (!top || !menu) return;
+      top.classList.remove("open");
+      menu.setAttribute("aria-expanded", "false");
+    }
     document.addEventListener("click", function (e) {
       var b = e.target.closest(".lang button");
       if (b) setLang(b.dataset.lang, true);
+      var f = e.target.closest(".filters button");
+      if (f) { filter = f.dataset.filter || ""; applyFilter(); }
+      if (e.target.closest("[data-more]")) { showAll = true; applyFilter(); }
+      if (menu && e.target.closest(".top .menu")) {
+        var open = !top.classList.contains("open");
+        top.classList.toggle("open", open);
+        menu.setAttribute("aria-expanded", open ? "true" : "false");
+      } else if (e.target.closest(".nav a") || !e.target.closest(".top")) {
+        closeMenu();
+      }
     });
+    document.addEventListener("keydown", function (e) { if (e.key === "Escape") closeMenu(); });
+    applyFilter();
+    markOs();
     buildToc();
     loadRemote();
   }

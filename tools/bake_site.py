@@ -33,5 +33,18 @@ def bake(page, name, opening):
     print(page, "baked", tag)
 
 
+def sitemap():
+    """The home page and the manual change with every release: tell search engines so."""
+    import datetime
+    path = f"{site}/sitemap.xml"
+    s = open(path, encoding="utf-8").read()
+    today = datetime.date.today().isoformat()
+    for loc in ("https://volura.dev/", "https://volura.dev/manual"):
+        s = re.sub(rf"(<loc>{re.escape(loc)}</loc>\s*<lastmod>)[^<]*", rf"\g<1>{today}", s)
+    open(path, "w", encoding="utf-8", newline="").write(s)
+    print("sitemap", today)
+
+
 bake("index.html", "features", '<div class="grid" data-remote="features">')
 bake("manual.html", "manual", '<article class="doc" data-remote="manual" data-has-toc>')
+sitemap()

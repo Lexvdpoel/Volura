@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Volura · All-in-one for makers: design, print, laser and CNC</title>
 <meta name="description" content="Volura is the all-in-one program for makers: design in 3D, then 3D print, laser cut and CNC mill from the same file. Free and open source, for Windows and Linux, built together with its users on GitHub.">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0b0e14" media="(prefers-color-scheme: dark)">
 <meta property="og:title" content="Volura">
 <meta property="og:description" content="The all-in-one program for makers: design, print, laser and mill in one place. Open source, for Windows and Linux.">
 <meta property="og:image" content="https://raw.githubusercontent.com/Lexvdpoel/Volura/main/docs/website/img/en/window_3d.png">
@@ -29,46 +31,46 @@
 
 <header class="top">
   <div class="wrap">
-    <a class="brand" href="./"><img src="img/volura.png" alt="">Volura</a>
-    <nav class="nav">
+    <a class="brand" href="./"><img src="img/volura.png" alt="" width="28" height="28">Volura</a>
+    <nav class="nav" id="nav">
       <a href="#features"><span lang="en">Features</span><span lang="nl">Functies</span></a>
       <a href="#laser"><span lang="en">Laser &amp; CNC</span><span lang="nl">Laser &amp; frees</span></a>
-      <a href="#download">Download</a>
-      <a href="#feedback"><span lang="en">Feedback</span><span lang="nl">Feedback</span></a>
+      <a href="#planned"><span lang="en">Roadmap</span><span lang="nl">Planning</span></a>
       <a href="manual"><span lang="en">Manual</span><span lang="nl">Handleiding</span></a>
-      <a href="https://github.com/Lexvdpoel/Volura">GitHub</a>
-      <a href="https://github.com/sponsors/Lexvdpoel"><span lang="en">Sponsor</span><span lang="nl">Sponsoren</span></a>
+      <a class="mobile-only" href="#download">Download</a>
+      <a class="mobile-only" href="https://github.com/Lexvdpoel/Volura">GitHub</a>
     </nav>
+    <a class="icon-link" href="https://github.com/Lexvdpoel/Volura" aria-label="GitHub" title="GitHub"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.5 7L3.5 12l5 5M15.5 7l5 5-5 5M13.5 4.5l-3 15"/></svg></a>
     <div class="lang" role="group" aria-label="Language / Taal">
       <button data-lang="en" aria-pressed="true">EN</button>
       <button data-lang="nl" aria-pressed="false">NL</button>
     </div>
+    <a class="btn primary sm" href="#download">Download</a>
+    <button class="menu" type="button" aria-expanded="false" aria-controls="nav" aria-label="Menu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
   </div>
 </header>
 
 <main>
   <section class="hero">
     <div class="wrap">
-      <div>
-        <h1>
-          <span lang="en">Classic ease. <span class="mark">Modern making.</span></span>
-          <span lang="nl">Klassiek gemak. <span class="mark">Modern maken.</span></span>
-        </h1>
-        <p class="lead" lang="en">Volura is the free, open source <b>all-in-one program for makers</b>. Draw a face, pull it into a solid and type the exact size, then take the same design straight to your 3D printer, laser cutter or CNC mill: slicing, multicolour 3MF, cutting files, G-code and machine control, all in one place.</p>
-        <p class="lead" lang="nl">Volura is het gratis, open source <b>alles-in-één-programma voor makers</b>. Teken een vlak, trek het op tot een volume en typ de exacte maat, en neem hetzelfde ontwerp meteen mee naar je 3D-printer, lasersnijder of freesmachine: slicen, meerkleuren-3MF, snijbestanden, G-code en machinebesturing, allemaal op één plek.</p>
-        <div class="cta">
-          <a class="btn primary" href="#download"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 19h14"/></svg><span lang="en">Download for free</span><span lang="nl">Gratis downloaden</span></a>
-          <a class="btn ghost" href="manual"><span lang="en">Read the manual</span><span lang="nl">Lees de handleiding</span></a>
-          <a class="btn ghost" href="https://github.com/Lexvdpoel/Volura"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.5 7L3.5 12l5 5M15.5 7l5 5-5 5M13.5 4.5l-3 15"/></svg>GitHub</a>
-        </div>
-        <div class="platforms">
-          <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 8.5h17"/></svg>Windows 10 / 11</span>
-          <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M7 10l3 2.5L7 15M12 15h5"/></svg>Linux (x86-64)</span>
-          <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l7 3v5.5c0 4.2-3 7.2-7 8.5-4-1.3-7-4.3-7-8.5V6.5z"/><path d="M9 12l2 2 4-4"/></svg><span lang="en">Open source, MIT licence</span><span lang="nl">Open source, MIT-licentie</span></span>
-          <a class="chip-link" href="manual#spacemouse"><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="17.5" rx="9.5" ry="3.8" fill="#6b7480" stroke="#2b2b2b" stroke-width="1.4"/><path d="M6.5 10 L6.5 15 A5.5 2.2 0 0 0 17.5 15 L17.5 10 Z" fill="#b8c9de" stroke="#2b2b2b" stroke-width="1.4" stroke-linejoin="round"/><ellipse cx="12" cy="10" rx="5.5" ry="2.2" fill="#e6eef7" stroke="#2b2b2b" stroke-width="1.4"/><path d="M7 5 A6.5 2.4 0 0 1 17 5" fill="none" stroke="#2f6fd6" stroke-width="1.6" stroke-linecap="round"/><path d="M15.2 3.2 L17.4 5.1 L14.8 6.2" fill="none" stroke="#2f6fd6" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg><span lang="en">3Dconnexion SpaceMouse support</span><span lang="nl">Ondersteunt de 3Dconnexion SpaceMouse</span></a>
-        </div>
+      <a class="pill" href="https://github.com/Lexvdpoel/Volura/blob/main/CHANGELOG.md" data-version-row hidden><b><span lang="en">New</span><span lang="nl">Nieuw</span></b><span lang="en">Version</span><span lang="nl">Versie</span> <span data-version-short></span> &rarr;</a>
+      <h1>
+        <span lang="en">Classic ease. <span class="mark">Modern making.</span></span>
+        <span lang="nl">Klassiek gemak. <span class="mark">Modern maken.</span></span>
+      </h1>
+      <p class="lead" lang="en">The free, open source <b>all-in-one program for makers</b>. Draw a face, pull it into a solid and type the exact size, then take the same design straight to your 3D printer, laser cutter or CNC mill.</p>
+      <p class="lead" lang="nl">Het gratis, open source <b>alles-in-één-programma voor makers</b>. Teken een vlak, trek het op tot een volume en typ de exacte maat, en neem hetzelfde ontwerp meteen mee naar je 3D-printer, lasersnijder of freesmachine.</p>
+      <div class="cta">
+        <a class="btn primary" href="#download"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 19h14"/></svg><span lang="en">Download for free</span><span lang="nl">Gratis downloaden</span></a>
+        <a class="btn ghost" href="manual"><span lang="en">Read the manual</span><span lang="nl">Lees de handleiding</span></a>
       </div>
-      <figure class="shot" style="margin:0">
+      <div class="platforms">
+        <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 8.5h17"/></svg>Windows 10 / 11</span>
+        <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M7 10l3 2.5L7 15M12 15h5"/></svg>Linux (x86-64)</span>
+        <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l7 3v5.5c0 4.2-3 7.2-7 8.5-4-1.3-7-4.3-7-8.5V6.5z"/><path d="M9 12l2 2 4-4"/></svg><span lang="en">Open source, MIT licence</span><span lang="nl">Open source, MIT-licentie</span></span>
+        <a class="chip-link" href="manual#spacemouse"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="17.5" rx="8.5" ry="3"/><path d="M7 10v5.5M17 10v5.5"/><ellipse cx="12" cy="10" rx="5" ry="2"/></svg><span lang="en">3Dconnexion SpaceMouse</span><span lang="nl">3Dconnexion SpaceMouse</span></a>
+      </div>
+      <figure class="shot">
         <div class="bar"><i></i><i></i><i></i></div>
         <!-- from the main branch on GitHub: tools/screenshots.py makes it, a push puts it here -->
         <img lang="en" src="https://raw.githubusercontent.com/Lexvdpoel/Volura/main/docs/website/img/en/window_3d.png" width="1280" height="800"
@@ -79,34 +81,50 @@
     </div>
   </section>
 
-  <section class="alt">
-    <div class="wrap">
-      <div class="eyebrow"><span lang="en">Our mission</span><span lang="nl">Onze missie</span></div>
-      <p class="mission" lang="en">We are building Volura into <b>one all-in-one solution for makers</b>: <b>the ease of use of classic drawing programs</b>, with everything you need after the drawing in the same window. Design, 3D print, laser cut and mill, without jumping between five different programs.</p>
-      <p class="mission" lang="nl">We bouwen Volura uit tot <b>één alles-in-één-oplossing voor makers</b>: <b>de gebruiksvriendelijkheid van klassieke tekenprogramma's</b>, met alles wat je na het tekenen nodig hebt in hetzelfde venster. Ontwerpen, 3D-printen, lasersnijden en frezen, zonder te springen tussen vijf verschillende programma's.</p>
-    </div>
-  </section>
-
-  <section id="feedback">
-    <div class="wrap">
-      <div class="eyebrow"><span lang="en">Built with you</span><span lang="nl">Samen met jou gebouwd</span></div>
-      <h2><span lang="en">Missing something? Tell us, and we fix it within a day</span><span lang="nl">Mis je iets? Laat het ons weten, en we lossen het binnen een dag op</span></h2>
-      <p class="sub" lang="en">Volura gets better through the people who use it. Is a feature missing, does something not feel logical, or does something simply not work? Please tell us on GitHub. As a team we value every comment enormously: it is exactly what shows us where Volura has to go.</p>
-      <p class="sub" lang="nl">Volura wordt beter door de mensen die het gebruiken. Mis je een functie, voelt iets niet logisch aan, of werkt iets gewoon niet? Laat het ons weten op GitHub. Als team hechten we enorm veel waarde aan elke opmerking: juist die laat ons zien waar Volura naartoe moet.</p>
-      <p class="sub" lang="en"><b>Our mission is to solve what you report within one day</b>, so the fix is in your hands as fast as possible. Volura updates itself, so you get it without doing anything.</p>
-      <p class="sub" lang="nl"><b>Onze missie is om wat je meldt binnen één dag voor je op te lossen</b>, zodat de oplossing zo snel mogelijk bij jou is. Volura werkt zichzelf bij, dus je krijgt hem zonder er iets voor te doen.</p>
-      <div class="cta">
-        <a class="btn primary" href="https://github.com/Lexvdpoel/Volura/issues/new"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v5.5M12 16.5v.01"/></svg><span lang="en">Report a problem</span><span lang="nl">Meld een probleem</span></a>
-        <a class="btn ghost" href="https://github.com/Lexvdpoel/Volura/discussions"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 5.5h15v10h-8l-4.5 3.5v-3.5h-2.5z"/></svg><span lang="en">Share an idea or a question</span><span lang="nl">Deel een idee of een vraag</span></a>
+  <section id="feedback" class="alt">
+    <div class="wrap pillars">
+      <div class="pillar">
+        <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 8.5h17M9 8.5v11"/></svg></div>
+        <h3><span lang="en">One window for everything</span><span lang="nl">Eén venster voor alles</span></h3>
+        <p lang="en">Design with the ease of classic drawing programs, then 3D print, laser cut and mill from the same file. No more jumping between five programs.</p>
+        <p lang="nl">Ontwerp met het gemak van klassieke tekenprogramma's, en print, laser en frees daarna vanuit hetzelfde bestand. Niet meer springen tussen vijf programma's.</p>
+      </div>
+      <div class="pillar">
+        <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 5.5h15v10h-8l-4.5 3.5v-3.5h-2.5z"/></svg></div>
+        <h3><span lang="en">Built with you</span><span lang="nl">Samen met jou gebouwd</span></h3>
+        <p lang="en">Missing something, or does something not work? Tell us on GitHub. <b>Our mission is to fix what you report within one day</b>, and Volura updates itself.</p>
+        <p lang="nl">Mis je iets, of werkt iets niet? Laat het weten op GitHub. <b>Onze missie is om wat je meldt binnen één dag op te lossen</b>, en Volura werkt zichzelf bij.</p>
+        <div class="links">
+          <a class="link-arrow" href="https://github.com/Lexvdpoel/Volura/issues/new"><span lang="en">Report a problem</span><span lang="nl">Meld een probleem</span></a>
+          <a class="link-arrow" href="https://github.com/Lexvdpoel/Volura/discussions"><span lang="en">Share an idea</span><span lang="nl">Deel een idee</span></a>
+        </div>
+      </div>
+      <div class="pillar">
+        <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20s-7.5-4.6-7.5-10a4.2 4.2 0 0 1 7.5-2.6A4.2 4.2 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10z"/></svg></div>
+        <h3><span lang="en">Free, and it stays free</span><span lang="nl">Gratis, en dat blijft zo</span></h3>
+        <p lang="en">Open source under the MIT licence, with no account and no subscription. Sponsors buy time for new features that every maker gets.</p>
+        <p lang="nl">Open source onder de MIT-licentie, zonder account en zonder abonnement. Sponsors geven tijd voor nieuwe functies die elke maker krijgt.</p>
+        <div class="links">
+          <a class="link-arrow" href="https://github.com/sponsors/Lexvdpoel"><span lang="en">Become a sponsor</span><span lang="nl">Word sponsor</span></a>
+        </div>
       </div>
     </div>
   </section>
 
   <section id="features">
     <div class="wrap">
+      <div class="eyebrow"><span lang="en">Features</span><span lang="nl">Functies</span></div>
       <h2><span lang="en">Everything you need, nothing in the way</span><span lang="nl">Alles wat je nodig hebt, niets dat in de weg zit</span></h2>
-      <p class="sub" lang="en">One window, one toolbar, and a measurement box in the corner. What you draw is what gets printed.</p>
+      <p class="sub" lang="en">One window, one toolbar and a measurement box in the corner. What you draw is what gets printed.</p>
       <p class="sub" lang="nl">Eén venster, één werkbalk en een meetvak in de hoek. Wat je tekent, is wat er geprint wordt.</p>
+      <div class="filters" role="group" aria-label="Filter" hidden>
+        <button type="button" data-filter="" aria-pressed="true"><span lang="en">All</span><span lang="nl">Alles</span></button>
+        <button type="button" data-filter="design" aria-pressed="false"><span lang="en">Design</span><span lang="nl">Ontwerpen</span></button>
+        <button type="button" data-filter="print" aria-pressed="false"><span lang="en">3D printing</span><span lang="nl">3D-printen</span></button>
+        <button type="button" data-filter="parts" aria-pressed="false"><span lang="en">Parts &amp; generators</span><span lang="nl">Onderdelen &amp; generatoren</span></button>
+        <button type="button" data-filter="cnc" aria-pressed="false"><span lang="en">Laser &amp; CNC</span><span lang="nl">Laser &amp; frees</span></button>
+        <button type="button" data-filter="app" aria-pressed="false"><span lang="en">Working in Volura</span><span lang="nl">Werken in Volura</span></button>
+      </div>
       <div class="grid" data-remote="features">
 <!--baked:v0.2.61-->
 <div class="card"><div class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13 L12 17 L20 13 L20 18 L12 22 L4 18 Z" fill="#b8c9de" stroke="#2b2b2b" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/><path d="M4 13 L12 9 L20 13 L12 17 Z" fill="#e8eef7" stroke="#2b2b2b" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/><path d="M12 13 L12 2 M8.5 5.5 L12 2 L15.5 5.5" fill="none" stroke="#d23b3b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
@@ -207,6 +225,7 @@
 <!--/baked-->
 
       </div>
+      <div class="more-row" hidden><button class="btn ghost" type="button" data-more><span lang="en">Show all <span data-count></span> features</span><span lang="nl">Toon alle <span data-count></span> functies</span></button></div>
     </div>
   </section>
 
@@ -226,13 +245,15 @@
           <li lang="nl">Exporteer als meerkleuren-3MF en open het in je slicer.</li>
         </ol>
       </div>
-      <div class="layers" aria-label="Filaments">
-        <div class="layer"><i style="background:#f2f2f2;border:1px solid #ccc"></i><span lang="en">Plate</span><span lang="nl">Plaat</span><span>Filament 1</span></div>
-        <div class="layer"><i style="background:#2f6fd6"></i><span lang="en">Text</span><span lang="nl">Tekst</span><span>Filament 3</span></div>
-        <div class="layer"><i style="background:#f08a24"></i><span lang="en">Bushing</span><span lang="nl">Bus</span><span>Filament 4</span></div>
-        <div class="layer"><i style="background:#d23b3b"></i><span lang="en">Ball</span><span lang="nl">Bol</span><span>Filament 2</span></div>
-        <p class="sub" style="margin:8px 0 0;font-size:15px" lang="en">Only the colours you use get a filament: 1, 2, 3… in the order of the filament list. No painting in the slicer needed.</p>
-        <p class="sub" style="margin:8px 0 0;font-size:15px" lang="nl">Alleen de kleuren die je gebruikt krijgen een filament: 1, 2, 3… in de volgorde van de filamentlijst. Inkleuren in de slicer is niet nodig.</p>
+      <div class="panel">
+        <div class="layers" aria-label="Filaments">
+          <div class="layer"><i style="background:#f2f2f2;border:1px solid #ccc"></i><span lang="en">Plate</span><span lang="nl">Plaat</span><span>Filament 1</span></div>
+          <div class="layer"><i style="background:#2f6fd6"></i><span lang="en">Text</span><span lang="nl">Tekst</span><span>Filament 3</span></div>
+          <div class="layer"><i style="background:#f08a24"></i><span lang="en">Bushing</span><span lang="nl">Bus</span><span>Filament 4</span></div>
+          <div class="layer"><i style="background:#d23b3b"></i><span lang="en">Ball</span><span lang="nl">Bol</span><span>Filament 2</span></div>
+        </div>
+        <p class="panel-note" lang="en">Only the colours you use get a filament: 1, 2, 3… in the order of the filament list. No painting in the slicer needed.</p>
+        <p class="panel-note" lang="nl">Alleen de kleuren die je gebruikt krijgen een filament: 1, 2, 3… in de volgorde van de filamentlijst. Inkleuren in de slicer is niet nodig.</p>
       </div>
     </div>
   </section>
@@ -240,53 +261,57 @@
   <section id="laser">
     <div class="wrap split">
       <div>
-        <div class="eyebrow"><span lang="en">New</span><span lang="nl">Nieuw</span></div>
+        <div class="eyebrow"><span lang="en">Laser &amp; CNC</span><span lang="nl">Laser &amp; frees</span></div>
         <h2><span lang="en">From 3D model to laser and CNC</span><span lang="nl">Van 3D-model naar laser en frees</span></h2>
-        <p class="sub" lang="en">Volura has its own 2D workspace next to the 3D model, saved in the same file. The two work together: send a face or plate from the model to a cutting layer, or turn everything on the sheet into parts of the right thickness in 3D.</p>
-        <p class="sub" lang="nl">Volura heeft een eigen 2D-werkblad naast het 3D-model, opgeslagen in hetzelfde bestand. Die twee werken samen: stuur een vlak of plaat uit het model naar een snijlaag, of zet alles van het werkblad als onderdelen met de juiste dikte in 3D.</p>
-        <ul lang="en">
+        <p class="sub" lang="en">A 2D worksheet next to the 3D model, saved in the same file. Send a face or plate from the model to a cutting layer, or turn everything on the sheet into parts of the right thickness in 3D.</p>
+        <p class="sub" lang="nl">Een 2D-werkblad naast het 3D-model, opgeslagen in hetzelfde bestand. Stuur een vlak of plaat uit het model naar een snijlaag, of zet alles van het werkblad als onderdelen met de juiste dikte in 3D.</p>
+        <ul class="checks" lang="en">
           <li>Import and export <b>SVG</b> and <b>DXF</b>; place a drawing on any face and extrude it.</li>
-          <li>Export a face, the top view or a section of your 3D model as a 2D outline.</li>
-          <li>Operation layers in the colours laser software recognises.</li>
-          <li>Kerf and tool diameter compensation, with dogbones or T-bones in inside corners.</li>
-          <li>Sheet size and automatic nesting to save material.</li>
-          <li>A box generator with finger joints, including a 3D preview.</li>
-          <li>Right-click a face or plate in 3D and choose <b>Laser / Mill</b> to put it on a cutting layer; the sheet takes over the plate thickness.</li>
-          <li>Set a sheet thickness, for example 3 mm, and put every cut part into the 3D model as a plate with that thickness, holes and pockets included.</li>
+          <li>Kerf and tool compensation, with dogbones or T-bones in inside corners.</li>
+          <li>Automatic nesting on the sheet to save material.</li>
+          <li>Boxes with finger joints, with a 3D preview.</li>
+          <li>A CAM workspace for milling the 3D model, with a stock removal simulation.</li>
         </ul>
-        <ul lang="nl">
+        <ul class="checks" lang="nl">
           <li><b>SVG</b> en <b>DXF</b> importeren en exporteren; een tekening op elk vlak plaatsen en extruderen.</li>
-          <li>Een vlak, het bovenaanzicht of een doorsnede van je 3D-model als 2D-contour exporteren.</li>
-          <li>Bewerkingslagen in de kleuren die lasersoftware herkent.</li>
           <li>Kerf- en freescorrectie, met dogbones of T-bones in binnenhoeken.</li>
-          <li>Plaatformaat en automatisch nesten om materiaal te besparen.</li>
-          <li>Een generator voor dozen met vingerlassen, met een 3D-voorbeeld.</li>
-          <li>Klik in 3D met rechts op een vlak of plaat en kies <b>Laseren / frezen</b> om het op een snijlaag te zetten; het werkblad neemt de plaatdikte over.</li>
-          <li>Geef een plaatdikte op, bijvoorbeeld 3 mm, en zet elk gesneden onderdeel als plaat met die dikte in het 3D-model, met gaten en uitkameringen.</li>
+          <li>Automatisch nesten op de plaat om materiaal te besparen.</li>
+          <li>Dozen met vingerlassen, met een 3D-voorbeeld.</li>
+          <li>Een CAM-werkruimte om het 3D-model te frezen, met een simulatie van het verspanen.</li>
         </ul>
       </div>
-      <div class="layers">
-        <div class="layer"><i style="background:#ff0000"></i><span lang="en">Cut</span><span lang="nl">Snijden</span><span>laser</span></div>
-        <div class="layer"><i style="background:#0000ff"></i><span lang="en">Engrave</span><span lang="nl">Graveren</span><span>laser</span></div>
-        <div class="layer"><i style="background:#000000"></i><span lang="en">Raster</span><span lang="nl">Rasteren</span><span>laser</span></div>
-        <div class="layer"><i style="background:#00e000"></i><span lang="en">Mill outside</span><span lang="nl">Frezen buiten</span><span lang="en">CNC</span><span lang="nl">frees</span></div>
-        <div class="layer"><i style="background:#ff8000"></i><span lang="en">Mill inside</span><span lang="nl">Frezen binnen</span><span lang="en">CNC</span><span lang="nl">frees</span></div>
-        <div class="layer"><i style="background:#00e0e0"></i><span lang="en">Pocket</span><span lang="nl">Uitkameren</span><span lang="en">CNC</span><span lang="nl">frees</span></div>
-        <div class="layer"><i style="background:#ff00ff"></i><span lang="en">Drill</span><span lang="nl">Boren</span><span lang="en">CNC</span><span lang="nl">frees</span></div>
+      <div class="panel">
+        <div class="layers">
+          <div class="layer"><i style="background:#ff0000"></i><span lang="en">Cut</span><span lang="nl">Snijden</span><span>laser</span></div>
+          <div class="layer"><i style="background:#0000ff"></i><span lang="en">Engrave</span><span lang="nl">Graveren</span><span>laser</span></div>
+          <div class="layer"><i style="background:#000000"></i><span lang="en">Raster</span><span lang="nl">Rasteren</span><span>laser</span></div>
+          <div class="layer"><i style="background:#00e000"></i><span lang="en">Mill outside</span><span lang="nl">Frezen buiten</span><span lang="en">CNC</span><span lang="nl">frees</span></div>
+          <div class="layer"><i style="background:#ff8000"></i><span lang="en">Mill inside</span><span lang="nl">Frezen binnen</span><span lang="en">CNC</span><span lang="nl">frees</span></div>
+          <div class="layer"><i style="background:#00e0e0"></i><span lang="en">Pocket</span><span lang="nl">Uitkameren</span><span lang="en">CNC</span><span lang="nl">frees</span></div>
+          <div class="layer"><i style="background:#ff00ff"></i><span lang="en">Drill</span><span lang="nl">Boren</span><span lang="en">CNC</span><span lang="nl">frees</span></div>
+        </div>
+        <p class="panel-note" lang="en">Operation layers in the colours laser software recognises.</p>
+        <p class="panel-note" lang="nl">Bewerkingslagen in de kleuren die lasersoftware herkent.</p>
       </div>
     </div>
   </section>
 
   <section id="download" class="alt">
     <div class="wrap">
-      <h2>Download</h2>
-      <p class="sub" lang="en">Free and open source. No account needed, and Volura keeps itself up to date.</p>
-      <p class="sub" lang="nl">Gratis en open source. Geen account nodig, en Volura houdt zichzelf up-to-date.</p>
-      <p class="sub" lang="en">See <a href="https://github.com/Lexvdpoel/Volura/blob/main/CHANGELOG.md">what's new</a> in each version.</p>
-      <p class="sub" lang="nl">Bekijk <a href="https://github.com/Lexvdpoel/Volura/blob/main/CHANGELOG.md">wat er nieuw is</a> in elke versie.</p>
-      <p class="sub" data-version-row hidden><span lang="en">Latest version:</span><span lang="nl">Nieuwste versie:</span> <b data-version></b></p>
+      <div class="head-center">
+        <div class="eyebrow">Download</div>
+        <h2><span lang="en">Get Volura</span><span lang="nl">Download Volura</span></h2>
+        <p class="sub" lang="en">Free and open source. No account needed, and Volura keeps itself up to date.</p>
+        <p class="sub" lang="nl">Gratis en open source. Geen account nodig, en Volura houdt zichzelf up-to-date.</p>
+      </div>
+      <div class="meta-row" style="justify-content:center">
+        <span data-version-row hidden><span lang="en">Latest version:</span><span lang="nl">Nieuwste versie:</span> <b data-version></b></span>
+        <a href="https://github.com/Lexvdpoel/Volura/blob/main/CHANGELOG.md"><span lang="en">What's new</span><span lang="nl">Wat is er nieuw</span></a>
+        <a href="https://github.com/Lexvdpoel/Volura/releases"><span lang="en">All releases</span><span lang="nl">Alle versies</span></a>
+      </div>
       <div class="dl">
-        <div class="card">
+        <div class="card" data-os="windows">
+          <span class="yours-tag"><span lang="en">For your computer</span><span lang="nl">Voor jouw computer</span></span>
           <h3><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 8.5h17"/></svg>Windows</h3>
           <p lang="en">Windows 10 and 11, 64-bit. The installer needs no administrator rights, adds Volura to the Start menu and installs updates for you.</p>
           <p lang="nl">Windows 10 en 11, 64-bit. De installatie heeft geen beheerdersrechten nodig, zet Volura in het Startmenu en installeert updates voor je.</p>
@@ -294,7 +319,8 @@
           <p class="alt-dl" lang="en">Or the <a href="https://github.com/Lexvdpoel/Volura/releases/latest/download/Volura-windows-x86_64.zip">portable .zip</a>: unzip and start <code>Volura\Volura.exe</code>.</p>
           <p class="alt-dl" lang="nl">Of de <a href="https://github.com/Lexvdpoel/Volura/releases/latest/download/Volura-windows-x86_64.zip">losse .zip</a>: uitpakken en <code>Volura\Volura.exe</code> starten.</p>
         </div>
-        <div class="card">
+        <div class="card" data-os="linux">
+          <span class="yours-tag"><span lang="en">For your computer</span><span lang="nl">Voor jouw computer</span></span>
           <h3><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M7 10l3 2.5L7 15M12 15h5"/></svg>Linux</h3>
           <p lang="en">64-bit, with OpenGL (Mesa is fine). Runs on X11 and Wayland.</p>
           <p lang="nl">64-bit, met OpenGL (Mesa is genoeg). Werkt onder X11 en Wayland.</p>
@@ -304,8 +330,8 @@ cd Volura &amp;&amp; ./install.sh</code></pre>
         </div>
         <div class="card">
           <h3><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.5 7L3.5 12l5 5M15.5 7l5 5-5 5M13.5 4.5l-3 15"/></svg><span lang="en">Source code</span><span lang="nl">Broncode</span></h3>
-          <p lang="en">Python, Qt 6 and the Manifold geometry kernel. Run it from source with Python 3.10 or newer. Missing something, or does something not work? Tell us on GitHub: we aim to fix it within a day.</p>
-          <p lang="nl">Python, Qt 6 en de Manifold-geometriekern. Start het vanaf de broncode met Python 3.10 of nieuwer. Mis je iets of werkt iets niet? Laat het ons weten op GitHub: we streven ernaar het binnen een dag op te lossen.</p>
+          <p lang="en">Python, Qt 6 and the Manifold geometry kernel. Run it from source with Python 3.10 or newer.</p>
+          <p lang="nl">Python, Qt 6 en de Manifold-geometriekern. Start het vanaf de broncode met Python 3.10 of nieuwer.</p>
           <a class="btn ghost" href="https://github.com/Lexvdpoel/Volura"><span lang="en">View on GitHub</span><span lang="nl">Bekijk op GitHub</span></a>
         </div>
       </div>
@@ -354,14 +380,15 @@ cd Volura &amp;&amp; ./install.sh</code></pre>
     </div>
   </section>
 
-  <section id="sponsor" class="alt">
+  <section id="sponsor" class="alt band">
     <div class="wrap">
       <div class="eyebrow"><span lang="en">Open source, free for everyone</span><span lang="nl">Open source, gratis voor iedereen</span></div>
       <h2><span lang="en">Sponsor our mission</span><span lang="nl">Sponsor onze missie</span></h2>
-      <p class="sub" lang="en">Volura is free and open source, and it stays that way. <b>Sponsor our mission to build more open source software and to keep releasing improvements.</b> Every sponsorship, large or small, buys time for new parts, fixes and features that every maker gets for free.</p>
-      <p class="sub" lang="nl">Volura is gratis en open source, en dat blijft zo. <b>Sponsor ons in de missie om meer opensourcesoftware te ontwikkelen en verbeteringen uit te blijven brengen.</b> Elke bijdrage, groot of klein, geeft tijd voor nieuwe onderdelen, oplossingen en functies die elke maker gratis krijgt.</p>
+      <p class="sub" lang="en">Volura is free and open source, and it stays that way. Every sponsorship, large or small, buys time for new parts, fixes and features that every maker gets for free.</p>
+      <p class="sub" lang="nl">Volura is gratis en open source, en dat blijft zo. Elke bijdrage, groot of klein, geeft tijd voor nieuwe onderdelen, oplossingen en functies die elke maker gratis krijgt.</p>
       <div class="cta">
         <a class="btn primary" href="https://github.com/sponsors/Lexvdpoel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20s-7.5-4.6-7.5-10a4.2 4.2 0 0 1 7.5-2.6A4.2 4.2 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10z"/></svg><span lang="en">Become a sponsor</span><span lang="nl">Word sponsor</span></a>
+        <a class="btn ghost" href="#download"><span lang="en">Download Volura</span><span lang="nl">Download Volura</span></a>
       </div>
     </div>
   </section>
@@ -369,15 +396,40 @@ cd Volura &amp;&amp; ./install.sh</code></pre>
 
 <footer>
   <div class="wrap">
-    <span class="grow">© 2026 L. van der Poel · <span lang="en">MIT licence</span><span lang="nl">MIT-licentie</span></span>
-    <a href="manual"><span lang="en">Manual</span><span lang="nl">Handleiding</span></a>
-    <a href="https://github.com/Lexvdpoel/Volura">GitHub</a>
-    <a href="https://github.com/sponsors/Lexvdpoel"><span lang="en">Sponsor</span><span lang="nl">Sponsoren</span></a>
-    <a href="https://github.com/Lexvdpoel/Volura/issues"><span lang="en">Report a problem</span><span lang="nl">Probleem melden</span></a>
-    <a href="https://github.com/Lexvdpoel/Volura/blob/main/CHANGELOG.md"><span lang="en">What's new</span><span lang="nl">Wat is er nieuw</span></a>
-    <a href="#planned"><span lang="en">Planned</span><span lang="nl">Gepland</span></a>
-    <a href="https://github.com/Lexvdpoel/Volura/releases"><span lang="en">All releases</span><span lang="nl">Alle versies</span></a>
-    <a href="privacy">Privacy</a>
+    <div class="foot">
+      <div>
+        <a class="brand" href="./"><img src="img/volura.png" alt="" width="28" height="28">Volura</a>
+        <p lang="en">The free, open source all-in-one program for makers: design, 3D print, laser cut and mill.</p>
+        <p lang="nl">Het gratis, open source alles-in-één-programma voor makers: ontwerpen, 3D-printen, lasersnijden en frezen.</p>
+      </div>
+      <div>
+        <h4>Volura</h4>
+        <ul>
+          <li><a href="./#features"><span lang="en">Features</span><span lang="nl">Functies</span></a></li>
+          <li><a href="./#download">Download</a></li>
+          <li><a href="manual"><span lang="en">Manual</span><span lang="nl">Handleiding</span></a></li>
+          <li><a href="./#planned"><span lang="en">Roadmap</span><span lang="nl">Planning</span></a></li>
+        </ul>
+      </div>
+      <div>
+        <h4><span lang="en">Community</span><span lang="nl">Gemeenschap</span></h4>
+        <ul>
+          <li><a href="https://github.com/Lexvdpoel/Volura/issues"><span lang="en">Report a problem</span><span lang="nl">Probleem melden</span></a></li>
+          <li><a href="https://github.com/Lexvdpoel/Volura/discussions"><span lang="en">Ideas &amp; questions</span><span lang="nl">Ideeën &amp; vragen</span></a></li>
+          <li><a href="https://github.com/sponsors/Lexvdpoel"><span lang="en">Sponsor</span><span lang="nl">Sponsoren</span></a></li>
+        </ul>
+      </div>
+      <div>
+        <h4><span lang="en">Project</span><span lang="nl">Project</span></h4>
+        <ul>
+          <li><a href="https://github.com/Lexvdpoel/Volura">GitHub</a></li>
+          <li><a href="https://github.com/Lexvdpoel/Volura/blob/main/CHANGELOG.md"><span lang="en">What's new</span><span lang="nl">Wat is er nieuw</span></a></li>
+          <li><a href="https://github.com/Lexvdpoel/Volura/releases"><span lang="en">All releases</span><span lang="nl">Alle versies</span></a></li>
+          <li><a href="privacy">Privacy</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="copy">© 2026 L. van der Poel · <span lang="en">MIT licence</span><span lang="nl">MIT-licentie</span></div>
   </div>
 </footer>
 </body>

@@ -18,19 +18,22 @@
 
 <header class="top">
   <div class="wrap">
-    <a class="brand" href="./"><img src="img/volura.png" alt="">Volura</a>
-    <nav class="nav">
+    <a class="brand" href="./"><img src="img/volura.png" alt="" width="28" height="28">Volura</a>
+    <nav class="nav" id="nav">
       <a href="./#features"><span lang="en">Features</span><span lang="nl">Functies</span></a>
       <a href="./#laser"><span lang="en">Laser &amp; CNC</span><span lang="nl">Laser &amp; frees</span></a>
-      <a href="./#download">Download</a>
+      <a href="./#planned"><span lang="en">Roadmap</span><span lang="nl">Planning</span></a>
       <a href="manual"><span lang="en">Manual</span><span lang="nl">Handleiding</span></a>
-      <a href="https://github.com/Lexvdpoel/Volura">GitHub</a>
-      <a href="https://github.com/sponsors/Lexvdpoel"><span lang="en">Sponsor</span><span lang="nl">Sponsoren</span></a>
+      <a class="mobile-only" href="./#download">Download</a>
+      <a class="mobile-only" href="https://github.com/Lexvdpoel/Volura">GitHub</a>
     </nav>
+    <a class="icon-link" href="https://github.com/Lexvdpoel/Volura" aria-label="GitHub" title="GitHub"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.5 7L3.5 12l5 5M15.5 7l5 5-5 5M13.5 4.5l-3 15"/></svg></a>
     <div class="lang" role="group" aria-label="Language / Taal">
       <button data-lang="en" aria-pressed="true">EN</button>
       <button data-lang="nl" aria-pressed="false">NL</button>
     </div>
+    <a class="btn primary sm" href="./#download">Download</a>
+    <button class="menu" type="button" aria-expanded="false" aria-controls="nav" aria-label="Menu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
   </div>
 </header>
 
@@ -83,11 +86,40 @@
 
 <footer>
   <div class="wrap">
-    <span class="grow">© 2026 L. van der Poel · <span lang="en">MIT licence</span><span lang="nl">MIT-licentie</span></span>
-    <a href="./"><span lang="en">Home</span><span lang="nl">Start</span></a>
-    <a href="manual"><span lang="en">Manual</span><span lang="nl">Handleiding</span></a>
-    <a href="https://github.com/Lexvdpoel/Volura">GitHub</a>
-    <a href="https://github.com/Lexvdpoel/Volura/issues"><span lang="en">Report a problem</span><span lang="nl">Probleem melden</span></a>
+    <div class="foot">
+      <div>
+        <a class="brand" href="./"><img src="img/volura.png" alt="" width="28" height="28">Volura</a>
+        <p lang="en">The free, open source all-in-one program for makers: design, 3D print, laser cut and mill.</p>
+        <p lang="nl">Het gratis, open source alles-in-één-programma voor makers: ontwerpen, 3D-printen, lasersnijden en frezen.</p>
+      </div>
+      <div>
+        <h4>Volura</h4>
+        <ul>
+          <li><a href="./#features"><span lang="en">Features</span><span lang="nl">Functies</span></a></li>
+          <li><a href="./#download">Download</a></li>
+          <li><a href="manual"><span lang="en">Manual</span><span lang="nl">Handleiding</span></a></li>
+          <li><a href="./#planned"><span lang="en">Roadmap</span><span lang="nl">Planning</span></a></li>
+        </ul>
+      </div>
+      <div>
+        <h4><span lang="en">Community</span><span lang="nl">Gemeenschap</span></h4>
+        <ul>
+          <li><a href="https://github.com/Lexvdpoel/Volura/issues"><span lang="en">Report a problem</span><span lang="nl">Probleem melden</span></a></li>
+          <li><a href="https://github.com/Lexvdpoel/Volura/discussions"><span lang="en">Ideas &amp; questions</span><span lang="nl">Ideeën &amp; vragen</span></a></li>
+          <li><a href="https://github.com/sponsors/Lexvdpoel"><span lang="en">Sponsor</span><span lang="nl">Sponsoren</span></a></li>
+        </ul>
+      </div>
+      <div>
+        <h4><span lang="en">Project</span><span lang="nl">Project</span></h4>
+        <ul>
+          <li><a href="https://github.com/Lexvdpoel/Volura">GitHub</a></li>
+          <li><a href="https://github.com/Lexvdpoel/Volura/blob/main/CHANGELOG.md"><span lang="en">What's new</span><span lang="nl">Wat is er nieuw</span></a></li>
+          <li><a href="https://github.com/Lexvdpoel/Volura/releases"><span lang="en">All releases</span><span lang="nl">Alle versies</span></a></li>
+          <li><a href="privacy">Privacy</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="copy">© 2026 L. van der Poel · <span lang="en">MIT licence</span><span lang="nl">MIT-licentie</span></div>
   </div>
 </footer>
 </body>
