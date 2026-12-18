@@ -3,6 +3,14 @@
 What changed in each version of Volura. Downloads are on the
 [releases page](https://github.com/Lexvdpoel/Volura/releases).
 
+## 0.2.100 — 2026-12-18
+
+### Website
+- **A calmer, clearer volura.dev.** A new, quieter look with a dark mode to match, a menu on
+  phones, and feature cards of one or two sentences each, grouped in categories with filter
+  buttons (the details stay in the manual). The download section points at the file for your own
+  system.
+
 ## 0.2.99 — 2026-12-14
 
 ### New
