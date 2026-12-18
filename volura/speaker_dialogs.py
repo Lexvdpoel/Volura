@@ -1025,9 +1025,12 @@ def bandpass_summary(built) -> list:
     for port in cab["ports"]:
         chamber = str(tr("front chamber")) if port["chamber"] == "front" else str(
             tr("rear chamber"))
-        rows.append((tr("Port of the {chamber}").format(chamber=chamber),
-                     tr("{a} cm2, {l} mm long").format(a=round(port["area"] * 1e4),
-                                                       l=round(port["length"]))))
+        text = tr("{a} cm2, {l} mm long").format(a=round(port["area"] * 1e4),
+                                                 l=round(port["length"]))
+        if port.get("kind") == "slot" and int(port.get("used", 0)) > 1:
+            # the duct turns back and forth through its chamber instead of in one straight run
+            text += ", " + str(tr("folded"))
+        rows.append((tr("Port of the {chamber}").format(chamber=chamber), text))
     rows.append((tr("Cabinet size"), "{0:g} x {1:g} x {2:g} mm".format(bw, bd, bh)))
     rows.append((tr("Pass band"), tr("{lo} - {hi} Hz").format(lo=round(band["f3_lo"]),
                                                               hi=round(band["f3_hi"]))))
@@ -7297,7 +7300,9 @@ class SpeakerCabinetDialog(QDialog):
         elif key == "max_spl":
             words = self._max_spl_words()
         elif key == "spl":
-            words = tr("The gray line is the cabinet without the filters of the crossover.")
+            # a bandpass has no crossover, so no gray line stands beside its curve either
+            words = ("" if is_bandpass(box) else
+                     tr("The gray line is the cabinet without the filters of the crossover."))
             if self._curves is not None and getattr(self._design, "dsp", ()):
                 words += " " + tr("The thin line is that chain as the biquads of a DSP play it, "
                                   "at {rate}.").format(

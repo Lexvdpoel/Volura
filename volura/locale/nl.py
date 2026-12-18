@@ -5866,6 +5866,7 @@ TRANSLATIONS = {
     'Pass band': 'Bandbreedte',
     'Port of the {chamber}': 'Poort van de {chamber}',
     '{a} cm2, {l} mm long': '{a} cm2, {l} mm lang',
+    'folded': 'gevouwen',
     '{lo} - {hi} Hz': '{lo} - {hi} Hz',
     'The pass band is {lo} - {hi} Hz, and the level moves {r} dB over it.':
         'De band loopt van {lo} tot {hi} Hz, en het niveau loopt {r} dB over die band.',

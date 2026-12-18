@@ -925,7 +925,8 @@ gets for free.
   drill, with kerf and tool compensation and dogbones or T-bones
 - **Sheet size and automatic arrange** (nesting) over one or more sheets
 - **Boxes with finger joints**, on the worksheet or as a 3D preview
-- **Speaker cabinet**: a box, a horn or a two-way top from the Thiele-Small data of a driver -
+- **Speaker cabinet**: a box, a horn, a two-way top or a bandpass subwoofer (4th order, 6th
+  order, with horn mouth) from the Thiele-Small data of a driver -
   over 120 pro drivers of eighteen brands to choose from, by brand, or one of your own -
   sealed, vented or with a passive radiator, a front loaded horn, a tapped horn, a box for the
   woofer with a printed

@@ -145,6 +145,23 @@ def test_the_bandpass_draws_its_curve_and_its_numbers():
             assert dlg.graph_tabs.isTabVisible(graph_tab(key))
 
 
+def test_the_response_of_a_bandpass_carries_no_note_about_a_gray_line(no_speaker_settings):
+    """The gray line is the cabinet as it stands without the filters of a crossover; a bandpass
+    has no crossover and its curve carries no filters, so the note under the response stays
+    away. A box of part 1 keeps its note."""
+    words = tr("The gray line is the cabinet without the filters of the crossover.")
+    with bandpass_dialog() as dlg:
+        dlg.graph_tabs.setCurrentIndex(graph_tab("spl"))
+        dlg._draw()
+        assert dlg.graph._no_filter() is None
+        assert words not in dlg.graph_note.text()
+        dlg._set_data(dlg.box, "vented")
+        dlg._recompute()
+        dlg.graph_tabs.setCurrentIndex(graph_tab("spl"))
+        dlg._draw()
+        assert words in dlg.graph_note.text()
+
+
 def test_the_rear_tuning_and_the_horn_fields_follow_the_kind():
     """A 4th order has no rear port and no horn; a 6th order has its rear tuning and the horn
     kind the length and the mouth of its duct."""
@@ -173,6 +190,24 @@ def test_the_warnings_of_the_box_stand_under_the_graph():
         want = speaker_bandpass_cab.warnings(built)
         assert dlg.warnings()[:len(want)] == list(want)
         assert dlg.warn_note.text()
+
+
+def test_the_long_front_port_of_the_default_sixth_is_folded_and_said_so(no_speaker_settings):
+    """The default driver at the 6th order asks for a front port of over a metre in a chamber
+    of two hundred millimetres, so `speaker_bandpass_cab` folds it into a slot that fits; the
+    summary then says the port is folded, and no warning is left about it."""
+    with bandpass_dialog() as dlg:
+        dlg._set_data(dlg.bp_kind, "6th")
+        dlg._recompute()
+        built = speaker_dialogs.bandpass_built(
+            speaker_dialogs.design_from_options(dlg.options()))
+        cab = speaker_bandpass_cab.cabinet(built)
+        front = next(p for p in cab["ports"] if p["chamber"] == "front")
+        assert front["length"] > cab["front_h"], "this test needs a port longer than its chamber"
+        assert front["kind"] == "slot" and front["used"] > 1 and front["fits"]
+        text = summary(dlg)[str(tr("Port of the {chamber}").format(chamber=tr("front chamber")))]
+        assert text.endswith(", " + str(tr("folded")))
+        assert not any("port" in str(w).lower() for w in dlg.warnings())
 
 
 # ------------------------------------------------------------------ the cut list
