@@ -27,7 +27,8 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QColorDialog, QComboBox,
 
 from . import (__version__, background, bag_clip, ball_joint, battery_holder, bearing_block,
                bin_rack, bit_holder, boxgen, bracket, braille,
-               cable_chain, cable_clip, cable_comb, cable_gland, cable_winder, calibrations, cam, card_holder,
+               cable_chain, cable_clip, cable_comb, cable_gland, cable_winder, calibrations, cam,
+               card_holder, cabinet,
                coaster, cookie_cutter,
                desk_hook, door_wedge, drawer_organizer,
                dxf, enclosure, errors, face_text, fan_guard, filament_clip,
@@ -560,6 +561,53 @@ class Settings:
             self.hinge_margin = 3.0
         self.hinge_margin = max(0.0, min(20.0, self.hinge_margin))
         self.hinge_vertical = self._bool("hinge_vertical", True)
+        try:
+            self.cabinet_width = float(self.q.value("cabinet_width", 600.0))
+        except (TypeError, ValueError):
+            self.cabinet_width = 600.0
+        self.cabinet_width = max(1.0, min(5000.0, self.cabinet_width))
+        try:
+            self.cabinet_height = float(self.q.value("cabinet_height", 720.0))
+        except (TypeError, ValueError):
+            self.cabinet_height = 720.0
+        self.cabinet_height = max(1.0, min(5000.0, self.cabinet_height))
+        try:
+            self.cabinet_depth = float(self.q.value("cabinet_depth", 560.0))
+        except (TypeError, ValueError):
+            self.cabinet_depth = 560.0
+        self.cabinet_depth = max(1.0, min(5000.0, self.cabinet_depth))
+        try:
+            self.cabinet_t = float(self.q.value("cabinet_t", 18.0))
+        except (TypeError, ValueError):
+            self.cabinet_t = 18.0
+        self.cabinet_t = max(cabinet.MIN_THICKNESS, min(cabinet.MAX_THICKNESS, self.cabinet_t))
+        self.cabinet_back = str(self.q.value("cabinet_back", "inset") or "inset").strip().lower()
+        if self.cabinet_back not in cabinet.BACK_KINDS:
+            self.cabinet_back = "inset"
+        try:
+            self.cabinet_back_t = float(self.q.value("cabinet_back_t", 8.0))
+        except (TypeError, ValueError):
+            self.cabinet_back_t = 8.0
+        self.cabinet_back_t = max(0.1, min(40.0, self.cabinet_back_t))
+        try:
+            self.cabinet_shelves = int(float(self.q.value("cabinet_shelves", 1)))
+        except (TypeError, ValueError):
+            self.cabinet_shelves = 1
+        self.cabinet_shelves = max(0, min(cabinet.MAX_SHELVES, self.cabinet_shelves))
+        self.cabinet_shelf_pins = self._bool("cabinet_shelf_pins", True)
+        try:
+            self.cabinet_plinth = float(self.q.value("cabinet_plinth", 0.0))
+        except (TypeError, ValueError):
+            self.cabinet_plinth = 0.0
+        self.cabinet_plinth = max(0.0, min(cabinet.MAX_PLINTH, self.cabinet_plinth))
+        self.cabinet_joint = str(self.q.value("cabinet_joint", "dowel") or "dowel").strip().lower()
+        if self.cabinet_joint not in cabinet.JOINTS:
+            self.cabinet_joint = "dowel"
+        try:
+            self.cabinet_tool_d = float(self.q.value("cabinet_tool_d", 6.0))
+        except (TypeError, ValueError):
+            self.cabinet_tool_d = 6.0
+        self.cabinet_tool_d = max(0.5, min(50.0, self.cabinet_tool_d))
         self.vent_shape = str(self.q.value("vent_shape", "hex") or "hex").strip().lower()
         if self.vent_shape not in boxgen.VENT_SHAPES:
             self.vent_shape = "hex"
@@ -2216,6 +2264,17 @@ class Settings:
         self.q.setValue("hinge_pitch", self.hinge_pitch)
         self.q.setValue("hinge_margin", self.hinge_margin)
         self.q.setValue("hinge_vertical", self.hinge_vertical)
+        self.q.setValue("cabinet_width", self.cabinet_width)
+        self.q.setValue("cabinet_height", self.cabinet_height)
+        self.q.setValue("cabinet_depth", self.cabinet_depth)
+        self.q.setValue("cabinet_t", self.cabinet_t)
+        self.q.setValue("cabinet_back", self.cabinet_back)
+        self.q.setValue("cabinet_back_t", self.cabinet_back_t)
+        self.q.setValue("cabinet_shelves", self.cabinet_shelves)
+        self.q.setValue("cabinet_shelf_pins", self.cabinet_shelf_pins)
+        self.q.setValue("cabinet_plinth", self.cabinet_plinth)
+        self.q.setValue("cabinet_joint", self.cabinet_joint)
+        self.q.setValue("cabinet_tool_d", self.cabinet_tool_d)
         self.q.setValue("vent_shape", self.vent_shape)
         self.q.setValue("vent_size", self.vent_size)
         self.q.setValue("vent_web", self.vent_web)
@@ -3696,6 +3755,11 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                              False,
                              tr("Box with finger joints for the laser cutter, on the worksheet "
                                 "or as a preview in 3D"))
+        self.a_cabinet = A(tr("Cabinet…"),
+                           lambda checked=False: self.cabinet_dialog(), None, None,
+                           False,
+                           tr("Cabinet from sheet material, glued and screwed, with its cut "
+                              "list, on the worksheet or as a preview in 3D"))
         self.a_speaker = A(tr("&Speaker Cabinet…"),
                            lambda checked=False: self.speaker_cabinet_dialog(), None, "speaker",
                            False,
@@ -4280,7 +4344,8 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                           self.a_text3d)
                   + only("2d", S["line"], S["rectangle"], S["roundrect"], S["circle"],
                          S["ellipse"], S["arc"], S["centerarc"], S["polygon"], None, S["text"],
-                         None, self.a_box_joint, self.a_spur_gear, self.a_speaker))
+                         None, self.a_box_joint, self.a_spur_gear, self.a_speaker,
+                         self.a_cabinet))
 
         # ---- Tools
         m = mb.addMenu(tr("&Tools"))

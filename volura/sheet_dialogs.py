@@ -11,13 +11,13 @@ import random
 
 from PySide6.QtCore import QPointF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
-                               QDoubleSpinBox, QFormLayout, QGroupBox, QHBoxLayout, QHeaderView,
-                               QLabel, QLineEdit, QListWidget, QListWidgetItem, QPushButton,
-                               QRadioButton, QSizePolicy, QSpinBox, QTableWidget, QTableWidgetItem,
-                               QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog,
+                               QDialogButtonBox, QDoubleSpinBox, QFormLayout, QGroupBox,
+                               QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget,
+                               QListWidgetItem, QPushButton, QRadioButton, QSizePolicy, QSpinBox,
+                               QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
-from . import boxgen, nesting, theme, vector_export
+from . import boxgen, cabinet, nesting, theme, vector_export
 from .i18n import tr
 from .panels import note, swatch
 from .settings import qsettings
@@ -575,6 +575,179 @@ class BoxJointDialog(QDialog):
                 "t": round(self.t.value(), 6), "finger_w": round(self.finger.value(), 6),
                 "kerf": round(self.kerf.value(), 6), "lid": str(self.lid.currentData()),
                 "labels": self.labels.isChecked(), "mode": self.mode}
+
+
+class CabinetDialog(QDialog):
+    """The "Cabinet…" dialog: a carcass from sheet material, glued and screwed.
+
+    The two buttons at the bottom both do something with the sizes: "On Worksheet"
+    puts the panels with their rabbets, holes and marks on the 2D worksheet and
+    arranges them on the sheet, "Preview in 3D" puts the panels into the model. The
+    cut list under the fields shows every panel of `cabinet.cut_list` and Copy puts
+    it on the clipboard; an impossible size shows its reason and disables both
+    buttons. The values are remembered in the settings, so the dialog starts where
+    the user left them."""
+
+    SHEET = "sheet"
+    MODEL = "model"
+
+    def __init__(self, win):
+        super().__init__(win)
+        self.win = win
+        self.mode = self.SHEET
+        s = win.settings
+        self.setWindowTitle(tr("Cabinet"))
+        lay = QFormLayout(self)
+
+        def spin(lo, hi, value, step=0.5):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(2)
+            sp.setSingleStep(step)
+            sp.setSuffix(" mm")
+            sp.setValue(float(value))
+            return sp
+
+        self.w = spin(1.0, 5000.0, s.cabinet_width)
+        self.h = spin(1.0, 5000.0, s.cabinet_height)
+        self.d = spin(1.0, 5000.0, s.cabinet_depth)
+        self.t = spin(cabinet.MIN_THICKNESS, cabinet.MAX_THICKNESS, s.cabinet_t, 0.5)
+        self.t.setToolTip(tr("Thickness of the sheet the cabinet is cut from"))
+        self.back = QComboBox()
+        self.back.addItem(tr("inset (in a rabbet)"), "inset")
+        self.back.addItem(tr("none (no back)"), "none")
+        self.back.setCurrentIndex(max(0, self.back.findData(str(s.cabinet_back))))
+        self.back.setToolTip(tr("The back closes the carcass, in a rabbet along its back edge"))
+        self.back_t = spin(0.1, 40.0, s.cabinet_back_t, 0.5)
+        self.back_t.setToolTip(tr("Thickness of the back; it must be thinner than the panels"))
+        self.shelves = QSpinBox()
+        self.shelves.setRange(0, cabinet.MAX_SHELVES)
+        self.shelves.setValue(int(s.cabinet_shelves))
+        self.shelves.setToolTip(tr("Fixed shelves between the two sides, evenly spaced"))
+        self.pins = QCheckBox(tr("shelf-pin holes on the 32 mm system"))
+        self.pins.setChecked(bool(s.cabinet_shelf_pins))
+        self.pins.setToolTip(tr("Holes for shelf pins in the two columns 37 mm from the edges"))
+        self.plinth = spin(0.0, cabinet.MAX_PLINTH, s.cabinet_plinth, 5.0)
+        self.plinth.setToolTip(tr("A board under the bottom raises the cabinet off the floor"))
+        self.joint = QComboBox()
+        self.joint.addItem(tr("dowels (8 mm)"), "dowel")
+        self.joint.addItem(tr("confirmat screws"), "screw")
+        self.joint.setCurrentIndex(max(0, self.joint.findData(str(s.cabinet_joint))))
+        self.joint.setToolTip(tr("How the boards are joined to the sides"))
+        self.tool = spin(0.5, 50.0, s.cabinet_tool_d, 0.5)
+        self.tool.setToolTip(tr("Diameter of the router bit; the cut and drill layers carry it"))
+        lay.addRow(tr("Width"), self.w)
+        lay.addRow(tr("Height"), self.h)
+        lay.addRow(tr("Depth"), self.d)
+        lay.addRow(tr("Material thickness"), self.t)
+        lay.addRow(tr("Back"), self.back)
+        lay.addRow(tr("Back thickness"), self.back_t)
+        lay.addRow(tr("Fixed shelves"), self.shelves)
+        lay.addRow("", self.pins)
+        lay.addRow(tr("Plinth"), self.plinth)
+        lay.addRow(tr("Joint"), self.joint)
+        lay.addRow(tr("Router bit"), self.tool)
+        self.info = QLabel()
+        self.info.setWordWrap(True)
+        lay.addRow(self.info)
+        self.cuts = QTableWidget(0, 6)
+        self.cuts.setHorizontalHeaderLabels((tr("Panel"), tr("Length"), tr("Width"),
+                                             tr("Thickness"), tr("Count"), tr("Note")))
+        self.cuts.verticalHeader().setVisible(False)
+        self.cuts.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.cuts.setEditTriggers(QTableWidget.NoEditTriggers)
+        for col, width in enumerate((110, 70, 70, 70, 40, 210)):
+            self.cuts.setColumnWidth(col, width)
+        self.cuts.horizontalHeader().setSectionResizeMode(5, QHeaderView.Stretch)
+        lay.addRow(self.cuts)
+        self.setMinimumWidth(640)
+        b_copy = QPushButton(tr("Copy"))
+        b_copy.setToolTip(tr("Put the cut list on the clipboard, with a tab between the "
+                             "columns, so it is a table in a spreadsheet"))
+        self.copy_note = note("")
+        b_copy.clicked.connect(self._copy_cuts)
+        row = QHBoxLayout()
+        row.addWidget(b_copy)
+        row.addWidget(self.copy_note, 1)
+        lay.addRow(row)
+        bb = QDialogButtonBox(QDialogButtonBox.Cancel)
+        self.to_sheet = QPushButton(tr("On Worksheet"))
+        self.to_sheet.setToolTip(tr("Cut the panels on the worksheet and arrange them on the "
+                                    "sheet automatically"))
+        self.to_model = QPushButton(tr("Preview in 3D"))
+        self.to_model.setToolTip(tr("Put the panels into the model, the way the carcass looks"))
+        bb.addButton(self.to_sheet, QDialogButtonBox.AcceptRole)
+        bb.addButton(self.to_model, QDialogButtonBox.AcceptRole)
+        bb.rejected.connect(self.reject)
+        self.to_sheet.clicked.connect(lambda checked=False: self._choose(self.SHEET))
+        self.to_model.clicked.connect(lambda checked=False: self._choose(self.MODEL))
+        lay.addRow(bb)
+        for widget in (self.w, self.h, self.d, self.t, self.back_t, self.shelves, self.plinth,
+                       self.tool):
+            widget.valueChanged.connect(self._refresh)
+        self.back.currentIndexChanged.connect(self._refresh)
+        self.joint.currentIndexChanged.connect(self._refresh)
+        self.pins.toggled.connect(self._refresh)
+        self._refresh()
+
+    def spec(self) -> cabinet.Spec:
+        """The sizes of the fields as a `cabinet.Spec`."""
+        return cabinet.Spec(width=round(self.w.value(), 6), height=round(self.h.value(), 6),
+                            depth=round(self.d.value(), 6), t=round(self.t.value(), 6),
+                            back=str(self.back.currentData()),
+                            back_t=round(self.back_t.value(), 6),
+                            shelves=int(self.shelves.value()),
+                            shelf_pins=self.pins.isChecked(),
+                            plinth=round(self.plinth.value(), 6),
+                            joint=str(self.joint.currentData()),
+                            tool_d=round(self.tool.value(), 6))
+
+    def _rows(self) -> list:
+        """The cut list of the current fields; `ValueError` for an impossible carcass."""
+        return cabinet.cut_list(self.spec())
+
+    def _choose(self, mode):
+        self.mode = mode
+        self.accept()
+
+    def _refresh(self, *_args):
+        try:
+            rows = self._rows()
+        except ValueError as e:
+            self.info.setText(str(e))
+            self.cuts.setRowCount(0)
+            self.to_sheet.setEnabled(False)
+            self.to_model.setEnabled(False)
+            return
+        self.to_sheet.setEnabled(True)
+        self.to_model.setEnabled(True)
+        self.info.setText(tr("Cabinet of {w:g} × {d:g} × {h:g} mm, {n} panels.").format(
+            w=self.w.value(), d=self.d.value(), h=self.h.value(), n=len(rows)))
+        self.cuts.setRowCount(len(rows))
+        for r, row in enumerate(rows):
+            for c, key in enumerate(("name", "length", "width", "thickness", "count", "notes")):
+                value = cabinet.panel_label(row[key]) if key == "name" else row[key]
+                text = f"{value:g}" if isinstance(value, float) else str(value)
+                self.cuts.setItem(r, c, QTableWidgetItem(text))
+
+    def _copy_cuts(self):
+        """Copy: the cut list on the clipboard, a tab between the columns."""
+        try:
+            rows = self._rows()
+        except ValueError as e:
+            self.info.setText(str(e))
+            return
+        head = (tr("Panel"), tr("Length"), tr("Width"), tr("Thickness"), tr("Count"), tr("Note"))
+        lines = ["\t".join(head)]
+        for row in rows:
+            lines.append("\t".join(cabinet.panel_label(row[key]) if key == "name"
+                                   else str(row[key]) for key in
+                                   ("name", "length", "width", "thickness", "count", "notes")))
+        QApplication.clipboard().setText("\n".join(lines))
+        self.copy_note.setText(tr("the cut list is on the clipboard"))
+
+    def options(self) -> dict:
+        return {**vars(self.spec()), "mode": self.mode}
 
 
 class LivingHingeDialog(QDialog):

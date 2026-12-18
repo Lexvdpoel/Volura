@@ -20,8 +20,8 @@ import manifold3d as mf
 import numpy as np
 from PySide6.QtWidgets import QDialog
 
-from . import (background, boxgen, cam, collisions, dxf, errors, gcode, gcode_mill, gears,
-               linking, nesting, ops, sheet3d, sheet_image, sheettools, speaker_bandpass,
+from . import (background, boxgen, cam, cabinet, collisions, dxf, errors, gcode, gcode_mill,
+               gears, linking, nesting, ops, sheet3d, sheet_image, sheettools, speaker_bandpass,
                speaker_bandpass_cab, speaker_box, speaker_dialogs, speaker_horn,
                speaker_hornload, speaker_schematic, speaker_top, svg, vector_export)
 from .brep import Entities
@@ -30,7 +30,7 @@ from .icons import icon
 from .model import ROOT
 from .panels import swatch
 from .part_dialogs import SpurGearDialog
-from .sheet_dialogs import (AutoArrangeDialog, BoxJointDialog, DogboneCornersDialog,
+from .sheet_dialogs import (AutoArrangeDialog, BoxJointDialog, CabinetDialog, DogboneCornersDialog,
                             FitTestDialog, GCODE_S_MAX_DEFAULT, HoldingTabsDialog,
                             LivingHingeDialog, RoundCornersDialog, SheetExportDialog,
                             SheetSettingsDialog, VectorExportDialog, VentPatternDialog)
@@ -368,6 +368,105 @@ class SheetMixin:
         self.doc.notify()
         self.view.zoom_extents()
         self.hint.setText(tr("{n} panels of the box placed in the model ({w:g} × {d:g} × {h:g} mm)")
+                          .format(n=len(groups), w=W, d=D, h=H))
+        return groups
+
+    # ------------------------------------------------------------ cabinet from sheet material
+    def cabinet_dialog(self):
+        """Draw > Cabinet…: the carcass on the worksheet or as a 3D preview."""
+        dlg = CabinetDialog(self)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        if options["mode"] == CabinetDialog.MODEL:
+            made = self.make_cabinet_model(options)
+        else:
+            made = self.make_cabinet_sheet(options)
+        self.setFocus()
+        return made
+
+    def cabinet_spec_from(self, options):
+        """The `cabinet.Spec` of an options dict as the dialog gave it."""
+        return cabinet.Spec(**{key: value for key, value in (options or {}).items()
+                               if key != "mode"})
+
+    def make_cabinet_sheet(self, options):
+        """"On Worksheet": the panels with their pockets, holes and marks, arranged on the sheet.
+
+        One undo step, the same as the box: the drawing goes on in the same step and its
+        place comes straight from the auto arrange. Without a sheet size they stay side
+        by side."""
+        self.set_mode("2d")
+        sheet = self.doc.sheet
+        try:
+            spec = self.cabinet_spec_from(options)
+            drawing = cabinet.cabinet_drawing(spec)
+        except Exception as e:                      # the generator must never crash
+            return self._box_failure(e, "the cabinet", tr("The cabinet failed: {error}"))
+        note = ""
+        used = 0
+        if sheet.sheet_w and sheet.sheet_h:
+            try:
+                placements = nesting.nest(nesting.parts_of(drawing), float(sheet.sheet_w),
+                                          float(sheet.sheet_h), float(sheet.sheet_margin),
+                                          float(sheet.sheet_gap))
+            except ValueError as e:
+                note = f" ({e})"
+            except Exception as e:
+                return self._box_failure(e, "arranging", tr("The arranging failed: {error}"))
+            else:
+                drawing = self._nest_box_drawing(drawing, placements, sheet)
+                used = max((si for (_p, si, *_r) in placements), default=0) + 1
+        else:
+            note = tr(" (no sheet size: choose View > Sheet… to arrange)")
+        self.doc.checkpoint()
+        added = sheet.merge(drawing)
+        if used:
+            sheet.sheet_count = max(int(sheet.sheet_count or 1), used)
+        self.doc.notify()
+        self.sheet_view.set_selection(added)
+        self.sheet_view.zoom_extents()
+        self.sheet_view._refresh_outside(announce=False)
+        n = len({int(p.src) for p in added})      # panels carry many paths; the src counts them
+        W, D, H = float(spec.width), float(spec.depth), float(spec.height)
+        if not used:
+            message = tr("{n} panels of the cabinet on the worksheet ({w:g} × {d:g} × {h:g} mm)"
+                         "{note}")
+        elif used == 1:
+            message = tr("{n} panels of the cabinet on the worksheet ({w:g} × {d:g} × {h:g} mm), "
+                         "arranged on {used} sheet{note}")
+        else:
+            message = tr("{n} panels of the cabinet on the worksheet ({w:g} × {d:g} × {h:g} mm), "
+                         "arranged on {used} sheets{note}")
+        self.hint.setText(message.format(n=n, w=W, d=D, h=H, used=used, note=note))
+        return added
+
+    def make_cabinet_model(self, options):
+        """"Preview in 3D": every panel as its own group, in its place in the carcass."""
+        self.set_mode("3d")
+        try:
+            spec = self.cabinet_spec_from(options)
+            panels = cabinet.cabinet_panels(spec)
+            solids = cabinet.cabinet_solids(spec)
+        except Exception as e:                      # the generator must never crash
+            return self._box_failure(e, "the cabinet", tr("The cabinet failed: {error}"))
+        W, D, H = float(spec.width), float(spec.depth), float(spec.height)
+        bx, by, _bz = self.settings.bed_size
+        shift = (bx / 2.0 - W / 2.0, by / 2.0 - D / 2.0, 0.0)
+        self.doc.checkpoint()
+        groups = []
+        for p, man in zip(panels, solids):
+            g = ops.group_from_manifold(self.doc, man.translate(shift),
+                                        self.settings.current_color,
+                                        tr("Cabinet - {name}").format(
+                                            name=cabinet.panel_label(p.name)))
+            groups.append(g)
+        self.doc.set_selection([("g", g.id, g.id) for g in groups])
+        self.doc.notify()
+        self.view.zoom_extents()
+        self.hint.setText(tr("{n} panels of the cabinet placed in the model "
+                             "({w:g} × {d:g} × {h:g} mm)")
                           .format(n=len(groups), w=W, d=D, h=H))
         return groups
 

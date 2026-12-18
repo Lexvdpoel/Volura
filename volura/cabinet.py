@@ -44,13 +44,14 @@ The **plinth** raises the bottom and a board stands under it, set back `PLINTH_S
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
 import numpy as np
 import manifold3d as mf
 
 from . import boxgen
-from .i18n import tr
+from .i18n import tr, tr_noop
 from .sheettools import circle_loop
 from .vector2d import DEFAULT_LAYERS, Drawing, VPath
 
@@ -95,6 +96,28 @@ MIN_CLEAR = 100.0        # the room between two shelves at least (mm)
 #: what the cut list says about the holes that cannot be made on a flatbed router
 END_NOTES = {"dowel": tr("drill by hand: 8 mm x 25, {n}x per end"),
              "screw": tr("drill by hand: pilot 5 mm x 50, {n}x per end")}
+
+#: the names of the panels as data (a cut list keeps them); `panel_label` shows them
+#: in the current language
+PANEL_LABELS = {"left side": tr_noop("left side"), "right side": tr_noop("right side"),
+                "top": tr_noop("top panel"), "bottom": tr_noop("bottom panel"),
+                "back": tr_noop("back panel"), "plinth": tr_noop("plinth")}
+SHELF_NAME = tr_noop("shelf {n}")
+
+_SHELF_RE = re.compile(r"^shelf (\d+)$")
+
+
+def panel_label(name) -> str:
+    """The name of a panel in the current language, for showing (cut list, 3D model).
+
+    The data names of the panels stay English, so the translation is done here: the
+    fixed names map to keys of their own in the translation table, and a shelf takes its
+    number out of "shelf 3" and puts it into the translation of "shelf {n}"."""
+    text = str(name)
+    if text in PANEL_LABELS:
+        return tr(PANEL_LABELS[text])
+    m = _SHELF_RE.match(text)
+    return tr(SHELF_NAME).format(n=m.group(1)) if m else text
 
 
 # --------------------------------------------------------------------------
@@ -295,7 +318,7 @@ def cabinet_panels(spec) -> list[CabinetPanel]:
     inner = W - 2.0 * t                         # the length of the boards between the sides
     floor, ceiling = plinth + t, H - t
     n = int(s.shelves)
-    shelves = [("shelf {n}".format(n=i + 1), floor + (ceiling - floor) * (i + 1) / (n + 1),
+    shelves = [(SHELF_NAME.format(n=i + 1), floor + (ceiling - floor) * (i + 1) / (n + 1),
                 shelf_d) for i in range(n)]
     boards = [("top", ceiling, D), ("bottom", plinth, D)] + shelves
 
