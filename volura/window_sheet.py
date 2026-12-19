@@ -21,9 +21,10 @@ import numpy as np
 from PySide6.QtWidgets import QDialog
 
 from . import (background, boxgen, cam, cabinet, collisions, dxf, errors, gcode, gcode_mill,
-               gears, linking, nesting, ops, sheet3d, sheet_image, sheettools, speaker_bandpass,
-               speaker_bandpass_cab, speaker_box, speaker_dialogs, speaker_horn,
-               speaker_hornload, speaker_schematic, speaker_top, stencil, svg, vector_export)
+               gears, linking, nesting, ops, photo_trace, sheet3d, sheet_image, sheettools,
+               speaker_bandpass, speaker_bandpass_cab, speaker_box, speaker_dialogs,
+               speaker_horn, speaker_hornload, speaker_schematic, speaker_top, stencil, svg,
+               vector_export)
 from .brep import Entities
 from .i18n import tr, tr_noop, trn
 from .icons import icon
@@ -2039,6 +2040,32 @@ class SheetMixin:
                              "layer {layer}").format(name=name or tr("Picture"),
                                                      width=f"{width_mm:g}", layer=layer))
         return path
+
+    def add_traced_tools_to_sheet(self, loops, layer=None, name=None):
+        """The outlines traced from a photo on the worksheet as one undo step, on the cut layer.
+
+        Every tool is one element of the drawing - its outer loop with the holes within it -
+        so a ring of a spanner stays a ring and not two shapes, and the tool insert and the
+        cookie cutter read it the way they read a drawing. The outlines stand where they
+        were traced: in millimetres of the paper they came from, at the size the tools have.
+        """
+        loops = [np.asarray(loop, dtype=float) for loop in (loops or []) if len(loop) >= 3]
+        if not loops:
+            return []
+        sheet = self.doc.sheet
+        if layer is None:
+            layer = sheet.default_layer("cut") or default_layer_names("cut")[0]
+            sheet.ensure_layer(layer)
+        drawing = Drawing()
+        for src, group in enumerate(photo_trace.tools_of(loops), start=1):
+            for loop in group:
+                drawing.add_path(loop, closed=True, layer=layer, src=src)
+        added = self.add_drawing_to_sheet(drawing)
+        if added:
+            self.hint.setText(trn("{n} tool traced from {name} onto the worksheet",
+                                  "{n} tools traced from {name} onto the worksheet", len(added))
+                              .format(n=len(added), name=name or tr("the photo")))
+        return added
 
     # ------------------------------------------------------------ export for laser and mill
     def sheet_layers_for_export(self) -> list:

@@ -37,7 +37,7 @@ from . import (__version__, background, bag_clip, ball_joint, battery_holder, be
                keyschemes, knob, label_plate, lamp_shade, lattice, linking, lithophane, loft,
                soap_dish, screw_jar, snap_fit,
                nesting, ops, part_favourites, pegboard, pen_cup, phone_stand, planetary,
-               plant_label, plant_pot, pulley,
+               photo_trace, plant_label, plant_pot, pulley,
                qr,
                plates, printer_link, print_history, print_queue, print_watch,
                sheet3d, sheettools, slice_presets, stencil, svg,
@@ -2074,6 +2074,20 @@ class Settings:
             except (TypeError, ValueError):
                 value = default
             setattr(self, key, max(lo, min(hi, value)))
+        self.photo_trace_paper = str(self.q.value("photo_trace_paper", next(iter(photo_trace.PAPERS))))
+        if self.photo_trace_paper not in photo_trace.PAPERS:
+            self.photo_trace_paper = next(iter(photo_trace.PAPERS))
+        self.photo_trace_auto = self._bool("photo_trace_auto", True)
+        for key, default, lo, hi in (
+                ("photo_trace_level", 0.5, 0.0, 1.0),
+                ("photo_trace_clearance", 1.0, 0.0, 5.0),
+                ("photo_trace_simplify", photo_trace.SIMPLIFY, 0.1, 2.0),
+                ("photo_trace_min_area", photo_trace.MIN_AREA, 0.0, 10000.0)):
+            try:
+                value = float(self.q.value(key, default))
+            except (TypeError, ValueError):
+                value = default
+            setattr(self, key, max(lo, min(hi, value)))
         self.filament_clip_filament = str(
             self.q.value("filament_clip_filament", filament_clip.FILAMENTS[0]))
         if self.filament_clip_filament not in filament_clip.FILAMENTS:
@@ -2676,6 +2690,9 @@ class Settings:
                     "tool_insert_length", "tool_insert_width", "tool_insert_height",
                     "tool_insert_clearance", "tool_insert_depth", "tool_insert_scale",
                     "tool_insert_notches", "tool_insert_magnets"):
+            self.q.setValue(key, getattr(self, key))
+        for key in ("photo_trace_paper", "photo_trace_auto", "photo_trace_level",
+                    "photo_trace_clearance", "photo_trace_simplify", "photo_trace_min_area"):
             self.q.setValue(key, getattr(self, key))
         for key in ("filament_clip_flange", "filament_clip_filament", "filament_clip_count",
                     "filament_clip_thickness"):
@@ -3412,6 +3429,11 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
         self.a_import_picture = A(
             tr("Picture…"), lambda checked=False: self.import_picture_to_sheet(), None, None,
             False, tr("Put a photograph or a logo on the worksheet to engrave it"))
+        self.a_trace_photo = A(
+            tr("Trace Tools on Photo…"), lambda checked=False: self.trace_tools_from_photo(),
+            None, None, False,
+            tr("Photograph the tools on a sheet of A4 or Letter paper and trace them as closed "
+               "outlines at the size they have, for a tool insert or a cookie cutter"))
         self.a_exp_stl = A(tr("&3D Model (STL)…"), self.export_stl, None, "stl")
         self.a_exp_3mf = A(tr("&Multicolor 3MF…"), self.export_3mf, None, "3mf")
         self.a_exp_colors = A(tr("STL per &Color…"), self.export_stl_colors)
@@ -4425,7 +4447,7 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
         self.fill(m, (self.a_new, self.a_open, self.recent_menu, None,
                       self.a_save, self.a_save_as, self.a_save_copy, None,
                       self.a_import)
-                  + only("2d", self.a_import_picture)
+                  + only("2d", self.a_import_picture, self.a_trace_photo)
                   + (export, None)
                   + only("3d", self.a_print, self.a_slice, self.a_slice_all, self.a_slice_resin)
                   + (None, self.a_quit))
@@ -5822,6 +5844,53 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
             self.hint.setText(tr("Nothing was imported."))
             return None
         return self.add_picture_to_sheet(job.result, name=name)
+
+    def trace_tools_from_photo(self, path=None):
+        """File > Import > Trace Tools on Photo… in 2D: the tools of a photo at their size.
+
+        The photo is read and the paper in it looked for in the background; the dialog then
+        shows the four corners of the paper and the outlines that are traced from it, and
+        what it gives back goes on the worksheet on the cut layer as one undo step, at the
+        size the tools have on the paper they were traced from.
+        """
+        if path is None:
+            path, _ = QFileDialog.getOpenFileName(
+                self, tr("Trace Tools on Photo"), self.last_dir(),
+                tr("Pictures") + " (*.png *.jpg *.jpeg *.bmp *.gif *.webp *.tif *.tiff)")
+            if not path:
+                return None
+        from .laser_window import image_gray       # QImage reads the file: only here
+        from .photo_trace_dialog import TracePhotoDialog
+        name = os.path.basename(path)
+        text = tr("Reading {name}…").format(name=name)
+
+        def read(report):
+            report(None, text)
+            gray = image_gray(path)
+            return gray, photo_trace.find_paper(gray)
+        job = background.run(self, read, text=text, wait=True)
+        if job.error is not None:
+            QMessageBox.critical(self, tr("Import Failed"), str(job.error))
+            return None
+        if job.was_cancelled:
+            self.hint.setText(tr("Nothing was traced."))
+            return None
+        gray, corners = job.result
+        dlg = TracePhotoDialog(self, gray, corners, name)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        self.settings.photo_trace_paper = options["paper"]
+        self.settings.photo_trace_auto = options["level"] is None
+        for key in ("clearance", "simplify", "min_area"):
+            setattr(self.settings, "photo_trace_" + key, options[key])
+        if options["level"] is not None:
+            self.settings.photo_trace_level = options["level"]
+        self.settings.save()
+        added = self.add_traced_tools_to_sheet(options["loops"], name=name)
+        self.setFocus()
+        return added
 
     def copy_to_sheet(self, options=None):
         """Edit > Copy to 2D Worksheet: the same choices as the 2D export."""

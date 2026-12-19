@@ -421,6 +421,14 @@ gets for free.
   the pockets are cut into solid plastic, or you take a drawer insert of the length, width and
   height of your drawer. Every pocket gets a finger notch beside the tool, and a drawing is traced
   at the scale you choose
+- **Trace tools from a photo** (File > *Trace Tools on Photo…*): lay the tools on a sheet of A4
+  or Letter paper and photograph it from above; Volura straightens the sheet to the paper you
+  choose, so an outline on the worksheet has the size the tool has. Drag the four marked corners
+  onto the real corners of the paper, take the level from the photo or set it by hand, grow every
+  outline by the clearance you choose and leave out what is smaller than the size you choose. A
+  ring stays a ring, so the hole of a spanner or a roll of tape is kept, while the specks of dirt
+  and the edge of the paper are left out; the outlines land on the cut layer, selected, and go
+  straight into Tool Insert with the source *Selected shapes on the worksheet*
 - **Pegboard** (Draw > Parts): a pegboard of 1/4 inch holes at 1 inch with a rim and screw bosses
   that hold it off the wall, and hooks, shelves with a brace and round tool holders for it. A part
   hangs like a steel pegboard hook: a round upper peg bends up behind the board into a tip, with
