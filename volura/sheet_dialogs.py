@@ -3,8 +3,8 @@
 The vector export of the 3D model and the export for laser and mill, the size of the
 sheet, the auto arrange, and the dialogs of the Laser and Mill menu: the box with finger
 joints, the living hinge, the vent pattern, the fit test, the jigsaw puzzle, holding tabs,
-the stencil, round and dogbone corners and the job estimate. `volura/app.py` builds the
-actions that open them.
+splitting into tiles, the stencil, round and dogbone corners and the job estimate.
+`volura/app.py` builds the actions that open them.
 """
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
                                QListWidgetItem, QPushButton, QRadioButton, QSizePolicy, QSpinBox,
                                QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
-from . import boxgen, cabinet, inlay, jigsaw, nesting, stencil, theme, vector_export
+from . import boxgen, cabinet, inlay, jigsaw, nesting, stencil, theme, tiling, vector_export
 from .i18n import tr, trn
 from .panels import note, swatch
 from .settings import qsettings
@@ -1283,6 +1283,97 @@ class HoldingTabsDialog(QDialog):
     def options(self) -> dict:
         return {"count": int(self.count.value()), "width": round(self.width.value(), 6),
                 "outer_only": bool(self.outer_only.isChecked())}
+
+
+class TilingDialog(QDialog):
+    """The "Split into Tiles…" dialog: a sign bigger than the bed, cut into tiles.
+
+    A sign of a metre wide does not fit on a 300 x 200 bed, so it is cut along a grid
+    of seams into pieces that do, and the seams get interlocking joints - dovetails or
+    puzzle knobs - so the sign goes back together and gets glued. The tile starts at
+    the sheet in use when the worksheet knows it, and the line under the dials says
+    what the selection becomes: how many tiles of what size. How the joints look and
+    how much play they get depends on the machine and the material, so the dialog
+    starts where the user left them (Settings) and remembers the new ones.
+    """
+
+    JOINT_LABELS = (("straight", tr("Straight")), ("dovetail", tr("Dovetail")),
+                    ("puzzle", tr("Puzzle")))
+
+    def __init__(self, win, paths=None):
+        super().__init__(win)
+        s = win.settings
+        sheet = win.doc.sheet
+        self.loops = [np.asarray(p.pts, dtype=float) for p in (paths or ())
+                      if p.closed and len(p.pts) >= 3]
+        self.setWindowTitle(tr("Split into Tiles"))
+        lay = QFormLayout(self)
+
+        def spin(lo, hi, value, step=1.0):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(2)
+            sp.setSingleStep(step)
+            sp.setSuffix(" mm")
+            sp.setValue(float(value))
+            return sp
+
+        self.w = spin(10.0, 10000.0, s.tiling_tile_w or float(sheet.sheet_w or 300.0), 10.0)
+        self.w.setToolTip(tr("Width of one tile: the bed or the sheet you cut on"))
+        self.h = spin(10.0, 10000.0, s.tiling_tile_h or float(sheet.sheet_h or 200.0), 10.0)
+        self.h.setToolTip(tr("Height of one tile"))
+        self.margin = spin(0.0, 500.0, s.tiling_margin, 1.0)
+        self.margin.setToolTip(tr("Keep-out along the edge of the tile, on each side"))
+        self.joint = QComboBox()
+        for key, label in self.JOINT_LABELS:
+            self.joint.addItem(label, key)
+        want = s.tiling_joint if s.tiling_joint in tiling.JOINTS else "dovetail"
+        self.joint.setCurrentIndex(max(0, self.joint.findData(want)))
+        self.joint.setToolTip(tr("How the seams between two tiles lock together"))
+        self.joint_size = spin(tiling.SIZE_MIN, tiling.SIZE_MAX, s.tiling_joint_size, 1.0)
+        self.joint_size.setToolTip(tr("Width and depth of one joint"))
+        self.fit = spin(0.0, 0.5, s.tiling_fit, 0.05)
+        self.fit.setToolTip(tr("Play between tail and socket, so the tiles slide together"))
+        self.labels = QCheckBox(tr("Engrave labels"))
+        self.labels.setToolTip(tr("Engrave A1, A2 … small in the middle of every tile"))
+        self.labels.setChecked(bool(s.tiling_labels))
+        self.report = QLabel()
+        for dial in (self.w, self.h, self.margin, self.joint_size, self.fit):
+            dial.valueChanged.connect(self.refresh)
+        self.joint.currentIndexChanged.connect(self.refresh)
+        lay.addRow(tr("Tile width"), self.w)
+        lay.addRow(tr("Tile height"), self.h)
+        lay.addRow(tr("Margin"), self.margin)
+        lay.addRow(tr("Joint"), self.joint)
+        lay.addRow(tr("Joint size"), self.joint_size)
+        lay.addRow(tr("Fit"), self.fit)
+        lay.addRow("", self.labels)
+        lay.addRow(self.report)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        lay.addRow(bb)
+        self.refresh()
+
+    def refresh(self):
+        """The line under the dials: what the selection becomes with the numbers as they are."""
+        try:
+            cols, rows = tiling.plan_grid(self.loops, self.w.value(), self.h.value(),
+                                          str(self.joint.currentData()), self.joint_size.value(),
+                                          self.margin.value())
+        except ValueError as e:                 # the dialog never blocks on a strange shape
+            self.report.setText(str(e))
+            return
+        self.report.setText(
+            tr("{cols} x {rows} tiles of at most {w} x {h} mm")
+            .format(cols=cols, rows=rows, w=f"{self.w.value():g}", h=f"{self.h.value():g}"))
+
+    def options(self) -> dict:
+        return {"w": round(self.w.value(), 6), "h": round(self.h.value(), 6),
+                "margin": round(self.margin.value(), 6),
+                "joint": str(self.joint.currentData()),
+                "size": round(self.joint_size.value(), 6), "fit": round(self.fit.value(), 6),
+                "labels": bool(self.labels.isChecked())}
 
 
 class StencilDialog(QDialog):

@@ -1127,6 +1127,10 @@ gets for free.
 - **Holding tabs**: leave a few small uncut bridges in the selected closed contours, so a
   part stays in the sheet until the job is done; by default only the outer contours, since
   the scrap of a hole falls out on its own
+- **Split into Tiles**: cut a selected shape that is larger than the bed or the sheet into
+  tiles that fit (Laser and Mill > *Split into Tiles…*): the seams get dovetail or puzzle
+  joints so the sign goes back together and gets glued, the holes stay holes, thin strokes
+  keep a straight seam, and every tile gets a small engraved A1, A2 … label in its middle
 - **Stencils**: turn the selected closed shapes - a line of text, a logo - into a stencil
   (Laser and Mill > *Make Stencil…*): the letters are cut out of the sheet and every island
   of plate that would drop out with them, the middle of an O, A, B, D, P, R, 0, 4, 6, 8 or

@@ -41,7 +41,7 @@ from . import (__version__, background, bag_clip, ball_joint, battery_holder, be
                photo_trace, plant_label, plant_pot, pulley,
                qr,
                plates, printer_link, print_history, print_queue, print_watch,
-               sheet3d, sheettools, slice_presets, stencil, svg,
+               sheet3d, sheettools, slice_presets, stencil, svg, tiling,
                spacemouse, spool_adapter, spools, spring, standoff, storage_bin, text3d, theme, threads, tie_mount,
                tool_insert,
                vector_export, vector_import, wall_hook, workers, workspaces, wrap_text)
@@ -2277,6 +2277,35 @@ class Settings:
         self.tab_width = max(0.2, min(20.0, self.tab_width))
         self.tab_outer_only = self._bool("tab_outer_only", True)
         try:
+            self.tiling_tile_w = float(self.q.value("tiling_tile_w", 0.0))
+        except (TypeError, ValueError):
+            self.tiling_tile_w = 0.0
+        try:
+            self.tiling_tile_h = float(self.q.value("tiling_tile_h", 0.0))
+        except (TypeError, ValueError):
+            self.tiling_tile_h = 0.0
+        try:
+            self.tiling_margin = float(self.q.value("tiling_margin", 5.0))
+        except (TypeError, ValueError):
+            self.tiling_margin = 5.0
+        self.tiling_margin = max(0.0, min(500.0, self.tiling_margin))
+        self.tiling_joint = str(self.q.value("tiling_joint", "dovetail"))
+        if self.tiling_joint not in tiling.JOINTS:
+            self.tiling_joint = "dovetail"
+        try:
+            self.tiling_joint_size = float(self.q.value("tiling_joint_size",
+                                                        tiling.DEFAULT_SIZE))
+        except (TypeError, ValueError):
+            self.tiling_joint_size = tiling.DEFAULT_SIZE
+        self.tiling_joint_size = max(tiling.SIZE_MIN, min(tiling.SIZE_MAX,
+                                                          self.tiling_joint_size))
+        try:
+            self.tiling_fit = float(self.q.value("tiling_fit", 0.1))
+        except (TypeError, ValueError):
+            self.tiling_fit = 0.1
+        self.tiling_fit = max(0.0, min(0.5, self.tiling_fit))
+        self.tiling_labels = self._bool("tiling_labels", True)
+        try:
             self.stencil_bridge = float(self.q.value("stencil_bridge", 1.5))
         except (TypeError, ValueError):
             self.stencil_bridge = 1.5
@@ -2817,6 +2846,13 @@ class Settings:
         self.q.setValue("tab_count", self.tab_count)
         self.q.setValue("tab_width", self.tab_width)
         self.q.setValue("tab_outer_only", self.tab_outer_only)
+        self.q.setValue("tiling_tile_w", self.tiling_tile_w)
+        self.q.setValue("tiling_tile_h", self.tiling_tile_h)
+        self.q.setValue("tiling_margin", self.tiling_margin)
+        self.q.setValue("tiling_joint", self.tiling_joint)
+        self.q.setValue("tiling_joint_size", self.tiling_joint_size)
+        self.q.setValue("tiling_fit", self.tiling_fit)
+        self.q.setValue("tiling_labels", self.tiling_labels)
         self.q.setValue("stencil_bridge", self.stencil_bridge)
         self.q.setValue("stencil_count", self.stencil_count)
         self.q.setValue("stencil_angle", self.stencil_angle)
@@ -4491,6 +4527,13 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                                 False,
                                 tr("Leave small uncut bridges in the selected closed contours, "
                                    "so a part stays in the sheet until the job is done"))
+        # ---- split into tiles
+        self.a_split_tiles = A(tr("Split into &Tiles…"),
+                               lambda checked=False: self.split_tiles_dialog(), None, "tiles",
+                               False,
+                               tr("Cut the selected shapes that are larger than the bed into "
+                                  "tiles that fit, with dovetail or puzzle joints along the "
+                                  "seams so the sign goes back together and gets glued"))
         # ---- stencil
         self.a_stencil = A(tr("Make Stencil…"),
                            lambda checked=False: self.stencil_dialog(), None, "stencil", False,
@@ -4692,7 +4735,8 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
         self.laser_menu = m
         self.fill(m, (self.a_sheet_plaat, self.a_sheet_nest, None,
                       self.a_fit_test, self.a_jigsaw, None,
-                      self.a_holding_tabs, self.a_stencil, self.a_dogbone_corners,
+                      self.a_holding_tabs, self.a_split_tiles, self.a_stencil,
+                      self.a_dogbone_corners,
                       self.a_make_inlay, None,
                       self.a_job_estimate, None, self.a_laser_controller,
                       self.a_cnc_controller))
@@ -4710,11 +4754,16 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
         self._show_mode_menus(getattr(self, "mode", "3d"))
 
     def refresh_stencil(self):
-        """Make Stencil… only works on closed shapes: it is out of reach without them."""
+        """Make Stencil… and Split into Tiles… only work on closed shapes: they are out
+        of reach without them."""
+        closed = any(p.closed and len(p.pts) >= 3
+                     for p in self.sheet_view.selected_paths())
         a = getattr(self, "a_stencil", None)
         if a is not None:
-            a.setEnabled(any(p.closed and len(p.pts) >= 3
-                             for p in self.sheet_view.selected_paths()))
+            a.setEnabled(closed)
+        b = getattr(self, "a_split_tiles", None)
+        if b is not None:
+            b.setEnabled(closed)
 
     def _show_mode_menus(self, mode):
         """Only the commands of the mode: the model's in 3D, the worksheet's in 2D.

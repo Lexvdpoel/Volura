@@ -20,12 +20,11 @@ import manifold3d as mf
 import numpy as np
 from PySide6.QtWidgets import QDialog
 
-from . import (background, boxgen, cam, cabinet, collisions, dxf, errors, gcode, gcode_mill,
-               gears, inlay, jigsaw, linking, nesting, ops, photo_trace, sheet3d,
+from . import (background, boxgen, cam, cabinet, collisions, dxf, errors, fonts, gcode,
+               gcode_mill, gears, inlay, jigsaw, linking, nesting, ops, photo_trace, sheet3d,
                sheet_image, sheettools, speaker_bandpass, speaker_bandpass_cab,
                speaker_box, speaker_dialogs, speaker_horn, speaker_hornload,
-               speaker_schematic, speaker_top, stencil, svg,
-               vector_export)
+               speaker_schematic, speaker_top, stencil, svg, tiling, vector_export)
 from .brep import Entities
 from .i18n import tr, tr_noop, trn
 from .icons import icon
@@ -36,7 +35,7 @@ from .sheet_dialogs import (AutoArrangeDialog, BoxJointDialog, CabinetDialog, Do
                             FitTestDialog, GCODE_S_MAX_DEFAULT, HoldingTabsDialog,
                             InlayDialog, JigsawDialog, LivingHingeDialog, RoundCornersDialog,
                             SheetExportDialog, SheetSettingsDialog, StencilDialog,
-                            VectorExportDialog, VentPatternDialog)
+                            TilingDialog, VectorExportDialog, VentPatternDialog)
 from .sheettools import joined_paths
 from .tools import format_length
 from .vector2d import (SHEET_SPACING, Drawing, MILL_OPS, OP_LABELS, VPath, _transform_meta,
@@ -1313,6 +1312,122 @@ class SheetMixin:
         self.sheet_view._refresh_outside(announce=False)
         self.hint.setText(" ".join(notes))
         return fresh
+
+    # ------------------------------------------------------------ tiling
+    def split_tiles_dialog(self):
+        """Laser and Mill > Split into Tiles…: a sign bigger than the bed, cut into tiles."""
+        sel = [p for p in self.sheet_view.selected_paths() if p.closed and len(p.pts) >= 3]
+        if not sel:
+            self.hint.setText(tr("Select the closed shapes to split into tiles first."))
+            self.setFocus()
+            return None
+        dlg = TilingDialog(self, sel)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        self.settings.tiling_tile_w = float(options["w"])
+        self.settings.tiling_tile_h = float(options["h"])
+        self.settings.tiling_margin = float(options["margin"])
+        self.settings.tiling_joint = str(options["joint"])
+        self.settings.tiling_joint_size = float(options["size"])
+        self.settings.tiling_fit = float(options["fit"])
+        self.settings.tiling_labels = bool(options["labels"])
+        self.settings.save()
+        made = self.apply_split_tiles(options)
+        self.setFocus()
+        return made
+
+    def apply_split_tiles(self, options):
+        """The selected shapes cut into tiles that fit on the bed: one undo step.
+
+        Every source element is tiled on its own, as the worksheet reads a drawing: its
+        loops are the region with the even-odd rule, so the holes stay holes, and the
+        seams get their joints from `volura.tiling`. The selected paths are replaced by
+        the pieces on the layer of the element they came from, with its fill and rule,
+        moved apart by 10 mm per tile in the grid so they can be seen and arranged;
+        every piece gets its own source number, so it moves and nests as one part. With
+        `labels` the name of the piece (A1, A2 …) is engraved 5 mm high in its middle,
+        on the engrave layer. An element that already fits on one tile is left alone
+        and counted in the note.
+        """
+        sel = [p for p in self.sheet_view.selected_paths() if p.closed and len(p.pts) >= 3]
+        if not sel:
+            self.hint.setText(tr("Select the closed shapes to split into tiles first."))
+            return None
+        self.set_mode("2d")
+        sheet = self.doc.sheet
+        groups: dict = {}
+        for p in sel:
+            groups.setdefault(int(p.src), []).append(p)
+        made: dict = {}
+        notes = []
+        for src, paths in groups.items():
+            try:
+                made[src] = tiling.tile([p.pts for p in paths],
+                                        float(options["w"]), float(options["h"]),
+                                        joint=str(options.get("joint", "dovetail")),
+                                        size=float(options.get("size", tiling.DEFAULT_SIZE)),
+                                        margin=float(options.get("margin", 5.0)),
+                                        fit=float(options.get("fit", 0.1)))
+            except ValueError as e:
+                made[src] = []
+                notes.append(str(e))
+        live = set()
+        for src, paths in groups.items():
+            if made[src]:
+                live.update(id(p) for p in paths)
+        if not live:
+            self.hint.setText(" ".join(notes))
+            return None
+        self.doc.checkpoint()
+        labels_on = bool(options.get("labels", True))
+        engrave = sheet.default_layer("engrave") or default_layer_names("engrave")[0]
+        src = next_src(sheet.paths)
+        keep, fresh = [], []
+        for p in sheet.paths:
+            if id(p) not in live:
+                keep.append(p)
+                continue
+            paths = groups[int(p.src)]
+            if p is not paths[0]:
+                continue
+            for t in made[int(p.src)]:
+                off = np.array([10.0 * t.col, 10.0 * t.row])
+                for loop in t.loops:
+                    q = VPath(np.asarray(loop, dtype=float) + off, True, p.layer, p.filled,
+                              p.rule, src, {})
+                    keep.append(q)
+                    fresh.append(q)
+                src += 1
+                if labels_on:
+                    for loop in self._tile_label_loops(t, off):
+                        q = VPath(loop, True, engrave, True, "nonzero", src, {})
+                        keep.append(q)
+                        fresh.append(q)
+                    src += 1
+        sheet.paths = keep
+        self.doc.notify()
+        self.sheet_view.set_selection(fresh)
+        self.sheet_view._refresh_outside(announce=False)
+        n = sum(len(made[int(p.src)]) for p in sel if p is groups[int(p.src)][0])
+        notes.append(trn("{n} tile of at most {w} x {h} mm.",
+                         "{n} tiles of at most {w} x {h} mm.", n)
+                     .format(n=n, w=f"{float(options['w']):g}",
+                             h=f"{float(options['h']):g}"))
+        self.hint.setText(" ".join(notes))
+        return fresh
+
+    def _tile_label_loops(self, t, off):
+        """The label of one tile as loops to engrave: A1, A2 … 5 mm high, centred on
+        the label point of the tile (which moved with it)."""
+        loops = fonts.text_loops(t.label, height=5.0)
+        if not loops:
+            return []
+        pts = np.vstack(loops)
+        mid = (pts.min(axis=0) + pts.max(axis=0)) / 2.0
+        target = np.asarray(t.point, dtype=float) + off
+        return [np.ascontiguousarray(L - mid + target, dtype=float) for L in loops]
 
     # ------------------------------------------------------------ stencils
     def _stencil_shapes(self):
