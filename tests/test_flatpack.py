@@ -81,9 +81,17 @@ def test_a_count_of_zero_or_one_still_gives_tabs():
         flatpack.tab_layout(300.0, T, count=3)[0][1] > 3.0 * T
 
 
+def test_a_short_edge_gets_its_tab_with_smaller_margins():
+    """A shelf of 100 mm deep in 12 mm plywood: a tab of 36 mm, margins of 32 mm each."""
+    assert flatpack.tab_layout(100.0, 12.0) == [(32.0, 68.0)]
+    assert flatpack.tab_layout(60.0, 12.0) == [(12.0, 48.0)]     # margins of t, no less
+    # wide margins come back as soon as the edge has room for them
+    assert flatpack.tab_layout(300.0, T)[0][0] >= 3.0 * T - 1e-9
+
+
 def test_an_edge_too_short_for_a_tab_is_refused():
     with pytest.raises(ValueError):
-        flatpack.tab_layout(30.0, T)
+        flatpack.tab_layout(29.0, T)          # a tab of 18 mm and two margins of 6
     with pytest.raises(ValueError):
         flatpack.tab_layout(300.0, 0.0)
 

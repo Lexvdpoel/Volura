@@ -1,5 +1,5 @@
-"""Flat-pack joints on the worksheet: two panels of sheet material that screw themselves
-together without glue or screws - a shelf into a side, a leg into a top.
+"""Flat-pack joints on the worksheet: two panels of sheet material that hold each other
+with tabs in slots, glued or wedged - a shelf into a side, a leg into a top.
 
 No Qt in this file. It works on the loops of the 2D worksheet (numpy arrays of points in
 millimetres, Y up) and on the settings of the layer they are drawn on, so it can be tested
@@ -92,14 +92,16 @@ def tab_layout(length, t, tab_w=None, count=None, margin=None) -> list:
 
     `tab_w`, `count` and `margin` override those defaults. A count that leaves no room for
     its tabs and margins is reduced until it fits; an edge that cannot hold one tab with
-    two margins raises ValueError.
+    two margins raises ValueError. The default margin shrinks, down to the thickness of the
+    sheet, when a short edge has no room for margins of a whole tab: a shelf of 100 mm deep
+    in 12 mm plywood still gets its tab.
     """
     L = float(length)
     thick = float(t)
     w = 3.0 * thick if tab_w is None else float(tab_w)
     if L <= 0.0 or thick <= 0.0 or w <= 0.0:
         raise ValueError(tr("The tabs need an edge and a sheet thickness larger than zero."))
-    m = w if margin is None else float(margin)
+    m = min(w, max(thick, 0.5 * (L - w))) if margin is None else float(margin)
     n = max(1, int(round(L / (3.0 * w)))) if count is None else max(1, int(count))
     while n > 1 and n * w + 2.0 * m > L:
         n -= 1

@@ -1584,6 +1584,7 @@ class FlatPackJointDialog(QDialog):
                                  "proportion of a joint in plywood"))
         self.count = QSpinBox()
         self.count.setRange(0, 20)
+        self.count.setSpecialValueText(tr("Automatic"))
         self.count.setValue(int(s.flatpack_count))
         self.count.setToolTip(tr("Tabs on the edge; 0 lets the length of the edge decide"))
         self.fit = QDoubleSpinBox()
@@ -1650,15 +1651,20 @@ class FlatPackJointDialog(QDialog):
         if plan is None:
             self.report.setText(tr("This panel has no straight edge for these tabs."))
             return
-        n, w = len(plan["tabs"]), f"{plan['tab_w']:g}"
+        def num(x):                     # 3,175 in Dutch: the decimal sign of the language
+            return QLocale().toString(float(x), "g", 6)
+        n, w = len(plan["tabs"]), num(plan["tab_w"])
         if self.kerf > 0.0:
-            self.report.setText(tr("{n} tabs of {w} mm, kerf {k} mm.")
-                                .format(n=n, w=w, k=f"{self.kerf:g}"))
+            self.report.setText(trn("{n} tab of {w} mm, kerf {k} mm.",
+                                    "{n} tabs of {w} mm, kerf {k} mm.", n)
+                                .format(n=n, w=w, k=num(self.kerf)))
         elif self.tool_d > 0.0:
-            self.report.setText(tr("{n} tabs of {w} mm, dogbones for a {d} mm cutter.")
-                                .format(n=n, w=w, d=f"{self.tool_d:g}"))
+            self.report.setText(trn("{n} tab of {w} mm, dogbones for a {d} mm cutter.",
+                                    "{n} tabs of {w} mm, dogbones for a {d} mm cutter.", n)
+                                .format(n=n, w=w, d=num(self.tool_d)))
         else:
-            self.report.setText(tr("{n} tabs of {w} mm.").format(n=n, w=w))
+            self.report.setText(trn("{n} tab of {w} mm.", "{n} tabs of {w} mm.", n)
+                                .format(n=n, w=w))
 
     def options(self) -> dict:
         return {"kind": str(self.kind.currentData()), "edge": str(self.edge.currentData()),
