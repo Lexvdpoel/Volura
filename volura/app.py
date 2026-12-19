@@ -32,7 +32,8 @@ from . import (__version__, background, bag_clip, ball_joint, battery_holder, be
                coaster, cookie_cutter,
                desk_hook, door_wedge, drawer_organizer,
                dxf, enclosure, errors, face_text, face_texture, fan_guard, filament_clip,
-               fileio, french_cleat, gcode, gcode_mill, gcode_thumbnail, gears, gridfinity, grommet,
+               fileio, french_cleat, flatpack, gcode, gcode_mill, gcode_thumbnail, gears,
+               gridfinity, grommet,
                hex_key_holder, hinge, hinge_place, hose_adapter, hose_clamp, i18n, joints,
                jigsaw,
                keyschemes, knob, label_plate, lamp_shade, lattice, linking, lithophane, loft,
@@ -2352,6 +2353,33 @@ class Settings:
         except (TypeError, ValueError):
             self.inlay_depth = 3.0
         self.inlay_depth = max(0.5, min(20.0, self.inlay_depth))
+        # the flat-pack joint on the worksheet: kind, edge, thickness, tab width, count, fit
+        self.flatpack_kind = str(self.q.value("flatpack_kind", "tab"))
+        if self.flatpack_kind not in flatpack.KINDS:
+            self.flatpack_kind = "tab"
+        self.flatpack_edge = str(self.q.value("flatpack_edge", ""))
+        if self.flatpack_edge not in dict((name, name) for name, _x, _y in flatpack.EDGES):
+            self.flatpack_edge = ""
+        try:
+            self.flatpack_t = float(self.q.value("flatpack_t", 0.0))
+        except (TypeError, ValueError):
+            self.flatpack_t = 0.0
+        self.flatpack_t = max(0.0, min(flatpack.THICKNESS_MAX, self.flatpack_t))
+        try:
+            self.flatpack_tab_w = float(self.q.value("flatpack_tab_w", 0.0))
+        except (TypeError, ValueError):
+            self.flatpack_tab_w = 0.0
+        self.flatpack_tab_w = max(0.0, min(200.0, self.flatpack_tab_w))
+        try:
+            self.flatpack_count = int(float(self.q.value("flatpack_count", 0)))
+        except (TypeError, ValueError):
+            self.flatpack_count = 0
+        self.flatpack_count = max(0, min(20, self.flatpack_count))
+        try:
+            self.flatpack_fit = float(self.q.value("flatpack_fit", flatpack.FIT_DEFAULT))
+        except (TypeError, ValueError):
+            self.flatpack_fit = flatpack.FIT_DEFAULT
+        self.flatpack_fit = max(flatpack.FIT_MIN, min(flatpack.FIT_MAX, self.flatpack_fit))
         self.recent = list(self.q.value("recent", []) or [])
         if isinstance(self.recent, str):
             self.recent = [self.recent]
@@ -2862,6 +2890,9 @@ class Settings:
         self.q.setValue("inlay_tool_d", self.inlay_tool_d)
         self.q.setValue("inlay_gap", self.inlay_gap)
         self.q.setValue("inlay_depth", self.inlay_depth)
+        for key in ("flatpack_kind", "flatpack_edge", "flatpack_t", "flatpack_tab_w",
+                    "flatpack_count", "flatpack_fit"):
+            self.q.setValue(key, getattr(self, key))
         self.q.setValue("recent", self.recent[:8])
         self.q.setValue(part_favourites.SETTINGS_KEY,
                         part_favourites.save(self.part_favourites))
@@ -3082,8 +3113,10 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
         self.sheet_view.go_to_part_requested.connect(self.go_to_linked_part)
         self.sheet_view.selection_changed.connect(self.info.refresh)
         self.sheet_view.selection_changed.connect(self.refresh_stencil)
+        self.sheet_view.selection_changed.connect(self.refresh_flatpack)
         self.refresh_stencil()
         self.sheet_view.selection_changed.connect(self.update_inlay_action)
+        self.refresh_flatpack()
         self.set_tool("select")
         self.update_title()
         QTimer.singleShot(0, self, self.initial_view)
@@ -4534,6 +4567,14 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                                tr("Cut the selected shapes that are larger than the bed into "
                                   "tiles that fit, with dovetail or puzzle joints along the "
                                   "seams so the sign goes back together and gets glued"))
+        # ---- flat-pack joint
+        self.a_flatpack = A(tr("Flat-&Pack Joint…"),
+                            lambda checked=False: self.flatpack_dialog(), None, "flatpack",
+                            False,
+                            tr("A shelf into a side or a leg into a top: select the closed "
+                               "outline of one panel and the two-point line on the other one, "
+                               "where its middle will sit, and the tabs, the slots and the "
+                               "wedges are cut"))
         # ---- stencil
         self.a_stencil = A(tr("Make Stencil…"),
                            lambda checked=False: self.stencil_dialog(), None, "stencil", False,
@@ -4735,7 +4776,7 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
         self.laser_menu = m
         self.fill(m, (self.a_sheet_plaat, self.a_sheet_nest, None,
                       self.a_fit_test, self.a_jigsaw, None,
-                      self.a_holding_tabs, self.a_split_tiles, self.a_stencil,
+                      self.a_holding_tabs, self.a_flatpack, self.a_split_tiles, self.a_stencil,
                       self.a_dogbone_corners,
                       self.a_make_inlay, None,
                       self.a_job_estimate, None, self.a_laser_controller,
@@ -4764,6 +4805,13 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
         b = getattr(self, "a_split_tiles", None)
         if b is not None:
             b.setEnabled(closed)
+
+    def refresh_flatpack(self):
+        """Flat-Pack Joint… needs exactly one closed shape and one two-point line: it is out
+        of reach with any other selection."""
+        a = getattr(self, "a_flatpack", None)
+        if a is not None:
+            a.setEnabled(self.flatpack_ready())
 
     def _show_mode_menus(self, mode):
         """Only the commands of the mode: the model's in 3D, the worksheet's in 2D.

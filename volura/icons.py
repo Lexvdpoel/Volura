@@ -360,6 +360,12 @@ SVG = {
             f'L4.3 14.8 L1.5 14.3 L1.5 11.5 L4.3 11 L5.2 8.8 L3.6 6.5 L5.6 4.5 L7.9 6.1 L10.1 5.2 Z" '
             f'fill="#cfe0f5" {S(w=1.2)} transform="translate(0 -0.9)"/>'
             f'<circle cx="12" cy="12" r="2.8" fill="#fff" {S(w=1.2)}/>',
+    # flat-pack joint: a shelf whose end goes into a side panel, locked by a wedge
+    "flatpack": f'<rect x="2.5" y="13.5" width="12" height="4.5" fill="#e3c9a1" {S()}/>'
+                f'<rect x="14.5" y="3" width="5" height="18" rx="0.8" fill="#cfe0f5" {S()}/>'
+                f'<path d="M11 14.8 L16 14.8 M11 16.8 L16 16.8" {N} stroke="#d23b3b" '
+                f'stroke-width="1.4" stroke-linecap="round"/>'
+                f'<path d="M17 5.5 L20.5 7 L17 8.5 Z" fill="#d23b3b" {S(w=1.0)}/>',
     # holding tabs: a red cut contour with small gaps where the part stays in the sheet
     "tabs": f'<rect x="2.5" y="4" width="19" height="16" rx="1" fill="#eef2f7" {S(w=1.2)}/>'
             f'<path d="M6 7.5 L10.5 7.5 M13.5 7.5 L18 7.5 L18 10.5 M18 13.5 L18 16.5 L13.5 16.5 '

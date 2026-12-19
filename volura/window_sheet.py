@@ -20,9 +20,9 @@ import manifold3d as mf
 import numpy as np
 from PySide6.QtWidgets import QDialog
 
-from . import (background, boxgen, cam, cabinet, collisions, dxf, errors, fonts, gcode,
-               gcode_mill, gears, inlay, jigsaw, linking, nesting, ops, photo_trace, rotary,
-               sheet3d,
+from . import (background, boxgen, cam, cabinet, collisions, dxf, errors, flatpack, fonts,
+               gcode, gcode_mill, gears, inlay, jigsaw, linking, nesting, ops, photo_trace,
+               rotary, sheet3d,
                sheet_image, sheettools, speaker_bandpass, speaker_bandpass_cab,
                speaker_box, speaker_dialogs, speaker_horn, speaker_hornload,
                speaker_schematic, speaker_top, stencil, svg, tiling, vector_export)
@@ -33,14 +33,14 @@ from .model import ROOT
 from .panels import swatch
 from .part_dialogs import SpurGearDialog
 from .sheet_dialogs import (AutoArrangeDialog, BoxJointDialog, CabinetDialog, DogboneCornersDialog,
-                            FitTestDialog, GCODE_S_MAX_DEFAULT, HoldingTabsDialog,
-                            InlayDialog, JigsawDialog, LivingHingeDialog, RoundCornersDialog,
-                            SheetExportDialog, SheetSettingsDialog, StencilDialog,
-                            TilingDialog, VectorExportDialog, VentPatternDialog)
+                            FitTestDialog, FlatPackJointDialog, GCODE_S_MAX_DEFAULT,
+                            HoldingTabsDialog, InlayDialog, JigsawDialog, LivingHingeDialog,
+                            RoundCornersDialog, SheetExportDialog, SheetSettingsDialog,
+                            StencilDialog, TilingDialog, VectorExportDialog, VentPatternDialog)
 from .sheettools import joined_paths
 from .tools import format_length
-from .vector2d import (SHEET_SPACING, Drawing, MILL_OPS, OP_LABELS, VPath, _transform_meta,
-                       default_layer_names, next_src, polygon_area)
+from .vector2d import (SHEET_SPACING, Drawing, LASER_OPS, MILL_OPS, OP_LABELS, VPath,
+                       _transform_meta, default_layer_names, layer_param, next_src, polygon_area)
 
 #: mm of root mean square that a fit of a whole linked shape may be off and still say where it
 #: lies; a fit that is further off paired the loops up wrongly, and the outline decides instead
@@ -66,6 +66,36 @@ SPEAKER_CLASH_COLOR = "#c62828"
 #: mm, the maximum deviation of a dummy driver or mounted waveguide in the model: they are
 #: only there to look at, and a wide waveguide is tessellated far finer than that shows
 SPEAKER_DUMMY_TOL = 0.5
+
+
+def _flatpack_paths(sheet, shape, line, plan) -> list:
+    """The loops of a flat-pack joint as paths of the worksheet.
+
+    The tabbed panel keeps the layer, the style and the source number of the outline it
+    replaced, and its wedge holes come with it under that same number, so they are holes
+    in the panel and not shapes of their own. The slots get the layer of the line they
+    replace and the wedges the layer of the panel, each with a source number of its own:
+    they are separate pieces of sheet, not part of either panel.
+    """
+    area = polygon_area(plan["panel"])
+    src = next_src(sheet.paths)
+    out = []
+
+    def loop(pts, layer, number, hole_of=None):
+        q = np.ascontiguousarray(np.asarray(pts, dtype=float), dtype=float)
+        if hole_of is not None and polygon_area(q) * float(hole_of) > 0.0:
+            q = np.ascontiguousarray(q[::-1])       # a hole runs the other way to its part
+        return VPath(q, True, layer, True, "nonzero", int(number), {})
+
+    out.append(loop(plan["panel"], shape.layer, shape.src))
+    out += [loop(hole, shape.layer, shape.src, area) for hole in plan["holes"]]
+    for slot in plan["slots"]:
+        out.append(loop(slot, line.layer, src))
+        src += 1
+    for wedge in plan["wedges"]:
+        out.append(loop(wedge, shape.layer, src))
+        src += 1
+    return out
 
 
 def _speaker_source(design, alignment: str = "automatic"):
@@ -1429,6 +1459,119 @@ class SheetMixin:
         mid = (pts.min(axis=0) + pts.max(axis=0)) / 2.0
         target = np.asarray(t.point, dtype=float) + off
         return [np.ascontiguousarray(L - mid + target, dtype=float) for L in loops]
+
+    # ------------------------------------------------------------ flat-pack joints
+    def _flatpack_selection(self):
+        """The panel and the line a flat-pack joint is made of: one closed shape and one
+        two-point line, or nothing when the selection is anything else."""
+        shapes, lines = [], []
+        for p in self.sheet_view.selected_paths():
+            pts = np.asarray(p.pts, dtype=float).reshape(-1, 2)
+            if p.closed and len(pts) >= 3:
+                shapes.append(p)
+            elif not p.closed and len(pts) == 2:
+                lines.append(p)
+        return (shapes[0] if len(shapes) == 1 else None,
+                lines[0] if len(lines) == 1 else None)
+
+    def flatpack_ready(self) -> bool:
+        """Flat-Pack Joint… works on exactly one closed shape and one two-point line."""
+        shape, line = self._flatpack_selection()
+        return shape is not None and line is not None
+
+    def _flatpack_machine(self, layer):
+        """(kerf, cutter diameter) of a layer: what the machine takes away along the cut.
+
+        A laser burns a kerf and a mill leaves the radius of its cutter in the corner, and
+        only the layer knows which of the two it is; the other one is zero.
+        """
+        lay = self.doc.sheet.layers.get(layer)
+        if lay is None:
+            return 0.0, 0.0
+        kerf = layer_param(lay, "kerf") if lay.op in LASER_OPS else None
+        tool = layer_param(lay, "tool_d") if lay.op in MILL_OPS else None
+        return float(kerf or 0.0), float(tool or 0.0)
+
+    def flatpack_dialog(self):
+        """View > Flat-Pack Joint…: a shelf into a side, a leg into a top."""
+        shape, line = self._flatpack_selection()
+        if shape is None or line is None:
+            self.hint.setText(tr("Select the closed outline of one panel and the two-point "
+                                 "line where the other panel meets it."))
+            self.setFocus()
+            return None
+        dlg = FlatPackJointDialog(self, shape, line)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        self.settings.flatpack_kind = str(options["kind"])
+        self.settings.flatpack_edge = str(options["edge"])
+        self.settings.flatpack_t = float(options["t"])
+        self.settings.flatpack_tab_w = float(options["tab_w"])
+        self.settings.flatpack_count = int(options["count"])
+        self.settings.flatpack_fit = float(options["fit"])
+        self.settings.save()
+        made = self.apply_flatpack(options)
+        self.setFocus()
+        return made
+
+    def apply_flatpack(self, options):
+        """The flat-pack joint of the selected panel and line: one undo step.
+
+        The closed shape is panel A and the two-point line lies on panel B, where the
+        middle of A's thickness will sit. The outline of A is replaced by its own outline
+        with the tabs on it and the wedge holes in them, on the same layer and with the
+        same style; the line is replaced by the slots on its own layer; the wedges of a
+        wedged tenon are cut from the same sheet and go below A, on A's layer. The kerf of
+        a laser layer and the cutter of a mill layer come from the layer of A, so the tabs
+        and the slots come out of the machine at the size that was asked for.
+        """
+        shape, line = self._flatpack_selection()
+        if shape is None or line is None:
+            self.hint.setText(tr("Select the closed outline of one panel and the two-point "
+                                 "line where the other panel meets it."))
+            return None
+        self.set_mode("2d")
+        sheet = self.doc.sheet
+        kerf, tool_d = self._flatpack_machine(shape.layer)
+        outline = np.asarray(shape.pts, dtype=float)
+        edge = str(options.get("edge", "") or "")
+        try:
+            at = (flatpack.pick_edge(outline, edge) if edge
+                  else flatpack.pick_edge(outline, line=np.asarray(line.pts, dtype=float)))
+            plan = flatpack.joint(outline, at, np.asarray(line.pts, dtype=float),
+                                  float(options.get("t", 0.0)) or sheet.sheet_thickness
+                                  or boxgen.DEFAULT_THICKNESS,
+                                  kind=str(options.get("kind", "tab")),
+                                  tab_w=float(options.get("tab_w", 0.0)) or None,
+                                  count=int(options.get("count", 0)) or None,
+                                  fit=float(options.get("fit", flatpack.FIT_DEFAULT)),
+                                  kerf=kerf, tool_d=tool_d)
+        except ValueError as e:                 # no room for the tabs, or no straight edge
+            self.hint.setText(str(e))
+            return None
+        self.doc.checkpoint()
+        fresh = _flatpack_paths(sheet, shape, line, plan)
+        live = {id(shape), id(line)}
+        sheet.paths = [p for p in sheet.paths if id(p) not in live] + fresh
+        self.doc.notify()
+        self.sheet_view.set_selection(fresh)
+        self.sheet_view._refresh_outside(announce=False)
+        note = trn("{n} tab of {w} mm and a slot for it in the other panel",
+                   "{n} tabs of {w} mm and a slot for each in the other panel",
+                   len(plan["tabs"]))
+        note = note.format(n=len(plan["tabs"]), w=f"{plan['tab_w']:g}")
+        if kerf > 0.0:
+            note += ", " + tr("kerf {k} mm").format(k=f"{kerf:g}")
+        elif tool_d > 0.0:
+            note += ", " + tr("dogbones for a {d} mm cutter").format(d=f"{tool_d:g}")
+        if plan["wedges"]:
+            note += ". " + trn("{n} wedge cut from the same sheet",
+                               "{n} wedges cut from the same sheet", len(plan["wedges"])) \
+                .format(n=len(plan["wedges"]))
+        self.hint.setText(note + ".")
+        return fresh
 
     # ------------------------------------------------------------ stencils
     def _stencil_shapes(self):

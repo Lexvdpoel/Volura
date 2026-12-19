@@ -1148,6 +1148,12 @@ gets for free.
   inlay board that fit each other with the gap you choose. A round cutter cannot make a
   sharp corner, so both come from one profile in which every corner is rounded with the
   radius of the cutter; the dialog says how much area that rounds away
+- **Flat-pack joint**: Laser and Mill > *Flat-Pack Joint…* joins two panels of sheet
+  material at right angles - a shelf into a side, a leg into a top: select the closed
+  outline of one panel and the two-point line on the other one, where the middle of its
+  thickness will sit, and pick the edge that gets the tabs. A tab and slot, or a wedged
+  through tenon whose wedge is cut from the same sheet; the fit is yours, the kerf of a
+  laser layer and the dogbones of a mill layer come from the layer itself
 - **A picture on the worksheet**: File > Import > *Picture…* puts a photograph or a logo
   (PNG, JPEG, BMP, GIF, WebP, TIFF) on the raster layer at the margin, where it is a normal
   shape: move, rotate, scale, copy and undo it and the picture turns along, and the laser

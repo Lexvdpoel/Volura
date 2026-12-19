@@ -19,8 +19,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
                                QListWidgetItem, QPushButton, QRadioButton, QSizePolicy, QSpinBox,
                                QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
-from . import (boxgen, cabinet, inlay, jigsaw, nesting, rotary, stencil, theme, tiling,
-               vector_export)
+from . import (boxgen, cabinet, flatpack, inlay, jigsaw, nesting, rotary, stencil, theme,
+               tiling, vector_export)
 from .i18n import tr, trn
 from .panels import note, swatch
 from .settings import qsettings
@@ -1522,6 +1522,148 @@ class TilingDialog(QDialog):
                 "joint": str(self.joint.currentData()),
                 "size": round(self.joint_size.value(), 6), "fit": round(self.fit.value(), 6),
                 "labels": bool(self.labels.isChecked())}
+
+
+class FlatPackJointDialog(QDialog):
+    """The "Flat-Pack Joint…" dialog: a shelf into a side, a leg into a top.
+
+    Two panels of sheet material meet at right angles: the one that is selected as a closed
+    shape gets tabs on one of its edges, the other gets a slot in the line that was drawn
+    across it, where the middle of the thickness of the first will sit. A **tab and slot**
+    is glued or pinned; a **wedged through tenon** sticks further out and is locked by a
+    wedge of the same sheet driven through it, which pulls the joint tight and comes loose
+    again - a flat pack that stays flat.
+
+    The numbers: the thickness of the sheet decides how far the tabs stick out and how wide
+    they are (three times the thickness is the classic proportion), the fit is the
+    clearance between tab and slot, and the machine does the rest - the kerf of a laser
+    layer or the cutter of a mill layer is read from the layer of the panel, and the line
+    under the dials says what that means for this joint. The dialog starts where the user
+    left the numbers (Settings) and remembers the new ones.
+    """
+
+    def __init__(self, win, shape=None, line=None):
+        super().__init__(win)
+        s = win.settings
+        self.outline = np.asarray(shape.pts, dtype=float).reshape(-1, 2) if shape is not None \
+            else np.zeros((0, 2))
+        self.line = np.asarray(line.pts, dtype=float).reshape(-1, 2) if line is not None \
+            else np.zeros((0, 2))
+        self.kerf, self.tool_d = win._flatpack_machine(getattr(shape, "layer", None))
+        thick = float(win.doc.sheet.sheet_thickness or boxgen.DEFAULT_THICKNESS)
+        self.setWindowTitle(tr("Flat-Pack Joint"))
+        lay = QFormLayout(self)
+        self.kind = QComboBox()
+        for key, label in ((key, tr(label)) for key, label in
+                           (("tab", "Tab and slot"), ("wedge", "Wedged through tenon"))):
+            self.kind.addItem(label, key)
+        self.kind.setToolTip(tr("A tab and slot is glued or pinned; a wedged through tenon is "
+                                "locked by a wedge of the same sheet and comes loose again"))
+        at = self.kind.findData(str(s.flatpack_kind))
+        self.kind.setCurrentIndex(at if at >= 0 else 0)
+        self.edge = QComboBox()
+        self.edge.addItem(tr("Closest to the line"), "")
+        for name, _dx, _dy in flatpack.EDGES:
+            self.edge.addItem(tr(name.capitalize()), name)
+        self.edge.setToolTip(tr("The edge of the panel that gets the tabs: the side that "
+                                "meets the other panel"))
+        self.thickness = QDoubleSpinBox()
+        self.thickness.setRange(flatpack.THICKNESS_MIN, flatpack.THICKNESS_MAX)
+        self.thickness.setDecimals(2)
+        self.thickness.setSingleStep(0.5)
+        self.thickness.setSuffix(" mm")
+        self.thickness.setValue(float(s.flatpack_t or thick))
+        self.thickness.setToolTip(tr("Thickness of the sheet: the tabs stick out this far"))
+        self.tab_w = QDoubleSpinBox()
+        self.tab_w.setRange(0.5, 200.0)
+        self.tab_w.setDecimals(2)
+        self.tab_w.setSingleStep(1.0)
+        self.tab_w.setSuffix(" mm")
+        self.tab_w.setValue(float(s.flatpack_tab_w or 3.0 * self.thickness.value()))
+        self.tab_w.setToolTip(tr("Width of one tab: three times the thickness is the classic "
+                                 "proportion of a joint in plywood"))
+        self.count = QSpinBox()
+        self.count.setRange(0, 20)
+        self.count.setValue(int(s.flatpack_count))
+        self.count.setToolTip(tr("Tabs on the edge; 0 lets the length of the edge decide"))
+        self.fit = QDoubleSpinBox()
+        self.fit.setRange(flatpack.FIT_MIN, flatpack.FIT_MAX)
+        self.fit.setDecimals(2)
+        self.fit.setSingleStep(0.05)
+        self.fit.setSuffix(" mm")
+        self.fit.setValue(float(s.flatpack_fit))
+        self.fit.setToolTip(tr("Clearance between tab and slot: 0 for a press fit, up to half "
+                               "a millimetre for a joint that comes apart by hand"))
+        self.report = QLabel()
+        self.last_t = self.thickness.value()
+        self.kind.currentIndexChanged.connect(self.refresh)
+        self.edge.currentIndexChanged.connect(self.refresh)
+        self.thickness.valueChanged.connect(self.follow_thickness)
+        for dial in (self.tab_w, self.count, self.fit):
+            dial.valueChanged.connect(self.refresh)
+        lay.addRow(tr("Joint"), self.kind)
+        lay.addRow(tr("Edge of the panel"), self.edge)
+        lay.addRow(tr("Sheet thickness"), self.thickness)
+        lay.addRow(tr("Width of a tab"), self.tab_w)
+        lay.addRow(tr("Tabs"), self.count)
+        lay.addRow(tr("Fit"), self.fit)
+        lay.addRow(self.report)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        lay.addRow(bb)
+        self._select_default_edge()
+        self.refresh()
+
+    def _select_default_edge(self):
+        """The edge that was chosen before, or the one closest to the line."""
+        settings = getattr(self.parent(), "settings", None)
+        wanted = str(getattr(settings, "flatpack_edge", "") or "")
+        at = self.edge.findData(wanted)
+        self.edge.setCurrentIndex(at if at >= 0 else 0)
+
+    def follow_thickness(self, value):
+        """The tab width follows the thickness until the user gives it a width of its own."""
+        if abs(self.tab_w.value() - 3.0 * self.last_t) < 1e-6:
+            self.tab_w.blockSignals(True)
+            self.tab_w.setValue(3.0 * value)
+            self.tab_w.blockSignals(False)
+        self.last_t = value
+        self.refresh()
+
+    def plan(self):
+        """What the joint will be with the numbers as they are, or None when it does not fit."""
+        edge = str(self.edge.currentData() or "")
+        try:
+            at = (flatpack.pick_edge(self.outline, edge) if edge
+                  else flatpack.pick_edge(self.outline, line=self.line))
+            return flatpack.joint(self.outline, at, self.line, self.thickness.value(),
+                                  kind=str(self.kind.currentData()), tab_w=self.tab_w.value(),
+                                  count=int(self.count.value()) or None, fit=self.fit.value(),
+                                  kerf=self.kerf, tool_d=self.tool_d)
+        except Exception:                       # the dialog never blocks on a strange drawing
+            return None
+
+    def refresh(self):
+        """The line under the dials: what the machine will cut with these numbers."""
+        plan = self.plan()
+        if plan is None:
+            self.report.setText(tr("This panel has no straight edge for these tabs."))
+            return
+        n, w = len(plan["tabs"]), f"{plan['tab_w']:g}"
+        if self.kerf > 0.0:
+            self.report.setText(tr("{n} tabs of {w} mm, kerf {k} mm.")
+                                .format(n=n, w=w, k=f"{self.kerf:g}"))
+        elif self.tool_d > 0.0:
+            self.report.setText(tr("{n} tabs of {w} mm, dogbones for a {d} mm cutter.")
+                                .format(n=n, w=w, d=f"{self.tool_d:g}"))
+        else:
+            self.report.setText(tr("{n} tabs of {w} mm.").format(n=n, w=w))
+
+    def options(self) -> dict:
+        return {"kind": str(self.kind.currentData()), "edge": str(self.edge.currentData()),
+                "t": round(self.thickness.value(), 6), "tab_w": round(self.tab_w.value(), 6),
+                "count": int(self.count.value()), "fit": round(self.fit.value(), 6)}
 
 
 class StencilDialog(QDialog):
