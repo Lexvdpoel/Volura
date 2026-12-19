@@ -44,7 +44,7 @@ from . import (background, bag_clip, ball_joint, battery_holder, bearing_block, 
                slicer,
                spool_adapter, spring,
                standoff, storage_bin, stringing_test, temperature_tower, text3d, theme, threads,
-               tie_mount, tool_insert, wall_hook)
+               tie_mount, tool_insert, wall_hook, wrap_text)
 from . import gcode_preview, gcode_thumbnail
 from .print_preview import FILAMENT_STYLE, PrintPreviewDialog
 from .app_dialogs import LatticeDialog, SeamDialog, SimplifyDialog
@@ -68,7 +68,8 @@ from .part_dialogs import (BagClipDialog, BallJointDialog, BatteryHolderDialog, 
                            QRCodeTagDialog, ScrewJarDialog,
                            SnapFitDialog, SoapDishDialog, SpoolAdapterDialog, SpringDialog,
                            StandoffDialog, StorageBinDialog,
-                           Text3DDialog, TieMountDialog, ToolInsertDialog, WallHookDialog)
+                           Text3DDialog, TieMountDialog, ToolInsertDialog, WallHookDialog,
+                           WrapTextDialog)
 
 
 TOOL_INFO = [
@@ -759,6 +760,103 @@ class PrintMixin:
         background.run(self, work, text=tr("Building the shape…"), on_done=done,
                        on_error=failed)
         return g
+
+    # ------------------------------------------------------------ text on a curved face
+    def _wrap_text_face(self):
+        """(group, fid) of the one face on the side of a round part that is selected, or None.
+
+        The text wraps around the side of a cylinder or a cone, so exactly one face of one group
+        has to be selected and that face has to be a facet of a round surface: the walk across the
+        soft edges says so, the fast check the action asks before it lets the dialog open. Loose
+        geometry has no part to carry it, several faces would not say which one was meant, and a
+        flat face is no side of a round part.
+        """
+        doc = self.doc
+        faces = [(ctx, i) for k, ctx, i in doc.selection if k == "f"]
+        if len(faces) != 1:
+            return None
+        ctx, fid = faces[0]
+        g, ents = doc.group(ctx), doc.ents(ctx)
+        if g is None or ents is None or fid not in ents.F:
+            return None
+        return (g, fid) if wrap_text.curved(ents, fid) else None
+
+    def wrap_text_dialog(self):
+        """Tools > Modify > Text on Curved Face…: letters or the closed shapes of the worksheet
+        wrapped around the side of a cylinder or a cone of a part."""
+        face = self._wrap_text_face()
+        if face is None:
+            self.view.set_status(tr("First select one face on the side of a cylinder or cone."))
+            return None
+        g, fid = face
+        if g.locked:
+            self.warn_locked()
+            return None
+        dlg = WrapTextDialog(self, g, fid)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        spec = dlg.spec()
+        self.settings.wrap_text_source = spec.source
+        self.settings.wrap_text_mode = spec.mode
+        self.settings.wrap_text_depth = spec.depth
+        self.settings.wrap_text_angle = spec.angle
+        self.settings.wrap_text_offset = spec.offset
+        # what every part wears is the color of that part, so only a real choice is remembered
+        self.settings.wrap_text_color = (
+            "" if spec.color.lower() == str(g.color or "").lower() else spec.color)
+        self.settings.text3d_text = str(spec.text).strip()
+        self.settings.text3d_family = str(spec.family)
+        self.settings.text3d_height = spec.height
+        self.settings.text3d_bold = spec.bold
+        self.settings.save()
+        made = self._apply_wrap_text(g, fid, spec)
+        self.setFocus()
+        return made
+
+    def _apply_wrap_text(self, g, fid, spec):
+        """The new geometry of `g`, with the text of `spec` wrapped around the side `fid` is on:
+        one undo step.
+
+        The part is a closed volume that is grown or cut, and letters are hundreds of contours
+        that have to be refined and warped onto the surface, so this is work for the background
+        like the text on a face does, and the window keeps responding. The name, the color and
+        what the part remembers stay with it; the group is selected again afterwards, because the
+        text belongs to it now, and the faces of raised text wear the color that was picked for
+        them while the faces of the part keep the color they had. Text that does not fit on the
+        side and a text that would leave nothing of the part are refused here, in the words of the
+        core, in the status bar.
+        """
+        doc = self.doc
+        raised = spec.mode != "cut"
+
+        def work(report):
+            report(0.1, tr("Building the shape…"))
+            return wrap_text.wrapped(g, fid, spec)
+
+        def done(ents):
+            doc.checkpoint()                # one undo takes the text away again
+            g.ents = ents
+            doc.set_selection([("g", g.id, g.id)])
+            doc.notify()
+            self.view.set_status(
+                tr("The text is raised on {name}.").format(name=g.name) if raised
+                else tr("The text is engraved in {name}.").format(name=g.name))
+
+        def failed(exc):
+            self.view.set_status(tr("Text on curved face failed: {error}").format(error=exc))
+
+        background.run(self, work, text=tr("Building the shape…"), on_done=done,
+                       on_error=failed)
+        return g
+
+    def _update_wrap_text_action(self):
+        """Text on Curved Face only when exactly one face on the side of a round part is
+        selected, the way the command itself asks for it when it runs."""
+        try:
+            self.a_wrap_text.setEnabled(self._wrap_text_face() is not None)
+        except AttributeError:
+            pass                      # the action is not built yet while the window starts
 
     # ------------------------------------------------------------ texture on a face
     def _update_face_texture_action(self):

@@ -327,6 +327,15 @@ gets for free.
   the texture stops so the edge stays clean. Select one flat face and watch the pattern as a
   ghost in the model before you accept; one undo takes it off again, and a face of the part that
   was painted keeps its paint
+- **Text on Curved Face** (Tools > Modify): letters or the closed shapes of the worksheet wrapped
+  round the side of a cylinder or a cone of a part, the way a name stands on a cup. Select one face
+  on the side of a round part; the facets there are fitted to the cylinder or cone they lie on and
+  the shape is laid out as if that surface were unrolled, then warped onto it, standing the depth you
+  set above it or cut into it. The angle turns it round the axis and the offset slides it along, and
+  you watch it as a ghost in the model before you accept; one undo takes it off again. Text that
+  runs past the end of the side or stands taller than it is refused with the largest height that
+  would fit. A raised text wears a colour you pick — the colour of the part by default — so it
+  prints as one part with two colours, and a face of the part that was painted keeps its paint
 - **Cable Clip** (Draw > Parts): a printable clip that keeps a cable, a hose or a bundle
   where it belongs: a ring of the cable diameter with a mouth narrower than the cable, so you push
   the cable in and it stays, on a foot you screw to a wall or under a desk. The clip prints lying

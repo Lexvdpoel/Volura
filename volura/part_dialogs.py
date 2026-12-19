@@ -30,7 +30,7 @@ from . import (bag_clip, ball_joint, battery_holder, bearing_block, bin_rack, bi
                kicad_board, knob, label_plate, lamp_shade, lithophane, loft, pegboard, pen_cup,
                phone_stand, planetary, plant_label, plant_pot, pulley, qr, screw_jar, snap_fit,
                soap_dish, spool_adapter, spring, standoff, storage_bin, text3d, theme, threads,
-               tie_mount, tool_insert, vector_import, wall_hook)
+               tie_mount, tool_insert, vector_import, wall_hook, wrap_text)
 from .geom import MeshData
 from .i18n import tr, trn
 from .panels import swatch
@@ -1605,6 +1605,189 @@ class FaceTextDialog(QDialog):
         self._note("" if check.on_face else
                    (tr("The quiet zone of the code falls off the face.") if spec.source == "qr"
                     else tr("The shape stands out over the edge of the face.")), not check.on_face)
+        self.bb.button(QDialogButtonBox.Ok).setEnabled(True)
+
+    def _note(self, text, bad):
+        """A line under the fields: amber when something is off, plain when it is gone again."""
+        self.info.setStyleSheet(f"color: {theme.color('warn')};" if bad else "")
+        self.info.setText(text)
+
+    def done(self, result):
+        self.win.view.clear_overlay_solid()
+        super().done(result)
+
+    def closeEvent(self, event):
+        self.win.view.clear_overlay_solid()
+        super().closeEvent(event)
+
+
+class WrapTextDialog(QDialog):
+    """The "Text on Curved Face…" dialog: letters or the closed shapes of the worksheet wrapped
+    around the side of a cylinder or a cone of a part.
+
+    Here the text is not on a flat face but on the side of a round part, the way the name stands
+    on a cup or the numbers on a knob: the surface is fitted first - the facets of the side that
+    the selected face belongs to, joined by soft edges - and the shape is laid out as if that
+    surface were unrolled, x around the axis as an arc length and y along it, and then warped onto
+    it. The dialog asks where the shape comes from - the letters of a text, or the closed shapes
+    that are selected on the worksheet - and whether it stands `depth` millimetres on the surface
+    or is cut `depth` millimetres into it, the same two readings as the text on a face. The angle
+    and the offset place it on the side: the angle turns it around the axis, zero at the direction
+    of the selected face, and the offset moves it along the axis, zero in the middle of the
+    surface. The ghost is shown over the model while the fields are touched, because whether a
+    word is long enough for the circumference and stands where it belongs is judged in the model,
+    not beside the fields; text that runs past the end of the side, or taller than it is, is said
+    and takes OK away, with the largest height that would fit. A raised text wears a color of its
+    own, picked here and started at the color of the part, while a cut wears the color of the
+    part, because the pocket is the material it is cut in. The values come from Settings, and the
+    text, the font and the height are those of 3D text, because they are the same letters.
+    """
+
+    def __init__(self, win, g, fid):
+        super().__init__(win)
+        self.win, self.g, self.fid = win, g, fid
+        s = win.settings
+        self.setWindowTitle(tr("Text on Curved Face"))
+        lay = QFormLayout(self)
+
+        def spin(lo, hi, value, step=0.5, suffix=" mm"):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(2)
+            sp.setSingleStep(step)
+            sp.setSuffix(suffix)
+            sp.setValue(float(value))
+            sp.valueChanged.connect(self._changed)
+            return sp
+
+        self.part = QLabel(str(g.name))
+        #: the closed shapes of the worksheet selection, as they stood when the dialog opened
+        self.sheet_paths = tuple(p for p in win.sheet_view.selected_paths()
+                                 if p.closed and len(p.pts) >= 3)
+        self.source = QComboBox()
+        for label, key in ((tr("Text"), "text"),
+                           (tr("Selected shapes on the worksheet"), "sheet")):
+            self.source.addItem(label, key)
+        self.source.setCurrentIndex(max(0, self.source.findData(s.wrap_text_source)))
+        self.source.setToolTip(tr("Whether the shape is made of letters or comes from the "
+                                  "worksheet"))
+        item = self.source.model().item(self.source.findData("sheet"))
+        if not self.sheet_paths:
+            item.setEnabled(False)
+            item.setToolTip(tr("Select one or more closed shapes on the worksheet first."))
+        if self.source.currentData() == "sheet" and not self.sheet_paths:
+            self.source.setCurrentIndex(self.source.findData("text"))
+        self.text = QPlainTextEdit()
+        self.text.setPlainText(s.text3d_text)
+        self.text.setTabChangesFocus(True)
+        self.text.setFixedHeight(56)
+        self.text.setToolTip(tr("The text on the surface; Enter starts the next line"))
+        self.family = QFontComboBox()
+        self.family.setCurrentFont(QFont(s.text3d_family or fonts.default_family()))
+        self.family.setToolTip(tr("The font of the letters"))
+        self.height = spin(text3d.HEIGHT_MIN, text3d.HEIGHT_MAX, s.text3d_height, 1.0)
+        self.height.setToolTip(tr("The height of a capital letter, which is what text is read by"))
+        self.bold = QCheckBox(tr("Bold"))
+        self.bold.setChecked(bool(s.text3d_bold))
+        self.bold.setToolTip(tr("Thicker strokes, which read from further away and wear less"))
+        self.mode = QComboBox()
+        for label, key in ((tr("Raised"), "raise"), (tr("Engraved"), "cut")):
+            self.mode.addItem(label, key)
+        self.mode.setCurrentIndex(max(0, self.mode.findData(s.wrap_text_mode)))
+        self.mode.setToolTip(tr("Whether the text stands on the surface or is cut into it"))
+        self.depth = spin(wrap_text.DEPTH_MIN, wrap_text.DEPTH_MAX, s.wrap_text_depth, 0.1)
+        self.depth.setToolTip(tr("How high the text stands above the surface, or how deep it goes "
+                                 "in"))
+        start = QColor(str(s.wrap_text_color or ""))
+        if not start.isValid():
+            # nothing picked yet: a raised text starts out wearing the color of the part itself
+            start = QColor(str(g.color or ""))
+        self._color = start.name() if start.isValid() else ""
+        self.color = QPushButton(self._color)
+        self.color.setIcon(swatch(self._color, 20))
+        self.color.setToolTip(tr("The color the raised text wears; a cut wears the color of the "
+                                 "part it is cut in"))
+        self.color.clicked.connect(self._choose_color)
+        self.angle = spin(-360.0, 360.0, s.wrap_text_angle, 5.0, " °")
+        self.angle.setToolTip(tr("How far the text turns around the axis of the part; zero is the "
+                                 "direction of the selected face"))
+        self.offset = spin(-1000.0, 1000.0, s.wrap_text_offset)
+        self.offset.setToolTip(tr("How far the text moves along the axis of the part; zero is the "
+                                  "middle of the surface"))
+        self.info = QLabel()
+        self.info.setWordWrap(True)
+        lay.addRow(tr("Part"), self.part)
+        lay.addRow(tr("Shape"), self.source)
+        lay.addRow(tr("Text"), self.text)
+        lay.addRow(tr("Font"), self.family)
+        lay.addRow(tr("Text height"), self.height)
+        lay.addRow("", self.bold)
+        lay.addRow(tr("Style"), self.mode)
+        lay.addRow(tr("Relief"), self.depth)
+        lay.addRow(tr("Color"), self.color)
+        lay.addRow(tr("Angle"), self.angle)
+        lay.addRow(tr("Offset along the axis"), self.offset)
+        lay.addRow("", self.info)
+        self.bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        self.bb.accepted.connect(self.accept)
+        self.bb.rejected.connect(self.reject)
+        lay.addRow(self.bb)
+        self.source.currentIndexChanged.connect(self._changed)
+        self.mode.currentIndexChanged.connect(self._changed)
+        self.text.textChanged.connect(self._changed)
+        self.bold.toggled.connect(self._changed)
+        self._changed()
+
+    def _choose_color(self):
+        """The color of the raised text, with the picker the Materials panel uses too."""
+        c = QColorDialog.getColor(QColor(self._color), self, tr("Color of the shape"))
+        if c.isValid():
+            self.pick_color(c.name())
+
+    def pick_color(self, color):
+        """Wear `color` on the raised text; nothing at all means the color of the part itself."""
+        c = QColor(str(color or ""))
+        self._color = c.name() if c.isValid() else ""
+        self.color.setIcon(swatch(self._color, 20))
+        self.color.setText(self._color)
+
+    def spec(self) -> wrap_text.Spec:
+        """What wraps around the surface now, as the core of the feature reads it."""
+        return wrap_text.Spec(source=str(self.source.currentData()),
+                              mode=str(self.mode.currentData()),
+                              text=self.text.toPlainText(),
+                              family=str(self.family.currentFont().family()),
+                              height=round(self.height.value(), 6),
+                              bold=bool(self.bold.isChecked()),
+                              sheet=self.sheet_paths,
+                              depth=round(self.depth.value(), 6),
+                              angle=round(self.angle.value(), 6),
+                              offset=round(self.offset.value(), 6),
+                              color=self._color)
+
+    def _changed(self, *_):
+        """The ghost of the text over the model, and what the dialog has to say about it.
+
+        A shape that cannot be built at all - no text, a worksheet selection that is gone, text
+        that does not fit on the side - is said in the same line and takes OK away, because there
+        would be nothing to press OK with."""
+        spec = self.spec()
+        for w in (self.text, self.family, self.height, self.bold):
+            self.layout().setRowVisible(w, spec.source == "text")
+        self.layout().setRowVisible(self.color, spec.mode != "cut")
+        self.layout().labelForField(self.depth).setText(
+            tr("Depth") if spec.mode == "cut" else tr("Relief"))
+        try:
+            shape = wrap_text.preview(self.g, self.fid, spec)
+        except ValueError as exc:
+            self.win.view.clear_overlay_solid()
+            self._note(str(exc), True)
+            self.bb.button(QDialogButtonBox.Ok).setEnabled(False)
+            return
+        self.win.view.set_overlay_solid(
+            None if shape.is_empty() else MeshData(shape),
+            ENGRAVED_COLOR if spec.mode == "cut" else RAISED_COLOR)
+        self._note("", False)
         self.bb.button(QDialogButtonBox.Ok).setEnabled(True)
 
     def _note(self, text, bad):

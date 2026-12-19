@@ -43,7 +43,7 @@ from . import (__version__, background, bag_clip, ball_joint, battery_holder, be
                sheet3d, sheettools, slice_presets, stencil, svg,
                spacemouse, spool_adapter, spools, spring, standoff, storage_bin, text3d, theme, threads, tie_mount,
                tool_insert,
-               vector_export, vector_import, wall_hook, workers, workspaces)
+               vector_export, vector_import, wall_hook, workers, workspaces, wrap_text)
 from .brep import Entities
 from .inference import GeoCache
 from .mesh_formats import MESH_EXTENSIONS, is_mesh
@@ -1077,6 +1077,30 @@ class Settings:
             self.face_texture_margin = face_texture.MARGIN_START
         self.face_texture_margin = max(face_texture.MARGIN_MIN,
                                        min(face_texture.MARGIN_MAX, self.face_texture_margin))
+        self.wrap_text_source = str(self.q.value("wrap_text_source", "text"))
+        if self.wrap_text_source not in wrap_text.SOURCES:
+            self.wrap_text_source = "text"
+        self.wrap_text_mode = str(self.q.value("wrap_text_mode", "raise"))
+        if self.wrap_text_mode not in wrap_text.MODES:
+            self.wrap_text_mode = "raise"
+        try:
+            self.wrap_text_depth = float(self.q.value("wrap_text_depth", wrap_text.DEPTH_START))
+        except (TypeError, ValueError):
+            self.wrap_text_depth = wrap_text.DEPTH_START
+        self.wrap_text_depth = max(wrap_text.DEPTH_MIN,
+                                   min(wrap_text.DEPTH_MAX, self.wrap_text_depth))
+        try:
+            self.wrap_text_angle = float(self.q.value("wrap_text_angle", 0.0))
+        except (TypeError, ValueError):
+            self.wrap_text_angle = 0.0
+        self.wrap_text_angle = max(-360.0, min(360.0, self.wrap_text_angle))
+        try:
+            self.wrap_text_offset = float(self.q.value("wrap_text_offset", 0.0))
+        except (TypeError, ValueError):
+            self.wrap_text_offset = 0.0
+        self.wrap_text_color = str(self.q.value("wrap_text_color", "")).strip()
+        if self.wrap_text_color and not QColor(self.wrap_text_color).isValid():
+            self.wrap_text_color = ""
         try:
             self.clip_cable_d = float(self.q.value("clip_cable_d", 6.0))
         except (TypeError, ValueError):
@@ -2518,6 +2542,12 @@ class Settings:
         self.q.setValue("face_texture_depth", self.face_texture_depth)
         self.q.setValue("face_texture_angle", self.face_texture_angle)
         self.q.setValue("face_texture_margin", self.face_texture_margin)
+        self.q.setValue("wrap_text_source", self.wrap_text_source)
+        self.q.setValue("wrap_text_mode", self.wrap_text_mode)
+        self.q.setValue("wrap_text_depth", self.wrap_text_depth)
+        self.q.setValue("wrap_text_angle", self.wrap_text_angle)
+        self.q.setValue("wrap_text_offset", self.wrap_text_offset)
+        self.q.setValue("wrap_text_color", self.wrap_text_color)
         self.q.setValue("clip_cable_d", self.clip_cable_d)
         self.q.setValue("clip_width", self.clip_width)
         self.q.setValue("clip_wall", self.clip_wall)
@@ -3549,6 +3579,14 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                                 tr("Cut knurling, ribs or dimples into a flat face of a part, or "
                                    "raise them on it: select one flat face of a part first"))
         self.a_face_texture.setEnabled(False)
+        # ---- text wrapped around the side of a round part
+        self.a_wrap_text = A(tr("Text on Curved Face…"),
+                             lambda checked=False: self.wrap_text_dialog(), None,
+                             "wrap_text", False,
+                             tr("Wrap text or the closed shapes of the worksheet around the side "
+                                "of a cylinder or a cone of a part, raised or engraved: select "
+                                "one face on the side of a round part first"))
+        self.a_wrap_text.setEnabled(False)
         # ---- the Z seam of one part on its own
         self.a_seam = A(tr("Seam Position…"), lambda checked=False: self.seam_position_dialog(),
                         None, None, False,
@@ -4558,7 +4596,7 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
         threads_menu = sub(tr("&Screw Threads"), m,
                            (self.a_thread, self.a_thread_ext, self.a_thread_int,
                             self.a_thread_bolt, self.a_thread_nut))
-        modify = sub(tr("&Modify"), m, (self.a_face_text, self.a_face_texture))
+        modify = sub(tr("&Modify"), m, (self.a_face_text, self.a_wrap_text, self.a_face_texture))
         align = sub(tr("&Align"), m, tuple(self.sheet_align_actions.values()))
         distribute = sub(tr("&Distribute"), m, tuple(self.sheet_distribute_actions.values()))
         self.fill(m, only("3d", T["select"], T["eraser"], T["paint"], None,

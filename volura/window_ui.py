@@ -508,6 +508,7 @@ class UiMixin:
         self.outliner.refresh()
         self.info.refresh()
         self._update_face_texture_action()
+        self._update_wrap_text_action()
         self._update_seam_action()
 
     def update_title(self):
