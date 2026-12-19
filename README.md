@@ -1133,6 +1133,10 @@ gets for free.
   rounded rectangle, an ellipse or a selected closed shape, with the name fitted inside it
   as text to engrave and an optional keyring hole, laid out in a grid over the sheet, for
   place cards, name tags, key rings and drawer labels
+- **Clock face**: Laser and Mill > *Clock Face…* draws a face for a quartz clock movement -
+  a round or rounded square outline, hour and minute marks as lines or dots, Arabic, Roman
+  or no numerals, the centre hole for the spindle and an optional keyhole hanger - cut on
+  the cut layer and engraved on the engrave layer, with a live preview
 - **Holding tabs**: leave a few small uncut bridges in the selected closed contours, so a
   part stays in the sheet until the job is done; by default only the outer contours, since
   the scrap of a hole falls out on its own

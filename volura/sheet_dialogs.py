@@ -21,8 +21,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
                                QRadioButton, QSizePolicy, QSpinBox, QTableWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
-from . import (boxgen, cabinet, flatpack, fonts, inlay, jigsaw, material_test, name_list,
-               nesting, rotary, stencil, theme, tiling, vector_export)
+from . import (boxgen, cabinet, clock_face, flatpack, fonts, inlay, jigsaw, material_test,
+               name_list, nesting, rotary, stencil, theme, tiling, vector_export)
 from .i18n import tr, trn
 from .panels import note, swatch
 from .settings import qsettings
@@ -1773,6 +1773,198 @@ class NameListDialog(QDialog):
                                    radius=o["radius"], margin=o["margin"], hole_d=o["hole_d"],
                                    family=o["family"] or None, bold=o["bold"],
                                    custom=o["custom"], area=self._area())
+
+
+class ClockFacePreview(QWidget):
+    """The clock face as it will be cut, for the "Clock Face…" dialog.
+
+    The same small painter as the jigsaw preview: the face fitted in the box, the cut
+    loops in red and the engrave loops in blue, as they stand on their layers.
+    """
+
+    MARGIN = 10
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.cut = []
+        self.engrave = []
+        self.setMinimumSize(240, 220)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+    def set_face(self, made):
+        """What to draw: the cut and engrave loops of `clock_face.clock_face`, or None."""
+        self.cut = [] if made is None else list(made["cut"])
+        self.engrave = [] if made is None else list(made["engrave"])
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor("#ffffff"))
+        box = self.rect().adjusted(self.MARGIN, self.MARGIN, -self.MARGIN, -self.MARGIN)
+        p.setPen(QPen(QColor("#c8c8c8")))
+        p.drawRect(box)
+        loops = list(self.cut) + list(self.engrave)
+        if not loops or box.width() <= 0 or box.height() <= 0:
+            p.setPen(QColor("#808080"))
+            p.drawText(box, Qt.AlignCenter, tr("no cut lines"))
+            return
+        pts = np.vstack([np.asarray(q, dtype=float) for q in loops])
+        lo, hi = pts.min(axis=0), pts.max(axis=0)
+        w = max(float(hi[0] - lo[0]), 1e-6)
+        h = max(float(hi[1] - lo[1]), 1e-6)
+        scale = min(box.width() / w, box.height() / h)
+        ox = box.x() + 0.5 * (box.width() - w * scale)
+        oy = box.bottom() - 0.5 * (box.height() - h * scale)
+
+        def point(xy):
+            return QPointF(ox + (float(xy[0]) - float(lo[0])) * scale,
+                           oy - (float(xy[1]) - float(lo[1])) * scale)
+
+        for q, colour in ([(q, "#d23b3b") for q in self.cut]
+                          + [(q, "#2f6fd6") for q in self.engrave]):
+            q = np.asarray(q, dtype=float)
+            if len(q) < 2:
+                continue
+            pen = QPen(QColor(colour))
+            pen.setWidthF(1.2)
+            p.setPen(pen)
+            path = QPainterPath(point(q[0]))
+            for xy in q[1:]:
+                path.lineTo(point(xy))
+            p.drawPath(path)
+
+
+class ClockFaceDialog(QDialog):
+    """The "Clock Face…" dialog: a face for a quartz clock movement, for the laser.
+
+    The outline (a round or a rounded square face), the hour and minute marks, the
+    numerals (Arabic, Roman or none) and the centre hole for the spindle of a
+    standard quartz movement, with an optional keyhole hanger at the back-top. The
+    dialog draws a small preview on every change - the cut loops in red, the engrave
+    loops in blue - says when the numerals do not fit, and remembers the last
+    settings.
+    """
+
+    SHAPES = ((tr("Round"), "round"), (tr("Square"), "square"))
+    MARKS = ((tr("Tick lines"), "lines"), (tr("Dots"), "dots"), (tr("None"), "none"))
+    NUMERALS = ((tr("Arabic"), "arabic"), (tr("Roman"), "roman"), (tr("None"), "none"))
+
+    def __init__(self, win):
+        super().__init__(win)
+        from .fonts import PREFERRED
+        s = win.settings
+        self.setWindowTitle(tr("Clock Face"))
+        lay = QFormLayout(self)
+
+        def millimetres(lo, hi, value, step=1.0):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(1)
+            sp.setSingleStep(step)
+            sp.setSuffix(" mm")
+            sp.setValue(float(value))
+            return sp
+
+        self.shape = QComboBox()
+        for label, key in self.SHAPES:
+            self.shape.addItem(label, key)
+        self.shape.setCurrentIndex(max(0, self.shape.findData(str(s.clock_face_shape))))
+        self.shape.setToolTip(tr("The outline of the face"))
+        self.size = millimetres(clock_face.SIZE_MIN, clock_face.SIZE_MAX, s.clock_face_size)
+        self.size.setToolTip(tr("The diameter of the face, or the side of a square face"))
+        self.radius = millimetres(0.0, 300.0, s.clock_face_radius)
+        self.radius.setToolTip(tr("The radius of the rounded corners of a square face"))
+        self.marks = QComboBox()
+        for label, key in self.MARKS:
+            self.marks.addItem(label, key)
+        self.marks.setCurrentIndex(max(0, self.marks.findData(str(s.clock_face_marks))))
+        self.marks.setToolTip(tr("The hour and minute marks at the edge of the face"))
+        self.minutes = QCheckBox(tr("Minute marks"))
+        self.minutes.setToolTip(tr("Also the 48 minute marks between the hour marks"))
+        self.minutes.setChecked(bool(s.clock_face_minutes))
+        self.numerals = QComboBox()
+        for label, key in self.NUMERALS:
+            self.numerals.addItem(label, key)
+        self.numerals.setCurrentIndex(max(0, self.numerals.findData(str(s.clock_face_numerals))))
+        self.numerals.setToolTip(tr("The hour numbers on the face"))
+        self.quarters = QCheckBox(tr("Only 12, 3, 6 and 9"))
+        self.quarters.setToolTip(tr("Leave the other hour numbers out"))
+        self.quarters.setChecked(bool(s.clock_face_only_quarters))
+        self.num_height = millimetres(0.0, 200.0, s.clock_face_height)
+        self.num_height.setSpecialValueText(tr("Automatic"))
+        self.num_height.setToolTip(tr("The height of the numerals; 0 lets them fit the face"))
+        self.family = QComboBox()
+        self.family.addItems(PREFERRED)
+        if str(s.clock_face_family) in PREFERRED:
+            self.family.setCurrentText(str(s.clock_face_family))
+        self.family.setToolTip(tr("The font of the numerals"))
+        self.bold = QCheckBox(tr("Bold"))
+        self.bold.setToolTip(tr("The numerals in a bold font"))
+        self.bold.setChecked(bool(s.clock_face_bold))
+        self.hole = millimetres(clock_face.HOLE_MIN, clock_face.HOLE_MAX, s.clock_face_hole, 0.5)
+        self.hole.setToolTip(tr("The hole for the spindle of the quartz movement"))
+        self.keyhole = QCheckBox(tr("Keyhole hanger"))
+        self.keyhole.setToolTip(tr("A keyhole-shaped cut-out at the back-top, to hang the face "
+                                   "on a screw"))
+        self.keyhole.setChecked(bool(s.clock_face_keyhole))
+        self.preview = ClockFacePreview()
+        self.error = QLabel()
+        self.error.setStyleSheet(f"color: {theme.color('invalid')};")
+
+        for widget in (self.size, self.radius, self.num_height, self.hole):
+            widget.valueChanged.connect(self.refresh)
+        for combo in (self.shape, self.marks, self.numerals):
+            combo.currentIndexChanged.connect(self.refresh)
+        for check in (self.minutes, self.quarters, self.bold, self.keyhole):
+            check.toggled.connect(self.refresh)
+
+        lay.addRow(tr("Shape"), self.shape)
+        lay.addRow(tr("Size"), self.size)
+        lay.addRow(tr("Corner radius"), self.radius)
+        lay.addRow(tr("Marks"), self.marks)
+        lay.addRow("", self.minutes)
+        lay.addRow(tr("Numerals"), self.numerals)
+        lay.addRow("", self.quarters)
+        lay.addRow(tr("Numeral height"), self.num_height)
+        lay.addRow(tr("Font"), self.family)
+        lay.addRow("", self.bold)
+        lay.addRow(tr("Centre hole"), self.hole)
+        lay.addRow("", self.keyhole)
+        lay.addRow(tr("Preview"), self.preview)
+        lay.addRow(self.error)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        lay.addRow(bb)
+        self.refresh()
+
+    def options(self) -> dict:
+        return {"shape": str(self.shape.currentData()), "size": round(self.size.value(), 3),
+                "radius": round(self.radius.value(), 3), "marks": str(self.marks.currentData()),
+                "minutes": bool(self.minutes.isChecked()),
+                "numerals": str(self.numerals.currentData()),
+                "only_quarters": bool(self.quarters.isChecked()),
+                "num_height": round(self.num_height.value(), 3),
+                "family": self.family.currentText(), "bold": bool(self.bold.isChecked()),
+                "hole_d": round(self.hole.value(), 3), "keyhole": bool(self.keyhole.isChecked())}
+
+    def refresh(self, *_):
+        """The preview and the error of the settings as they are."""
+        self.radius.setEnabled(self.shape.currentData() == "square")
+        o = self.options()
+        try:
+            made = clock_face.clock_face(
+                shape=o["shape"], size=o["size"], radius=o["radius"], marks_style=o["marks"],
+                minutes=o["minutes"], numerals=o["numerals"], only_quarters=o["only_quarters"],
+                family=o["family"], bold=o["bold"], hole_d=o["hole_d"], keyhole=o["keyhole"],
+                num_height=o["num_height"] or None)
+        except ValueError as e:                 # numerals that do not fit: say so
+            self.preview.set_face(None)
+            self.error.setText(str(e))
+            return
+        self.preview.set_face(made)
+        self.error.setText("")
 
 
 class HoldingTabsDialog(QDialog):

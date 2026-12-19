@@ -357,11 +357,12 @@ def test_the_kind_of_the_dialog_comes_from_the_settings(win):
     win.settings.material_test_kind = "engrave"
 
 
-def test_the_material_test_follows_the_jigsaw_puzzle_in_the_laser_menu(win):
+def test_the_material_test_follows_the_clock_face_in_the_laser_menu(win):
     labels = menu_labels(win, "Laser and Mill")
-    # the jigsaw, then the names from a list, then the material test
-    assert labels.index("Material Test") == labels.index("Names from a List") + 1
+    # the jigsaw, the names from a list, the clock face, then the material test
     assert labels.index("Names from a List") == labels.index("Jigsaw Puzzle") + 1
+    assert labels.index("Clock Face") == labels.index("Names from a List") + 1
+    assert labels.index("Material Test") == labels.index("Clock Face") + 1
 
 
 if __name__ == "__main__":

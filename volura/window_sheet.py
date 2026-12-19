@@ -20,7 +20,7 @@ import manifold3d as mf
 import numpy as np
 from PySide6.QtWidgets import QDialog
 
-from . import (background, boxgen, cam, cabinet, collisions, dxf, errors, flatpack, fonts,
+from . import (background, boxgen, cam, cabinet, clock_face, collisions, dxf, errors, flatpack, fonts,
                gcode, gcode_mill, gears, inlay, jigsaw, linking, material_test, name_list,
                nesting, ops, photo_trace, rotary, sheet3d,
                sheet_image, sheettools, speaker_bandpass, speaker_bandpass_cab,
@@ -32,7 +32,8 @@ from .icons import icon
 from .model import ROOT
 from .panels import swatch
 from .part_dialogs import SpurGearDialog
-from .sheet_dialogs import (AutoArrangeDialog, BoxJointDialog, CabinetDialog, DogboneCornersDialog,
+from .sheet_dialogs import (AutoArrangeDialog, BoxJointDialog, CabinetDialog, ClockFaceDialog,
+                            DogboneCornersDialog,
                             FitTestDialog, FlatPackJointDialog, GCODE_S_MAX_DEFAULT,
                             HoldingTabsDialog, InlayDialog, JigsawDialog, LivingHingeDialog,
                             MaterialTestDialog, NameListDialog,
@@ -1389,6 +1390,74 @@ class SheetMixin:
                               "{n} name tags on the worksheet, laid out over {s} sheets.",
                               sheets)
                           .format(n=n, s=sheets))
+        return added
+
+    # ------------------------------------------------------------ clock face
+    def clock_face_dialog(self):
+        """Laser and Mill > Clock Face…: a face for a quartz clock movement."""
+        dlg = ClockFaceDialog(self)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        self.settings.clock_face_shape = str(options["shape"])
+        self.settings.clock_face_size = float(options["size"])
+        self.settings.clock_face_radius = float(options["radius"])
+        self.settings.clock_face_marks = str(options["marks"])
+        self.settings.clock_face_minutes = bool(options["minutes"])
+        self.settings.clock_face_numerals = str(options["numerals"])
+        self.settings.clock_face_only_quarters = bool(options["only_quarters"])
+        self.settings.clock_face_height = float(options["num_height"])
+        self.settings.clock_face_family = str(options["family"])
+        self.settings.clock_face_bold = bool(options["bold"])
+        self.settings.clock_face_hole = float(options["hole_d"])
+        self.settings.clock_face_keyhole = bool(options["keyhole"])
+        self.settings.save()
+        made = self.make_clock_face(options)
+        self.setFocus()
+        return made
+
+    def make_clock_face(self, options):
+        """The clock face on the cut and engrave layers: one undo step.
+
+        The outline, the centre hole and the keyhole hanger are cut; the marks and the
+        numerals are engraved. The face stands in the middle of the sheet in use when
+        there is one, and at half its own size otherwise, so it starts in the corner.
+        """
+        self.set_mode("2d")
+        sheet = self.doc.sheet
+        size = float(options["size"])
+        try:
+            made = clock_face.clock_face(
+                shape=str(options["shape"]), size=size, radius=float(options["radius"]),
+                marks_style=str(options["marks"]), minutes=bool(options["minutes"]),
+                numerals=str(options["numerals"]), only_quarters=bool(options["only_quarters"]),
+                family=str(options["family"]) or None, bold=bool(options["bold"]),
+                hole_d=float(options["hole_d"]), keyhole=bool(options["keyhole"]),
+                num_height=float(options["num_height"]) or None)
+        except Exception as e:                      # the generator must never crash
+            return self._box_failure(e, "the clock face", tr("The clock face failed: {error}"))
+        cut = sheet.default_layer("cut") or default_layer_names("cut")[0]
+        engrave = sheet.default_layer("engrave") or default_layer_names("engrave")[0]
+        if sheet.sheet_w and sheet.sheet_h:
+            at = (float(sheet.sheet_w) / 2.0, float(sheet.sheet_h) / 2.0)
+        else:
+            at = (size / 2.0, size / 2.0)
+        off = np.array(at)
+        drawing = Drawing()
+        for loop in made["cut"]:
+            drawing.add_path(np.asarray(loop) + off, closed=True, layer=cut, filled=True, src=1)
+        for loop in made["engrave"]:
+            drawing.add_path(np.asarray(loop) + off, closed=True, layer=engrave, filled=True,
+                             src=1)
+        self.doc.checkpoint()
+        added = sheet.merge(drawing)
+        self.doc.notify()
+        self.sheet_view.set_selection(added)
+        self.sheet_view.zoom_extents()
+        self.sheet_view._refresh_outside(announce=False)
+        self.hint.setText(tr("Clock face of {size} mm added: cut the outline and the holes, "
+                             "engrave the marks and the numerals.").format(size=f"{size:g}"))
         return added
 
     # ------------------------------------------------------------ holding tabs

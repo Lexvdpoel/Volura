@@ -737,6 +737,43 @@ class Settings:
         except (TypeError, ValueError):
             self.jigsaw_seed = 1
         self.jigsaw_seed = max(1, min(999999, self.jigsaw_seed))
+        self.clock_face_shape = str(self.q.value("clock_face_shape", "round"))
+        self.clock_face_shape = self.clock_face_shape if self.clock_face_shape in ("round",
+                                                                                    "square") \
+            else "round"
+        try:
+            self.clock_face_size = float(self.q.value("clock_face_size", 200.0))
+        except (TypeError, ValueError):
+            self.clock_face_size = 200.0
+        self.clock_face_size = max(60.0, min(600.0, self.clock_face_size))
+        try:
+            self.clock_face_radius = float(self.q.value("clock_face_radius", 10.0))
+        except (TypeError, ValueError):
+            self.clock_face_radius = 10.0
+        self.clock_face_radius = max(0.0, min(300.0, self.clock_face_radius))
+        self.clock_face_marks = str(self.q.value("clock_face_marks", "lines"))
+        self.clock_face_marks = self.clock_face_marks if self.clock_face_marks in ("lines",
+                                                                                   "dots",
+                                                                                   "none") \
+            else "lines"
+        self.clock_face_minutes = self._bool("clock_face_minutes", True)
+        self.clock_face_numerals = str(self.q.value("clock_face_numerals", "arabic"))
+        self.clock_face_numerals = self.clock_face_numerals if self.clock_face_numerals in (
+            "arabic", "roman", "none") else "arabic"
+        self.clock_face_only_quarters = self._bool("clock_face_only_quarters", False)
+        try:
+            self.clock_face_height = float(self.q.value("clock_face_height", 0.0))
+        except (TypeError, ValueError):
+            self.clock_face_height = 0.0
+        self.clock_face_height = max(0.0, min(200.0, self.clock_face_height))
+        self.clock_face_family = str(self.q.value("clock_face_family", ""))
+        self.clock_face_bold = self._bool("clock_face_bold", False)
+        try:
+            self.clock_face_hole = float(self.q.value("clock_face_hole", 7.5))
+        except (TypeError, ValueError):
+            self.clock_face_hole = 7.5
+        self.clock_face_hole = max(3.0, min(12.0, self.clock_face_hole))
+        self.clock_face_keyhole = self._bool("clock_face_keyhole", False)
         self.material_test_kind = str(self.q.value("material_test_kind", "engrave"))
         self.material_test_kind = (self.material_test_kind
                                    if self.material_test_kind in ("engrave", "cut") else "engrave")
@@ -2637,6 +2674,18 @@ class Settings:
         self.q.setValue("jigsaw_knob", self.jigsaw_knob)
         self.q.setValue("jigsaw_jitter", self.jigsaw_jitter)
         self.q.setValue("jigsaw_seed", self.jigsaw_seed)
+        self.q.setValue("clock_face_shape", self.clock_face_shape)
+        self.q.setValue("clock_face_size", self.clock_face_size)
+        self.q.setValue("clock_face_radius", self.clock_face_radius)
+        self.q.setValue("clock_face_marks", self.clock_face_marks)
+        self.q.setValue("clock_face_minutes", self.clock_face_minutes)
+        self.q.setValue("clock_face_numerals", self.clock_face_numerals)
+        self.q.setValue("clock_face_only_quarters", self.clock_face_only_quarters)
+        self.q.setValue("clock_face_height", self.clock_face_height)
+        self.q.setValue("clock_face_family", self.clock_face_family)
+        self.q.setValue("clock_face_bold", self.clock_face_bold)
+        self.q.setValue("clock_face_hole", self.clock_face_hole)
+        self.q.setValue("clock_face_keyhole", self.clock_face_keyhole)
         self.q.setValue("material_test_kind", self.material_test_kind)
         self.q.setValue("material_test_power_from", self.material_test_power_from)
         self.q.setValue("material_test_power_to", self.material_test_power_to)
@@ -4231,6 +4280,14 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                           tr("The cut lines of a jigsaw puzzle with knob-and-socket edges, over "
                              "a rectangle or over a selected shape, for a photo engraved on "
                              "plywood"))
+        # ---- clock face
+        self.a_clock_face = A(tr("Clock Face…"),
+                              lambda checked=False: self.clock_face_dialog(), None,
+                              "clock_face", False,
+                              tr("A clock face for a quartz clock movement: the outline, the "
+                                 "hour and minute marks, the numerals, the centre hole for the "
+                                 "spindle and a keyhole hanger, cut and engraved on the "
+                                 "worksheet"))
         # ---- material test
         self.a_material_test = A(tr("Material Test…"),
                                  lambda checked=False: self.material_test_dialog(), None,
@@ -4888,7 +4945,8 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
         only("2d", m)
         self.laser_menu = m
         self.fill(m, (self.a_sheet_plaat, self.a_sheet_nest, None,
-                      self.a_fit_test, self.a_jigsaw, self.a_name_list, self.a_material_test, None,
+                      self.a_fit_test, self.a_jigsaw, self.a_name_list, self.a_clock_face,
+                      self.a_material_test, None,
                       self.a_holding_tabs, self.a_flatpack, self.a_split_tiles, self.a_stencil,
                       self.a_dogbone_corners,
                       self.a_make_inlay, None,
