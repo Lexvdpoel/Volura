@@ -39,7 +39,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from . import gcode
-from .i18n import tr
+from .i18n import language, tr
 
 #: the kinds of rotary and the axes they can drive
 KINDS = ("roller", "chuck")
@@ -71,8 +71,10 @@ def _num(value) -> str:
 
 
 def mm(value) -> str:
-    """A millimetre as a warning or a hint says it: a tenth is enough to see the problem."""
-    return f"{float(value):.1f}"
+    """A millimetre as a warning or a hint says it: a tenth is enough to see the problem,
+    with the decimal comma of the language that has one (94,2 in Dutch)."""
+    text = f"{float(value):.1f}"
+    return text.replace(".", ",") if language() == "nl" else text
 
 
 def _g(value) -> str:
@@ -162,8 +164,8 @@ def _as_setup(setup) -> RotarySetup | None:
                            mm_per_rotation=setup.get("mm_per_rotation", DEFAULT_MM_PER_ROTATION),
                            roller_d=setup.get("roller_d"),
                            object_d=setup.get("object_d", DEFAULT_OBJECT_D))
-    raise TypeError(tr("A rotary is a RotarySetup or the fields of one, not {kind}."
-                       .format(kind=type(setup).__name__)))
+    raise TypeError(tr("A rotary is a RotarySetup or the fields of one, not {kind}.")
+                    .format(kind=type(setup).__name__))
 
 
 def setup_of(options) -> RotarySetup | None:
@@ -318,15 +320,22 @@ def _scaled_line(code: str, setup: RotarySetup) -> str:
 
 
 def _arc_lines(code: str, comment: str, setup: RotarySetup, cw: bool,
-               x0, y0, x1, y1, vals: dict) -> list[str]:
-    """One G2/G3 block as the lines that follow the arc it stands for."""
+               x0, y0, x1, y1, vals: dict, relative: bool = False) -> list[str]:
+    """One G2/G3 block as the lines that follow the arc it stands for.
+
+    In relative mode (G91) every line says how far it goes from the end of the one before,
+    as the controller reads it there.
+    """
     pts = arc_points(x0, y0, x1, y1, vals.get("I"), vals.get("J"), vals.get("R"), cw=cw)
     if not pts:
         pts = [(x1, y1)]
     keep = "".join(f" {word}" for word in (_word(code, "F"), _word(code, "S")) if word)
     out = []
+    px0, py0 = float(x0), float(y0)
     for k, (px, py) in enumerate(pts):
-        head = f"G1 X{_num(px)} Y{_num(py)}" if k == 0 else f"X{_num(px)} Y{_num(py)}"
+        wx, wy = (px - px0, py - py0) if relative else (px, py)
+        px0, py0 = px, py
+        head = f"G1 X{_num(wx)} Y{_num(wy)}" if k == 0 else f"X{_num(wx)} Y{_num(wy)}"
         out.append(_scaled_line(head + keep, setup) + (comment if k == 0 else ""))
     return out
 
@@ -365,7 +374,8 @@ def apply(text, setup) -> str:
         else:
             tx, ty = x + vals.get("X", 0.0), y + vals.get("Y", 0.0)
         if mode in (2, 3):
-            out += _arc_lines(code, comment, setup, mode == 2, x, y, tx, ty, vals)
+            out += _arc_lines(code, comment, setup, mode == 2, x, y, tx, ty, vals,
+                              relative=not absolute)
         else:
             out.append(_scaled_line(code, setup) + comment)
         x, y = tx, ty

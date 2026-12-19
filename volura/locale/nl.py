@@ -7001,7 +7001,7 @@ TRANSLATIONS = {
     'circumference {c} mm': 'omtrek {c} mm',
     'circumference {c} mm; the drawing is {h} mm high': 'omtrek {c} mm; de tekening is {h} mm hoog',
     'the drawing wraps around more than once: {h} mm on a circumference of {c} mm': 'de tekening loopt meer dan één keer om: {h} mm op een omtrek van {c} mm',
-    'the object is barely bigger than the rollers: it may slip': 'het voorwerp is nauwelijks groter dan de rollen: hij kan slippen',
+    'the object is barely bigger than the rollers: it may slip': 'het voorwerp is nauwelijks groter dan de rollen: het kan slippen',
     'rotary on': 'rotatie-as aan',
     'A rotary is a roller or a chuck; {kind} is neither.': 'Een rotatie is rollen of een klauwplaat; {kind} is geen van beide.',
     'A rotary drives the Y axis or an A axis; {axis} is neither.': 'Een rotatie stuurt de Y-as of een A-as aan; {axis} is geen van beide.',

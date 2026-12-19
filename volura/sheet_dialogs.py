@@ -338,7 +338,9 @@ class SheetExportDialog(QDialog):
         box.setCheckable(True)
         box.setToolTip(tr("The object turns on a roller or a chuck; the worksheet stays flat "
                           "and its Y is the surface of the object"))
-        form = QFormLayout(box)
+        outer = QVBoxLayout(box)
+        form = QFormLayout()
+        outer.addLayout(form)
         remembered = rotary_defaults()
         self.rotary_kind = QComboBox()
         self.rotary_kind.addItem(tr("Roller"), "roller")
@@ -377,7 +379,9 @@ class SheetExportDialog(QDialog):
         form.addRow(tr("mm per rotation"), self.rotary_mm)
         form.addRow(tr("Roller diameter"), self.rotary_roller)
         form.addRow(tr("Object diameter"), self.rotary_object)
-        form.addRow(self.rotary_info)
+        # under the form, not in a row of it: a wrapped label in a QFormLayout loses its
+        # last line when the warnings grow
+        outer.addWidget(self.rotary_info)
         for widget in (self.rotary_mm, self.rotary_roller, self.rotary_object):
             widget.valueChanged.connect(self._rotary_changed)
         box.toggled.connect(self._rotary_changed)

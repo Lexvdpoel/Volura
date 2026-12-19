@@ -144,6 +144,19 @@ def test_a_relative_block_is_scaled_the_same_way():
     assert "X5" in out
 
 
+def test_a_relative_arc_goes_in_steps_from_where_the_last_line_ended():
+    """In G91 the lines of a split arc are distances, and together they reach the arc's end."""
+    setup = rotary.RotarySetup(kind="chuck", axis="Y", object_d=40.0 / math.pi,
+                               mm_per_rotation=40.0)           # factor 1: Y as it was
+    out = rotary.apply("G91\nG0 X10 Y0\nG2 X10 Y-10 I0 J-10\n", setup)
+    moves = [line for line in out.splitlines()[3:] if "X" in line]
+    assert len(moves) > 10
+    sx = sum(float(m.split("X")[1].split()[0]) for m in moves)
+    sy = sum(float(m.split("Y")[1].split()[0]) for m in moves)
+    assert (sx, sy) == (pytest.approx(10.0, abs=1e-2), pytest.approx(-10.0, abs=1e-2))
+    assert all(abs(float(m.split("X")[1].split()[0])) < 1.0 for m in moves)
+
+
 def test_the_header_says_what_the_rotary_is():
     assert roller().header() == "; rotary: roller on Y, roller 30 mm, object 80 mm, factor 0.424"
     chuck = rotary.RotarySetup(kind="chuck", object_d=80.0, mm_per_rotation=40.0)
