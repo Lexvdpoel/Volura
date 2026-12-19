@@ -75,7 +75,7 @@ The interface is in English and Dutch (*Window > Preferences > General > Languag
       <img src="docs/website/img/en/project_box.png" alt="A project box with a lid, made in a few clicks">
       <b>Made for makers</b><br>
       Imports STL, OBJ, 3MF, PLY, glTF, STEP, SketchUp, SVG and DXF; repairs broken meshes;
-      exports STL, 3MF, OBJ, STEP, SVG, DXF and G-code. Free and open source under the MIT license.
+      exports STL, 3MF, OBJ, STEP, SVG, DXF, G-code and HPGL. Free and open source under the MIT license.
     </td>
   </tr>
 </table>
@@ -1182,6 +1182,13 @@ gets for free.
   outside contours free the part last, so nothing floats under the cutter. Per layer the
   G-code uses the feed, the plunge feed and the revolutions of the spindle you set in the
   layer settings, and the status bar says how long the milling takes
+- **HPGL for a vinyl cutter**: File > Export > *HPGL for a vinyl cutter* writes the worksheet
+  as HPGL for a drag-knife cutter. The blade trails behind the holder, so the holder path is
+  the drawing shifted forward by the blade offset and, at a corner sharper than the swivel
+  angle, swivels on an arc around the corner so the tip cuts the corner you drew. Closed
+  shapes get an overcut past their start, the holes are cut before the shapes that hold them,
+  and a weed box and weeding lines keep the pieces from shifting. Heat-transfer vinyl is cut
+  mirrored, which one checkbox does
 - **V-carve**: set a layer's operation to *V-carve* and its closed shapes - text, a logo - are
   carved with a V-bit, the depth following the width of the shape up to the maximum depth, with
   the V-bit angle and the tip diameter of the bit in the layer settings; where the shape is

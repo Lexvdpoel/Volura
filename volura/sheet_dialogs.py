@@ -166,12 +166,13 @@ class VectorExportDialog(QDialog):
 
 
 #: what the worksheet can be written as, and the file filter of each of those kinds
-SHEET_EXPORT_KINDS = ("svg", "dxf", "gcode", "mill")
+SHEET_EXPORT_KINDS = ("svg", "dxf", "gcode", "mill", "vinyl")
 EXPORT_FILTERS = {"svg": "SVG (*.svg)", "dxf": "DXF (*.dxf)",
                   "gcode": "G-code (*.gcode *.nc *.gc)",
-                  "mill": "G-code for a mill (*.nc *.gcode *.gc)"}
+                  "mill": "G-code for a mill (*.nc *.gcode *.gc)",
+                  "vinyl": "HPGL for a vinyl cutter (*.plt *.hpgl)"}
 #: the extension every kind is written with: a mill usually wants .nc
-EXPORT_EXT = {"svg": "svg", "dxf": "dxf", "gcode": "gcode", "mill": "nc"}
+EXPORT_EXT = {"svg": "svg", "dxf": "dxf", "gcode": "gcode", "mill": "nc", "vinyl": "plt"}
 #: the S word maximum and M4 of the G-code export: keys of the machine, not of the drawing
 GCODE_S_MAX_KEY = "gcode_s_max"
 GCODE_DYNAMIC_KEY = "gcode_dynamic"
@@ -188,10 +189,18 @@ ROTARY_OBJECT_D_KEY = "rotary_object_diameter"
 ROTARY_MM_RANGE = (1.0, 400.0)     # the Y travel of one turn of the Y motor
 ROTARY_ROLLER_RANGE = (5.0, 100.0)  # the rollers of a roller rotary
 ROTARY_OBJECT_RANGE = (10.0, 300.0)  # a cup, a bottle, a glass
+#: the drag-knife choices of the vinyl export: keys of the machine, not of the drawing
+VINYL_OFFSET_KEY = "vinyl_offset"
+VINYL_SWIVEL_KEY = "vinyl_swivel_angle"
+VINYL_OVERCUT_KEY = "vinyl_overcut"
+VINYL_WEED_BOX_KEY = "vinyl_weed_box"
+VINYL_WEED_MARGIN_KEY = "vinyl_weed_margin"
+VINYL_WEED_LINES_KEY = "vinyl_weed_lines"
+VINYL_MIRROR_KEY = "vinyl_mirror"
 
 
 def sheet_export_kind(kind) -> str:
-    """The kind of a worksheet export: "svg", "dxf", "gcode" or "mill"; anything else is SVG."""
+    """The kind of a worksheet export: "svg", "dxf", "gcode", "mill" or "vinyl"; else SVG."""
     kind = str(kind).lower()
     return kind if kind in SHEET_EXPORT_KINDS else "svg"
 
@@ -238,6 +247,24 @@ def rotary_defaults() -> dict:
             "object_d": _remembered(ROTARY_OBJECT_D_KEY, *ROTARY_OBJECT_RANGE,
                                     rotary.DEFAULT_OBJECT_D)}
 
+def vinyl_export_defaults() -> dict:
+    """The drag-knife choices of the last vinyl export, as the dialog starts them."""
+    q = qsettings()
+
+    def number(key, default, low, high):
+        try:
+            return min(high, max(low, float(q.value(key, default))))
+        except (TypeError, ValueError):
+            return default
+
+    return {"offset": number(VINYL_OFFSET_KEY, 0.25, 0.0, 2.0),
+            "swivel_angle": number(VINYL_SWIVEL_KEY, 30.0, 5.0, 90.0),
+            "overcut": number(VINYL_OVERCUT_KEY, 1.0, 0.0, 5.0),
+            "weed_box": q.value(VINYL_WEED_BOX_KEY, False) in (True, "true", "1", 1),
+            "weed_margin": number(VINYL_WEED_MARGIN_KEY, 3.0, 0.0, 20.0),
+            "weed_lines": q.value(VINYL_WEED_LINES_KEY, False) in (True, "true", "1", 1),
+            "mirror": q.value(VINYL_MIRROR_KEY, False) in (True, "true", "1", 1)}
+
 
 class SheetExportDialog(QDialog):
     """The "Export for Laser/Mill" dialog: which layers may go and which compensation.
@@ -255,6 +282,10 @@ class SheetExportDialog(QDialog):
     drawing. The same goes for the rotary: a roller or a chuck on the Y axis or on an A
     axis, with the diameters of the rollers and of the object, and the worksheet stays
     flat - its Y is the surface of the object, unrolled (`volura/rotary.py`).
+
+    For a vinyl cutter it asks about the drag knife instead: the blade offset, the swivel
+    angle, the overcut, the weed box and the weeding lines, and whether the job is cut
+    mirrored for heat-transfer vinyl. Those come back next time too.
     """
 
     def __init__(self, win, kind="svg"):
@@ -282,6 +313,9 @@ class SheetExportDialog(QDialog):
         lay.addWidget(self.per_layer)
         lay.addWidget(self.per_sheet)
         self.s_max = self.dynamic = self.rotary = None
+        self.vinyl_offset = self.vinyl_swivel = self.vinyl_overcut = None
+        self.vinyl_weed = self.vinyl_weed_margin = None
+        self.vinyl_weed_lines = self.vinyl_mirror = None
         if self.kind == "gcode":
             power = QHBoxLayout()
             power.addWidget(QLabel(tr("Max power (S)")))
@@ -300,6 +334,63 @@ class SheetExportDialog(QDialog):
             lay.addWidget(self.dynamic)
             self.rotary = self._rotary_box()
             lay.addWidget(self.rotary)
+        if self.kind == "vinyl":
+            defaults = vinyl_export_defaults()
+            knife = QFormLayout()
+            knife.setLabelAlignment(Qt.AlignRight)
+            self.vinyl_offset = QDoubleSpinBox()
+            self.vinyl_offset.setRange(0.0, 2.0)
+            self.vinyl_offset.setSingleStep(0.05)
+            self.vinyl_offset.setDecimals(2)
+            self.vinyl_offset.setSuffix(" mm")
+            self.vinyl_offset.setToolTip(tr("How far the tip of the blade trails behind the "
+                                            "holder; 0.25 or 0.5 mm on most cutters"))
+            self.vinyl_offset.setValue(defaults["offset"])
+            knife.addRow(tr("Blade offset"), self.vinyl_offset)
+            self.vinyl_swivel = QSpinBox()
+            self.vinyl_swivel.setRange(5, 90)
+            self.vinyl_swivel.setSuffix(" °")
+            self.vinyl_swivel.setToolTip(tr("At a sharper corner the holder swivels around the "
+                                            "corner instead of cutting through it"))
+            self.vinyl_swivel.setValue(int(defaults["swivel_angle"]))
+            knife.addRow(tr("Swivel angle"), self.vinyl_swivel)
+            self.vinyl_overcut = QDoubleSpinBox()
+            self.vinyl_overcut.setRange(0.0, 5.0)
+            self.vinyl_overcut.setSingleStep(0.1)
+            self.vinyl_overcut.setDecimals(2)
+            self.vinyl_overcut.setSuffix(" mm")
+            self.vinyl_overcut.setToolTip(tr("How far a closed shape is cut past its start, so "
+                                             "the seam is cut through"))
+            self.vinyl_overcut.setValue(defaults["overcut"])
+            knife.addRow(tr("Overcut"), self.vinyl_overcut)
+            self.vinyl_weed = QCheckBox(tr("Weed box"))
+            self.vinyl_weed.setToolTip(tr("A rectangle around everything, cut last, so the "
+                                          "pieces stay held in the sheet"))
+            self.vinyl_weed_margin = QDoubleSpinBox()
+            self.vinyl_weed_margin.setRange(0.0, 20.0)
+            self.vinyl_weed_margin.setSingleStep(0.5)
+            self.vinyl_weed_margin.setDecimals(2)
+            self.vinyl_weed_margin.setSuffix(" mm")
+            self.vinyl_weed_margin.setToolTip(tr("The distance of the weed box from the shapes"))
+            self.vinyl_weed_margin.setValue(defaults["weed_margin"])
+            self.vinyl_weed.toggled.connect(self.vinyl_weed_margin.setEnabled)
+            self.vinyl_weed.setChecked(bool(defaults["weed_box"]))
+            self.vinyl_weed_margin.setEnabled(self.vinyl_weed.isChecked())
+            weed = QHBoxLayout()
+            weed.addWidget(self.vinyl_weed)
+            weed.addWidget(self.vinyl_weed_margin)
+            weed.addStretch(1)
+            knife.addRow("", weed)
+            self.vinyl_weed_lines = QCheckBox(tr("Weeding lines"))
+            self.vinyl_weed_lines.setToolTip(tr("Vertical lines in the gaps between the shapes, "
+                                                "to peel the waste away"))
+            self.vinyl_weed_lines.setChecked(bool(defaults["weed_lines"]))
+            knife.addRow("", self.vinyl_weed_lines)
+            self.vinyl_mirror = QCheckBox(tr("Mirror"))
+            self.vinyl_mirror.setToolTip(tr("For heat transfer vinyl, which is cut mirrored"))
+            self.vinyl_mirror.setChecked(bool(defaults["mirror"]))
+            knife.addRow("", self.vinyl_mirror)
+            lay.addLayout(knife)
         self.warning = QLabel("")
         self.warning.setWordWrap(True)
         self.warning.setStyleSheet(f"color: {theme.color('invalid')};")
@@ -435,6 +526,14 @@ class SheetExportDialog(QDialog):
             out["s_max"] = int(self.s_max.value())
             out["dynamic"] = self.dynamic.isChecked()
             out["rotary"] = self.rotary_setup()
+        if self.kind == "vinyl":
+            out["offset"] = float(self.vinyl_offset.value())
+            out["swivel_angle"] = float(self.vinyl_swivel.value())
+            out["overcut"] = float(self.vinyl_overcut.value())
+            out["weed_margin"] = (float(self.vinyl_weed_margin.value())
+                                  if self.vinyl_weed.isChecked() else None)
+            out["weed_lines"] = self.vinyl_weed_lines.isChecked()
+            out["mirror"] = self.vinyl_mirror.isChecked()
         return out
 
     def accept(self):
@@ -448,6 +547,16 @@ class SheetExportDialog(QDialog):
             q.setValue(ROTARY_MM_KEY, float(self.rotary_mm.value()))
             q.setValue(ROTARY_ROLLER_D_KEY, float(self.rotary_roller.value()))
             q.setValue(ROTARY_OBJECT_D_KEY, float(self.rotary_object.value()))
+            q.sync()
+        if self.kind == "vinyl":
+            q = qsettings()
+            q.setValue(VINYL_OFFSET_KEY, float(self.vinyl_offset.value()))
+            q.setValue(VINYL_SWIVEL_KEY, int(self.vinyl_swivel.value()))
+            q.setValue(VINYL_OVERCUT_KEY, float(self.vinyl_overcut.value()))
+            q.setValue(VINYL_WEED_BOX_KEY, bool(self.vinyl_weed.isChecked()))
+            q.setValue(VINYL_WEED_MARGIN_KEY, float(self.vinyl_weed_margin.value()))
+            q.setValue(VINYL_WEED_LINES_KEY, bool(self.vinyl_weed_lines.isChecked()))
+            q.setValue(VINYL_MIRROR_KEY, bool(self.vinyl_mirror.isChecked()))
             q.sync()
         super().accept()
 

@@ -3670,6 +3670,8 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                              lambda checked=False: self.export_sheet("gcode"))
         self.a_exp_mill = A(tr("G-code for a Mill (.nc)…"),
                             lambda checked=False: self.export_sheet("mill"))
+        self.a_exp_vinyl = A(tr("HPGL for a vinyl cutter (.plt)…"),
+                             lambda checked=False: self.export_sheet("vinyl"))
         self.a_exp_mill3d = A(tr("G-code for a Mill from the Model (.nc)…"),
                               lambda checked=False: self.mill3d_job(), None, None, False,
                               tr("Roughing and finishing of the 3D model for a mill, "
@@ -4706,7 +4708,7 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
         self.fill(export, only("3d", self.a_exp_stl, self.a_exp_3mf, self.a_exp_colors,
                                self.a_exp_obj, self.a_exp_step, self.a_exp_mill3d) + (None,) +
                   only("2d", self.a_exp_svg2d, self.a_exp_dxf2d, self.a_exp_gcode,
-                       self.a_exp_mill))
+                       self.a_exp_mill, self.a_exp_vinyl))
         self.recent_menu = QMenu(tr("&Recent Files"), m)
         self.update_recent_menu()
         self.fill(m, (self.a_new, self.a_open, self.recent_menu, None,
@@ -6318,6 +6320,9 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
         status bar how long that job takes according to the job estimate. `kind` "mill"
         writes it as G-code for a 2.5D mill (`volura/gcode_mill.py`), with the depth, the
         feed and the spindle of every mill layer, and the time of the milling instead.
+        `kind` "vinyl" writes it as HPGL for a drag-knife vinyl cutter (`volura/vinyl.py`),
+        with the blade offset, swivel angle, overcut, weed box and weeding lines of the
+        dialog.
         """
         kind = sheet_export_kind(kind)
         ext = EXPORT_EXT[kind]
@@ -6357,6 +6362,9 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
         s_max = int(options.get("s_max") or GCODE_S_MAX_DEFAULT)
         dynamic = bool(options.get("dynamic", True))
         setup = rotary.setup_of(options) if kind == "gcode" else None
+        vinyl_opts = {k: options[k] for k in ("offset", "swivel_angle", "overcut",
+                                              "weed_margin", "weed_lines", "mirror")
+                      if k in options}
         per_sheet = bool(options.get("per_sheet")) and bool(self.doc.sheet.sheet_w) \
             and bool(self.doc.sheet.sheet_h)
         files = []
@@ -6371,21 +6379,22 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                             one = self.layer_file_name(target, nm, ext)
                             self._write_vector(sub, one, kind, [nm],
                                                [nm] if nm in filled else [],
-                                               s_max=s_max, dynamic=dynamic, setup=setup)
+                                               s_max=s_max, dynamic=dynamic,
+                                               setup=setup, vinyl_opts=vinyl_opts)
                             files.append(one)
                     else:
                         self._write_vector(sub, target, kind, names, filled,
-                                           s_max=s_max, dynamic=dynamic, setup=setup)
+                                           s_max=s_max, dynamic=dynamic, setup=setup, vinyl_opts=vinyl_opts)
                         files.append(target)
             elif options.get("per_layer"):
                 for n in names:
                     one = self.layer_file_name(path, n, ext)
                     self._write_vector(drawing, one, kind, [n], [n] if n in filled else [],
-                                       s_max=s_max, dynamic=dynamic, setup=setup)
+                                       s_max=s_max, dynamic=dynamic, setup=setup, vinyl_opts=vinyl_opts)
                     files.append(one)
             else:
                 self._write_vector(drawing, path, kind, names, filled,
-                                   s_max=s_max, dynamic=dynamic, setup=setup)
+                                   s_max=s_max, dynamic=dynamic, setup=setup, vinyl_opts=vinyl_opts)
                 files.append(path)
         except Exception as e:
             QMessageBox.critical(self, tr("Export Failed"), str(e))

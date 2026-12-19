@@ -25,7 +25,7 @@ from . import (background, boxgen, cam, cabinet, collisions, dxf, errors, flatpa
                photo_trace, rotary, sheet3d,
                sheet_image, sheettools, speaker_bandpass, speaker_bandpass_cab,
                speaker_box, speaker_dialogs, speaker_horn, speaker_hornload,
-               speaker_schematic, speaker_top, stencil, svg, tiling, vector_export)
+               speaker_schematic, speaker_top, stencil, svg, tiling, vector_export, vinyl)
 from .brep import Entities
 from .i18n import tr, tr_noop, trn
 from .icons import icon
@@ -2646,8 +2646,9 @@ class SheetMixin:
 
     @staticmethod
     def _write_vector(drawing, path, kind, layers, fill_layers=(),
-                      s_max=GCODE_S_MAX_DEFAULT, dynamic=True, setup=None):
-        """Write one drawing to an SVG, DXF or G-code file, with the chosen layers.
+                      s_max=GCODE_S_MAX_DEFAULT, dynamic=True, setup=None,
+                      vinyl_opts=None):
+        """Write one drawing to an SVG, DXF, G-code or HPGL file, with the chosen layers.
 
         `setup` is the rotary of `volura/rotary.py` for a G-code export, or None: the Y of
         the worksheet is then the surface of the object and the machine gets millimetres of
@@ -2663,6 +2664,10 @@ class SheetMixin:
         elif kind == "mill":
             # the drawing already carries the compensation the export dialog asked for
             text = gcode_mill.grbl_mill(drawing, compensate=False)
+            with open(path, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(text)
+        elif kind == "vinyl":
+            text = vinyl.hpgl(drawing, layers, **(vinyl_opts or {}))
             with open(path, "w", encoding="utf-8", newline="\n") as fh:
                 fh.write(text)
         else:
