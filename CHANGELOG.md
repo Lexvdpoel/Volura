@@ -3,6 +3,27 @@
 What changed in each version of Volura. Downloads are on the
 [releases page](https://github.com/Lexvdpoel/Volura/releases).
 
+## 0.2.104 — 2026-12-19
+
+### New
+- **Text on curved faces.** *Tools > Modify > Text on Curved Face…* wraps text, or the closed
+  shapes of the worksheet, around the side of a cylinder or a cone, raised or engraved, so a
+  knob, a cup or a handle can carry a name.
+- **Jigsaw puzzles.** *Laser and Mill > Jigsaw Puzzle…* lays the cut lines of a puzzle with knobs
+  over a rectangle or over a shape you select, for a photo engraved on plywood; every shared edge
+  is cut once.
+- **Big signs in tiles.** *Laser and Mill > Split into Tiles…* cuts shapes larger than the bed
+  into tiles that fit, with dovetail or puzzle joints along the seams and a label engraved on
+  every tile, so the sign goes back together.
+- **Engraving cups and bottles.** The G-code export has a *Rotary* group: a roller or a chuck
+  rotary on the Y motor or on an A axis. The worksheet stays flat and its Y becomes the surface
+  of the object; the dialog warns when the drawing wraps around more than once. The laser
+  window's *Load Job* uses the same setting.
+- **Flat-pack joints.** *Laser and Mill > Flat-Pack Joint…* joins two panels of sheet material at
+  right angles - a shelf into a side: tabs on the edge of one panel and matching slots on a line
+  on the other, as a tab and slot or as a wedged through tenon with its wedges cut from the same
+  sheet. The kerf of a laser layer and the dogbones of a mill layer are drawn in.
+
 ## 0.2.103 — 2026-12-19
 
 ### New
