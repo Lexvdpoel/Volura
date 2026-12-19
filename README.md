@@ -1127,6 +1127,11 @@ gets for free.
   the laser never burns a shared line twice; you choose the rows and columns or the size of
   a piece, the size of the knobs, how much they vary and the seed, with a preview of the
   lines before they go on the worksheet
+- **Names from a list**: paste a list of names - one per line - and get one tag per name on
+  the worksheet (Laser and Mill > *Names from a List…*): the same outline for each, a
+  rounded rectangle, an ellipse or a selected closed shape, with the name fitted inside it
+  as text to engrave and an optional keyring hole, laid out in a grid over the sheet, for
+  place cards, name tags, key rings and drawer labels
 - **Holding tabs**: leave a few small uncut bridges in the selected closed contours, so a
   part stays in the sheet until the job is done; by default only the outer contours, since
   the scrap of a hole falls out on its own

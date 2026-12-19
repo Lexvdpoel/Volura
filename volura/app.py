@@ -785,6 +785,37 @@ class Settings:
         except (TypeError, ValueError):
             self.material_test_passes = 1
         self.material_test_passes = max(1, min(10, self.material_test_passes))
+        self.name_list_names = str(self.q.value("name_list_names", "") or "")[:20000]
+        self.name_list_kind = str(self.q.value("name_list_kind", "rounded"))
+        self.name_list_kind = self.name_list_kind if self.name_list_kind in ("rounded", "ellipse",
+                                                                             "shape") else "rounded"
+        try:
+            self.name_list_w = float(self.q.value("name_list_w", 60.0))
+        except (TypeError, ValueError):
+            self.name_list_w = 60.0
+        self.name_list_w = max(10.0, min(300.0, self.name_list_w))
+        try:
+            self.name_list_h = float(self.q.value("name_list_h", 20.0))
+        except (TypeError, ValueError):
+            self.name_list_h = 20.0
+        self.name_list_h = max(10.0, min(300.0, self.name_list_h))
+        try:
+            self.name_list_radius = float(self.q.value("name_list_radius", 3.0))
+        except (TypeError, ValueError):
+            self.name_list_radius = 3.0
+        self.name_list_radius = max(0.0, min(150.0, self.name_list_radius))
+        try:
+            self.name_list_margin = float(self.q.value("name_list_margin", 3.0))
+        except (TypeError, ValueError):
+            self.name_list_margin = 3.0
+        self.name_list_margin = max(0.0, min(50.0, self.name_list_margin))
+        try:
+            self.name_list_hole = float(self.q.value("name_list_hole", 0.0))
+        except (TypeError, ValueError):
+            self.name_list_hole = 0.0
+        self.name_list_hole = max(0.0, min(10.0, self.name_list_hole))
+        self.name_list_family = str(self.q.value("name_list_family", "") or "")
+        self.name_list_bold = bool(self.q.value("name_list_bold", False))
         try:
             self.gear_teeth = int(float(self.q.value("gear_teeth", 20)))
         except (TypeError, ValueError):
@@ -2616,6 +2647,15 @@ class Settings:
         self.q.setValue("material_test_cell", self.material_test_cell)
         self.q.setValue("material_test_gap", self.material_test_gap)
         self.q.setValue("material_test_passes", self.material_test_passes)
+        self.q.setValue("name_list_names", self.name_list_names)
+        self.q.setValue("name_list_kind", self.name_list_kind)
+        self.q.setValue("name_list_w", self.name_list_w)
+        self.q.setValue("name_list_h", self.name_list_h)
+        self.q.setValue("name_list_radius", self.name_list_radius)
+        self.q.setValue("name_list_margin", self.name_list_margin)
+        self.q.setValue("name_list_hole", self.name_list_hole)
+        self.q.setValue("name_list_family", self.name_list_family)
+        self.q.setValue("name_list_bold", self.name_list_bold)
         self.q.setValue("gear_teeth", self.gear_teeth)
         self.q.setValue("gear_module", self.gear_module)
         self.q.setValue("gear_angle", self.gear_angle)
@@ -4197,6 +4237,13 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                                  "material_test", False,
                                  tr("A grid of squares, every one burned with its own power and "
                                     "speed, to find out what a material takes"))
+        # ---- names from a list
+        self.a_name_list = A(tr("Names from a List…"),
+                             lambda checked=False: self.name_list_dialog(), None, "text", False,
+                             tr("Paste a list of names and get one tag per name on the "
+                                "worksheet - place cards, name tags, key rings, drawer labels - "
+                                "with the name fitted inside a rounded rectangle, an ellipse or "
+                                "a selected shape and the tags laid out in a grid over the sheet"))
         # ---- bearing block
         self.a_bearing_block = A(tr("Bearing Block…"),
                                  lambda checked=False: self.bearing_block_dialog(), None,
@@ -4841,7 +4888,7 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
         only("2d", m)
         self.laser_menu = m
         self.fill(m, (self.a_sheet_plaat, self.a_sheet_nest, None,
-                      self.a_fit_test, self.a_jigsaw, self.a_material_test, None,
+                      self.a_fit_test, self.a_jigsaw, self.a_material_test, self.a_name_list, None,
                       self.a_holding_tabs, self.a_flatpack, self.a_split_tiles, self.a_stencil,
                       self.a_dogbone_corners,
                       self.a_make_inlay, None,

@@ -3,7 +3,7 @@
 The vector export of the 3D model and the export for laser and mill, the size of the
 sheet, the auto arrange, and the dialogs of the Laser and Mill menu: the box with finger
 joints, the living hinge, the vent pattern, the fit test, the material test, the jigsaw
-puzzle, holding tabs, splitting into tiles, the stencil, round and dogbone corners and the
+puzzle, names from a list, holding tabs, splitting into tiles, the stencil, round and dogbone corners and the
 job estimate. `volura/app.py` builds the actions that open them.
 """
 from __future__ import annotations
@@ -12,15 +12,17 @@ import random
 
 import numpy as np
 from PySide6.QtCore import QLocale, QPointF, QSize, Qt
-from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPolygonF
+from PySide6.QtGui import (QColor, QFont, QPainter, QPainterPath, QPen, QPolygonF,
+                           QStandardItem, QStandardItemModel)
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog,
-                               QDialogButtonBox, QDoubleSpinBox, QFormLayout, QGroupBox,
-                               QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget,
-                               QListWidgetItem, QPushButton, QRadioButton, QSizePolicy, QSpinBox,
-                               QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
+                               QDialogButtonBox, QDoubleSpinBox, QFontComboBox, QFormLayout,
+                               QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
+                               QListWidget, QListWidgetItem, QPlainTextEdit, QPushButton,
+                               QRadioButton, QSizePolicy, QSpinBox, QTableWidget,
+                               QTableWidgetItem, QVBoxLayout, QWidget)
 
-from . import (boxgen, cabinet, flatpack, inlay, jigsaw, material_test, nesting, rotary,
-               stencil, theme, tiling, vector_export)
+from . import (boxgen, cabinet, flatpack, fonts, inlay, jigsaw, material_test, name_list,
+               nesting, rotary, stencil, theme, tiling, vector_export)
 from .i18n import tr, trn
 from .panels import note, swatch
 from .settings import qsettings
@@ -1620,6 +1622,150 @@ class JigsawDialog(QDialog):
             w=loc.toString(made['width'] / made['cols'], "f", 1),
             h=loc.toString(made['height'] / made['rows'], "f", 1))
         return made, note
+
+
+class NameListDialog(QDialog):
+    """The "Names from a List…" dialog: place cards, name tags, key rings, drawer labels.
+
+    Paste a list of names - one per line - and every name becomes a tag with the same
+    outline: a rounded rectangle, an ellipse or the one closed shape you selected. The name
+    is fitted inside the tag as letters to engrave, and the tags are laid out in a grid over
+    the sheet in use, left to right and bottom to top; the tags that do not fit go on the
+    next sheet to the right. The line under the dials says how many tags on how many sheets
+    while you turn them, or why there are none. The values come from Settings and are
+    remembered, the list text too.
+    """
+
+    def __init__(self, win, shapes=None):
+        super().__init__(win)
+        s = win.settings
+        self.sheet = win.doc.sheet
+        self.shapes = [np.asarray(p.pts, dtype=float) for p in (shapes or ())
+                       if p.closed and len(p.pts) >= 3]
+        self.setWindowTitle(tr("Names from a List"))
+        lay = QFormLayout(self)
+
+        def spin(lo, hi, value, step=1.0):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(1)
+            sp.setSingleStep(step)
+            sp.setSuffix(" mm")
+            sp.setValue(float(value))
+            sp.valueChanged.connect(self.refresh)
+            return sp
+
+        self.names = QPlainTextEdit()
+        self.names.setPlaceholderText(tr("One name per line"))
+        self.names.setPlainText(str(s.name_list_names or ""))
+        self.names.setTabChangesFocus(True)
+        self.names.setToolTip(tr("The names, one per line; a line that starts with # is a "
+                                 "comment"))
+
+        self.kind = QComboBox()
+        model = QStandardItemModel()
+        for label, key in ((tr("Rounded Rectangle"), "rounded"), (tr("Ellipse"), "ellipse"),
+                           (tr("The selected shape"), "shape")):
+            item = QStandardItem(label)
+            item.setEditable(False)
+            model.appendRow(item)
+            item.setData(key, Qt.ItemDataRole.UserRole)
+        self.kind.setModel(model)
+        self.kind.model().item(2).setEnabled(len(self.shapes) == 1)
+        self.kind.setToolTip(tr("The outline every tag gets"))
+        kind = str(s.name_list_kind)
+        if kind == "shape" and len(self.shapes) != 1:
+            kind = "rounded"
+        self.kind.setCurrentIndex({"rounded": 0, "ellipse": 1, "shape": 2}[kind])
+        self.kind.currentIndexChanged.connect(self.refresh)
+
+        self.width = spin(10.0, 300.0, s.name_list_w)
+        self.width.setToolTip(tr("Width of one tag"))
+        self.height = spin(10.0, 300.0, s.name_list_h)
+        self.height.setToolTip(tr("Height of one tag"))
+        self.radius = spin(0.0, 150.0, s.name_list_radius, 0.5)
+        self.radius.setToolTip(tr("The rounding of the corners of the tag"))
+        self.margin = spin(0.0, 50.0, s.name_list_margin, 0.5)
+        self.margin.setToolTip(tr("The band of the tag around the name"))
+        self.hole = spin(0.0, 10.0, s.name_list_hole, 0.5)
+        self.hole.setToolTip(tr("A round hole through the tag, left of the name, for a key "
+                                "ring or a lanyard; 0 leaves it out"))
+        self.family = QFontComboBox()
+        self.family.setCurrentFont(QFont(s.name_list_family or fonts.default_family()))
+        self.family.setToolTip(tr("The font of the letters"))
+        self.family.currentFontChanged.connect(self.refresh)
+        self.bold = QCheckBox(tr("Bold"))
+        self.bold.setChecked(bool(s.name_list_bold))
+        self.bold.setToolTip(tr("Thicker strokes, which read from further away"))
+        self.bold.toggled.connect(self.refresh)
+        self.info = QLabel()
+        self.info.setWordWrap(True)
+
+        lay.addRow(tr("Names"), self.names)
+        lay.addRow(tr("Outline"), self.kind)
+        lay.addRow(tr("Width"), self.width)
+        lay.addRow(tr("Height"), self.height)
+        lay.addRow(tr("Corner radius"), self.radius)
+        lay.addRow(tr("Margin"), self.margin)
+        lay.addRow(tr("Hole"), self.hole)
+        lay.addRow(tr("Font"), self.family)
+        lay.addRow("", self.bold)
+        lay.addRow("", self.info)
+        self.bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        self.bb.accepted.connect(self.accept)
+        self.bb.rejected.connect(self.reject)
+        lay.addRow(self.bb)
+        self.names.textChanged.connect(self.refresh)
+        self.refresh()
+
+    def _kind(self) -> str:
+        return str(self.kind.currentData())
+
+    def _area(self):
+        """The sheet the tags are laid out on, when the worksheet knows one."""
+        sheet = self.sheet
+        if sheet.sheet_w and sheet.sheet_h:
+            return float(sheet.sheet_w), float(sheet.sheet_h)
+        return None
+
+    def options(self) -> dict:
+        kind = self._kind()
+        return {"names": self.names.toPlainText(), "kind": kind,
+                "w": round(self.width.value(), 3), "h": round(self.height.value(), 3),
+                "radius": round(self.radius.value(), 3), "margin": round(self.margin.value(), 3),
+                "hole_d": round(self.hole.value(), 3),
+                "family": self.family.currentFont().family(), "bold": bool(self.bold.isChecked()),
+                "custom": np.asarray(self.shapes[0], dtype=float).copy()
+                          if kind == "shape" and self.shapes else None}
+
+    def refresh(self, *_):
+        """The line under the dials: how many tags on how many sheets, or why there are none."""
+        shape = self._kind() == "shape"
+        self.width.setEnabled(not shape)
+        self.height.setEnabled(not shape)
+        self.radius.setEnabled(not shape)
+        try:
+            made = self._made()
+        except ValueError as e:                 # too many names, or one too long: say so
+            self.names.setStyleSheet(f"border: 1px solid {theme.color('invalid')};")
+            self.info.setStyleSheet(f"color: {theme.color('warn')};")
+            self.info.setText(str(e))
+            self.bb.button(QDialogButtonBox.Ok).setEnabled(False)
+            return
+        self.names.setStyleSheet("")
+        self.info.setStyleSheet("")
+        n = len(made["names"])
+        self.info.setText(trn("{n} tag on {s} sheet", "{n} tags on {s} sheets", n)
+                          .format(n=n, s=made["sheets"]))
+        self.bb.button(QDialogButtonBox.Ok).setEnabled(n > 0)
+
+    def _made(self):
+        """The tags of the current settings, or the ValueError that says why there are none."""
+        o = self.options()
+        return name_list.name_tags(o["names"], kind=o["kind"], w=o["w"], h=o["h"],
+                                   radius=o["radius"], margin=o["margin"], hole_d=o["hole_d"],
+                                   family=o["family"] or None, bold=o["bold"],
+                                   custom=o["custom"], area=self._area())
 
 
 class HoldingTabsDialog(QDialog):

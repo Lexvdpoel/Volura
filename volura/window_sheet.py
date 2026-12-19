@@ -21,8 +21,8 @@ import numpy as np
 from PySide6.QtWidgets import QDialog
 
 from . import (background, boxgen, cam, cabinet, collisions, dxf, errors, flatpack, fonts,
-               gcode, gcode_mill, gears, inlay, jigsaw, linking, material_test, nesting, ops,
-               photo_trace, rotary, sheet3d,
+               gcode, gcode_mill, gears, inlay, jigsaw, linking, material_test, name_list,
+               nesting, ops, photo_trace, rotary, sheet3d,
                sheet_image, sheettools, speaker_bandpass, speaker_bandpass_cab,
                speaker_box, speaker_dialogs, speaker_horn, speaker_hornload,
                speaker_schematic, speaker_top, stencil, svg, tiling, vector_export, vinyl)
@@ -35,7 +35,7 @@ from .part_dialogs import SpurGearDialog
 from .sheet_dialogs import (AutoArrangeDialog, BoxJointDialog, CabinetDialog, DogboneCornersDialog,
                             FitTestDialog, FlatPackJointDialog, GCODE_S_MAX_DEFAULT,
                             HoldingTabsDialog, InlayDialog, JigsawDialog, LivingHingeDialog,
-                            MaterialTestDialog,
+                            MaterialTestDialog, NameListDialog,
                             RoundCornersDialog, SheetExportDialog, SheetSettingsDialog,
                             StencilDialog, TilingDialog, VectorExportDialog, VentPatternDialog)
 from .sheettools import joined_paths
@@ -1305,6 +1305,90 @@ class SheetMixin:
                           .format(n=pieces) if over != "shape" else
                           tr("{n} pieces over the selected shape: cut the inner lines, its "
                              "outline is already there.").format(n=pieces))
+        return added
+
+    # ------------------------------------------------------------ names from a list
+    def name_list_dialog(self):
+        """Laser and Mill > Names from a List…: one tag per name, in a grid over the sheet."""
+        shapes = [p for p in self.sheet_view.selected_paths() if p.closed and len(p.pts) >= 3]
+        dlg = NameListDialog(self, shapes)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        self.settings.name_list_names = str(options["names"])[:20000]
+        self.settings.name_list_kind = str(options["kind"])
+        self.settings.name_list_w = float(options["w"])
+        self.settings.name_list_h = float(options["h"])
+        self.settings.name_list_radius = float(options["radius"])
+        self.settings.name_list_margin = float(options["margin"])
+        self.settings.name_list_hole = float(options["hole_d"])
+        self.settings.name_list_family = str(options["family"])
+        self.settings.name_list_bold = bool(options["bold"])
+        self.settings.save()
+        made = self.make_name_list(options)
+        self.setFocus()
+        return made
+
+    def make_name_list(self, options):
+        """The name tags on the worksheet: one undo step.
+
+        The outlines and the holes of the tags go on the cut layer and the names on the
+        engrave layer. The grid is laid out over the sheet in use when the worksheet knows
+        one, the next sheet one sheet width plus the sheet spacing further on, like the
+        auto arrange; the whole block takes the free place to the right of the drawing,
+        like the jigsaw puzzle.
+        """
+        self.set_mode("2d")
+        sheet = self.doc.sheet
+        area = (float(sheet.sheet_w), float(sheet.sheet_h)) \
+            if sheet.sheet_w and sheet.sheet_h else None
+        try:
+            made = name_list.name_tags(str(options.get("names") or ""),
+                                       kind=str(options.get("kind") or "rounded"),
+                                       w=float(options.get("w", 60.0)),
+                                       h=float(options.get("h", 20.0)),
+                                       radius=float(options.get("radius", 3.0)),
+                                       margin=float(options.get("margin", 3.0)),
+                                       hole_d=float(options.get("hole_d", 0.0)),
+                                       family=options.get("family") or None,
+                                       bold=bool(options.get("bold", False)),
+                                       custom=options.get("custom"),
+                                       area=area)
+        except Exception as e:                      # the generator must never crash
+            return self._box_failure(e, "the name tags", tr("The name tags failed: {error}"))
+        if not made["names"]:
+            self.hint.setText(tr("The list of names is empty."))
+            return None
+        b = sheet.bounds()
+        dx = float(b[2]) + max(0.0, float(sheet.sheet_gap or 0.0)) if b is not None else 0.0
+        dy = float(b[1]) if b is not None else 0.0
+        cut = sheet.default_layer("cut") or default_layer_names("cut")[0]
+        engrave = sheet.default_layer("engrave") or sheet.free_layer_name()
+        drawing = Drawing()
+        drawing.ensure_layer(cut, "#ff0000", "cut")
+        drawing.ensure_layer(engrave, "#0000ff", "engrave")
+        shift = np.array([dx, dy], dtype=float)
+        for loop in made["outlines"]:
+            drawing.add_path(np.asarray(loop, dtype=float) + shift, closed=True, layer=cut,
+                             filled=True, src=1)
+        for loop in made["holes"]:
+            drawing.add_path(np.asarray(loop, dtype=float) + shift, closed=True, layer=cut,
+                             filled=True, src=1)
+        for loop in made["text"]:
+            drawing.add_path(np.asarray(loop, dtype=float) + shift, closed=True, layer=engrave,
+                             filled=True, src=1)
+        self.doc.checkpoint()
+        added = sheet.merge(drawing)
+        self.doc.notify()
+        self.sheet_view.set_selection(added)
+        self.sheet_view.zoom_extents()
+        self.sheet_view._refresh_outside(announce=False)
+        n, sheets = len(made["names"]), int(made["sheets"])
+        self.hint.setText(trn("{n} name tags on the worksheet, laid out over {s} sheet.",
+                              "{n} name tags on the worksheet, laid out over {s} sheets.",
+                              sheets)
+                          .format(n=n, s=sheets))
         return added
 
     # ------------------------------------------------------------ holding tabs
