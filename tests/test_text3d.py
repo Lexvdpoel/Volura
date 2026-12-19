@@ -296,13 +296,15 @@ def test_the_hole_of_an_o_stays_a_hole_on_an_arc(inside):
     flat = text3d.text3d("O", height=H, depth=D)
     assert ring.status() == mf.Error.NoError
     assert ring.genus() == 1, "an o on an arc is not a ring"
-    assert ring.volume() == pytest.approx(flat.volume(), rel=1e-6), "the hole was closed on the arc"
+    # a closed hole adds the whole middle of the letter; the bend itself moves the volume by a
+    # few parts in 100 000, and by a little more on Linux, where the booleans run in another order
+    assert ring.volume() == pytest.approx(flat.volume(), rel=1e-3), "the hole was closed on the arc"
 
 
 def test_the_holes_of_letters_that_stand_next_to_each_other_stay_holes():
     need_fonts()
     m = arc(text="oO8")
-    assert m.volume() == pytest.approx(part(text="oO8").volume(), rel=1e-6)
+    assert m.volume() == pytest.approx(part(text="oO8").volume(), rel=1e-3)   # see the o above
     assert sum(c.genus() for c in m.decompose()) == 4, "a hole was lost on the way round"
 
 
