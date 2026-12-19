@@ -3,6 +3,31 @@
 What changed in each version of Volura. Downloads are on the
 [releases page](https://github.com/Lexvdpoel/Volura/releases).
 
+## 0.2.102 — 2026-12-19
+
+### New
+- **Cabinets from sheet material.** *Draw > Cabinet…* designs a carcass - two sides, top, bottom,
+  fixed shelves, an inset back in a rabbet and a plinth if you want - with every measure in the
+  dialog and a cut list that follows along (Copy puts it in a spreadsheet). *On Worksheet* puts the
+  panels on the sheet for the CNC router, arranged when a sheet size is set: outlines cut through
+  the board, rabbets as pockets and the holes for dowels or confirmat screws and the 32 mm shelf
+  pins drilled, every depth on a layer of its own. The holes in the end grain are marked for
+  drilling by hand. *Preview in 3D* shows the cabinet as one group per panel.
+- **Tool inserts** (*Draw > Parts > Storage*): a Gridfinity bin or a drawer insert with a pocket
+  shaped like every tool, from closed shapes on the worksheet or an SVG or DXF drawing, grown by
+  the clearance you choose, with a finger notch beside each tool.
+- **Gridfinity that fits your drawer.** *Gridfinity…* has a *Baseplate for a drawer*: give the
+  inside of the drawer and it is filled with whole squares and filler strips against the walls,
+  cut on square boundaries into pieces that each print on your bed. Small dovetail keys hold the
+  pieces together; they go in from below, in the walls between the squares, so nothing stands
+  where a bin goes.
+- **Lattice infill.** *3D Printing > Lattice Infill…* turns a solid part into a shell with a
+  gyroid lattice inside, with the cell, the wall and the shell you choose and an open bottom if
+  you want one; the dialog says how much filament it saves before it runs.
+- **Texture on a face.** Select one flat face and choose *Texture on Face…* for a knurl, ribs or
+  dimples cut into it or raised on it, with the pitch, depth, angle and a clean margin along the
+  edge you choose, and a live preview.
+
 ## 0.2.101 — 2026-12-18
 
 ### New
