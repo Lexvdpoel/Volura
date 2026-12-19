@@ -1944,6 +1944,7 @@ TRANSLATIONS = {
     'The direction of the hatch lines over X': 'De richting van de arceringslijnen ten opzichte van X',
     'Pen {n}: {layer}': 'Pen {n}: {layer}',
     'Drawing {d} mm, travel {t} mm': 'Tekenen {d} mm, verplaatsen {t} mm',
+    'Drawing speed': 'Tekensnelheid',
     'The pen number must be between 1 and 8.': 'Het pennummer moet tussen 1 en 8 liggen.',
     'The hatch spacing must be between 0.2 and 10 mm.': 'De arceafstand moet tussen 0,2 en 10 mm liggen.',
     'There is nothing on the worksheet for the pen plotter.': 'Er staat niets op het werkblad voor de penplotter.',

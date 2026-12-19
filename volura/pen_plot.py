@@ -313,17 +313,19 @@ def hpgl_pen(drawing, layers, pens=None, hatch_layers=(), spacing=1.0,
         end = None
         for pts, closed in outlines:
             pts = np.asarray(pts, dtype=float)
-            if end is not None and float(np.hypot(*(pts[0] - end))) <= float(merge_tol):
-                out.append("PD" + ",".join(_fmt(x, y) for x, y in upm * pts[1:]))
+            # a closed path is drawn back to its first point, or its last side is missing
+            run = np.vstack([pts, pts[:1]]) if closed and len(pts) > 2 else pts
+            if end is not None and float(np.hypot(*(run[0] - end))) <= float(merge_tol):
+                out.append("PD" + ",".join(_fmt(x, y) for x, y in upm * run[1:]) + ";")
             else:
-                out.append(f"PU{_fmt(*(upm * pts[0]))};")
-                if len(pts) > 1:
-                    out.append("PD" + ",".join(_fmt(x, y) for x, y in upm * pts[1:]))
-            end = pts[0] if closed else pts[-1]
+                out.append(f"PU{_fmt(*(upm * run[0]))};")
+                if len(run) > 1:
+                    out.append("PD" + ",".join(_fmt(x, y) for x, y in upm * run[1:]) + ";")
+            end = run[-1]
         for line in lines:
             line = np.asarray(line, dtype=float)
             out.append(f"PU{_fmt(*(upm * line[0]))};")
-            out.append("PD" + ",".join(_fmt(x, y) for x, y in upm * line[1:]))
+            out.append("PD" + ",".join(_fmt(x, y) for x, y in upm * line[1:]) + ";")
     out.append("SP0;PU0,0;")
     return "\n".join(out) + "\n"
 
@@ -363,7 +365,8 @@ def gcode_pen(drawing, layers, up=PEN_UP, down=PEN_DOWN, feed=FEED, travel=TRAVE
     lines = ["G21", "G90", up]
     for k, (name, outlines, hatch_lines) in enumerate(jobs):
         if k:
-            lines += ["; change the pen", "M0"]
+            # the pen comes off the paper before the machine waits for the next pen
+            lines += [up, "; change the pen", "M0"]
         lines.append(f"; layer {name}")
         for pts, closed in outlines:
             lines += _gcode_path(pts, closed, up, down, feed, travel, dwell)

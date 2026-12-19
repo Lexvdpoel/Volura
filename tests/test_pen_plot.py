@@ -566,3 +566,24 @@ def test_the_pen_menu_entry_exports_the_worksheet(win, monkeypatch):
                         lambda kind="svg", path=None, options=None: asked.append(kind))
     win.a_exp_pen.trigger()
     assert asked == ["pen"]
+
+def test_a_closed_square_is_drawn_all_round_and_every_command_ends():
+    from volura.vector2d import Drawing, VPath
+    sq = np.array([[10.0, 0.0], [20.0, 0.0], [20.0, 10.0], [10.0, 10.0]])
+    text = pen_plot.hpgl_pen(Drawing(paths=[VPath(sq, True, "Cut")]), ["Cut"])
+    pd = [ln for ln in text.splitlines() if ln.startswith("PD")]
+    assert pd and all(ln.endswith(";") for ln in text.splitlines()), text
+    nums = [int(v) for v in pd[0][2:-1].split(",")]
+    pu = [ln for ln in text.splitlines() if ln.startswith("PU")][0]
+    start = [int(v) for v in pu[2:-1].split(",")]
+    assert nums[-2:] == start, "the pen comes back to where the square began"
+
+
+def test_the_pen_is_up_during_the_pause_for_the_next_pen():
+    from volura.vector2d import Drawing, VPath
+    a = np.array([[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]])
+    d = Drawing(paths=[VPath(a, False, "Cut"), VPath(a + 20.0, False, "Engrave")])
+    lines = pen_plot.gcode_pen(d, ["Cut", "Engrave"]).splitlines()
+    m0 = lines.index("M0")
+    before = [ln for ln in lines[:m0] if ln in (pen_plot.PEN_UP, pen_plot.PEN_DOWN)]
+    assert before[-1] == pen_plot.PEN_UP

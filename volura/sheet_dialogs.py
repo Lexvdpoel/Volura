@@ -457,7 +457,7 @@ class SheetExportDialog(QDialog):
             self.pen_feed.setSuffix(" mm/min")
             self.pen_feed.setToolTip(tr("How fast the pen draws"))
             self.pen_feed.setValue(defaults["feed"])
-            pen.addRow(tr("Feed"), self.pen_feed)
+            pen.addRow(tr("Drawing speed"), self.pen_feed)
             self.pen_dwell = QDoubleSpinBox()
             self.pen_dwell.setRange(0.0, 10.0)
             self.pen_dwell.setSingleStep(0.05)
@@ -655,8 +655,8 @@ class SheetExportDialog(QDialog):
         except Exception:                       # the numbers must never break a dialog
             draw = travel = 0.0
         loc = QLocale()
-        parts.append(tr("Drawing {d} mm, travel {t} mm").format(d=loc.toString(float(draw)),
-                                                                t=loc.toString(float(travel))))
+        parts.append(tr("Drawing {d} mm, travel {t} mm").format(
+            d=loc.toString(float(draw), "f", 0), t=loc.toString(float(travel), "f", 0)))
         return "\n".join(parts)
 
     def options(self) -> dict:
