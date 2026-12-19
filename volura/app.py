@@ -40,7 +40,7 @@ from . import (__version__, background, bag_clip, ball_joint, battery_holder, be
                plant_label, plant_pot, pulley,
                qr,
                plates, printer_link, print_history, print_queue, print_watch,
-               sheet3d, sheettools, slice_presets, svg,
+               sheet3d, sheettools, slice_presets, stencil, svg,
                spacemouse, spool_adapter, spools, spring, standoff, storage_bin, text3d, theme, threads, tie_mount,
                tool_insert,
                vector_export, vector_import, wall_hook, workers, workspaces)
@@ -2201,6 +2201,26 @@ class Settings:
         self.tab_width = max(0.2, min(20.0, self.tab_width))
         self.tab_outer_only = self._bool("tab_outer_only", True)
         try:
+            self.stencil_bridge = float(self.q.value("stencil_bridge", 1.5))
+        except (TypeError, ValueError):
+            self.stencil_bridge = 1.5
+        self.stencil_bridge = max(stencil.BRIDGE_MIN, min(stencil.BRIDGE_MAX, self.stencil_bridge))
+        try:
+            self.stencil_count = int(float(self.q.value("stencil_count", 2)))
+        except (TypeError, ValueError):
+            self.stencil_count = 2
+        self.stencil_count = max(stencil.COUNT_MIN, min(stencil.COUNT_MAX, self.stencil_count))
+        try:
+            self.stencil_angle = float(self.q.value("stencil_angle", 90.0))
+        except (TypeError, ValueError):
+            self.stencil_angle = 90.0
+        self.stencil_angle = max(0.0, min(180.0, self.stencil_angle))
+        try:
+            self.stencil_min_island = float(self.q.value("stencil_min_island", 1.0))
+        except (TypeError, ValueError):
+            self.stencil_min_island = 1.0
+        self.stencil_min_island = max(0.0, min(stencil.ISLAND_MAX, self.stencil_min_island))
+        try:
             self.corner_radius = float(self.q.value("corner_radius", 2.0))
         except (TypeError, ValueError):
             self.corner_radius = 2.0
@@ -2688,6 +2708,10 @@ class Settings:
         self.q.setValue("tab_count", self.tab_count)
         self.q.setValue("tab_width", self.tab_width)
         self.q.setValue("tab_outer_only", self.tab_outer_only)
+        self.q.setValue("stencil_bridge", self.stencil_bridge)
+        self.q.setValue("stencil_count", self.stencil_count)
+        self.q.setValue("stencil_angle", self.stencil_angle)
+        self.q.setValue("stencil_min_island", self.stencil_min_island)
         self.q.setValue("corner_radius", self.corner_radius)
         self.q.setValue("dogbone_tool_d", self.dogbone_tool_d)
         self.q.setValue("recent", self.recent[:8])
@@ -2909,6 +2933,8 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
         self.sheet_view.to_model_requested.connect(self.sheet_to_model)
         self.sheet_view.go_to_part_requested.connect(self.go_to_linked_part)
         self.sheet_view.selection_changed.connect(self.info.refresh)
+        self.sheet_view.selection_changed.connect(self.refresh_stencil)
+        self.refresh_stencil()
         self.set_tool("select")
         self.update_title()
         QTimer.singleShot(0, self, self.initial_view)
@@ -4333,6 +4359,12 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                                 False,
                                 tr("Leave small uncut bridges in the selected closed contours, "
                                    "so a part stays in the sheet until the job is done"))
+        # ---- stencil
+        self.a_stencil = A(tr("Make Stencil…"),
+                           lambda checked=False: self.stencil_dialog(), None, "stencil", False,
+                           tr("Cut the selected shapes out of the sheet and hold the islands "
+                              "they leave - the middle of an O, A, B or 8 - with bridges of "
+                              "plate, so the stencil comes off the machine in one piece"))
         # ---- round corners
         self.a_round_corners = A(tr("Round &Corners…"),
                                  lambda checked=False: self.round_corners_dialog(), None,
@@ -4521,7 +4553,7 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
         self.laser_menu = m
         self.fill(m, (self.a_sheet_plaat, self.a_sheet_nest, None,
                       self.a_fit_test, None,
-                      self.a_holding_tabs, self.a_dogbone_corners, None,
+                      self.a_holding_tabs, self.a_stencil, self.a_dogbone_corners, None,
                       self.a_job_estimate, None, self.a_laser_controller,
                       self.a_cnc_controller))
 
@@ -4536,6 +4568,13 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
         self.fill(m, (self.a_welcome, self.a_help, None, self.a_updates, None, self.a_sponsor,
                       self.a_about))
         self._show_mode_menus(getattr(self, "mode", "3d"))
+
+    def refresh_stencil(self):
+        """Make Stencil… only works on closed shapes: it is out of reach without them."""
+        a = getattr(self, "a_stencil", None)
+        if a is not None:
+            a.setEnabled(any(p.closed and len(p.pts) >= 3
+                             for p in self.sheet_view.selected_paths()))
 
     def _show_mode_menus(self, mode):
         """Only the commands of the mode: the model's in 3D, the worksheet's in 2D.

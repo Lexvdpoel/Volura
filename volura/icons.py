@@ -354,6 +354,12 @@ SVG = {
             f'<path d="M6 7.5 L10.5 7.5 M13.5 7.5 L18 7.5 L18 10.5 M18 13.5 L18 16.5 L13.5 16.5 '
             f'M10.5 16.5 L6 16.5 L6 13.5 M6 10.5 L6 7.5" {N} stroke="#d23b3b" stroke-width="1.6" '
             f'stroke-linecap="round"/>',
+    # stencil: a plate with the shape of a letter cut out, its middle held by bridges
+    "stencil": f'<rect x="2.5" y="4" width="19" height="16" rx="1" fill="#eef2f7" {S(w=1.2)}/>'
+               f'<circle cx="12" cy="12" r="6" fill="#fff" stroke="#d23b3b" stroke-width="1.3"/>'
+               f'<circle cx="12" cy="12" r="2.8" fill="#eef2f7" stroke="#d23b3b" '
+               f'stroke-width="1.3"/>'
+               f'<path d="M10 4.6 L10 19.4 M14 4.6 L14 19.4" stroke="#eef2f7" stroke-width="1.8"/>',
     # round corners: a square with a red radius in its corner
     "round_corners": f'<path d="M4 20 L4 4 L20 4 L20 20 Z" {N} stroke="#9a9a9a" stroke-width="1.2" '
                      f'stroke-dasharray="2 1.6"/>'

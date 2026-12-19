@@ -23,7 +23,7 @@ from PySide6.QtWidgets import QDialog
 from . import (background, boxgen, cam, cabinet, collisions, dxf, errors, gcode, gcode_mill,
                gears, linking, nesting, ops, sheet3d, sheet_image, sheettools, speaker_bandpass,
                speaker_bandpass_cab, speaker_box, speaker_dialogs, speaker_horn,
-               speaker_hornload, speaker_schematic, speaker_top, svg, vector_export)
+               speaker_hornload, speaker_schematic, speaker_top, stencil, svg, vector_export)
 from .brep import Entities
 from .i18n import tr, tr_noop, trn
 from .icons import icon
@@ -33,7 +33,8 @@ from .part_dialogs import SpurGearDialog
 from .sheet_dialogs import (AutoArrangeDialog, BoxJointDialog, CabinetDialog, DogboneCornersDialog,
                             FitTestDialog, GCODE_S_MAX_DEFAULT, HoldingTabsDialog,
                             LivingHingeDialog, RoundCornersDialog, SheetExportDialog,
-                            SheetSettingsDialog, VectorExportDialog, VentPatternDialog)
+                            SheetSettingsDialog, StencilDialog, VectorExportDialog,
+                            VentPatternDialog)
 from .sheettools import joined_paths
 from .tools import format_length
 from .vector2d import (SHEET_SPACING, Drawing, MILL_OPS, OP_LABELS, VPath, _transform_meta,
@@ -1231,6 +1232,100 @@ class SheetMixin:
         self.doc.notify()
         self.sheet_view.set_selection(fresh)
         self.sheet_view._refresh_outside(announce=False)
+        self.hint.setText(" ".join(notes))
+        return fresh
+
+    # ------------------------------------------------------------ stencils
+    def _stencil_shapes(self):
+        """The selected closed shapes: what a stencil can be made of."""
+        return [p for p in self.sheet_view.selected_paths() if p.closed and len(p.pts) >= 3]
+
+    def stencil_dialog(self):
+        """View > Make Stencil…: the letters cut out, the islands of plate held by bridges."""
+        sel = self._stencil_shapes()
+        if not sel:
+            self.hint.setText(tr("Select the closed shapes to make a stencil of first."))
+            self.setFocus()
+            return None
+        dlg = StencilDialog(self, sel)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        self.settings.stencil_bridge = float(options["bridge"])
+        self.settings.stencil_count = int(options["count"])
+        self.settings.stencil_angle = float(options["angle"])
+        self.settings.stencil_min_island = float(options["min_island"])
+        self.settings.save()
+        made = self.apply_stencil(options)
+        self.setFocus()
+        return made
+
+    def apply_stencil(self, options):
+        """The selected closed shapes as a stencil: one undo step.
+
+        The shape of a letter is what gets cut here and the plate is what stays, so the
+        middle of an O, A, B or 8 is an island of plate that would drop out of the sheet.
+        Every source element is stencilled on its own, as the worksheet reads a drawing:
+        its loops are the region to cut with the even-odd rule, at every depth, and every
+        hole of that region gets bridges. The new cut loops land on the layer of the
+        element they came from with its source number, so the stencil still moves and nests
+        as the shapes it came from.
+        """
+        sel = self._stencil_shapes()
+        if not sel:
+            self.hint.setText(tr("Select the closed shapes to make a stencil of first."))
+            return None
+        self.set_mode("2d")
+        sheet = self.doc.sheet
+        bridge = float(options.get("bridge", self.settings.stencil_bridge))
+        count = int(options.get("count", self.settings.stencil_count))
+        angle = float(options.get("angle", self.settings.stencil_angle))
+        smallest = float(options.get("min_island", self.settings.stencil_min_island))
+        groups: dict = {}
+        for p in sel:
+            groups.setdefault(int(p.src), []).append(p)
+        try:
+            made = {src: stencil.stencil_plan([p.pts for p in paths], bridge, count, angle,
+                                              smallest)
+                    for src, paths in groups.items()}
+        except ValueError as e:                 # an island no bridge could reach
+            self.hint.setText(str(e))
+            return None
+        held = sum(r.bridged for r in made.values())
+        if not held:
+            small = sum(len(r.too_small) for r in made.values())
+            self.hint.setText(trn("{n} island is too small for a bridge and falls out.",
+                                  "{n} islands are too small for a bridge and fall out.", small)
+                              .format(n=small) if small
+                              else tr("These shapes have no holes: nothing to hold."))
+            return None
+        self.doc.checkpoint()
+        live = {id(p) for paths in groups.values() for p in paths}
+        keep, fresh = [], []
+        for p in sheet.paths:
+            if id(p) not in live:
+                keep.append(p)
+                continue
+            paths, report = groups[int(p.src)], made[int(p.src)]
+            if p is not paths[0]:
+                continue
+            for loop in report.loops:
+                q = VPath(np.asarray(loop, dtype=float), True, p.layer, p.filled, "nonzero",
+                          p.src, {})
+                keep.append(q)
+                fresh.append(q)
+        sheet.paths = keep
+        self.doc.notify()
+        self.sheet_view.set_selection(fresh)
+        self.sheet_view._refresh_outside(announce=False)
+        notes = [trn("{n} island got {k} bridges.", "{n} islands got {k} bridges.", held)
+                 .format(n=held, k=count)]
+        small = sum(len(r.too_small) for r in made.values())
+        if small:
+            notes.append(trn("{n} island is too small for a bridge and falls out.",
+                             "{n} islands are too small for a bridge and fall out.", small)
+                         .format(n=small))
         self.hint.setText(" ".join(notes))
         return fresh
 

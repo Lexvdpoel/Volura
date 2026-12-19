@@ -2,13 +2,14 @@
 
 The vector export of the 3D model and the export for laser and mill, the size of the
 sheet, the auto arrange, and the dialogs of the Laser and Mill menu: the box with finger
-joints, the living hinge, the vent pattern, the fit test, holding tabs, round and dogbone
-corners and the job estimate. `volura/app.py` builds the actions that open them.
+joints, the living hinge, the vent pattern, the fit test, holding tabs, the stencil, round
+and dogbone corners and the job estimate. `volura/app.py` builds the actions that open them.
 """
 from __future__ import annotations
 
 import random
 
+import numpy as np
 from PySide6.QtCore import QPointF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog,
@@ -17,8 +18,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
                                QListWidgetItem, QPushButton, QRadioButton, QSizePolicy, QSpinBox,
                                QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
-from . import boxgen, cabinet, nesting, theme, vector_export
-from .i18n import tr
+from . import boxgen, cabinet, nesting, stencil, theme, vector_export
+from .i18n import tr, trn
 from .panels import note, swatch
 from .settings import qsettings
 from .tools import format_length, parse_length
@@ -1067,6 +1068,85 @@ class HoldingTabsDialog(QDialog):
     def options(self) -> dict:
         return {"count": int(self.count.value()), "width": round(self.width.value(), 6),
                 "outer_only": bool(self.outer_only.isChecked())}
+
+
+class StencilDialog(QDialog):
+    """The "Make Stencil…" dialog: bridges that hold the islands of a letter in the plate.
+
+    A stencil is the other way round to a part: the shape of the letter is what gets cut
+    and the plate is what stays, so the middle of an O, A, B, D, P, R, 0, 4, 6, 8 or 9 is
+    an island of plate with nothing holding it. A bridge is a strip of plate across the
+    cut that joins such an island to the plate around it. How wide and how many depends on
+    the machine and the material - a laser beam is about a millimetre, a mill needs a few -
+    so the dialog starts where the user left them (Settings) and remembers the new ones.
+
+    The line under the dials says what the selection holds: how many islands get bridges
+    and how many are too small to hold and drop out of the sheet on their own.
+    """
+
+    def __init__(self, win, paths=None):
+        super().__init__(win)
+        s = win.settings
+        self.loops = [np.asarray(p.pts, dtype=float) for p in (paths or ())
+                      if p.closed and len(p.pts) >= 3]
+        self.setWindowTitle(tr("Make Stencil"))
+        lay = QFormLayout(self)
+        self.bridge = QDoubleSpinBox()
+        self.bridge.setRange(stencil.BRIDGE_MIN, stencil.BRIDGE_MAX)
+        self.bridge.setDecimals(2)
+        self.bridge.setSingleStep(0.1)
+        self.bridge.setSuffix(" mm")
+        self.bridge.setValue(float(s.stencil_bridge))
+        self.bridge.setToolTip(tr("Width of one bridge: about the laser beam for a laser, a "
+                                  "few millimetres for a mill"))
+        self.count = QSpinBox()
+        self.count.setRange(stencil.COUNT_MIN, stencil.COUNT_MAX)
+        self.count.setValue(int(s.stencil_count))
+        self.count.setToolTip(tr("Bridges per island, spread over it"))
+        self.angle = QDoubleSpinBox()
+        self.angle.setRange(0.0, 180.0)
+        self.angle.setDecimals(1)
+        self.angle.setSingleStep(15.0)
+        self.angle.setSuffix(" °")
+        self.angle.setValue(float(s.stencil_angle))
+        self.angle.setToolTip(tr("The direction the bridges run in: 90 degrees is vertical, "
+                                 "the classic stencil look"))
+        self.small = QDoubleSpinBox()
+        self.small.setRange(0.0, stencil.ISLAND_MAX)
+        self.small.setDecimals(2)
+        self.small.setSingleStep(0.5)
+        self.small.setSuffix(" mm²")
+        self.small.setValue(float(s.stencil_min_island))
+        self.small.setToolTip(tr("Islands smaller than this are left to fall out of the sheet"))
+        self.report = QLabel()
+        for dial in (self.bridge, self.count, self.angle, self.small):
+            dial.valueChanged.connect(self.refresh)
+        lay.addRow(tr("Bridge width"), self.bridge)
+        lay.addRow(tr("Bridges per island"), self.count)
+        lay.addRow(tr("Bridge angle"), self.angle)
+        lay.addRow(tr("Smallest island"), self.small)
+        lay.addRow(self.report)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        lay.addRow(bb)
+        self.refresh()
+
+    def refresh(self):
+        """The line under the dials: what the selection holds with the numbers as they are."""
+        try:
+            held, small = stencil.island_count(self.loops, self.small.value())
+        except Exception:                       # the dialog never blocks on a strange shape
+            held = small = 0
+        self.report.setText(
+            trn("{n} island gets bridges, {k} too small for a bridge.",
+                "{n} islands get bridges, {k} too small for a bridge.", held)
+            .format(n=held, k=small))
+
+    def options(self) -> dict:
+        return {"bridge": round(self.bridge.value(), 6), "count": int(self.count.value()),
+                "angle": round(self.angle.value(), 6),
+                "min_island": round(self.small.value(), 6)}
 
 
 class RoundCornersDialog(QDialog):

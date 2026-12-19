@@ -1104,6 +1104,13 @@ gets for free.
 - **Holding tabs**: leave a few small uncut bridges in the selected closed contours, so a
   part stays in the sheet until the job is done; by default only the outer contours, since
   the scrap of a hole falls out on its own
+- **Stencils**: turn the selected closed shapes - a line of text, a logo - into a stencil
+  (Laser and Mill > *Make Stencil…*): the letters are cut out of the sheet and every island
+  of plate that would drop out with them, the middle of an O, A, B, D, P, R, 0, 4, 6, 8 or
+  9, keeps bridges to the plate around it, so the stencil comes off the machine in one
+  piece; you choose the width of a bridge, how many every island gets, the angle they run
+  at and the smallest island worth holding, and an island no bridge can reach is reported
+  instead of quietly falling out
 - **Round corners**: put a radius in the sharp corners of the selected paths, open or
   closed, so a cut panel has no sharp edges left to cut into your hand; a corner whose
   segments are too short for the radius is rounded as far as they allow
