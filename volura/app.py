@@ -4888,7 +4888,7 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
         only("2d", m)
         self.laser_menu = m
         self.fill(m, (self.a_sheet_plaat, self.a_sheet_nest, None,
-                      self.a_fit_test, self.a_jigsaw, self.a_material_test, self.a_name_list, None,
+                      self.a_fit_test, self.a_jigsaw, self.a_name_list, self.a_material_test, None,
                       self.a_holding_tabs, self.a_flatpack, self.a_split_tiles, self.a_stencil,
                       self.a_dogbone_corners,
                       self.a_make_inlay, None,
