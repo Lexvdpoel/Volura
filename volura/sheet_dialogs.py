@@ -765,8 +765,13 @@ class BoxJointDialog(QDialog):
         self.kerf.setToolTip(tr("Width of the cut gap: it makes the fingers wider and the "
                                 "slots narrower, so the joint fits tightly"))
         self.lid = QComboBox()
-        for label, key in ((tr("no lid (open box)"), "none"), (tr("fixed lid"), "closed")):
+        for label, key in ((tr("no lid (open box)"), "none"), (tr("fixed lid"), "closed"),
+                           (tr("sliding lid (glued rails)"), "sliding")):
             self.lid.addItem(label, key)
+        self.lid.setToolTip(tr("A sliding lid slides in from the front between two glued "
+                               "strips on each side: glue the spacer strips on top of the "
+                               "walls and the cover strips on the spacers, then slide the "
+                               "lid in between them"))
         self.labels = QCheckBox(tr("engrave the panel name small in the middle"))
         self.labels.setChecked(True)
         self.info = QLabel()

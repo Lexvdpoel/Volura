@@ -74,12 +74,28 @@ FINGER_FACTOR = 2.5
 #: thickness to assume when the sheet settings know no material thickness (mm)
 DEFAULT_THICKNESS = 3.0
 MIN_FINGERS = 3          # a joint without fingers does not hold
-LID_KINDS = ("none", "closed")
-LID_LABELS = {"none": tr("No lid"), "closed": tr("Fixed lid")}
+LID_KINDS = ("none", "closed", "sliding")
+LID_LABELS = {"none": tr("No lid"), "closed": tr("Fixed lid"), "sliding": tr("Sliding lid")}
 
 #: the names of the panels, as the 3D model shows them and as they are engraved
 PANEL_LABELS = {"bottom": tr("base"), "front": tr("front"), "back": tr("back"),
-                "left": tr("left"), "right": tr("right"), "lid": tr("lid")}
+                "left": tr("left"), "right": tr("right"), "lid": tr("lid"),
+                "left spacer": tr("left spacer"), "right spacer": tr("right spacer"),
+                "back spacer": tr("back spacer"), "left cover": tr("left cover"),
+                "right cover": tr("right cover")}
+
+#: the play between a sliding lid and its rails, in total (0.2 a side), mm
+SLIDE_FIT = 0.4
+#: how far a cover strip reaches over the lid to hold it down: at least this much, mm
+LIP_MIN = 3.0
+#: ... and at least this much of the material thickness, mm
+LIP_FACTOR = 1.5
+#: the finger hole of the sliding lid: its diameter and how far it stands behind the front
+#: edge of the lid, mm
+SLIDE_HOLE = 16.0
+SLIDE_HOLE_IN = 14.0
+#: the material the finger hole of the sliding lid keeps to the edge of the lid, mm
+SLIDE_HOLE_ROOM = 3.0
 
 #: the default layers for the contours and the panel names (in the current language)
 _LAYER_BY_OP = {op: name for name, _color, op in DEFAULT_LAYERS}
@@ -227,6 +243,18 @@ class Panel:
         return (q @ M.T)[:, :3]
 
 
+@dataclass(eq=False)
+class HoledPanel(Panel):
+    """A panel with holes cut clean through it: the sliding lid has its finger hole.
+
+    `holes` are closed loops in the plane of the panel, next to the outline;
+    `panels_to_drawing` puts them on the worksheet with the outline and
+    `panels_to_manifolds` builds the extrusion around them.
+    """
+
+    holes: list = field(default_factory=list)
+
+
 def _area(pts) -> float:
     p = np.asarray(pts, dtype=float)
     if len(p) < 3:
@@ -359,17 +387,36 @@ def box_panels(w, d, h, t, finger_w=None, inner=True, lid="none", kerf=0.0) -> l
     `w`, `d` and `h` are the inner dimensions (`inner=True`) or the outer dimensions of
     the box in millimetres, `t` is the material thickness and `finger_w` the desired
     finger width (default `2.5 × t`). `lid` is "none" (open box, the walls run up to the
-    top edge) or "closed" (fixed lid, a sixth panel that drops into the top edge of the
-    walls). `kerf` compensates the cut gap of the laser, only in the finger joints. The
-    drawn panels then overlap each other by exactly that kerf, because the cut removes it.
+    top edge), "closed" (fixed lid, a sixth panel that drops into the top edge of the
+    walls) or "sliding" (a lid that slides in from the front, see below). `kerf`
+    compensates the cut gap of the laser, only in the finger joints. The drawn panels
+    then overlap each other by exactly that kerf, because the cut removes it.
 
     Every panel carries `position3d`: the matrix that puts its plane in its place in the
     box, so `panels_to_manifolds` can make an extruded volume of it directly.
+
+    **The sliding lid.** A laser cannot cut a groove, so the groove is built from glued
+    strips. From the bottom up there are four layers: the bottom (t), the walls (`wall`
+    high), the **lid layer** (t: the lid and the spacer strips) and the **cover layer**
+    (t: the cover strips), so the box is `h + 3t` high with inner sizes. The bottom and
+    the four walls are exactly those of an open box, only shorter.
+
+    On top of the walls, flush with the outside, stand three **spacer strips** of the
+    thickness t: a "left spacer" and a "right spacer" t wide and D long, and a "back
+    spacer" t wide and W - 2t long between them. At the front there is none: that is
+    where the lid slides in. On the spacers stand two **cover strips**, D long and
+    `t + lip` wide, flush with the outside as well, so each reaches `lip` over the inside
+    (`lip = max(LIP_MIN, LIP_FACTOR × t)`). The **lid** itself lies in the lid layer
+    between the spacers, `W - 2t - SLIDE_FIT` wide and `D - t - SLIDE_FIT / 2` deep with
+    its front edge flush with the front of the box, and has a finger hole to pull it out.
+    The covers hold it down from above: they overlap it by `lip - SLIDE_FIT / 2` on each
+    side, and it still slides, because the fit leaves it that room.
     """
     w, d, h, t = float(w), float(d), float(h), float(t)
     lid = str(lid or "none").strip().lower()
     if lid not in LID_KINDS:
-        raise ValueError(tr('Lid is "none" (no lid) or "closed" (fixed lid).'))
+        raise ValueError(tr('Lid is "none" (no lid), "closed" (fixed lid) or "sliding" '
+                            '(sliding lid).'))
     if min(w, d, h) <= 0.0:
         raise ValueError(tr("Width, depth and height must be greater than zero."))
     if t <= 0.0:
@@ -381,7 +428,7 @@ def box_panels(w, d, h, t, finger_w=None, inner=True, lid="none", kerf=0.0) -> l
 
     if inner:
         W, D = w + 2.0 * t, d + 2.0 * t
-        H = h + 2.0 * t if lid == "closed" else h + t
+        H = h + {"closed": 2.0, "sliding": 3.0}.get(lid, 1.0) * t
     else:
         W, D, H = w, d, h
     iw, id_ = W - 2.0 * t, D - 2.0 * t          # inner size = wall length of front and back
@@ -389,7 +436,12 @@ def box_panels(w, d, h, t, finger_w=None, inner=True, lid="none", kerf=0.0) -> l
         raise ValueError(tr("The box is smaller than twice the material thickness."))
     if lid == "closed" and H - 2.0 * t <= 0.0:
         raise ValueError(tr("The box is too low for bottom, walls and lid."))
-    wall = H - t                                # height of a wall (the bottom is the layer below)
+    if lid == "sliding" and H - 3.0 * t <= t:
+        # the walls would be no taller than the bottom and the lid layer together
+        raise ValueError(tr("The box is too low for bottom, walls and a sliding lid."))
+    # the height of a wall: with a sliding lid the lid layer and the cover layer stand on top
+    wall = H - 3.0 * t if lid == "sliding" else H - t
+    lip = max(LIP_MIN, LIP_FACTOR * t)          # how far a cover reaches over the lid
 
     def spec(gender, length, q0, q1, ends="tooth"):
         return (gender, length, np.asarray(q0, float), np.asarray(q1, float), ends)
@@ -430,9 +482,16 @@ def box_panels(w, d, h, t, finger_w=None, inner=True, lid="none", kerf=0.0) -> l
         spec(MALE, id_, (0.0, 0.0), (0.0, id_)),
     ]
 
-    def panel(name, a, b, edges, M):
+    def panel(name, a, b, edges, M, holes=()):
         pts, kinds = _rect_outline(a, b, edges, t, fw, k)
-        return Panel(name, VPath(pts, True, filled=True), M, t, kinds)
+        out = VPath(pts, True, filled=True)
+        if holes:
+            return HoledPanel(name, out, M, t, kinds, list(holes))
+        return Panel(name, out, M, t, kinds)
+
+    def strip(name, a, b, M):
+        """A strip that is glued on: a plain rectangle, without a joint on any edge."""
+        return panel(name, a, b, [None] * 4, M)
 
     panels = [
         panel(PANEL_LABELS["bottom"], W, D, bottom_edges, _matrix(X, Y, Z, (0.0, 0.0, 0.0))),
@@ -444,6 +503,34 @@ def box_panels(w, d, h, t, finger_w=None, inner=True, lid="none", kerf=0.0) -> l
     if lid == "closed":
         panels.append(panel(PANEL_LABELS["lid"], iw, id_, lid_edges,
                             _matrix(X, Y, Z, (t, t, H - t))))
+    if lid == "sliding":
+        z_lid = t + wall                        # the lid layer stands on the walls
+        z_cover = z_lid + t                     # ... and the cover layer on the spacers
+        panels += [
+            strip(PANEL_LABELS["left spacer"], t, D, _matrix(X, Y, Z, (0.0, 0.0, z_lid))),
+            strip(PANEL_LABELS["right spacer"], t, D, _matrix(X, Y, Z, (W - t, 0.0, z_lid))),
+            strip(PANEL_LABELS["back spacer"], iw, t, _matrix(X, Y, Z, (t, D - t, z_lid))),
+            strip(PANEL_LABELS["left cover"], t + lip, D, _matrix(X, Y, Z, (0.0, 0.0, z_cover))),
+            strip(PANEL_LABELS["right cover"], t + lip, D,
+                  _matrix(X, Y, Z, (W - t - lip, 0.0, z_cover))),
+        ]
+        lid_w, lid_d = iw - SLIDE_FIT, D - t - 0.5 * SLIDE_FIT
+        if lid_w <= 2.0 * lip:
+            # the covers would meet over the lid: there is no room left for it to slide in
+            raise ValueError(tr("The box is too narrow for a sliding lid."))
+        hole_v = SLIDE_HOLE_IN if lid_d >= 3.0 * SLIDE_HOLE_IN else lid_d / 3.0
+        # the finger hole: 16 mm across, or a third of the width of the lid when that is
+        # smaller, and never so wide that it runs out of the lid - a hole that is not in the
+        # lid is a bite in its edge, and a lid too shallow for one gets none at all
+        hole_d = min(SLIDE_HOLE, iw / 3.0,
+                     2.0 * (min(hole_v, lid_d - hole_v) - SLIDE_HOLE_ROOM))
+        holes = []
+        if hole_d > 0.0:
+            holes = [np.ascontiguousarray(
+                arc_points(np.array([0.5 * lid_w, hole_v]), 0.5 * hole_d, 0.0, 2.0 * math.pi,
+                           TOL / 4.0)[:-1])]
+        panels.append(panel(PANEL_LABELS["lid"], lid_w, lid_d, [None] * 4,
+                            _matrix(X, Y, Z, (t + 0.5 * SLIDE_FIT, 0.0, z_lid)), holes))
     return panels
 
 
@@ -465,7 +552,8 @@ def panels_to_drawing(panels, layer=None, label_layer=None,
 
     The panels are each drawn in their own plane and therefore lie side by side in the
     drawing (from left to right, with `gap` in between), so they do not get in each
-    other's way and nesting recognises them as separate parts.
+    other's way and nesting recognises them as separate parts. The holes of a panel
+    (`HoledPanel`) come with it, on the same layer and with the same source number.
     """
     layer = layer or _LAYER_BY_OP["cut"]
     if label_layer is None:
@@ -481,6 +569,9 @@ def panels_to_drawing(panels, layer=None, label_layer=None,
         lo, hi = pts.min(axis=0), pts.max(axis=0)
         off = np.array([x - float(lo[0]), -float(lo[1])], dtype=float)
         dr.add_path(pts + off, closed=True, layer=layer, filled=True, src=src)
+        for hole in getattr(p, "holes", ()):
+            dr.add_path(np.asarray(hole, dtype=float) + off, closed=True, layer=layer,
+                        filled=True, src=src)
         if labels and label_layer:
             for loop in label_loops(p, height):
                 dr.add_path(loop + off, closed=True, layer=label_layer, filled=True, src=src)
@@ -531,10 +622,16 @@ def panels_to_manifolds(panels) -> list:
     cut gap removes that later. The model therefore shows the panels as they come off
     the laser and not the box after assembly; the union of all panels is exactly the
     wall of the box, though.
+
+    A panel with holes (`HoledPanel`) is extruded around them: the loops go in one
+    cross-section with the even-odd rule, so a hole stays a hole whatever way it runs.
     """
     out = []
     for p in panels:
-        cs = mf.CrossSection([np.ascontiguousarray(p.points, dtype=float)], mf.FillRule.NonZero)
+        loops = [np.ascontiguousarray(p.points, dtype=float)]
+        loops += [np.ascontiguousarray(q, dtype=float) for q in getattr(p, "holes", ())]
+        rule = mf.FillRule.EvenOdd if len(loops) > 1 else mf.FillRule.NonZero
+        cs = mf.CrossSection(loops, rule)
         man = cs.extrude(float(p.thickness))
         out.append(man.transform(np.ascontiguousarray(p.matrix()[:3], dtype=np.float64)))
     return out
@@ -543,9 +640,11 @@ def panels_to_manifolds(panels) -> list:
 def box_size(w, d, h, t, inner=True, lid="none"):
     """(width, depth, height) of the finished box, for the message in the status bar."""
     w, d, h, t = float(w), float(d), float(h), float(t)
-    closed = str(lid or "none").strip().lower() == "closed"
+    kind = str(lid or "none").strip().lower()
+    # the layers above the walls: none, a fixed lid or a sliding lid with its two strips
+    top = {"closed": 2.0, "sliding": 3.0}.get(kind, 1.0)
     if inner:
-        return (w + 2.0 * t, d + 2.0 * t, h + (2.0 if closed else 1.0) * t)
+        return (w + 2.0 * t, d + 2.0 * t, h + top * t)
     return (w, d, h)
 
 

@@ -981,7 +981,8 @@ gets for free.
 - **Operation layers** in the LightBurn colors: cut, engrave, raster, mill outside/inside, pocket,
   drill and V-carve, with kerf and tool compensation and dogbones or T-bones
 - **Sheet size and automatic arrange** (nesting) over one or more sheets
-- **Boxes with finger joints**, on the worksheet or as a 3D preview
+- **Boxes with finger joints**, on the worksheet or as a 3D preview, open, with a fixed lid or
+  with a sliding lid that runs on glued rails
 - **Cabinets from sheet material**: a carcass with sides, top, bottom, fixed shelves, an
   inset back, a plinth and dowel or confirmat joints, closed with nothing, overlay doors
   on cup hinges or drawer fronts with boxes on runners, with its rabbets, shelf-pin holes
