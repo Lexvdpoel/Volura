@@ -13,10 +13,14 @@ from the layer, the same settings the compensation already uses.
 Which way the cutter runs is told by `cam.compensate`: it moves the drawn contour
 sideways by the radius of the cutter, fills a pocket with concentric rings and gives the
 inside corners a relief, so what is written here is the path of the **centre** of the
-cutter. The order of the layers is not free either: holes are drilled first, a pocket is
-cleared before the contour around it is milled, and a part is cut loose **last**, because
-a part that floats in the plate is torn about by the rest of the job. Within one layer
-the same rule holds as for the laser, and `gcode.cut_order` gives that order.
+cutter. A **V-carve** layer is the exception: `vcarve.vcarve_paths` walks the shapes
+inward and gives every loop the depth the width of the shape asks for, so those loops
+are the centre of the bit already and take no compensation. The order of the layers is
+not free either: holes are drilled first, V-carves run while the wood is still whole,
+a pocket is cleared before the contour around it is milled, and a part is cut loose
+**last**, because a part that floats in the plate is torn about by the rest of the job.
+Within one layer the same rule holds as for the laser, and `gcode.cut_order` gives
+that order.
 
 The spindle is the word of the laser turned motor: **M3** starts it at the revolutions of
 the `S` word, **G4 P2** gives it the time to come up to speed before the cutter touches
@@ -29,13 +33,17 @@ import numpy as np
 from . import __version__, cam
 from .gcode import _num, cut_order
 from .i18n import tr
-from .vector2d import MILL_PARAMS, Drawing, layer_param
+from .vcarve import vcarve_paths
+from .vector2d import MILL_PARAMS, VCARVE_PARAMS, Drawing, layer_param
 
-#: the order in which the mill visits the operations: a part is cut loose last
-MILL_ORDER = ("drill", "pocket", "mill_inside", "mill_outside")
+#: the order in which the mill visits the operations: the holes and the V-carves
+#: first (neither cuts a part loose), then the pockets, and a part is cut loose last
+MILL_ORDER = ("drill", "vcarve", "pocket", "mill_inside", "mill_outside")
 
 #: the settings of a mill layer, also for a layer that is not a mill layer ("drill")
 _MILL_DEFAULTS = {key: value for key, value in MILL_PARAMS}
+#: the settings of a V-carve layer, which carries its own instead of the mill's
+_VCARVE_DEFAULTS = {key: value for key, value in VCARVE_PARAMS}
 
 
 # --------------------------------------------------------------------------
@@ -45,11 +53,13 @@ _MILL_DEFAULTS = {key: value for key, value in MILL_PARAMS}
 def _param(lay, key):
     """A mill setting of a layer.
 
-    A "drill" layer stands in `vector2d.LASER_OPS` and so has no mill settings of its
-    own; `layer_param` then finds nothing at all, so the default of the mill is given
-    here and the layer still says what it wants to say.
+    A "drill" layer stands in `vector2d.LASER_OPS` and a "vcarve" layer carries the
+    settings of the V-carve instead of those of the mill; `layer_param` then finds
+    nothing at all, so the default of that operation is given here and the layer
+    still says what it wants to say.
     """
-    return layer_param(lay, key, _MILL_DEFAULTS[key])
+    defaults = _VCARVE_DEFAULTS if getattr(lay, "op", None) == "vcarve" else _MILL_DEFAULTS
+    return layer_param(lay, key, defaults[key])
 
 
 def _mill_layers(drawing) -> list:
@@ -137,6 +147,27 @@ def _drill_lines(paths, safe_z, plunge, depth) -> list:
     return lines
 
 
+def _vcarve_lines(paths, safe_z, feed, plunge, angle, depth, tip_d) -> list:
+    """The V-carve of one layer: every loop of `vcarve_paths` at its own Z.
+
+    The loop is the centre of the bit, so there is no cutter compensation here -
+    the depth of every loop already follows the width of the shape. The loops come
+    from the outside in and shallow to deep, and between two of them the cutter
+    always goes back up to `safe_z`: they lie at different depths and often far
+    apart, so travelling from one to the next through the wood is no option.
+    """
+    lines = []
+    for pts, z in vcarve_paths(paths, angle=angle, max_depth=depth, tip_d=tip_d):
+        run = np.vstack([pts, pts[:1]])            # close the loop
+        lines.append(f"G0 Z{_num(safe_z)}")
+        lines.append(f"G0 X{_num(run[0][0])} Y{_num(run[0][1])}")
+        lines.append(f"G1 Z{_num(z)} F{plunge:g}")
+        for q in run[1:]:
+            lines.append(f"G1 X{_num(q[0])} Y{_num(q[1])} F{feed:g}")
+        lines.append(f"G0 Z{_num(safe_z)}")
+    return lines
+
+
 # --------------------------------------------------------------------------
 #  the text for the machine
 # --------------------------------------------------------------------------
@@ -144,10 +175,14 @@ def _drill_lines(paths, safe_z, plunge, depth) -> list:
 def grbl_mill(drawing, safe_z=5.0, compensate=True) -> str:
     """The drawing as G-code for a GRBL mill: the whole text, ready to send or save.
 
-    Per layer in `MILL_ORDER` - drilled holes first, then the pockets, then the inside
-    contours, and the outside contours that free the part last - the paths run in
-    `cut_order`, at every level down to the depth of the layer. `safe_z` is the height
-    the cutter travels at, in millimetres above the top of the material, which is Z = 0.
+    Per layer in `MILL_ORDER` - drilled holes first, then the V-carves, then the
+    pockets, then the inside contours, and the outside contours that free the part
+    last - the paths run in `cut_order`, at every level down to the depth of the
+    layer. A V-carve layer is the exception: `vcarve.vcarve_paths` turns its shapes
+    into loops at the depth the width of the shape asks for, with no cutter
+    compensation, because those loops are already the centre of the bit.
+    `safe_z` is the height the cutter travels at, in millimetres above the top of
+    the material, which is Z = 0.
 
     `compensate` runs `cam.compensate` over the drawing first, so the paths are those of
     the centre of the cutter; leave it on when the drawing still shows what was drawn,
@@ -184,6 +219,9 @@ def grbl_mill(drawing, safe_z=5.0, compensate=True) -> str:
         lines.append(f"; layer {lay.name}")
         if lay.op == "drill":
             lines += _drill_lines(paths, safe_z, plunge, _param(lay, "depth"))
+        elif lay.op == "vcarve":
+            lines += _vcarve_lines(paths, safe_z, feed, plunge, _param(lay, "angle"),
+                                   _param(lay, "depth"), _param(lay, "tip_d"))
         else:
             lines += _contour_lines(paths, safe_z, feed, plunge, _levels(lay))
     lines += [f"G0 Z{_num(safe_z)}", "M5", "G0 X0 Y0"]

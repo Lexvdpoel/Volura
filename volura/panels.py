@@ -26,7 +26,7 @@ from .icons import icon
 from .model import ROOT
 from .vector2d import (CORNER_LABELS, CORNER_STYLES, DEFAULT_IMAGE_INTERVAL, LASER_OPS,
                        LASER_PARAMS, MILL_OPS, MILL_PARAMS, OP_LABELS, OPS, PARAM_LABELS,
-                       layer_param)
+                       VCARVE_PARAMS, layer_param)
 
 
 def note(text):
@@ -987,6 +987,7 @@ class LayerParamsDialog(QDialog):
         form = QFormLayout(self)
         form.addRow(QLabel(tr("Operation: {op}").format(op=OP_LABELS.get(self.op, self.op))))
         keys = (LASER_PARAMS if self.op in LASER_OPS
+                else VCARVE_PARAMS if self.op == "vcarve"
                 else MILL_PARAMS if self.op in MILL_OPS else ())
         for key, default in keys:
             value = layer_param(layer, key, default)
@@ -1001,6 +1002,13 @@ class LayerParamsDialog(QDialog):
                     w.addItem(CORNER_LABELS[style], style)
                 w.setCurrentIndex(max(0, list(CORNER_STYLES).index(
                     value if value in CORNER_STYLES else "none")))
+            elif key == "angle":
+                w = QDoubleSpinBox()
+                w.setDecimals(1)
+                w.setRange(20.0, 150.0)
+                w.setSingleStep(5.0)
+                w.setSuffix(" °")
+                w.setValue(float(value))
             elif key in ("feed", "plunge"):
                 w = QDoubleSpinBox()
                 w.setDecimals(0)
@@ -1018,7 +1026,8 @@ class LayerParamsDialog(QDialog):
                 w = QDoubleSpinBox()
                 w.setDecimals(3)
                 w.setRange(0.0, 100000.0)
-                w.setSingleStep(0.05 if key in ("kerf", "tool_d", "step_depth", "depth") else 1.0)
+                w.setSingleStep(0.05 if key in ("kerf", "tool_d", "step_depth", "depth",
+                                                "tip_d") else 1.0)
                 w.setSuffix(self.SUFFIX.get(key, " mm"))
                 w.setValue(float(value))
             w.setToolTip(PARAM_LABELS.get(key, key))
@@ -1028,6 +1037,11 @@ class LayerParamsDialog(QDialog):
             self._raster_rows(form)
         if not keys:
             form.addRow(note(tr("This layer is for information only and is not exported.")))
+        elif self.op == "vcarve":
+            form.addRow(note(tr("The V-bit carves the closed shapes: the depth follows the "
+                                "width of the shape, up to the maximum depth, and a flat "
+                                "pocket clears the bottom where the shape is wider than "
+                                "the cone.")))
         elif self.op in MILL_OPS:
             form.addRow(note(tr("The compensation shifts the outline sideways by half the tool "
                                 "diameter. A pocket runs concentric paths with the stepover until "
@@ -1216,7 +1230,10 @@ class LayersPanel(QWidget):
         if lay is None:
             return ""
         n = sum(1 for p in sheet.paths if p.layer == active)
-        if lay.op in MILL_OPS:
+        if lay.op == "vcarve":
+            details = tr("V-bit {angle:g}°, max depth {depth:g} mm").format(
+                angle=layer_param(lay, 'angle'), depth=layer_param(lay, 'depth'))
+        elif lay.op in MILL_OPS:
             details = tr("cutter Ø{tool:g} mm, depth {depth:g} mm").format(
                 tool=layer_param(lay, 'tool_d'), depth=layer_param(lay, 'depth'))
         elif lay.op in LASER_OPS:

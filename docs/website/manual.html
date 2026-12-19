@@ -2452,13 +2452,13 @@ volura</code></pre>
     <p class="where" lang="en">Where: <b>View &gt; Worksheet Layers</b>, and <b>Tools &gt; To Layer</b> for the selection</p>
     <p class="where" lang="nl">Waar: <b>Beeld &gt; Lagen van het werkblad</b>, en <b>Gereedschap &gt; Naar laag</b> voor de selectie</p>
     <ul lang="en">
-      <li><b>Cut</b>, <b>Engrave</b>, <b>Raster</b>, <b>Mill outside</b>, <b>Mill inside</b>, <b>Pocket</b> and <b>Drill</b>.</li>
+      <li><b>Cut</b>, <b>Engrave</b>, <b>Raster</b>, <b>Mill outside</b>, <b>Mill inside</b>, <b>Pocket</b>, <b>Drill</b> and <b>V-carve</b>.</li>
       <li>Per layer the kerf or the tool diameter, so the machine cuts where you drew.</li>
       <li>For a mill the inside corners get a <b>dogbone</b> or a <b>T-bone</b> relief, because a round cutter cannot leave a sharp corner.</li>
       <li>A mill layer also says the <b>feed</b> and the <b>plunge feed</b> in mm/min and the <b>spindle</b> in rpm; see <a href="#milling">Milling from the worksheet</a>.</li>
     </ul>
     <ul lang="nl">
-      <li><b>Snijden</b>, <b>Graveren</b>, <b>Rasteren</b>, <b>Frezen buiten</b>, <b>Frezen binnen</b>, <b>Uitkameren</b> en <b>Boren</b>.</li>
+      <li><b>Snijden</b>, <b>Graveren</b>, <b>Rasteren</b>, <b>Frezen buiten</b>, <b>Frezen binnen</b>, <b>Uitkameren</b>, <b>Boren</b> en <b>V-groeven</b>.</li>
       <li>Per laag de kerf of de gereedschapsdiameter, zodat de machine snijdt waar je tekende.</li>
       <li>Voor een frees krijgen de binnenhoeken een <b>dogbone</b>- of <b>T-bone</b>-uitsparing, want een ronde frees kan geen scherpe hoek achterlaten.</li>
       <li>Een freeslaag zegt ook het <b>voeren</b> en het <b>neerwaarts voeren</b> in mm/min en de <b>spil</b> in toeren; zie <a href="#milling">Frezen vanaf het werkblad</a>.</li>
@@ -3022,16 +3022,18 @@ volura</code></pre>
     <ul lang="en">
       <li><b>Z = 0 is the top of the material</b>, so everything that cuts stands negative. A layer goes down to its <b>depth</b> in steps of its <b>step depth</b>, and the last level lands exactly on the depth even when the step does not divide it. A step of zero mills the depth in one pass.</li>
       <li>The cutter does not come up between two levels of the same closed contour: it goes straight down at the <b>plunge feed</b> and follows the contour again at the <b>feed</b> of the layer.</li>
-      <li><b>The order of the layers</b>: the drilled holes first, then the pockets, then the inside contours and the outside contours last, so a part is freed when everything around it is already milled. Within a layer the inner contours go first and the nearest path is taken next, so the cutter travels as little as possible.</li>
+      <li><b>The order of the layers</b>: the drilled holes first, then the V-carves, then the pockets, then the inside contours and the outside contours last, so a part is freed when everything around it is already milled. Within a layer the inner contours go first and the nearest path is taken next, so the cutter travels as little as possible.</li>
       <li>The <b>Drill</b> layer mills one hole at the centre of every shape on it: rapid above it, down at the plunge feed and straight back up.</li>
+      <li><b>V-carve</b>: a layer set to <b>V-carve</b> carves its closed shapes - text, a logo - with a V-bit, and the depth follows the width of the shape: a narrow stroke stays shallow and a wide one goes as deep as the <b>maximum depth</b> of the layer allows, so the lettering comes out sharp at the surface. The layer settings say the <b>V-bit angle</b> - 60° and 90° are the common bits - and the <b>tip diameter</b> of the flat at the tip. There is no cutter compensation on this layer: the paths are the centre of the bit already. Where the shape is wider than the cone reaches at the maximum depth, a flat pocket clears the bottom, so a wide letter gets a flat floor instead of one long valley.</li>
       <li>Per mill layer the layer settings say the <b>feed</b> and the <b>plunge feed</b> in millimetres per minute and the <b>spindle</b> in revolutions; <b>M3</b> starts the spindle between the layers that want something else, with two seconds to come up to speed.</li>
       <li>The paths are those of the <b>centre of the cutter</b>: with the compensation on, the contours move sideways by the radius of the cutter, a pocket gets its concentric rings and the inside corners their relief. The status bar ends with how long the milling takes.</li>
     </ul>
     <ul lang="nl">
       <li><b>Z = 0 is de bovenkant van het materiaal</b>, dus alles wat snijdt staat negatief. Een laag gaat naar beneden tot haar <b>diepte</b> in stappen van haar <b>stapdiepte</b>, en de laatste stap komt precies op de diepte uit ook als de stap er niet door deelbaar is. Een stap van nul freest de diepte in één gang.</li>
       <li>De frees komt tussen twee stappen van dezelfde gesloten contour niet omhoog: hij gaat direct naar beneden op het <b>neerwaarts voeren</b> en volgt de contour opnieuw op het <b>voeren</b> van de laag.</li>
-      <li><b>De volgorde van de lagen</b>: eerst de geboorde gaten, dan de kamers, dan de binnencontouren en als laatste de buitencontouren, zodat een onderdeel pas losgesneden wordt als er al alles omheen gefreest is. Binnen een laag gaan de binnenste contouren eerst en wordt het dichtstbijzijnde pad als volgende genomen, zodat de frees zo min hoeft te reizen.</li>
+      <li><b>De volgorde van de lagen</b>: eerst de geboorde gaten, dan de V-groeven, dan de kamers, dan de binnencontouren en als laatste de buitencontouren, zodat een onderdeel pas losgesneden wordt als er al alles omheen gefreest is. Binnen een laag gaan de binnenste contouren eerst en wordt het dichtstbijzijnde pad als volgende genomen, zodat de frees zo min hoeft te reizen.</li>
       <li>De laag <b>Boren</b> freest één gat in het midden van elke vorm erop: snel erboven, naar beneden op het neerwaarts voeren en direct weer omhoog.</li>
+      <li><b>V-groeven</b>: een laag op <b>V-groeven</b> freest haar gesloten vormen - tekst, een logo - met een V-frees, en de diepte volgt de breedte van de vorm: een smalle streep blijft ondiep en een brede gaat zo diep als de <b>maximumdiepte</b> van de laag toestaat, dus de letters komen scherp bovenaan uit. De laaginstellingen zeggen de <b>hoek van de V-frees</b> - 60° en 90° zijn de gangbare frezen - en het <b>punt-diameter</b> van het vlakke puntje. Deze laag heeft geen freescompensatie: de paden zijn al het midden van de frees. Waar de vorm breder is dan de kegel bij de maximumdiepte bereikt, ruimt een vlakke kamer de bodem op, zodat een brede letter een vlakke bodem krijgt in plaats van één lang dal.</li>
       <li>Per freeslaag zeggen de laaginstellingen het <b>voeren</b> en het <b>neerwaarts voeren</b> in millimeters per minuut en de <b>spil</b> in toeren; <b>M3</b> start de spil tussen de lagen die iets anders willen, met twee seconden om op toeren te komen.</li>
       <li>De paden zijn die van het <b>midden van de frees</b>: met de compensatie aan schuiven de contouren opzij met de straal van de frees, krijgt een kamer haar concentrische ringen en de binnenhoeken hun uitsparing. De statusbalk eindigt met hoe lang het frezen duurt.</li>
     </ul>

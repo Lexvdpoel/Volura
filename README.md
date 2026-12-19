@@ -961,8 +961,8 @@ gets for free.
 - **Duplicates in a row, a grid or a circle**: copies at a fixed spacing, or spread over an
   arc around the centre of the selection, the origin or a point, turning along or not
 - **SVG and DXF** import and export; place a drawing on a face and extrude it
-- **Operation layers** in the LightBurn colors: cut, engrave, raster, mill outside/inside, pocket and
-  drill, with kerf and tool compensation and dogbones or T-bones
+- **Operation layers** in the LightBurn colors: cut, engrave, raster, mill outside/inside, pocket,
+  drill and V-carve, with kerf and tool compensation and dogbones or T-bones
 - **Sheet size and automatic arrange** (nesting) over one or more sheets
 - **Boxes with finger joints**, on the worksheet or as a 3D preview
 - **Cabinets from sheet material**: a carcass with sides, top, bottom, fixed shelves, an
@@ -1129,6 +1129,10 @@ gets for free.
   outside contours free the part last, so nothing floats under the cutter. Per layer the
   G-code uses the feed, the plunge feed and the revolutions of the spindle you set in the
   layer settings, and the status bar says how long the milling takes
+- **V-carve**: set a layer's operation to *V-carve* and its closed shapes - text, a logo - are
+  carved with a V-bit, the depth following the width of the shape up to the maximum depth, with
+  the V-bit angle and the tip diameter of the bit in the layer settings; where the shape is
+  wider than the cone a flat pocket clears the bottom, so lettering comes out sharp in wood
 - **3D milling of the model**: the *CNC* tab in 3D has *3D Mill Job…* (also File > Export >
   *G-code for a Mill from the Model (.nc)…*), which follows the solids of the model - the
   selected parts when something is selected - with a cutter instead of a contour. The

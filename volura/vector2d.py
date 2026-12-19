@@ -22,15 +22,17 @@ import manifold3d as mf
 from .i18n import tr
 
 # What a layer means to the machine. "none" is for information only.
-OPS = ("cut", "engrave", "raster", "mill_outside", "mill_inside", "pocket", "drill", "none")
+OPS = ("cut", "engrave", "raster", "mill_outside", "mill_inside", "pocket", "drill",
+       "vcarve", "none")
 
 # The names of those operations, as the layers panel shows them.
 OP_LABELS = {"cut": tr("Cut"), "engrave": tr("Engrave"), "raster": tr("Raster"),
              "mill_outside": tr("Mill outside"), "mill_inside": tr("Mill inside"),
-             "pocket": tr("Pocket"), "drill": tr("Drill"), "none": tr("None (do not export)")}
+             "pocket": tr("Pocket"), "drill": tr("Drill"), "vcarve": tr("V-carve"),
+             "none": tr("None (do not export)")}
 
 LASER_OPS = ("cut", "engrave", "raster", "drill")
-MILL_OPS = ("mill_outside", "mill_inside", "pocket")
+MILL_OPS = ("mill_outside", "mill_inside", "pocket", "vcarve")
 
 TOL = 0.01          # default deviation of the flattened curve, in mm
 MAX_DEPTH = 48      # depth of the adaptive refinement
@@ -53,16 +55,23 @@ LASER_PARAMS = (("power", 100.0), ("speed", 20.0), ("passes", 1), ("kerf", DEFAU
 MILL_PARAMS = (("tool_d", DEFAULT_TOOL_D), ("depth", 3.0), ("step_depth", 1.0),
                ("stepover", 50.0), ("corner", "none"),
                ("feed", 800.0), ("plunge", 300.0), ("rpm", 10000))
+# The settings of a V-carve layer: the depth is the maximum, the angle and the tip
+# of the V-bit say how deep the cut goes at the width of the shape.
+VCARVE_PARAMS = (("angle", 60.0), ("depth", 3.0), ("tip_d", 0.0),
+                 ("feed", 600.0), ("plunge", 200.0), ("rpm", 16000))
 PARAM_LABELS = {"power": tr("Power (%)"), "speed": tr("Speed (mm/s)"),
                 "passes": tr("Number of passes"), "kerf": tr("Kerf (mm)"),
                 "tool_d": tr("Cutter diameter (mm)"), "depth": tr("Depth (mm)"),
                 "step_depth": tr("Step depth (mm)"), "stepover": tr("Stepover (%)"),
                 "corner": tr("Corner relief"), "feed": tr("Feed (mm/min)"),
-                "plunge": tr("Plunge feed (mm/min)"), "rpm": tr("Spindle (rpm)")}
+                "plunge": tr("Plunge feed (mm/min)"), "rpm": tr("Spindle (rpm)"),
+                "angle": tr("V-bit angle (°)"), "tip_d": tr("Tip diameter (mm)")}
 
 
 def default_params(op) -> dict:
     """The settings that belong to an operation, with their default values."""
+    if op == "vcarve":
+        return {key: value for key, value in VCARVE_PARAMS}
     if op in MILL_OPS:
         return {key: value for key, value in MILL_PARAMS}
     if op in LASER_OPS:
