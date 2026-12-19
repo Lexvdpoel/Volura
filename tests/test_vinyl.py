@@ -343,7 +343,7 @@ def test_the_other_export_kinds_are_untouched(win, tmp_path):
     assert win.export_sheet("svg", path=svg_path, options=opt) == svg_path
     text = open(svg_path, encoding="utf-8").read()
     assert "IN;" not in text and "<" in text, "SVG is still SVG"
-    assert set(SHEET_EXPORT_KINDS) == {"svg", "dxf", "gcode", "mill", "vinyl"}
+    assert set(SHEET_EXPORT_KINDS) == {"svg", "dxf", "gcode", "mill", "vinyl", "pen"}
 
 
 # ------------------------------------------------------------------ the dialog

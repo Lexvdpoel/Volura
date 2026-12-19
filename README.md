@@ -1199,6 +1199,12 @@ gets for free.
   shapes get an overcut past their start, the holes are cut before the shapes that hold them,
   and a weed box and weeding lines keep the pieces from shifting. Heat-transfer vinyl is cut
   mirrored, which one checkbox does
+- **Pen Plotter**: File > Export > *Pen Plotter (.plt / .gcode)* writes the worksheet for a pen
+  plotter, as HPGL with a pen per layer or as G-code with a servo pen lift. The paths run in the
+  order that keeps the travel short, two paths that touch are drawn without lifting the pen, and
+  *hatch filled shapes* fills the closed shapes with parallel pen strokes at the spacing and
+  angle you choose, a hole of a shape staying empty. The dialog says which pen draws which layer
+  and how much the pen draws and travels
 - **V-carve**: set a layer's operation to *V-carve* and its closed shapes - text, a logo - are
   carved with a V-bit, the depth following the width of the shape up to the maximum depth, with
   the V-bit angle and the tip diameter of the bit in the layer settings; where the shape is

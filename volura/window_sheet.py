@@ -20,9 +20,9 @@ import manifold3d as mf
 import numpy as np
 from PySide6.QtWidgets import QDialog
 
-from . import (background, boxgen, cam, cabinet, clock_face, collisions, dxf, errors, flatpack, fonts,
-               gcode, gcode_mill, gears, inlay, jigsaw, linking, material_test, name_list,
-               nesting, ops, photo_trace, rotary, sheet3d,
+from . import (background, boxgen, cam, cabinet, clock_face, collisions, dxf, errors, flatpack,
+               fonts, gcode, gcode_mill, gears, inlay, jigsaw, linking, material_test, name_list,
+               nesting, ops, pen_plot, photo_trace, rotary, sheet3d,
                sheet_image, sheettools, speaker_bandpass, speaker_bandpass_cab,
                speaker_box, speaker_dialogs, speaker_horn, speaker_hornload,
                speaker_schematic, speaker_top, stencil, svg, tiling, vector_export, vinyl)
@@ -2800,12 +2800,13 @@ class SheetMixin:
     @staticmethod
     def _write_vector(drawing, path, kind, layers, fill_layers=(),
                       s_max=GCODE_S_MAX_DEFAULT, dynamic=True, setup=None,
-                      vinyl_opts=None):
-        """Write one drawing to an SVG, DXF, G-code or HPGL file, with the chosen layers.
+                      vinyl_opts=None, pen_opts=None):
+        """Write one drawing to an SVG, DXF, G-code, HPGL or pen plotter file, with the layers.
 
         `setup` is the rotary of `volura/rotary.py` for a G-code export, or None: the Y of
         the worksheet is then the surface of the object and the machine gets millimetres of
-        Y or degrees of A instead.
+        Y or degrees of A instead. `pen_opts` are the choices of the pen plotter export of
+        `volura/pen_plot.py`, with the format that decides HPGL or G-code.
         """
         if kind == "dxf":
             dxf.write_dxf(drawing, path, layers=layers)
@@ -2821,6 +2822,13 @@ class SheetMixin:
                 fh.write(text)
         elif kind == "vinyl":
             text = vinyl.hpgl(drawing, layers, **(vinyl_opts or {}))
+            with open(path, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(text)
+        elif kind == "pen":
+            opts = dict(pen_opts or {})
+            fmt = str(opts.pop("format", "hpgl"))
+            text = (pen_plot.gcode_pen(drawing, layers, **opts) if fmt == "gcode"
+                    else pen_plot.hpgl_pen(drawing, layers, **opts))
             with open(path, "w", encoding="utf-8", newline="\n") as fh:
                 fh.write(text)
         else:

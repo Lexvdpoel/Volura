@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
 from . import (boxgen, cabinet, clock_face, flatpack, fonts, inlay, jigsaw, material_test,
-               name_list, nesting, rotary, stencil, theme, tiling, vector_export)
+               name_list, nesting, pen_plot, rotary, stencil, theme, tiling, vector_export)
 from .i18n import tr, trn
 from .panels import note, swatch
 from .settings import qsettings
@@ -168,13 +168,16 @@ class VectorExportDialog(QDialog):
 
 
 #: what the worksheet can be written as, and the file filter of each of those kinds
-SHEET_EXPORT_KINDS = ("svg", "dxf", "gcode", "mill", "vinyl")
+SHEET_EXPORT_KINDS = ("svg", "dxf", "gcode", "mill", "vinyl", "pen")
 EXPORT_FILTERS = {"svg": "SVG (*.svg)", "dxf": "DXF (*.dxf)",
                   "gcode": "G-code (*.gcode *.nc *.gc)",
                   "mill": "G-code for a mill (*.nc *.gcode *.gc)",
-                  "vinyl": "HPGL for a vinyl cutter (*.plt *.hpgl)"}
-#: the extension every kind is written with: a mill usually wants .nc
-EXPORT_EXT = {"svg": "svg", "dxf": "dxf", "gcode": "gcode", "mill": "nc", "vinyl": "plt"}
+                  "vinyl": "HPGL for a vinyl cutter (*.plt *.hpgl)",
+                  "pen": "Pen plotter (*.plt *.gcode)"}
+#: the extension every kind is written with: a mill usually wants .nc, a pen plotter the
+#: one of its format (see `pen_export_ext`)
+EXPORT_EXT = {"svg": "svg", "dxf": "dxf", "gcode": "gcode", "mill": "nc", "vinyl": "plt",
+              "pen": "plt"}
 #: the S word maximum and M4 of the G-code export: keys of the machine, not of the drawing
 GCODE_S_MAX_KEY = "gcode_s_max"
 GCODE_DYNAMIC_KEY = "gcode_dynamic"
@@ -199,12 +202,26 @@ VINYL_WEED_BOX_KEY = "vinyl_weed_box"
 VINYL_WEED_MARGIN_KEY = "vinyl_weed_margin"
 VINYL_WEED_LINES_KEY = "vinyl_weed_lines"
 VINYL_MIRROR_KEY = "vinyl_mirror"
+#: the choices of the pen plotter export, remembered like those of the vinyl cutter
+PEN_FORMAT_KEY = "pen_format"
+PEN_UP_KEY = "pen_up"
+PEN_DOWN_KEY = "pen_down"
+PEN_FEED_KEY = "pen_feed"
+PEN_DWELL_KEY = "pen_dwell"
+PEN_HATCH_KEY = "pen_hatch"
+PEN_SPACING_KEY = "pen_spacing"
+PEN_ANGLE_KEY = "pen_angle"
 
 
 def sheet_export_kind(kind) -> str:
-    """The kind of a worksheet export: "svg", "dxf", "gcode", "mill" or "vinyl"; else SVG."""
+    """The kind of a worksheet export: "svg", "dxf", "gcode", "mill", "vinyl" or "pen"; else SVG."""
     kind = str(kind).lower()
     return kind if kind in SHEET_EXPORT_KINDS else "svg"
+
+
+def pen_export_ext(fmt) -> str:
+    """The extension of a pen plotter export: HPGL is .plt, G-code .gcode."""
+    return "gcode" if str(fmt).lower() == "gcode" else "plt"
 
 
 def gcode_export_defaults() -> dict:
@@ -268,6 +285,20 @@ def vinyl_export_defaults() -> dict:
             "mirror": q.value(VINYL_MIRROR_KEY, False) in (True, "true", "1", 1)}
 
 
+def pen_export_defaults() -> dict:
+    """The pen plotter choices of the last export, as the dialog starts them."""
+    q = qsettings()
+    return {"format": _remembered_choice(PEN_FORMAT_KEY, ("hpgl", "gcode"), "hpgl"),
+            "up": str(q.value(PEN_UP_KEY, pen_plot.PEN_UP)),
+            "down": str(q.value(PEN_DOWN_KEY, pen_plot.PEN_DOWN)),
+            "feed": _remembered(PEN_FEED_KEY, 1.0, 100000.0, pen_plot.FEED),
+            "dwell": _remembered(PEN_DWELL_KEY, 0.0, 10.0, pen_plot.DWELL),
+            "hatch": q.value(PEN_HATCH_KEY, False) in (True, "true", "1", 1),
+            "spacing": _remembered(PEN_SPACING_KEY, pen_plot.MIN_SPACING, pen_plot.MAX_SPACING,
+                                   1.0),
+            "angle": _remembered(PEN_ANGLE_KEY, 0.0, 180.0, 45.0)}
+
+
 class SheetExportDialog(QDialog):
     """The "Export for Laser/Mill" dialog: which layers may go and which compensation.
 
@@ -288,6 +319,11 @@ class SheetExportDialog(QDialog):
     For a vinyl cutter it asks about the drag knife instead: the blade offset, the swivel
     angle, the overcut, the weed box and the weeding lines, and whether the job is cut
     mirrored for heat-transfer vinyl. Those come back next time too.
+
+    For a pen plotter it asks what the machine draws with: HPGL with a pen per layer or G-code
+    with a servo pen lift, the words that lift and press that pen, the feed and the dwell, and
+    whether the closed shapes are hatched. The layers that draw get their pen in the order of
+    the list, and the dialog says how much the pen draws and how far it travels.
     """
 
     def __init__(self, win, kind="svg"):
@@ -318,6 +354,9 @@ class SheetExportDialog(QDialog):
         self.vinyl_offset = self.vinyl_swivel = self.vinyl_overcut = None
         self.vinyl_weed = self.vinyl_weed_margin = None
         self.vinyl_weed_lines = self.vinyl_mirror = None
+        self.pen_format = self.pen_up = self.pen_down = None
+        self.pen_feed = self.pen_dwell = self.pen_hatch = None
+        self.pen_spacing = self.pen_angle = self.pen_info = None
         if self.kind == "gcode":
             power = QHBoxLayout()
             power.addWidget(QLabel(tr("Max power (S)")))
@@ -393,6 +432,71 @@ class SheetExportDialog(QDialog):
             self.vinyl_mirror.setChecked(bool(defaults["mirror"]))
             knife.addRow("", self.vinyl_mirror)
             lay.addLayout(knife)
+        if self.kind == "pen":
+            defaults = pen_export_defaults()
+            pen = QFormLayout()
+            pen.setLabelAlignment(Qt.AlignRight)
+            self.pen_format = QComboBox()
+            self.pen_format.addItem(tr("HPGL"), "hpgl")
+            self.pen_format.addItem(tr("G-code"), "gcode")
+            self.pen_format.setToolTip(tr("HPGL for a classic plotter with eight pens, G-code "
+                                          "for a pen on a servo"))
+            self.pen_format.setCurrentIndex([self.pen_format.itemData(i)
+                                             for i in range(self.pen_format.count())]
+                                            .index(defaults["format"]))
+            self.pen_format.currentIndexChanged.connect(self._pen_changed)
+            pen.addRow(tr("Format"), self.pen_format)
+            self.pen_up = QLineEdit(defaults["up"])
+            self.pen_up.setToolTip(tr("The word that lifts the pen, before every rapid move"))
+            pen.addRow(tr("Pen up"), self.pen_up)
+            self.pen_down = QLineEdit(defaults["down"])
+            self.pen_down.setToolTip(tr("The word that puts the pen down, before every draw"))
+            pen.addRow(tr("Pen down"), self.pen_down)
+            self.pen_feed = QDoubleSpinBox()
+            self.pen_feed.setRange(1.0, 100000.0)
+            self.pen_feed.setSuffix(" mm/min")
+            self.pen_feed.setToolTip(tr("How fast the pen draws"))
+            self.pen_feed.setValue(defaults["feed"])
+            pen.addRow(tr("Feed"), self.pen_feed)
+            self.pen_dwell = QDoubleSpinBox()
+            self.pen_dwell.setRange(0.0, 10.0)
+            self.pen_dwell.setSingleStep(0.05)
+            self.pen_dwell.setDecimals(2)
+            self.pen_dwell.setSuffix(" s")
+            self.pen_dwell.setToolTip(tr("How long the pen waits after it is down, so the ink "
+                                         "reaches the paper"))
+            self.pen_dwell.setValue(defaults["dwell"])
+            pen.addRow(tr("Dwell"), self.pen_dwell)
+            lay.addLayout(pen)
+            self.pen_hatch = QCheckBox(tr("Hatch filled shapes"))
+            self.pen_hatch.setToolTip(tr("Fill the closed shapes with parallel pen strokes; a "
+                                         "hole of a shape stays empty"))
+            self.pen_spacing = QDoubleSpinBox()
+            self.pen_spacing.setRange(pen_plot.MIN_SPACING, pen_plot.MAX_SPACING)
+            self.pen_spacing.setSingleStep(0.1)
+            self.pen_spacing.setDecimals(2)
+            self.pen_spacing.setSuffix(" mm")
+            self.pen_spacing.setToolTip(tr("The distance between the hatch lines"))
+            self.pen_spacing.setValue(defaults["spacing"])
+            self.pen_angle = QSpinBox()
+            self.pen_angle.setRange(0, 180)
+            self.pen_angle.setSuffix(" °")
+            self.pen_angle.setToolTip(tr("The direction of the hatch lines over X"))
+            self.pen_angle.setValue(int(defaults["angle"]))
+            self.pen_hatch.toggled.connect(self.pen_spacing.setEnabled)
+            self.pen_hatch.toggled.connect(self.pen_angle.setEnabled)
+            self.pen_hatch.setChecked(bool(defaults["hatch"]))
+            self.pen_spacing.setEnabled(self.pen_hatch.isChecked())
+            self.pen_angle.setEnabled(self.pen_hatch.isChecked())
+            hatch_row = QHBoxLayout()
+            hatch_row.addWidget(self.pen_hatch)
+            hatch_row.addWidget(self.pen_spacing)
+            hatch_row.addWidget(self.pen_angle)
+            hatch_row.addStretch(1)
+            lay.addLayout(hatch_row)
+            self.pen_info = QLabel("")
+            self.pen_info.setWordWrap(True)
+            lay.addWidget(self.pen_info)
         self.warning = QLabel("")
         self.warning.setWordWrap(True)
         self.warning.setStyleSheet(f"color: {theme.color('invalid')};")
@@ -516,12 +620,47 @@ class SheetExportDialog(QDialog):
         warnings = rotary.check(bounds, setup)
         return text if not warnings else text + "\n" + "\n".join(warnings)
 
+    def _checked(self) -> list:
+        """The names of the layers that are checked in the list, in the order of the list."""
+        return [str(self.list.item(i).data(Qt.UserRole)) for i in range(self.list.count())
+                if self.list.item(i).checkState() == Qt.Checked]
+
+    def _pen_changed(self, *_):
+        """The fields the format needs, and what the pen will draw and how far it travels."""
+        if self.pen_format is None:
+            return
+        gcode = self.pen_format.currentData() == "gcode"
+        for widget in (self.pen_up, self.pen_down, self.pen_feed, self.pen_dwell):
+            widget.setEnabled(gcode)
+        self.per_layer.setToolTip(tr("Every layer gets its own file: name_layername.{ext}")
+                                  .format(ext=pen_export_ext(self.pen_format.currentData())))
+        if self.pen_info is not None:
+            self.pen_info.setText(self._pen_text())
+
+    def _pen_text(self) -> str:
+        """The pen of every chosen layer that draws and how much the pen draws and travels."""
+        drawing = self.preview.drawing
+        paths = list(getattr(drawing, "paths", None) or ())
+        names = [n for n in self._checked()
+                 if any(p.layer == n and len(np.asarray(p.pts, dtype=float)) >= 2 for p in paths)]
+        parts = []
+        if self.pen_format is not None and self.pen_format.currentData() == "hpgl":
+            parts.append(", ".join(tr("Pen {n}: {layer}").format(n=n, layer=name)
+                                   for n, name in enumerate(names, start=1)))
+        hatch = names if self.pen_hatch.isChecked() else ()
+        try:
+            draw, travel = pen_plot.job_lengths(drawing, names, hatch,
+                                                float(self.pen_spacing.value()),
+                                                float(self.pen_angle.value()))
+        except Exception:                       # the numbers must never break a dialog
+            draw = travel = 0.0
+        loc = QLocale()
+        parts.append(tr("Drawing {d} mm, travel {t} mm").format(d=loc.toString(float(draw)),
+                                                                t=loc.toString(float(travel))))
+        return "\n".join(parts)
+
     def options(self) -> dict:
-        names = []
-        for i in range(self.list.count()):
-            it = self.list.item(i)
-            if it.checkState() == Qt.Checked:
-                names.append(str(it.data(Qt.UserRole)))
+        names = self._checked()
         out = {"layers": names, "compensate": self.compensate.isChecked(),
                "per_layer": self.per_layer.isChecked(), "per_sheet": self.per_sheet.isChecked()}
         if self.kind == "gcode":
@@ -536,6 +675,15 @@ class SheetExportDialog(QDialog):
                                   if self.vinyl_weed.isChecked() else None)
             out["weed_lines"] = self.vinyl_weed_lines.isChecked()
             out["mirror"] = self.vinyl_mirror.isChecked()
+        if self.kind == "pen":
+            out["format"] = str(self.pen_format.currentData())
+            out["up"] = self.pen_up.text()
+            out["down"] = self.pen_down.text()
+            out["feed"] = float(self.pen_feed.value())
+            out["dwell"] = float(self.pen_dwell.value())
+            out["hatch"] = self.pen_hatch.isChecked()
+            out["spacing"] = float(self.pen_spacing.value())
+            out["angle"] = float(self.pen_angle.value())
         return out
 
     def accept(self):
@@ -560,6 +708,17 @@ class SheetExportDialog(QDialog):
             q.setValue(VINYL_WEED_LINES_KEY, bool(self.vinyl_weed_lines.isChecked()))
             q.setValue(VINYL_MIRROR_KEY, bool(self.vinyl_mirror.isChecked()))
             q.sync()
+        if self.kind == "pen":
+            q = qsettings()
+            q.setValue(PEN_FORMAT_KEY, str(self.pen_format.currentData()))
+            q.setValue(PEN_UP_KEY, self.pen_up.text())
+            q.setValue(PEN_DOWN_KEY, self.pen_down.text())
+            q.setValue(PEN_FEED_KEY, float(self.pen_feed.value()))
+            q.setValue(PEN_DWELL_KEY, float(self.pen_dwell.value()))
+            q.setValue(PEN_HATCH_KEY, bool(self.pen_hatch.isChecked()))
+            q.setValue(PEN_SPACING_KEY, float(self.pen_spacing.value()))
+            q.setValue(PEN_ANGLE_KEY, float(self.pen_angle.value()))
+            q.sync()
         super().accept()
 
     def refresh(self, *_):
@@ -570,6 +729,7 @@ class SheetExportDialog(QDialog):
         except Exception:                       # the preview must never break a dialog
             self.preview.set_drawing(None)
         self._rotary_changed()
+        self._pen_changed()
         try:
             n = len(nesting.outside_paths(self.win.doc.sheet))
         except Exception:
