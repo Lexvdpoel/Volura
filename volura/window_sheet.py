@@ -3,9 +3,9 @@
 Step 1 of splitting `volura/app.py`: the methods that work on the drawing of the
 worksheet moved here verbatim, into a plain mixin that `MainWindow` inherits. The sheet
 and the nesting, the box with finger joints, the living hinge, the vent pattern, the fit
-test and the spur gear sheet, the holding tabs and the round and dogbone corners, the
-exports for laser and mill and as 2D vector, putting 3D on the worksheet and the live
-links between the two sides.
+test and the spur gear sheet, the material test, the holding tabs and the round and
+dogbone corners, the exports for laser and mill and as 2D vector, putting 3D on the
+worksheet and the live links between the two sides.
 
 The methods that ask something with a message box, a file dialog or an input dialog stay
 in `volura/app.py`, together with the actions that call all of this; the window still
@@ -21,8 +21,8 @@ import numpy as np
 from PySide6.QtWidgets import QDialog
 
 from . import (background, boxgen, cam, cabinet, collisions, dxf, errors, flatpack, fonts,
-               gcode, gcode_mill, gears, inlay, jigsaw, linking, nesting, ops, photo_trace,
-               rotary, sheet3d,
+               gcode, gcode_mill, gears, inlay, jigsaw, linking, material_test, nesting, ops,
+               photo_trace, rotary, sheet3d,
                sheet_image, sheettools, speaker_bandpass, speaker_bandpass_cab,
                speaker_box, speaker_dialogs, speaker_horn, speaker_hornload,
                speaker_schematic, speaker_top, stencil, svg, tiling, vector_export)
@@ -35,6 +35,7 @@ from .part_dialogs import SpurGearDialog
 from .sheet_dialogs import (AutoArrangeDialog, BoxJointDialog, CabinetDialog, DogboneCornersDialog,
                             FitTestDialog, FlatPackJointDialog, GCODE_S_MAX_DEFAULT,
                             HoldingTabsDialog, InlayDialog, JigsawDialog, LivingHingeDialog,
+                            MaterialTestDialog,
                             RoundCornersDialog, SheetExportDialog, SheetSettingsDialog,
                             StencilDialog, TilingDialog, VectorExportDialog, VentPatternDialog)
 from .sheettools import joined_paths
@@ -1109,6 +1110,68 @@ class SheetMixin:
         self.sheet_view._refresh_outside(announce=False)
         self.hint.setText(tr("Cut it and use the slot that holds the sheet best: its offset "
                              "goes into the kerf or the finger width."))
+        return added
+
+    # ------------------------------------------------------------ material test
+    def material_test_dialog(self):
+        """Laser and Mill > Material Test…: a grid of squares, one per power and speed."""
+        dlg = MaterialTestDialog(self)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        self.settings.material_test_kind = str(options["kind"])
+        self.settings.material_test_power_from = float(options["power_from"])
+        self.settings.material_test_power_to = float(options["power_to"])
+        self.settings.material_test_speed_from = float(options["speed_from"])
+        self.settings.material_test_speed_to = float(options["speed_to"])
+        self.settings.material_test_cols = int(options["cols"])
+        self.settings.material_test_rows = int(options["rows"])
+        self.settings.material_test_cell = float(options["cell"])
+        self.settings.material_test_gap = float(options["gap"])
+        self.settings.material_test_passes = int(options["passes"])
+        self.settings.save()
+        made = self.make_material_test_sheet(options)
+        self.setFocus()
+        return made
+
+    def make_material_test_sheet(self, options):
+        """The grid beside what is already on the worksheet: one undo step, layers and paths.
+
+        Like the fit test it is not nested on the sheets: it takes the free place to the
+        right of the drawing, one gap further on, with its labels.
+
+        A square whose layer is already on the worksheet - a test that ran before - reuses
+        that layer and gets the power, the speed and the passes of this one, so a second run
+        does not leave a second grid of layers behind.
+        """
+        self.set_mode("2d")
+        sheet = self.doc.sheet
+        try:
+            made = material_test.of(options)
+            drawing = material_test.test_drawing(made)
+        except Exception as e:                      # the generator must never crash
+            return self._box_failure(e, "the material test",
+                                     tr("The material test failed: {error}"))
+        b = sheet.bounds()
+        if b is not None:
+            dx = float(b[2]) + max(0.0, float(sheet.sheet_gap or 0.0))
+            drawing = drawing.transformed(np.array([[1.0, 0.0, dx], [0.0, 1.0, float(b[1])],
+                                                    [0.0, 0.0, 1.0]]))
+        had = set(sheet.layers)
+        self.doc.checkpoint()
+        added = sheet.merge(drawing)
+        for name, op, params in made["layers"]:
+            lay = sheet.layers.get(name)
+            if lay is not None and name in had:     # the layer was already there
+                lay.op = op
+                lay.params.update(params)
+        self.doc.notify()
+        self.sheet_view.set_selection(added)
+        self.sheet_view.zoom_extents()
+        self.sheet_view._refresh_outside(announce=False)
+        self.hint.setText(tr("Burn it on a scrap, pick the best square, and set that power and "
+                             "speed on your own layer."))
         return added
 
     # ------------------------------------------------------------ spur gear

@@ -2,9 +2,9 @@
 
 The vector export of the 3D model and the export for laser and mill, the size of the
 sheet, the auto arrange, and the dialogs of the Laser and Mill menu: the box with finger
-joints, the living hinge, the vent pattern, the fit test, the jigsaw puzzle, holding tabs,
-splitting into tiles, the stencil, round and dogbone corners and the job estimate.
-`volura/app.py` builds the actions that open them.
+joints, the living hinge, the vent pattern, the fit test, the material test, the jigsaw
+puzzle, holding tabs, splitting into tiles, the stencil, round and dogbone corners and the
+job estimate. `volura/app.py` builds the actions that open them.
 """
 from __future__ import annotations
 
@@ -19,8 +19,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
                                QListWidgetItem, QPushButton, QRadioButton, QSizePolicy, QSpinBox,
                                QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
-from . import (boxgen, cabinet, flatpack, inlay, jigsaw, nesting, rotary, stencil, theme,
-               tiling, vector_export)
+from . import (boxgen, cabinet, flatpack, inlay, jigsaw, material_test, nesting, rotary,
+               stencil, theme, tiling, vector_export)
 from .i18n import tr, trn
 from .panels import note, swatch
 from .settings import qsettings
@@ -1170,6 +1170,133 @@ class FitTestDialog(QDialog):
     def options(self) -> dict:
         return {"t": round(self.t.value(), 6), "first": round(self.first.value(), 6),
                 "step": round(self.step.value(), 6), "count": int(self.count.value())}
+
+
+class MaterialTestDialog(QDialog):
+    """The "Material Test…" dialog: a grid of squares, one per power and speed.
+
+    What power and what speed a material takes depends on the material, on the laser and on
+    the lens, and the only honest answer is a test on a scrap of that material: so Volura
+    lays a grid of squares over the range you ask for, the power rising from left to right
+    and the speed from bottom to top, every square on a layer of its own. The dialog shows
+    how many squares that is, how big the grid comes out and roughly how long it burns, and
+    it starts where the user left it (Settings) and remembers the new values.
+    """
+
+    def __init__(self, win):
+        super().__init__(win)
+        s = win.settings
+        self.setWindowTitle(tr("Material Test"))
+        lay = QFormLayout(self)
+
+        def percent(value):
+            sp = QDoubleSpinBox()
+            sp.setRange(0.0, 100.0)
+            sp.setDecimals(1)
+            sp.setSingleStep(5.0)
+            sp.setSuffix(" %")
+            sp.setValue(float(value))
+            return sp
+
+        def millimetres(lo, hi, value, step):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(2)
+            sp.setSingleStep(step)
+            sp.setSuffix(" mm")
+            sp.setValue(float(value))
+            return sp
+
+        def per_second(value):
+            sp = QDoubleSpinBox()
+            sp.setRange(0.1, 1000.0)
+            sp.setDecimals(1)
+            sp.setSingleStep(5.0)
+            sp.setSuffix(" mm/s")
+            sp.setValue(float(value))
+            return sp
+
+        def count(value):
+            sp = QSpinBox()
+            sp.setRange(2, material_test.MAX_CELLS)
+            sp.setValue(int(value))
+            return sp
+
+        self.kind = QComboBox()
+        self.kind.addItem(tr("Engrave (filled squares)"), "engrave")
+        self.kind.addItem(tr("Cut (outlines)"), "cut")
+        self.kind.setCurrentIndex(1 if str(s.material_test_kind) == "cut" else 0)
+        self.kind.setToolTip(tr("Filled squares show how dark a fill burns; outlines show "
+                                "whether the beam cuts through"))
+        self.power_from = percent(s.material_test_power_from)
+        self.power_from.setToolTip(tr("Power of the squares on the left"))
+        self.power_to = percent(s.material_test_power_to)
+        self.power_to.setToolTip(tr("Power of the squares on the right"))
+        self.speed_from = per_second(s.material_test_speed_from)
+        self.speed_from.setToolTip(tr("Speed of the squares at the bottom"))
+        self.speed_to = per_second(s.material_test_speed_to)
+        self.speed_to.setToolTip(tr("Speed of the squares at the top"))
+        self.cols = count(s.material_test_cols)
+        self.cols.setToolTip(tr("Columns of squares: the power rises from left to right"))
+        self.rows = count(s.material_test_rows)
+        self.rows.setToolTip(tr("Rows of squares: the speed rises from bottom to top"))
+        self.cell = millimetres(material_test.MIN_CELL, 200.0, s.material_test_cell, 1.0)
+        self.cell.setToolTip(tr("Width of one square"))
+        self.gap = millimetres(0.0, 50.0, s.material_test_gap, 0.5)
+        self.gap.setToolTip(tr("Space between two squares"))
+        self.passes = QSpinBox()
+        self.passes.setRange(1, 10)
+        self.passes.setValue(int(s.material_test_passes))
+        self.passes.setToolTip(tr("How often the beam runs over every square"))
+        self.note = QLabel()
+        self.note.setToolTip(tr("How big the grid is and how long the run takes"))
+
+        for widget in (self.power_from, self.power_to, self.speed_from, self.speed_to,
+                       self.cols, self.rows, self.cell, self.gap, self.passes):
+            widget.valueChanged.connect(self.refresh)
+        self.kind.currentIndexChanged.connect(self.refresh)
+
+        lay.addRow(tr("Kind"), self.kind)
+        lay.addRow(tr("Power from"), self.power_from)
+        lay.addRow(tr("Power to"), self.power_to)
+        lay.addRow(tr("Speed from"), self.speed_from)
+        lay.addRow(tr("Speed to"), self.speed_to)
+        lay.addRow(tr("Columns"), self.cols)
+        lay.addRow(tr("Rows"), self.rows)
+        lay.addRow(tr("Square size"), self.cell)
+        lay.addRow(tr("Gap"), self.gap)
+        lay.addRow(tr("Passes"), self.passes)
+        lay.addRow("", self.note)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        lay.addRow(bb)
+        self.refresh()
+
+    def options(self) -> dict:
+        return {"kind": str(self.kind.currentData()),
+                "power_from": round(self.power_from.value(), 3),
+                "power_to": round(self.power_to.value(), 3),
+                "speed_from": round(self.speed_from.value(), 3),
+                "speed_to": round(self.speed_to.value(), 3),
+                "cols": int(self.cols.value()), "rows": int(self.rows.value()),
+                "cell": round(self.cell.value(), 3), "gap": round(self.gap.value(), 3),
+                "passes": int(self.passes.value())}
+
+    def refresh(self, *_):
+        """How many squares, how big the grid and how long it burns, as the fields stand."""
+        try:
+            made = material_test.of(self.options())
+            drawing = material_test.test_drawing(made)
+        except ValueError as e:                 # a field the test does not take: say so
+            self.note.setText(str(e))
+            return
+        box = drawing.bounds()
+        loc = QLocale()                         # 49,5 in Dutch, like the spin boxes
+        self.note.setText(tr("{n} squares, {w} × {h} mm, about {t} to burn").format(
+            n=len(made["cells"]), w=loc.toString(box[2] - box[0], "f", 1),
+            h=loc.toString(box[3] - box[1], "f", 1),
+            t=fmt_time(material_test.burn_seconds(drawing))))
 
 
 class JigsawPreview(QWidget):

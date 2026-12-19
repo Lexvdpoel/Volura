@@ -37,7 +37,7 @@ from . import (__version__, background, bag_clip, ball_joint, battery_holder, be
                hex_key_holder, hinge, hinge_place, hose_adapter, hose_clamp, i18n, joints,
                jigsaw,
                keyschemes, knob, label_plate, lamp_shade, lattice, linking, lithophane, loft,
-               soap_dish, screw_jar, snap_fit,
+               material_test, soap_dish, screw_jar, snap_fit,
                nesting, ops, part_favourites, pegboard, pen_cup, phone_stand, planetary,
                photo_trace, plant_label, plant_pot, pulley,
                qr,
@@ -737,6 +737,54 @@ class Settings:
         except (TypeError, ValueError):
             self.jigsaw_seed = 1
         self.jigsaw_seed = max(1, min(999999, self.jigsaw_seed))
+        self.material_test_kind = str(self.q.value("material_test_kind", "engrave"))
+        self.material_test_kind = (self.material_test_kind
+                                   if self.material_test_kind in ("engrave", "cut") else "engrave")
+        try:
+            self.material_test_power_from = float(self.q.value("material_test_power_from", 10.0))
+        except (TypeError, ValueError):
+            self.material_test_power_from = 10.0
+        self.material_test_power_from = max(0.0, min(100.0, self.material_test_power_from))
+        try:
+            self.material_test_power_to = float(self.q.value("material_test_power_to", 100.0))
+        except (TypeError, ValueError):
+            self.material_test_power_to = 100.0
+        self.material_test_power_to = max(0.0, min(100.0, self.material_test_power_to))
+        try:
+            self.material_test_speed_from = float(self.q.value("material_test_speed_from", 5.0))
+        except (TypeError, ValueError):
+            self.material_test_speed_from = 5.0
+        self.material_test_speed_from = max(0.1, min(1000.0, self.material_test_speed_from))
+        try:
+            self.material_test_speed_to = float(self.q.value("material_test_speed_to", 50.0))
+        except (TypeError, ValueError):
+            self.material_test_speed_to = 50.0
+        self.material_test_speed_to = max(0.1, min(1000.0, self.material_test_speed_to))
+        try:
+            self.material_test_cols = int(float(self.q.value("material_test_cols", 5)))
+        except (TypeError, ValueError):
+            self.material_test_cols = 5
+        self.material_test_cols = max(2, min(material_test.MAX_CELLS, self.material_test_cols))
+        try:
+            self.material_test_rows = int(float(self.q.value("material_test_rows", 5)))
+        except (TypeError, ValueError):
+            self.material_test_rows = 5
+        self.material_test_rows = max(2, min(material_test.MAX_CELLS, self.material_test_rows))
+        try:
+            self.material_test_cell = float(self.q.value("material_test_cell", 10.0))
+        except (TypeError, ValueError):
+            self.material_test_cell = 10.0
+        self.material_test_cell = max(material_test.MIN_CELL, min(200.0, self.material_test_cell))
+        try:
+            self.material_test_gap = float(self.q.value("material_test_gap", 3.0))
+        except (TypeError, ValueError):
+            self.material_test_gap = 3.0
+        self.material_test_gap = max(0.0, min(50.0, self.material_test_gap))
+        try:
+            self.material_test_passes = int(float(self.q.value("material_test_passes", 1)))
+        except (TypeError, ValueError):
+            self.material_test_passes = 1
+        self.material_test_passes = max(1, min(10, self.material_test_passes))
         try:
             self.gear_teeth = int(float(self.q.value("gear_teeth", 20)))
         except (TypeError, ValueError):
@@ -2558,6 +2606,16 @@ class Settings:
         self.q.setValue("jigsaw_knob", self.jigsaw_knob)
         self.q.setValue("jigsaw_jitter", self.jigsaw_jitter)
         self.q.setValue("jigsaw_seed", self.jigsaw_seed)
+        self.q.setValue("material_test_kind", self.material_test_kind)
+        self.q.setValue("material_test_power_from", self.material_test_power_from)
+        self.q.setValue("material_test_power_to", self.material_test_power_to)
+        self.q.setValue("material_test_speed_from", self.material_test_speed_from)
+        self.q.setValue("material_test_speed_to", self.material_test_speed_to)
+        self.q.setValue("material_test_cols", self.material_test_cols)
+        self.q.setValue("material_test_rows", self.material_test_rows)
+        self.q.setValue("material_test_cell", self.material_test_cell)
+        self.q.setValue("material_test_gap", self.material_test_gap)
+        self.q.setValue("material_test_passes", self.material_test_passes)
         self.q.setValue("gear_teeth", self.gear_teeth)
         self.q.setValue("gear_module", self.gear_module)
         self.q.setValue("gear_angle", self.gear_angle)
@@ -4131,6 +4189,12 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                           tr("The cut lines of a jigsaw puzzle with knob-and-socket edges, over "
                              "a rectangle or over a selected shape, for a photo engraved on "
                              "plywood"))
+        # ---- material test
+        self.a_material_test = A(tr("Material Test…"),
+                                 lambda checked=False: self.material_test_dialog(), None,
+                                 "material_test", False,
+                                 tr("A grid of squares, every one burned with its own power and "
+                                    "speed, to find out what a material takes"))
         # ---- bearing block
         self.a_bearing_block = A(tr("Bearing Block…"),
                                  lambda checked=False: self.bearing_block_dialog(), None,
@@ -4775,7 +4839,7 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
         only("2d", m)
         self.laser_menu = m
         self.fill(m, (self.a_sheet_plaat, self.a_sheet_nest, None,
-                      self.a_fit_test, self.a_jigsaw, None,
+                      self.a_fit_test, self.a_jigsaw, self.a_material_test, None,
                       self.a_holding_tabs, self.a_flatpack, self.a_split_tiles, self.a_stencil,
                       self.a_dogbone_corners,
                       self.a_make_inlay, None,

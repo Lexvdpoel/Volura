@@ -345,6 +345,18 @@ SVG = {
               f'A2.1 2.1 0 0 0 3.4 14 L3 14 Z" fill="#e8c897" {S(w=1.3)}/>'
               f'<path d="M13 3 L21 3 L21 14 L17.6 14 A2.1 2.1 0 0 1 13.4 14 L13 14 L13 10.6 '
               f'A2.1 2.1 0 0 0 13 6.4 Z" fill="#cfe0f5" {S(w=1.3)}/>',
+    # material test: a card of squares, the fill burning more the further right and up it lies
+    "material_test": f'<rect x="2.5" y="2.5" width="19" height="19" rx="1.5" fill="#eef2f7" '
+                     f'{S(w=1.3)}/>'
+                     f'<rect x="15" y="4.5" width="4.5" height="4.5" fill="#5a3a17" {S(w=0.9)}/>'
+                     f'<rect x="9.8" y="4.5" width="4.5" height="4.5" fill="#8f6634" {S(w=0.9)}/>'
+                     f'<rect x="4.6" y="4.5" width="4.5" height="4.5" fill="#b98c52" {S(w=0.9)}/>'
+                     f'<rect x="15" y="9.7" width="4.5" height="4.5" fill="#8f6634" {S(w=0.9)}/>'
+                     f'<rect x="9.8" y="9.7" width="4.5" height="4.5" fill="#b98c52" {S(w=0.9)}/>'
+                     f'<rect x="4.6" y="9.7" width="4.5" height="4.5" fill="#d9b98a" {S(w=0.9)}/>'
+                     f'<rect x="15" y="14.9" width="4.5" height="4.5" fill="#b98c52" {S(w=0.9)}/>'
+                     f'<rect x="9.8" y="14.9" width="4.5" height="4.5" fill="#d9b98a" {S(w=0.9)}/>'
+                     f'<rect x="4.6" y="14.9" width="4.5" height="4.5" fill="#f0dfc0" {S(w=0.9)}/>',
     # bearing block: a pillow block seen from the front, a ring on a web over a base with two bolts
     "bearing_block": f'<rect x="8.5" y="10" width="7" height="8" fill="#cfe0f5" {S()}/>'
                      f'<circle cx="12" cy="10.5" r="6.4" fill="#cfe0f5" {S()}/>'
