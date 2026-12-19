@@ -372,3 +372,13 @@ def test_the_preview_draws_the_face(win):
     dlg.preview.set_face(None)
     QCoreApplication.processEvents()      # an empty face says "no cut lines", no crash
     dlg.close()
+
+def test_the_keyhole_never_cuts_through_a_numeral():
+    for kind in ("roman", "arabic"):
+        face = clock_face.clock_face(numerals=kind, keyhole=True)
+        hanger = face["cut"][-1]
+        lo, hi = hanger.min(axis=0), hanger.max(axis=0)
+        for _loops, box in clock_face.numeral_placements(200, kind, None, None, None, False,
+                                                         False):
+            assert not clock_face._boxes_overlap((lo[0], lo[1], hi[0], hi[1]), box), kind
+        assert lo[1] > 7.5 / 2, "and it stays clear of the centre hole"

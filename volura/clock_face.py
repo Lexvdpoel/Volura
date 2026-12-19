@@ -246,6 +246,9 @@ def keyhole(size, shape, d_head=8.0, d_slot=4.0, length=8.0, enabled=True) -> np
 #: name would shadow the function
 _keyhole = keyhole
 
+#: the material the keyhole keeps to a numeral, mm
+KEYHOLE_ROOM = 2.0
+
 
 def _boxes_overlap(a, b, tol=1e-6) -> bool:
     """Two boxes (x0, y0, x1, y1) that share more than a hair of area."""
@@ -269,6 +272,7 @@ def clock_face(shape="round", size=200, radius=10, marks_style="lines", minutes=
     Raises a clear ValueError when the size is outside 60..600 mm, the centre hole
     outside 3..12 mm, or the numerals do not fit: their boxes must not cross each
     other and must stay outside a circle of `hole_d/2 + 10` mm around the centre.
+    A keyhole that would cut through a numeral (the 12) moves down below it.
     """
     size = float(size)
     if not SIZE_MIN <= size <= SIZE_MAX:
@@ -292,6 +296,21 @@ def clock_face(shape="round", size=200, radius=10, marks_style="lines", minutes=
                                 "face larger or the numerals smaller.").format(size=f"{size:g}"))
         boxes.append(box)
         engrave.extend(loops)
+    if hanger is not None:
+        # the keyhole is cut through the face, so it must not cut through the 12: it moves
+        # down below the numerals it would touch, and stays clear of the centre hole
+        lo, hi = hanger.min(axis=0), hanger.max(axis=0)
+        grown = (lo[0] - KEYHOLE_ROOM, lo[1] - KEYHOLE_ROOM, hi[0] + KEYHOLE_ROOM,
+                 hi[1] + KEYHOLE_ROOM)
+        hit = [b for b in boxes if _boxes_overlap(grown, b)]
+        if hit:
+            drop = hi[1] - (min(b[1] for b in hit) - KEYHOLE_ROOM)
+            hanger = hanger - np.array([0.0, drop])
+            if hanger[:, 1].min() < keep_out:
+                raise ValueError(tr("The keyhole hanger does not fit between the numerals and "
+                                    "the centre hole: make the face larger or the numerals "
+                                    "smaller."))
+            cut[-1] = hanger
     off = np.asarray(at, dtype=float)
     return {"cut": [np.ascontiguousarray(L + off) for L in cut],
             "engrave": [np.ascontiguousarray(L + off) for L in engrave]}
