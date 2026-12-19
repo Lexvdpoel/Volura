@@ -183,8 +183,8 @@ def test_the_hpgl_text_starts_and_ends_for_the_machine():
     lines = text.splitlines()
     assert lines[0] == "IN;"
     assert lines[-1] == "PU0,0;"
-    assert any(line.startswith("PU ") for line in lines), "the knife is lifted to the start"
-    assert any(line.startswith("PD ") for line in lines), "the knife cuts a run"
+    assert any(line.startswith("PU") for line in lines), "the knife is lifted to the start"
+    assert any(line.startswith("PD") for line in lines), "the knife cuts a run"
 
 
 def test_the_coordinates_are_whole_plotter_units():
@@ -197,12 +197,15 @@ def test_the_coordinates_are_whole_plotter_units():
 
 
 def test_mirror_flips_x():
-    d = Drawing(paths=[VPath(rect(20, 20), True, "Cut")])
+    tri = np.array([[10.0, 0.0], [30.0, 0.0], [10.0, 10.0]])
+    d = Drawing(paths=[VPath(tri, True, "Cut")])
     plain = vinyl.hpgl(d, ["Cut"], offset=0.0, overcut=0.0)
     mir = vinyl.hpgl(d, ["Cut"], offset=0.0, overcut=0.0, mirror=True)
-    assert (800.0, 0.0) in hpgl_points(plain)
-    assert (-800.0, 0.0) in hpgl_points(mir)
-    assert (800.0, 0.0) not in hpgl_points(mir)
+    assert (400.0, 400.0) in hpgl_points(plain)
+    assert (1200.0, 400.0) in hpgl_points(mir), "the apex moves to the other side"
+    assert (400.0, 400.0) not in hpgl_points(mir)
+    xs = [x for x, _ in hpgl_points(mir)][:-1]  # without the final PU0,0
+    assert min(xs) == 400.0 and max(xs) == 1200.0, "mirrored within the job, never negative"
 
 
 def test_only_the_chosen_layers_are_cut():
@@ -225,7 +228,7 @@ def test_a_path_with_too_few_points_is_ignored():
     tiny = VPath(np.array([[5.0, 5.0]]), True, "Cut")
     d = Drawing(paths=[tiny, VPath(rect(10, 10), True, "Cut")])
     text = vinyl.hpgl(d, ["Cut"], offset=0.0, overcut=0.0)
-    assert text.count("PU ") == 1, "only the square is cut, not the single point"
+    assert text.count("PU") == 2, "only the square is cut (plus the final PU0,0), not the single point"
     with pytest.raises(ValueError):
         vinyl.hpgl(Drawing(paths=[tiny]), ["Cut"], offset=0.0, overcut=0.0)
 
@@ -274,7 +277,7 @@ def test_the_weed_box_is_cut_last():
     d = Drawing(paths=[VPath(rect(20, 20), True, "Cut")])
     plain = vinyl.hpgl(d, ["Cut"], offset=0.0, overcut=0.0)
     weeded = vinyl.hpgl(d, ["Cut"], offset=0.0, overcut=0.0, weed_margin=3.0)
-    assert weeded.count("PU ") == plain.count("PU ") + 1, "the weed box is one more run"
+    assert weeded.count("PU") == plain.count("PU") + 1, "the weed box is one more run"
     assert "-120,-120" in weeded, "the box at (-3, -3) in plotter units"
 
 
@@ -311,8 +314,9 @@ def test_the_vinyl_options_reach_the_file(win, tmp_path):
                  **{k: v for k, v in base.items() if k != "weed_margin"})
     t_plain = open(plain, encoding="utf-8").read()
     assert "-800" not in t_plain and "800,0" in t_plain
-    assert "-800" in open(mir, encoding="utf-8").read(), "mirror flips X"
-    assert open(weeded, encoding="utf-8").read().count("PU ") > t_plain.count("PU ")
+    t_mir = open(mir, encoding="utf-8").read()
+    assert t_mir != t_plain and "-" not in t_mir, "mirror flips X, never negative"
+    assert open(weeded, encoding="utf-8").read().count("PU") > t_plain.count("PU")
 
 
 def test_the_save_dialog_offers_hpgl(win, monkeypatch, tmp_path):

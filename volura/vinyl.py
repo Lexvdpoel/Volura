@@ -29,7 +29,7 @@ through `gcode.cut_order`.
 The text itself is **HPGL**: `IN;` to initialise, `PU x,y;` to lift the knife and move,
 `PD x,y,x,y,...;` to cut, all in plotter units (40 per millimetre by default), integer
 coordinates, Y up as on the worksheet, and `PU0,0;` at the end. Heat-transfer vinyl is
-cut mirrored, so `mirror` flips X.
+cut mirrored, so `mirror` flips X within the width of the job.
 """
 from __future__ import annotations
 
@@ -248,7 +248,7 @@ def hpgl(drawing, layers, offset=0.25, swivel_angle=30.0, overcut=1.0,
 
     The coordinates are integers of `units_per_mm` plotter units per millimetre (40 by
     default), Y up as on the worksheet; `mirror` flips X, for heat-transfer vinyl, which
-    is cut mirrored and pressed face down. A drawing without a path on the chosen layers
+    is cut mirrored and pressed face down, mirrored within the job's own width. A drawing without a path on the chosen layers
     gives a ValueError, since HPGL that cuts nothing is not a result.
     """
     offset, overcut = _check(offset, overcut)
@@ -259,7 +259,6 @@ def hpgl(drawing, layers, offset=0.25, swivel_angle=30.0, overcut=1.0,
     if not paths:
         raise ValueError(tr("There is nothing on the worksheet for the vinyl cutter."))
     upm = float(units_per_mm)
-    sx = -upm if mirror else upm
     runs = [knife_path(p.pts, p.closed, offset, swivel_angle, overcut)
             for p in cut_order(paths)]
     extra = []
@@ -270,13 +269,18 @@ def hpgl(drawing, layers, offset=0.25, swivel_angle=30.0, overcut=1.0,
             for line in _weed_lines(paths, box, WEED_SPACING):
                 extra.append(knife_path(line, False, offset, swivel_angle, 0.0))
     out = ["IN;"]
+    # mirrored around the middle of the job, so the X coordinates stay where the job
+    # was and never go negative (a cutter clips what lies left of its origin)
+    allx = np.concatenate([np.asarray(r, dtype=float)[:, 0] for r in runs + extra])
+    flip = float(allx.min() + allx.max())
 
     def emit(pts):
         xy = np.asarray(pts, dtype=float)
-        xs, ys = sx * xy[:, 0], upm * xy[:, 1]
-        out.append(f"PU {_fmt(xs[0], ys[0])};")
+        xs = upm * ((flip - xy[:, 0]) if mirror else xy[:, 0])
+        ys = upm * xy[:, 1]
+        out.append(f"PU{_fmt(xs[0], ys[0])};")
         if len(xy) > 1:
-            out.append("PD " + ",".join(_fmt(x, y) for x, y in zip(xs[1:], ys[1:])) + ";")
+            out.append("PD" + ",".join(_fmt(x, y) for x, y in zip(xs[1:], ys[1:])) + ";")
 
     for pts in runs + extra:
         emit(pts)
