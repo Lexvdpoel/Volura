@@ -2933,6 +2933,25 @@ volura</code></pre>
       <li>Volura onderscheidt gaten van buitencontouren aan hoe ze op de laag in elkaar liggen, dus een sleuf krijgt de uitsparingen in zijn eigen hoeken en een onderdeel in zijn inkepingen.</li>
       <li>De diameter komt de volgende keer terug.</li>
     </ul>
+    <h3><span lang="en">Inlay work</span><span lang="nl">Inlegwerk</span></h3>
+    <p lang="en">From one closed shape a pocket for the base board and a plug for the inlay board that fit each other, with the gap you choose in between.</p>
+    <p lang="nl">Van één gesloten vorm een uitsparing voor het basisbord en een plug voor het inlegbord die elkaar passen, met de speling die je zelf kiest ertussen.</p>
+    <p class="where" lang="en">Where: select the closed shape and choose <b>Laser and Mill &gt; Make Inlay…</b></p>
+    <p class="where" lang="nl">Waar: selecteer de gesloten vorm en kies <b>Laser en frees &gt; Inlegwerk maken…</b></p>
+    <ul lang="en">
+      <li>A round cutter cannot make a sharp corner, and the two machines do it differently: a pocket rounds the <b>convex</b> corners of a shape with the radius of the cutter and leaves the concave ones sharp, while an outside contour rounds the <b>concave</b> corners and leaves the convex ones sharp. A pocket and a plug cut from the same outline therefore never fit.</li>
+      <li>Both come from one profile in which every corner is rounded with the radius of the cutter, which a pocket and an outside contour can both make exactly. That is why the corners of your shape come out round: the dialog says how much area the cutter rounds away, so a bigger cutter costs more detail.</li>
+      <li>The plug is that profile a little smaller - the <b>gap</b> - so the two still fit after machining; 0.1 mm suits most cutters, a little more for a rough one.</li>
+      <li>The plug is drawn <b>mirrored</b> and stands to the right of the pocket: it is cut face down from the inlay board and flipped into the pocket. Its depth is the depth of the pocket plus 0.5 mm, so the plug stands proud of the board and can be sanded flush.</li>
+      <li>The pocket goes on the layer <b>Inlay pocket</b> and the plug on <b>Inlay plug</b>, both made when they are not there yet, with the cutter and the depth of the dialog. The numbers come back next time.</li>
+    </ul>
+    <ul lang="nl">
+      <li>Een ronde frees kan geen scherpe hoek maken, en de twee machines doen het anders: een uitsparing ront de <b>convexe</b> hoeken van een vorm af met de straal van de frees en laat de holle scherp, terwijl een buitencontour de <b>holle</b> hoeken ront en de convexe scherp laat. Een uitsparing en een plug van dezelfde contour passen daarom nooit bij elkaar.</li>
+      <li>Beide komen uit één profiel waarin elke hoek is afgerond met de straal van de frees, wat een uitsparing en een buitencontour allebei precies kunnen frezen. Daarom komen de hoeken van je vorm afgerond uit: het dialoogvenster zegt hoeveel oppervlakte de frees weghaalt, dus een grotere frees kost meer detail.</li>
+      <li>De plug is dat profiel een beetje kleiner - de <b>speling</b> - zodat de twee na het frezen nog passen; 0,1 mm past bij de meeste frees, iets meer bij een grove.</li>
+      <li>De plug ligt <b>gespiegeld</b> en rechts van de uitsparing: hij wordt met de onderkant naar boven uit het inlegbord gefreesd en in de uitsparing geklapt. Zijn diepte is de diepte van de uitsparing plus 0,5 mm, zodat de plug boven het bord uitsteekt en gladgeschuurd kan worden.</li>
+      <li>De uitsparing komt op de laag <b>Inlegwerk uitsparing</b> en de plug op <b>Inlegwerk plug</b>, allebei gemaakt als ze er nog niet zijn, met de freesdiameter en diepte uit het dialoogvenster. De getallen komen de volgende keer terug.</li>
+    </ul>
     <h3><span lang="en">Holding tabs</span><span lang="nl">Bruggetjes</span></h3>
     <p lang="en">A few small uncut bridges in a contour, so a cut part stays in the sheet until the job is done and does not fall out and burn under the beam.</p>
     <p lang="nl">Een paar kleine ongesneden bruggetjes in een contour, zodat een gesneden deel in de plaat blijft tot het werk klaar is en er niet uitvalt en onder de straal doorbrandt.</p>

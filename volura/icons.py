@@ -368,6 +368,13 @@ SVG = {
     # dogbone corners: an inside corner with the round relief of the cutter
     "dogbone": f'<path d="M3 3 L21 3 L21 21 L11 21 L11 11 L3 11 Z" fill="#e8c897" {S(w=1.3)}/>'
                f'<circle cx="12.6" cy="12.6" r="2.3" fill="#fff" stroke="#d23b3b" stroke-width="1.4"/>',
+    # inlay work: a board with a shape let into it, and the plug that fits it
+    "inlay": f'<rect x="2.5" y="4.5" width="11" height="15" rx="1.2" fill="#e8c897" {S(w=1.3)}/>'
+             f'<path d="M6.5 8 L9.5 8 A2.5 2.5 0 0 1 12 10.5 L12 13.5 A2.5 2.5 0 0 1 9.5 16 '
+             f'L6.5 16 A2.5 2.5 0 0 1 4 13.5 L4 10.5 A2.5 2.5 0 0 1 6.5 8 Z" fill="#eef2f7" '
+             f'{S(w=1.3)}/>'
+             f'<path d="M17 9 L19 9 A2 2 0 0 1 21 11 L21 13 A2 2 0 0 1 19 15 L17 15 '
+             f'A2 2 0 0 1 15 13 L15 11 A2 2 0 0 1 17 9 Z" fill="#c98f4e" {S(w=1.3)}/>',
     # living hinge: staggered slits in a plate of plywood
     "hinge": f'<rect x="3" y="5" width="18" height="14" rx="1" fill="#e8c897" {S()}/>'
              f'<path d="M7.5 7 L7.5 11.5 M7.5 13.5 L7.5 17 M12 7 L12 9.5 M12 11.5 L12 14.5 '

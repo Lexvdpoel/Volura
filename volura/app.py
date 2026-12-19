@@ -2245,6 +2245,22 @@ class Settings:
         except (TypeError, ValueError):
             self.dogbone_tool_d = 3.175
         self.dogbone_tool_d = max(0.5, min(25.0, self.dogbone_tool_d))
+        try:
+            # the default is the 1/8 inch end mill that is on most desktop mills
+            self.inlay_tool_d = float(self.q.value("inlay_tool_d", 3.175))
+        except (TypeError, ValueError):
+            self.inlay_tool_d = 3.175
+        self.inlay_tool_d = max(0.5, min(12.7, self.inlay_tool_d))
+        try:
+            self.inlay_gap = float(self.q.value("inlay_gap", 0.1))
+        except (TypeError, ValueError):
+            self.inlay_gap = 0.1
+        self.inlay_gap = max(0.0, min(0.5, self.inlay_gap))
+        try:
+            self.inlay_depth = float(self.q.value("inlay_depth", 3.0))
+        except (TypeError, ValueError):
+            self.inlay_depth = 3.0
+        self.inlay_depth = max(0.5, min(20.0, self.inlay_depth))
         self.recent = list(self.q.value("recent", []) or [])
         if isinstance(self.recent, str):
             self.recent = [self.recent]
@@ -2731,6 +2747,9 @@ class Settings:
         self.q.setValue("stencil_min_island", self.stencil_min_island)
         self.q.setValue("corner_radius", self.corner_radius)
         self.q.setValue("dogbone_tool_d", self.dogbone_tool_d)
+        self.q.setValue("inlay_tool_d", self.inlay_tool_d)
+        self.q.setValue("inlay_gap", self.inlay_gap)
+        self.q.setValue("inlay_depth", self.inlay_depth)
         self.q.setValue("recent", self.recent[:8])
         self.q.setValue(part_favourites.SETTINGS_KEY,
                         part_favourites.save(self.part_favourites))
@@ -2952,6 +2971,7 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
         self.sheet_view.selection_changed.connect(self.info.refresh)
         self.sheet_view.selection_changed.connect(self.refresh_stencil)
         self.refresh_stencil()
+        self.sheet_view.selection_changed.connect(self.update_inlay_action)
         self.set_tool("select")
         self.update_title()
         QTimer.singleShot(0, self, self.initial_view)
@@ -4401,6 +4421,13 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                                    tr("Cut a round relief in every inside corner of the "
                                       "selected closed contours, so a round mill leaves no "
                                       "fillet in the corner"))
+        # ---- inlay work
+        self.a_make_inlay = A(tr("Make &Inlay…"),
+                              lambda checked=False: self.inlay_dialog(), None, "inlay", False,
+                              tr("Let the selected shape into a board: a pocket in the base "
+                                 "board and a plug that fits it, both made from one profile "
+                                 "that a pocket and an outside contour can mill exactly"))
+        self.a_make_inlay.setEnabled(False)
 
     def sheet_tool_act(self, label, name, tip=None):
         """Button for a 2D tool; the key works on the worksheet (M, Q, S, Space)."""
@@ -4575,7 +4602,8 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
         self.laser_menu = m
         self.fill(m, (self.a_sheet_plaat, self.a_sheet_nest, None,
                       self.a_fit_test, None,
-                      self.a_holding_tabs, self.a_stencil, self.a_dogbone_corners, None,
+                      self.a_holding_tabs, self.a_stencil, self.a_dogbone_corners,
+                      self.a_make_inlay, None,
                       self.a_job_estimate, None, self.a_laser_controller,
                       self.a_cnc_controller))
 
@@ -4611,9 +4639,9 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
         menu = getattr(self, "print_tools_menu", None)
         if menu is not None and mode == "3d" and workspace == workspaces.CNC:
             menu.menuAction().setVisible(False)
-        away = {workspaces.LASER: ("a_dogbone_corners",),
+        away = {workspaces.LASER: ("a_dogbone_corners", "a_make_inlay"),
                 workspaces.CNC: ("a_fit_test", "a_job_estimate")}.get(workspace, ())
-        for name in ("a_dogbone_corners", "a_fit_test", "a_job_estimate"):
+        for name in ("a_dogbone_corners", "a_fit_test", "a_job_estimate", "a_make_inlay"):
             a = getattr(self, name, None)
             if a is not None and getattr(self, "_menu_modes", None) is not None:
                 a.setVisible(name not in away)
@@ -4781,7 +4809,7 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
             ("LaserToolbar", tr("Laser and Mill"),
              (self.a_sheet_plaat, self.a_sheet_nest, None,
               self.a_box_joint, self.a_spur_gear, self.a_fit_test, self.a_speaker, None,
-              self.a_holding_tabs, self.a_dogbone_corners, None,
+              self.a_holding_tabs, self.a_dogbone_corners, self.a_make_inlay, None,
               self.a_sheet_to_model, self.a_job_estimate)),
         )
         made = []
@@ -4815,7 +4843,7 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
         if workspace == workspaces.CNC:
             return (self.a_sheet_plaat, self.a_sheet_nest, None,
                     self.a_box_joint, self.a_spur_gear, self.a_speaker, None,
-                    self.a_holding_tabs, self.a_dogbone_corners)
+                    self.a_holding_tabs, self.a_dogbone_corners, self.a_make_inlay)
         return (self.a_sheet_plaat, self.a_sheet_nest, None,
                 self.a_box_joint, self.a_spur_gear, self.a_speaker, None, self.a_sheet_to_model)
 

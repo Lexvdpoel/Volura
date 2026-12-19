@@ -1125,6 +1125,10 @@ gets for free.
 - **Dogbone corners**: for a milled part, a round relief of the cutter diameter in every
   inside corner of the material, so a square tab fits into a milled square slot; holes and
   outer contours are told apart by their nesting on the layer
+- **Inlay work**: from one closed shape a pocket for the base board and a plug for the
+  inlay board that fit each other with the gap you choose. A round cutter cannot make a
+  sharp corner, so both come from one profile in which every corner is rounded with the
+  radius of the cutter; the dialog says how much area that rounds away
 - **A picture on the worksheet**: File > Import > *Picture…* puts a photograph or a logo
   (PNG, JPEG, BMP, GIF, WebP, TIFF) on the raster layer at the margin, where it is a normal
   shape: move, rotate, scale, copy and undo it and the picture turns along, and the laser

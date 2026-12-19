@@ -21,9 +21,10 @@ import numpy as np
 from PySide6.QtWidgets import QDialog
 
 from . import (background, boxgen, cam, cabinet, collisions, dxf, errors, gcode, gcode_mill,
-               gears, linking, nesting, ops, photo_trace, sheet3d, sheet_image, sheettools,
-               speaker_bandpass, speaker_bandpass_cab, speaker_box, speaker_dialogs,
-               speaker_horn, speaker_hornload, speaker_schematic, speaker_top, stencil, svg,
+               gears, inlay, linking, nesting, ops, photo_trace, sheet3d, sheet_image,
+               sheettools, speaker_bandpass, speaker_bandpass_cab, speaker_box,
+               speaker_dialogs, speaker_horn, speaker_hornload, speaker_schematic,
+               speaker_top, stencil, svg,
                vector_export)
 from .brep import Entities
 from .i18n import tr, tr_noop, trn
@@ -33,13 +34,13 @@ from .panels import swatch
 from .part_dialogs import SpurGearDialog
 from .sheet_dialogs import (AutoArrangeDialog, BoxJointDialog, CabinetDialog, DogboneCornersDialog,
                             FitTestDialog, GCODE_S_MAX_DEFAULT, HoldingTabsDialog,
-                            LivingHingeDialog, RoundCornersDialog, SheetExportDialog,
-                            SheetSettingsDialog, StencilDialog, VectorExportDialog,
-                            VentPatternDialog)
+                            InlayDialog, LivingHingeDialog, RoundCornersDialog,
+                            SheetExportDialog, SheetSettingsDialog, StencilDialog,
+                            VectorExportDialog, VentPatternDialog)
 from .sheettools import joined_paths
 from .tools import format_length
 from .vector2d import (SHEET_SPACING, Drawing, MILL_OPS, OP_LABELS, VPath, _transform_meta,
-                       default_layer_names, polygon_area)
+                       default_layer_names, next_src, polygon_area)
 
 #: mm of root mean square that a fit of a whole linked shape may be off and still say where it
 #: lies; a fit that is further off paired the loops up wrongly, and the outline decides instead
@@ -1371,6 +1372,132 @@ class SheetMixin:
 
     #: from this many points on, the reliefs are cut off the GUI thread
     BACKGROUND_DOGBONE_POINTS = 2000
+
+    # ------------------------------------------------------------ inlay work
+    def inlay_dialog(self):
+        """View > Make Inlay…: a pocket for a shape and the plug that fits it."""
+        if not self._closed_selection():
+            self.hint.setText(tr("Select the closed contours to make an inlay of first."))
+            self.setFocus()
+            return None
+        dlg = InlayDialog(self)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        self.settings.inlay_tool_d = float(options["tool_d"])
+        self.settings.inlay_gap = float(options["gap"])
+        self.settings.inlay_depth = float(options["depth"])
+        self.settings.save()
+        made = self.apply_inlay(options)
+        self.setFocus()
+        return made
+
+    def _closed_selection(self):
+        """The selected closed contours: what an inlay is made of."""
+        return [p for p in self.sheet_view.selected_paths() if p.closed and len(p.pts) >= 3]
+
+    def update_inlay_action(self):
+        """"Make Inlay…" only works on a closed contour, so it is only reachable then."""
+        action = getattr(self, "a_make_inlay", None)
+        if action is not None:
+            action.setEnabled(bool(self._closed_selection()))
+
+    def inlay_layer(self, name, color, op, tool_d, depth):
+        """The layer an inlay goes on: made when it is not there yet, reused when it is.
+
+        The settings of the layer follow the dialog, also when the layer was already there:
+        the export takes the cutter and the depth from the layer, and they must be the ones
+        the pocket and the plug were made with.
+        """
+        sheet = self.doc.sheet
+        layer = sheet.layers.get(name)
+        if layer is None:
+            layer = sheet.ensure_layer(name, color, op)
+        layer.op = op
+        layer.params.update({"tool_d": round(float(tool_d), 6),
+                             "depth": round(float(depth), 6)})
+        return layer
+
+    #: from this many points on, the inlay is made off the GUI thread
+    BACKGROUND_INLAY_POINTS = 2000
+
+    def apply_inlay(self, options):
+        """The pocket and the plug of the selected closed contours: one undo step.
+
+        The selection is one shape: its closed contours together are the outline the pocket
+        and the plug are made of (a contour inside another is a hole in it). They are
+        replaced by the profile F on the layer "Inlay pocket" (a pocket with the cutter and
+        the depth of the dialog) and by the mirrored plug on the layer "Inlay plug" (an
+        outside contour, half a millimetre deeper than the pocket, so the plug stands proud
+        of the board and can be sanded flush). Both layers are made when they are not there
+        yet and reused when they are.
+
+        A contour from an import easily has tens of thousands of points, so from
+        `BACKGROUND_INLAY_POINTS` on the inlay is made in the background, like the dogbones
+        of the same selection.
+        """
+        sel = self._closed_selection()
+        self.set_mode("2d")
+        if not sel:
+            self.hint.setText(tr("Select the closed contours to make an inlay of first."))
+            return None
+        sheet = self.doc.sheet
+        tool_d = float(options["tool_d"])
+        gap = float(options["gap"])
+        depth = float(options["depth"])
+        loops = [np.asarray(p.pts, dtype=float) for p in sel]
+
+        def work(report):
+            return inlay.inlay(loops, tool_d, gap=gap, depth=depth)
+
+        if sum(len(p.pts) for p in sel) >= self.BACKGROUND_INLAY_POINTS:
+            job = background.run(self, work, text=tr("Making the inlay…"), wait=True)
+            if job.was_cancelled:
+                self.hint.setText(tr("Making the inlay was cancelled."))
+                return None
+            if job.error is not None:
+                return self._inlay_failure(job.error)
+            made = job.result
+        else:
+            try:
+                made = work(lambda *args: None)
+            except Exception as e:                  # the shape must never crash the window
+                return self._inlay_failure(e)
+        self.doc.checkpoint()
+        live = {id(p) for p in sel}
+        pocket = self.inlay_layer(tr("Inlay pocket"), "#8000ff", "pocket", tool_d, depth)
+        plug = self.inlay_layer(tr("Inlay plug"), "#ff0080", "mill_outside", tool_d,
+                                depth + inlay.PLUG_STAND)
+        src = int(sel[0].src)
+        plug_src = next_src(sheet.paths)      # above every number that is on the sheet now
+        keep, fresh = [], []
+        for p in sheet.paths:
+            if id(p) not in live:
+                keep.append(p)
+        for loop, layer, number in ([(q, pocket.name, src) for q in made["pocket"]] +
+                                    [(q, plug.name, plug_src) for q in made["plug"]]):
+            q = VPath(np.asarray(loop, dtype=float), True, layer, True, "nonzero", number, {})
+            keep.append(q)
+            fresh.append(q)
+        sheet.paths = keep
+        self.doc.notify()
+        self.sheet_view.set_selection(fresh)
+        self.sheet_view._refresh_outside(announce=False)
+        self.hint.setText(tr("Inlay made: the pocket is {depth} mm deep, the plug stands "
+                             "{stand} mm proud and the cutter rounds {lost} mm² of the shape "
+                             "away.").format(depth=f"{depth:g}", stand=f"{inlay.PLUG_STAND:g}",
+                                             lost=f"{made['lost_area']:.1f}"))
+        return fresh
+
+    def _inlay_failure(self, error):
+        """An inlay that could not be made: the reason in the status bar, never a crash."""
+        if isinstance(error, ValueError):
+            self.hint.setText(str(error))
+        else:
+            errors.log_exception(note=f"the inlay: {error}")
+            self.hint.setText(tr("The inlay failed: {error}").format(error=error))
+        return None
 
     # ------------------------------------------------------------ 3D and worksheet together
     def _laser_layers(self):

@@ -18,12 +18,12 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
                                QListWidgetItem, QPushButton, QRadioButton, QSizePolicy, QSpinBox,
                                QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
-from . import boxgen, cabinet, nesting, stencil, theme, vector_export
+from . import boxgen, cabinet, inlay, nesting, stencil, theme, vector_export
 from .i18n import tr, trn
 from .panels import note, swatch
 from .settings import qsettings
 from .tools import format_length, parse_length
-from .vector2d import OP_LABELS, layer_param
+from .vector2d import MILL_OPS, OP_LABELS, layer_param
 
 
 def fmt_time(seconds) -> str:
@@ -1215,6 +1215,100 @@ class DogboneCornersDialog(QDialog):
 
     def options(self) -> dict:
         return {"tool_d": round(self.tool.value(), 6)}
+
+
+class InlayDialog(QDialog):
+    """The "Make Inlay…" dialog: the pocket and the plug of the selected closed shapes.
+
+    An inlay lets a shape of one board into a board of its own: a pocket is milled into the
+    base board and a plug of the same shape is let into it from an inlay board. A round
+    cutter cannot make a sharp corner and the two machines round the corners of a shape in
+    another way, so both come from one profile in which every corner is rounded with the
+    radius of the cutter; the plug is that profile a little smaller, and that little is the
+    gap. The dialog shows how much area the cutter rounds away, so the cutter is a choice
+    about detail as much as about the machine.
+
+    It starts where the user left the numbers (Settings), or with the cutter of the layer
+    the shapes are on when that layer mills, and remembers the new ones.
+    """
+
+    #: above this many points the loss is not measured here, but with the inlay itself
+    MEASURE_POINTS = 2000
+
+    def __init__(self, win):
+        super().__init__(win)
+        s = win.settings
+        self.win = win
+        self.loops = [p.pts for p in win.sheet_view.selected_paths()
+                      if p.closed and len(p.pts) >= 3]
+        self.setWindowTitle(tr("Make Inlay"))
+        lay = QFormLayout(self)
+        self.tool = QDoubleSpinBox()
+        self.tool.setRange(0.5, 12.7)
+        self.tool.setDecimals(3)
+        self.tool.setSingleStep(0.1)
+        self.tool.setSuffix(" mm")
+        self.tool.setValue(self.cutter(s))
+        self.tool.setToolTip(tr("Diameter of the round cutter: it rounds every corner of the "
+                                "shape with half of it"))
+        self.gap = QDoubleSpinBox()
+        self.gap.setRange(0.0, 0.5)
+        self.gap.setDecimals(3)
+        self.gap.setSingleStep(0.05)
+        self.gap.setSuffix(" mm")
+        self.gap.setValue(float(s.inlay_gap))
+        self.gap.setToolTip(tr("The space between the plug and the pocket, on every side"))
+        self.depth = QDoubleSpinBox()
+        self.depth.setRange(0.5, 20.0)
+        self.depth.setDecimals(2)
+        self.depth.setSingleStep(0.5)
+        self.depth.setSuffix(" mm")
+        self.depth.setValue(float(s.inlay_depth))
+        self.depth.setToolTip(tr("How deep the pocket goes into the base board"))
+        self.lost = QLabel()
+        self.lost.setWordWrap(True)
+        lay.addRow(tr("Cutter diameter"), self.tool)
+        lay.addRow(tr("Fit gap"), self.gap)
+        lay.addRow(tr("Depth"), self.depth)
+        lay.addRow(self.lost)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        lay.addRow(bb)
+        for spin in (self.tool, self.gap, self.depth):
+            spin.valueChanged.connect(self.show_lost)
+        self.show_lost()
+
+    def cutter(self, settings) -> float:
+        """The cutter to start with: the one of the layer the selection is on when that is
+        a mill layer, else the last one used for an inlay."""
+        for p in self.win.sheet_view.selected_paths():
+            layer = self.win.doc.sheet.layers.get(p.layer)
+            if layer is not None and layer.op in MILL_OPS:
+                return float(layer_param(layer, "tool_d"))
+        return float(settings.inlay_tool_d)
+
+    def show_lost(self, *args):
+        """How much area the cutter rounds away with the numbers on the screen now."""
+        if sum(len(q) for q in self.loops) > self.MEASURE_POINTS:
+            self.lost.setText(tr("Too many points to measure the loss here; the inlay says "
+                                 "how much area the cutter rounds away."))
+            return
+        try:
+            made = inlay.inlay(self.loops, self.tool.value(), self.gap.value(),
+                               self.depth.value())
+        except ValueError as e:
+            self.lost.setText(str(e))
+            return
+        except Exception:                      # a shape manifold3d cannot read
+            self.lost.setText(tr("The area the cutter rounds away cannot be measured."))
+            return
+        self.lost.setText(tr("The cutter rounds {lost} mm² of the shape away.")
+                          .format(lost=f"{made['lost_area']:.1f}"))
+
+    def options(self) -> dict:
+        return {"tool_d": round(self.tool.value(), 6), "gap": round(self.gap.value(), 6),
+                "depth": round(self.depth.value(), 6)}
 
 
 class JobEstimateDialog(QDialog):
