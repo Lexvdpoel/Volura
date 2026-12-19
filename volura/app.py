@@ -3452,6 +3452,12 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                                 tr("Cut knurling, ribs or dimples into a flat face of a part, or "
                                    "raise them on it: select one flat face of a part first"))
         self.a_face_texture.setEnabled(False)
+        # ---- the Z seam of one part on its own
+        self.a_seam = A(tr("Seam Position…"), lambda checked=False: self.seam_position_dialog(),
+                        None, None, False,
+                        tr("Where the thin vertical line of the print sits on one part: the "
+                           "choices of the Seam of the slice dialog, plus the selected face"))
+        self.a_seam.setEnabled(False)
 
         self.a_extents = A(tr("Zoom Extents"), self.zoom_extents, ["Ctrl+Shift+E", "Shift+Z"],
                            "zoom_extents")
@@ -4450,7 +4456,7 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                           T["pushpull"], self.a_follow_me, T["offset"], None,
                           self.a_fillet, self.a_chamfer, None,
                           solids, cut_faces, self.a_shell, self.a_simplify, None,
-                          threads_menu, self.a_screw_hole, modify, None,
+                          threads_menu, self.a_screw_hole, modify, self.a_seam, None,
                           T["tape"], self.a_protractor, self.a_wall_probe, None,
                           T["text"], None,
                           self.a_to_sheet, self.a_to_laser)

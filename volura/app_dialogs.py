@@ -1,10 +1,11 @@
-"""The general dialogs of the window: Simplify Model, Lattice Infill, Model Info and Preferences.
+"""The general dialogs of the window: Simplify Model, Lattice Infill, Seam Position, Model Info and
+Preferences.
 
 The quality slider of Tools > Simplify Model and the cell, the walls and the shell of
-3D Printing > Lattice Infill, both with a live estimate of what they do; the pages of
-Window > Model Info (units, statistics and print bed) and of Window > Preferences (general,
-display, drawing, printers, 3D mouse, AI assistant and the editable shortcuts). The window
-they talk to and the actions that open them live in `volura/app.py`.
+3D Printing > Lattice Infill, both with a live estimate of what they do; the seam of one part of
+Tools > Seam Position…; the pages of Window > Model Info (units, statistics and print bed) and of
+Window > Preferences (general, display, drawing, printers, 3D mouse, AI assistant and the editable
+shortcuts). The window they talk to and the actions that open them live in `volura/app.py`.
 """
 from __future__ import annotations
 
@@ -19,7 +20,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox,
                                QSlider, QSpinBox, QStackedWidget, QTreeWidget,
                                QTreeWidgetItem, QVBoxLayout, QWidget)
 
-from . import ai_models, background, i18n, keyschemes, lattice, ops, part_favourites
+from . import ai_models, background, i18n, keyschemes, lattice, ops, part_favourites, seam
 from . import printer_link, theme
 from .i18n import tr, tr_noop
 from .panels import note
@@ -287,6 +288,56 @@ class LatticeDialog(QDialog):
         self.preview_label.setText(
             tr("About {pct} % of the solid part: {grams:.0f} g of filament less.")
             .format(pct=round(100 * filled / solid), grams=grams))
+
+
+class SeamDialog(QDialog):
+    """Tools > Seam Position…: where the Z seam of one part sits, on its own.
+
+    The choices are the ones of the Seam of the slice dialog, plus the face the part is asked
+    about: "At the selected face" puts the seam of this part alone at the side face that is
+    selected, while the rest of the print keeps the seam of the slice dialog. The point itself is
+    where the face says (see `seam.point_from_face`); without a side face of the part selected
+    there is no point to go at, and OK waits for one."""
+
+    def __init__(self, win, mode, point=None):
+        super().__init__(win)
+        self.setWindowTitle(tr("Seam Position…"))
+        self._point = point
+        form = QFormLayout(self)
+        self.modes = QComboBox()
+        for m in seam.MODES:
+            self.modes.addItem(tr(seam.label_of(m)), m)
+        self.modes.setCurrentIndex(max(0, self.modes.findData(mode if mode in seam.MODES
+                                                             else "profile")))
+        form.addRow(tr("Seam"), self.modes)
+        self.info = QLabel("")
+        form.addRow(self.info)
+        self.bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel, self)
+        self.bb.accepted.connect(self.accept)
+        self.bb.rejected.connect(self.reject)
+        form.addRow(self.bb)
+        self.modes.currentIndexChanged.connect(self._check)
+        self._check()
+
+    def _check(self):
+        """OK only when the chosen seam has a point to go at: a seam at the selected face needs
+        that face, and the note says where the seam will run."""
+        mode = self.modes.currentData()
+        if mode == "point" and self._point is None:
+            self.info.setText(tr("First select one side face of the part."))
+            self.bb.button(QDialogButtonBox.Ok).setEnabled(False)
+            return
+        self.info.setText(tr("The seam runs up the side of the selected face.")
+                          if mode == "point" else "")
+        self.bb.button(QDialogButtonBox.Ok).setEnabled(True)
+
+    def picked_mode(self):
+        """The seam mode the dialog was accepted with."""
+        return self.modes.currentData()
+
+    def picked_point(self):
+        """The point of a seam at the selected face, None for every other mode."""
+        return self._point if self.modes.currentData() == "point" else None
 
 
 class PageDialog(QDialog):

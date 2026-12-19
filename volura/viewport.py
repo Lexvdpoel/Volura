@@ -9,7 +9,7 @@ from PySide6.QtCore import QEvent, QPointF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QSurfaceFormat
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 
-from . import background, clearance, collisions, errors, icons, ops, plates, section, theme, thin_walls
+from . import background, clearance, collisions, errors, icons, ops, plates, seam, section, theme, thin_walls
 from .camera import Camera, horizon_line
 from .i18n import tr, trn
 from .inference import InferenceEngine
@@ -26,6 +26,7 @@ SELECT_COLOR = (0.13, 0.35, 1.0)
 LOCK_COLOR = (0.80, 0.13, 0.10)        # a selected locked group gets a red frame, not a blue one
 HIDDEN_EDGE_COLOR = (0.45, 0.45, 0.55, 0.85)
 PROBLEM_COLOR = (0.86, 0.06, 0.06, 1.0)   # the problems of Print Check
+SEAM_COLOR = (0.95, 0.55, 0.10)           # the Z seam a part carries on its own (volura.seam)
 FRONT = (1.0, 1.0, 1.0)                # the front of a face is white, like SketchUp
 BACK = (0.64, 0.70, 0.78)              # the back of a face is blue grey
 # the two support volumes of 3D Printing: always in the colour of their role and see-through, so a
@@ -532,6 +533,7 @@ class Viewport(QOpenGLWidget):
             self._draw_axes()
         self._draw_hover()
         self._draw_problems()
+        self._draw_seams()
         self._draw_collisions()
         self._draw_overlay_solid()
         self._draw_overlay_lines()
@@ -1847,6 +1849,26 @@ class Viewport(QOpenGLWidget):
                 if seg is not None:
                     self.draw_lines(seg, PROBLEM_COLOR, 3.6, on_top=True)
         gl.glDisable(gl.GL_POLYGON_OFFSET_FILL)
+
+    def _draw_seams(self):
+        """The Z seam of the parts that carry one of their own: a thin line up the side of the
+        part, where the nozzle starts every layer (see `volura.seam`).
+
+        Only a seam at a point has a place of its own to draw; the other modes let the engine
+        choose per layer, so there is nothing to mark. The line is drawn over the model, the way
+        the problems of Print Check are."""
+        for _ctx, _ents, g in self.doc.contexts():
+            if g is None:
+                continue
+            mode, point = seam.seam_of(g)
+            if mode != "point" or point is None:
+                continue
+            bb = g.bbox()
+            if bb is None:
+                continue
+            x, y = point
+            self.draw_lines(((x, y, float(bb[0][2])), (x, y, float(bb[1][2]))),
+                            SEAM_COLOR, 2.4, on_top=True)
 
     # ------------------------------------------------------------- helpers
     def set_overlay_lines(self, lines):

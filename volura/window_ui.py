@@ -508,6 +508,7 @@ class UiMixin:
         self.outliner.refresh()
         self.info.refresh()
         self._update_face_texture_action()
+        self._update_seam_action()
 
     def update_title(self):
         name = os.path.basename(self.doc.path) if self.doc.path else tr("Untitled")
@@ -1083,6 +1084,8 @@ class UiMixin:
             if sel_groups:
                 # SketchUp: right click > Lock / Unlock
                 m.addAction(self.a_unlock if all(g.locked for g in sel_groups) else self.a_lock)
+            if self._seam_group() is not None:
+                m.addAction(self.a_seam)
             if self._selected_faces():
                 m.addSeparator()
                 sm = m.addMenu(tr("Select"))

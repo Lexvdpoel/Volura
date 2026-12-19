@@ -40,13 +40,14 @@ from . import (background, bag_clip, ball_joint, battery_holder, bearing_block, 
                part_favourites, pegboard,
                pen_cup, phone_stand, planetary, plant_label, plant_pot, plates,
                pressure_advance_test,
-               print_queue, pulley, qr, retraction_test, screw_jar, snap_fit, soap_dish, slicer,
+               print_queue, pulley, qr, retraction_test, screw_jar, seam, snap_fit, soap_dish,
+               slicer,
                spool_adapter, spring,
                standoff, storage_bin, stringing_test, temperature_tower, text3d, theme, threads,
                tie_mount, tool_insert, wall_hook)
 from . import gcode_preview, gcode_thumbnail
 from .print_preview import FILAMENT_STYLE, PrintPreviewDialog
-from .app_dialogs import LatticeDialog, SimplifyDialog
+from .app_dialogs import LatticeDialog, SeamDialog, SimplifyDialog
 from .brep import Entities
 from .i18n import tr, tr_noop, trn
 from .inference import GeoCache
@@ -828,6 +829,78 @@ class PrintMixin:
         background.run(self, work, text=tr("Building the texture…"), on_done=done,
                        on_error=failed)
         return g
+
+    # ------------------------------------------------------------ the Z seam of one part
+    def _seam_group(self):
+        """The part Tools > Seam Position… works on, or None.
+
+        That is the one part that is selected: a whole group, or - when a face is selected instead -
+        the group that face belongs to. Several parts do not say which one the seam was meant for,
+        and loose geometry has no part to carry a seam."""
+        doc = self.doc
+        groups = doc.selected_groups()
+        if len(groups) == 1:
+            return groups[0]
+        faces = [(ctx, i) for k, ctx, i in doc.selection if k == "f"]
+        if len(faces) == 1 and not groups:
+            return doc.group(faces[0][0])
+        return None
+
+    def _seam_point(self, g):
+        """The point the selected face of `g` asks for as its seam, or None.
+
+        One side face of the part has to be selected for a seam at a point; a face that is not a
+        side - a lid or a floor - is no wall to run a seam up, and stays None."""
+        doc = self.doc
+        ents = doc.ents(g.id)
+        if ents is None:
+            return None
+        faces = [(ctx, i) for k, ctx, i in doc.selection
+                 if k == "f" and ctx == g.id and i in ents.F]
+        if len(faces) != 1:
+            return None
+        try:
+            return seam.point_from_face(ents, faces[0][1])
+        except ValueError:
+            return None
+
+    def _update_seam_action(self):
+        """Seam Position only when one part is selected, the way the command itself asks for it
+        when it runs."""
+        try:
+            self.a_seam.setEnabled(self._seam_group() is not None)
+        except AttributeError:
+            pass                      # the action is not built yet while the window starts
+
+    def seam_position_dialog(self):
+        """Tools > Seam Position…: where the Z seam of the selected part sits, on its own."""
+        g = self._seam_group()
+        if g is None:
+            self.view.set_status(tr("First select one part."))
+            return None
+        if g.locked:
+            self.warn_locked()
+            return None
+        dlg = SeamDialog(self, seam.seam_of(g)[0], self._seam_point(g))
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        self._apply_seam(g, dlg.picked_mode(), dlg.picked_point())
+        return g
+
+    def _apply_seam(self, g, mode, point):
+        """The seam of `g` becomes `mode`, `point` (mm, model XY) for a seam at the selected face:
+        one undo step, and the marker in the view follows (see `viewport._draw_seams`)."""
+        doc = self.doc
+        group = doc.group(g.id)
+        if group is None:                 # the part is gone; the panel refreshes anyway
+            return
+        doc.checkpoint()
+        seam.set_seam(group, mode, point)
+        doc.notify()
+        self.view.update()              # the seam marker in the view follows
+        self.view.set_status(tr("Seam of {name}: {where}.").format(
+            name=group.name, where=tr(seam.label_of(mode))))
 
     # ------------------------------------------------------------ cable clip
     def cable_clip_dialog(self):
@@ -2201,6 +2274,14 @@ class PrintMixin:
             # a part may slice with settings of its own (a pad of a flow rate test); every
             # mesh made of it gets them, so it prints with them all over
             part_settings = slicer.per_mesh_settings(stacks, p.mesh_settings)
+            if part_settings:
+                # a seam at a point is kept relative to the middle of the part (see `seam.set_seam`);
+                # the engine reads it in the coordinates of the model, before it goes on the bed
+                bb = p.manifold.bounding_box()      # (xmin, ymin, zmin, xmax, ymax, zmax)
+                part_settings = seam.settings_at(
+                    part_settings,
+                    (0.5 * (float(bb[0]) + float(bb[3])),
+                     0.5 * (float(bb[1]) + float(bb[4]))))
             own_parts += 1 if part_settings else 0
             for extruder, group in per.items():
                 mans = [man for man, _color in group]

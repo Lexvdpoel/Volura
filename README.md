@@ -252,6 +252,10 @@ gets for free.
   Outliner puts a gear behind every part that carries settings of its own, they stand on the part so
   they travel through a saved file, and the summary of a slice says how many parts sliced on their
   own
+- **Seam Position of one part** (Tools > Seam Position…): where the thin vertical line of the print
+  sits on one part: the choices of the Seam of the slice dialog, or up the side of a face you
+  select, while the rest of the print keeps the seam of the dialog. The view marks the seam of every
+  part that carries one, and Entity Info says what it is
 - **Ready-made parts** (Draw > Parts): the parts below stand in four submenus - **Mechanical**,
   **Cables**, **Storage** and **Home and Desk** - and each submenu is in alphabetical order, so
   the part you are after is a short click away

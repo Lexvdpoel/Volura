@@ -346,7 +346,8 @@ class SliceDialog(QDialog):
             self.seam.addItem(tr(label))
         self.seam.setToolTip(tr("Where the thin vertical line of the print sits: at a corner, "
                                 "at the back, moved around, or wherever the nozzle has the "
-                                "shortest way"))
+                                "shortest way. A part can carry a seam of its own: Tools > Seam "
+                                "Position…"))
         self.vase = QCheckBox(tr("Vase mode (one spiral wall)"))
         self.vase.setToolTip(tr("One wall that spirals up in one continuous line, with a bottom "
                                "under it: a vase, without infill or a top"))

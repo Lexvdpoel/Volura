@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QColorDialog, QComb
                                QTableWidgetItem, QToolButton, QTreeWidget, QTreeWidgetItem,
                                QVBoxLayout, QWidget)
 
-from . import background, laser_image, ops, section, theme, tray
+from . import background, laser_image, ops, seam, section, theme, tray
 from .i18n import tr, tr_noop, trn
 from .icons import icon
 from .model import ROOT
@@ -489,6 +489,7 @@ class EntityInfoPanel(QWidget):
         for i, sp in enumerate(spins):
             sp.editingFinished.connect(lambda i=i: resize(i))
         form.addRow(tr("Position"), QLabel(", ".join(f"{round(v, 2) + 0.0:.2f}" for v in lo) + " mm"))
+        form.addRow(tr("Seam"), QLabel(tr(seam.label_of(seam.seam_of(g)[0]))))
         summary = self._summary(g)
         if summary is None:
             form.addRow(tr("Printable"), QLabel(tr("Calculating…")))

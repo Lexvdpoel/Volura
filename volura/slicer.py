@@ -169,12 +169,39 @@ def mesh_name(index) -> str:
     return f"part{index}"
 
 
+def _seam_shifted(settings, shift):
+    """A part's own settings with its seam point moved by `shift`, the way the mesh moves.
+
+    CuraEngine reads `z_seam_x` / `z_seam_y` in the coordinates of the bed (unless the point is
+    relative to the object itself), so the seam of a part travels with the part when the print is
+    placed on the bed; a part that carries no point of its own is left as it is."""
+    if not isinstance(settings, dict):
+        return settings
+    if "z_seam_x" not in settings or "z_seam_y" not in settings or settings.get("z_seam_relative"):
+        return settings
+    out = dict(settings)
+    out["z_seam_x"] = float(settings["z_seam_x"]) + float(shift[0])
+    out["z_seam_y"] = float(settings["z_seam_y"]) + float(shift[1])
+    return out
+
+
+def _moved(m, delta, seam_delta=None):
+    """One mesh moved by `delta`, its own seam point by `seam_delta` (the mesh's move by default,
+    see `_seam_shifted`)."""
+    head = (np.asarray(m[0], dtype=float) + delta, m[1], m[2])
+    if len(m) <= 3:
+        return head
+    return (*head, _seam_shifted(m[3], delta if seam_delta is None else seam_delta))
+
+
 def place_on_bed(meshes, settings, also=()) -> list:
     """The meshes moved so their common centre is the centre of the bed, the lowest on z = 0.
 
     CuraEngine adds half the bed to every coordinate unless the origin is in the middle of the bed,
     so the coordinates it gets are relative to that middle. A mesh is ``(verts, tris, extruder)``
-    with, for a part that carries its own per-mesh settings, a fourth element that is kept as is.
+    with, for a part that carries its own per-mesh settings, a fourth element that is kept as is -
+    except its seam point, which the engine reads in the coordinates of the bed and therefore
+    moves with the mesh (see `_seam_shifted`).
 
     `also` holds the meshes that travel with the print but are no part of it: a support blocker or
     enforcer. They get the same move but do not help to determine it, because where the print stands
@@ -183,8 +210,12 @@ def place_on_bed(meshes, settings, also=()) -> list:
     lo = np.min([np.asarray(m[0]).min(axis=0) for m in meshes], axis=0)
     hi = np.max([np.asarray(m[0]).max(axis=0) for m in meshes], axis=0)
     shift = np.array([-0.5 * (lo[0] + hi[0]), -0.5 * (lo[1] + hi[1]), -lo[2]])
-    return [(np.asarray(m[0], dtype=float) + shift, m[1], m[2], *m[3:])
-            for m in (*meshes, *also)]
+    # the engine reads the bed from its corner unless the origin is in the middle of it, so a
+    # seam point lands half a bed further out than the mesh it belongs to
+    half = np.zeros(3) if settings.get("machine_center_is_zero") else np.array(
+        [0.5 * float(settings.get("machine_width") or 0.0),
+         0.5 * float(settings.get("machine_depth") or 0.0), 0.0])
+    return [_moved(m, shift, shift + half) for m in (*meshes, *also)]
 
 
 def _formula_names(text) -> set:
@@ -749,8 +780,8 @@ def slice_meshes(stacks, meshes, out_path, engine=None, timeout=None, on_progres
     offset = stacks.printer.definition.metadata.get("orca_offset")
     if offset and any(offset):
         # the middle of what this printer can print is not the middle of Cura's bed
-        meshes = [(m[0] + np.array([offset[0], offset[1], 0.0]), m[1], m[2], *m[3:])
-                  for m in meshes]
+        off = np.array([offset[0], offset[1], 0.0])
+        meshes = [_moved(m, off) for m in meshes]
     gcode = orca_gcode_for(stacks, meshes[:printed], doc["global"])
     if gcode is not None:
         start, end = gcode
