@@ -1128,6 +1128,12 @@ gets for free.
   the laser never burns a shared line twice; you choose the rows and columns or the size of
   a piece, the size of the knobs, how much they vary and the seed, with a preview of the
   lines before they go on the worksheet
+- **Topographic map**: Laser and Mill > *Topographic Map…* turns a greyscale heightmap
+  (white = high) or an ESRI ASCII grid (.asc) into a stack of contour layers for the laser:
+  one closed region per height level, every level cut from its own sheet, the layer numbers
+  engraved inside them and two registration holes so the layers glue up in order - a hole is
+  only cut on a layer that has material at that place, and the base layer is the full
+  rectangle, so the holes are there at least
 - **Names from a list**: paste a list of names - one per line - and get one tag per name on
   the worksheet (Laser and Mill > *Names from a List…*): the same outline for each, a
   rounded rectangle, an ellipse or a selected closed shape, with the name fitted inside it

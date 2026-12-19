@@ -345,6 +345,11 @@ SVG = {
               f'A2.1 2.1 0 0 0 3.4 14 L3 14 Z" fill="#e8c897" {S(w=1.3)}/>'
               f'<path d="M13 3 L21 3 L21 14 L17.6 14 A2.1 2.1 0 0 1 13.4 14 L13 14 L13 10.6 '
               f'A2.1 2.1 0 0 0 13 6.4 Z" fill="#cfe0f5" {S(w=1.3)}/>',
+    # topographic map: nested contours, the lower levels darker
+    "topo_map": f'<ellipse cx="12" cy="12.5" rx="9.5" ry="8" fill="#8f6634" {S(w=1.2)}/>'
+                f'<ellipse cx="12" cy="12.5" rx="6.6" ry="5.5" fill="#b98c52" {S(w=1.0)}/>'
+                f'<ellipse cx="12" cy="12.5" rx="3.8" ry="3.1" fill="#d9b98a" {S(w=1.0)}/>'
+                f'<ellipse cx="12" cy="12.5" rx="1.3" ry="1.1" fill="#f0dfc0" {S(w=0.8)}/>',
     # material test: a card of squares, the fill burning more the further right and up it lies
     "material_test": f'<rect x="2.5" y="2.5" width="19" height="19" rx="1.5" fill="#eef2f7" '
                      f'{S(w=1.3)}/>'

@@ -42,7 +42,7 @@ from . import (__version__, background, bag_clip, ball_joint, battery_holder, be
                photo_trace, plant_label, plant_pot, pulley,
                qr,
                plates, printer_link, print_history, print_queue, print_watch, rotary,
-               sheet3d, sheettools, slice_presets, stencil, svg, tiling,
+               sheet3d, sheettools, slice_presets, stencil, svg, tiling, topo_map,
                spacemouse, spool_adapter, spools, spring, standoff, storage_bin, text3d, theme, threads, tie_mount,
                tool_insert,
                vector_export, vector_import, wall_hook, workers, workspaces, wrap_text)
@@ -738,6 +738,33 @@ class Settings:
         except (TypeError, ValueError):
             self.jigsaw_seed = 1
         self.jigsaw_seed = max(1, min(999999, self.jigsaw_seed))
+        self.topo_file = str(self.q.value("topo_file", "") or "")
+        try:
+            self.topo_layers = int(float(self.q.value("topo_layers", 8)))
+        except (TypeError, ValueError):
+            self.topo_layers = 8
+        self.topo_layers = max(topo_map.MIN_LAYERS, min(topo_map.MAX_LAYERS, self.topo_layers))
+        try:
+            self.topo_width = float(self.q.value("topo_width", 200.0))
+        except (TypeError, ValueError):
+            self.topo_width = 200.0
+        self.topo_width = max(20.0, min(1000.0, self.topo_width))
+        try:
+            self.topo_smooth = float(self.q.value("topo_smooth", 1.0))
+        except (TypeError, ValueError):
+            self.topo_smooth = 1.0
+        self.topo_smooth = max(0.0, min(5.0, self.topo_smooth))
+        try:
+            self.topo_min_area = float(self.q.value("topo_min_area", 4.0))
+        except (TypeError, ValueError):
+            self.topo_min_area = 4.0
+        self.topo_min_area = max(0.0, min(100.0, self.topo_min_area))
+        try:
+            self.topo_hole = float(self.q.value("topo_hole", 3.0))
+        except (TypeError, ValueError):
+            self.topo_hole = 3.0
+        self.topo_hole = max(0.0, min(8.0, self.topo_hole))
+        self.topo_numbers = self._bool("topo_numbers", True)
         self.clock_face_shape = str(self.q.value("clock_face_shape", "round"))
         self.clock_face_shape = self.clock_face_shape if self.clock_face_shape in ("round",
                                                                                     "square") \
@@ -2675,6 +2702,13 @@ class Settings:
         self.q.setValue("jigsaw_knob", self.jigsaw_knob)
         self.q.setValue("jigsaw_jitter", self.jigsaw_jitter)
         self.q.setValue("jigsaw_seed", self.jigsaw_seed)
+        self.q.setValue("topo_file", self.topo_file)
+        self.q.setValue("topo_layers", self.topo_layers)
+        self.q.setValue("topo_width", self.topo_width)
+        self.q.setValue("topo_smooth", self.topo_smooth)
+        self.q.setValue("topo_min_area", self.topo_min_area)
+        self.q.setValue("topo_hole", self.topo_hole)
+        self.q.setValue("topo_numbers", self.topo_numbers)
         self.q.setValue("clock_face_shape", self.clock_face_shape)
         self.q.setValue("clock_face_size", self.clock_face_size)
         self.q.setValue("clock_face_radius", self.clock_face_radius)
@@ -4283,6 +4317,14 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                           tr("The cut lines of a jigsaw puzzle with knob-and-socket edges, over "
                              "a rectangle or over a selected shape, for a photo engraved on "
                              "plywood"))
+        # ---- topographic map
+        self.a_topo_map = A(tr("Topographic Map…"),
+                            lambda checked=False: self.topo_map_dialog(), None, "topo_map",
+                            False,
+                            tr("A greyscale height map or an ESRI ASCII grid as a stack of "
+                               "contour layers for the laser: one sheet per height level, "
+                               "numbered, with registration holes so the layers glue up in "
+                               "order"))
         # ---- clock face
         self.a_clock_face = A(tr("Clock Face…"),
                               lambda checked=False: self.clock_face_dialog(), None,
@@ -4948,7 +4990,8 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
         only("2d", m)
         self.laser_menu = m
         self.fill(m, (self.a_sheet_plaat, self.a_sheet_nest, None,
-                      self.a_fit_test, self.a_jigsaw, self.a_name_list, self.a_clock_face,
+                      self.a_fit_test, self.a_jigsaw, self.a_topo_map, self.a_name_list,
+                      self.a_clock_face,
                       self.a_material_test, None,
                       self.a_holding_tabs, self.a_flatpack, self.a_split_tiles, self.a_stencil,
                       self.a_dogbone_corners,

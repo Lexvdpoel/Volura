@@ -25,7 +25,8 @@ from . import (background, boxgen, cam, cabinet, clock_face, collisions, dxf, er
                nesting, ops, pen_plot, photo_trace, rotary, sheet3d,
                sheet_image, sheettools, speaker_bandpass, speaker_bandpass_cab,
                speaker_box, speaker_dialogs, speaker_horn, speaker_hornload,
-               speaker_schematic, speaker_top, stencil, svg, tiling, vector_export, vinyl)
+               speaker_schematic, speaker_top, stencil, svg, tiling, topo_map, vector_export,
+               vinyl)
 from .brep import Entities
 from .i18n import tr, tr_noop, trn
 from .icons import icon
@@ -38,7 +39,8 @@ from .sheet_dialogs import (AutoArrangeDialog, BoxJointDialog, CabinetDialog, Cl
                             HoldingTabsDialog, InlayDialog, JigsawDialog, LivingHingeDialog,
                             MaterialTestDialog, NameListDialog,
                             RoundCornersDialog, SheetExportDialog, SheetSettingsDialog,
-                            StencilDialog, TilingDialog, VectorExportDialog, VentPatternDialog)
+                            StencilDialog, TilingDialog, TopoMapDialog, VectorExportDialog,
+                            VentPatternDialog)
 from .sheettools import joined_paths
 from .tools import format_length
 from .vector2d import (SHEET_SPACING, Drawing, LASER_OPS, MILL_OPS, OP_LABELS, VPath,
@@ -1306,6 +1308,80 @@ class SheetMixin:
                           .format(n=pieces) if over != "shape" else
                           tr("{n} pieces over the selected shape: cut the inner lines, its "
                              "outline is already there.").format(n=pieces))
+        return added
+
+    # ------------------------------------------------------------ topographic map
+    def topo_map_dialog(self):
+        """Laser and Mill > Topographic Map…: height data as a stack of relief layers."""
+        dlg = TopoMapDialog(self)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        self.settings.topo_file = str(options["path"])
+        self.settings.topo_layers = int(options["layers"])
+        self.settings.topo_width = float(options["width"])
+        self.settings.topo_smooth = float(options["smooth"])
+        self.settings.topo_min_area = float(options["min_area"])
+        self.settings.topo_hole = float(options["hole"])
+        self.settings.topo_numbers = bool(options["numbers"])
+        self.settings.save()
+        made = self.make_topo_map_sheet(options)
+        self.setFocus()
+        return made
+
+    def make_topo_map_sheet(self, options):
+        """The relief layers side by side on the worksheet: one undo step.
+
+        Every layer of the stack is a region of the height map with the holes within it
+        and the registration holes that fit in it, on the cut layer, and the number of the
+        layer on the engrave layer; the layers stand side by side, layer 1 left, in the
+        free place to the right of the drawing, like the jigsaw puzzle.
+        """
+        self.set_mode("2d")
+        sheet = self.doc.sheet
+        heights = options.get("heights")
+        if heights is None:
+            self.hint.setText(tr("Choose the height data first: a greyscale picture or an "
+                                 "ESRI ASCII grid."))
+            return None
+        try:
+            made = topo_map.topo_map(heights, n_layers=int(options["layers"]),
+                                     width_mm=float(options["width"]),
+                                     smooth=float(options["smooth"]),
+                                     min_area=float(options["min_area"]),
+                                     hole_d=float(options["hole"]),
+                                     numbers=bool(options["numbers"]),
+                                     gap=TopoMapDialog.GAP)
+        except Exception as e:                      # the generator must never crash
+            return self._box_failure(e, "the topographic map",
+                                     tr("The topographic map failed: {error}"))
+        b = sheet.bounds()
+        dx = float(b[2]) + max(0.0, float(sheet.sheet_gap or 0.0)) if b is not None else 0.0
+        dy = float(b[1]) if b is not None else 0.0
+        cut = sheet.default_layer("cut") or default_layer_names("cut")[0]
+        engrave = sheet.default_layer("engrave") or sheet.free_layer_name()
+        drawing = Drawing()
+        drawing.ensure_layer(cut, "#ff0000", "cut")
+        drawing.ensure_layer(engrave, "#0000ff", "engrave")
+        shift = np.array([dx, dy], dtype=float)
+        for layer in made["layers"]:
+            for loop in layer["cut"]:
+                drawing.add_path(np.asarray(loop, dtype=float) + shift, closed=True, layer=cut,
+                                 filled=True, src=1)
+            for loop in layer["engrave"]:
+                drawing.add_path(np.asarray(loop, dtype=float) + shift, closed=True,
+                                 layer=engrave, filled=True, src=1)
+        self.doc.checkpoint()
+        added = sheet.merge(drawing)
+        self.doc.notify()
+        self.sheet_view.set_selection(added)
+        self.sheet_view.zoom_extents()
+        self.sheet_view._refresh_outside(announce=False)
+        n = len(made["layers"])
+        w, h = made["size"]
+        self.hint.setText(trn("{n} layer of {w} x {h} mm", "{n} layers of {w} x {h} mm", n)
+                          .format(n=n, w=f"{w:g}", h=f"{h:g}"))
         return added
 
     # ------------------------------------------------------------ names from a list

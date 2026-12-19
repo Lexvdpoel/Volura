@@ -359,8 +359,9 @@ def test_the_kind_of_the_dialog_comes_from_the_settings(win):
 
 def test_the_material_test_follows_the_clock_face_in_the_laser_menu(win):
     labels = menu_labels(win, "Laser and Mill")
-    # the jigsaw, the names from a list, the clock face, then the material test
-    assert labels.index("Names from a List") == labels.index("Jigsaw Puzzle") + 1
+    # the jigsaw, the topographic map, the names from a list, the clock face, then the test
+    assert labels.index("Topographic Map") == labels.index("Jigsaw Puzzle") + 1
+    assert labels.index("Names from a List") == labels.index("Topographic Map") + 1
     assert labels.index("Clock Face") == labels.index("Names from a List") + 1
     assert labels.index("Material Test") == labels.index("Clock Face") + 1
 

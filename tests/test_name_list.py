@@ -251,9 +251,9 @@ def test_a_custom_loop_stands_in_for_the_outline():
 
 # ------------------------------------------------------------------ in the window
 
-def test_names_from_a_list_follows_the_jigsaw_in_the_laser_menu(win):
+def test_names_from_a_list_follows_the_topographic_map_in_the_laser_menu(win):
     labels = menu_labels(win, "Laser and Mill")
-    assert labels.index("Names from a List") == labels.index("Jigsaw Puzzle") + 1
+    assert labels.index("Names from a List") == labels.index("Topographic Map") + 1
 
 
 def accept_with(names, kind=None, **kw):

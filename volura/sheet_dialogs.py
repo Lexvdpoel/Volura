@@ -3,26 +3,29 @@
 The vector export of the 3D model and the export for laser and mill, the size of the
 sheet, the auto arrange, and the dialogs of the Laser and Mill menu: the box with finger
 joints, the living hinge, the vent pattern, the fit test, the material test, the jigsaw
-puzzle, names from a list, holding tabs, splitting into tiles, the stencil, round and dogbone corners and the
-job estimate. `volura/app.py` builds the actions that open them.
+puzzle, the topographic map, names from a list, holding tabs, splitting into tiles, the
+stencil, round and dogbone corners and the job estimate. `volura/app.py` builds the actions
+that open them.
 """
 from __future__ import annotations
 
+import os
 import random
 
 import numpy as np
 from PySide6.QtCore import QLocale, QPointF, QSize, Qt
-from PySide6.QtGui import (QColor, QFont, QPainter, QPainterPath, QPen, QPolygonF,
+from PySide6.QtGui import (QColor, QFont, QImage, QPainter, QPainterPath, QPen, QPolygonF,
                            QStandardItem, QStandardItemModel)
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog,
-                               QDialogButtonBox, QDoubleSpinBox, QFontComboBox, QFormLayout,
-                               QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
-                               QListWidget, QListWidgetItem, QPlainTextEdit, QPushButton,
-                               QRadioButton, QSizePolicy, QSpinBox, QTableWidget,
+                               QDialogButtonBox, QDoubleSpinBox, QFileDialog, QFontComboBox,
+                               QFormLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel,
+                               QLineEdit, QListWidget, QListWidgetItem, QPlainTextEdit,
+                               QPushButton, QRadioButton, QSizePolicy, QSpinBox, QTableWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
 from . import (boxgen, cabinet, clock_face, flatpack, fonts, inlay, jigsaw, material_test,
-               name_list, nesting, pen_plot, rotary, stencil, theme, tiling, vector_export)
+               name_list, nesting, pen_plot, rotary, stencil, theme, tiling, topo_map,
+               vector_export)
 from .i18n import tr, trn
 from .panels import note, swatch
 from .settings import qsettings
@@ -1787,6 +1790,273 @@ class JigsawDialog(QDialog):
             w=loc.toString(made['width'] / made['cols'], "f", 1),
             h=loc.toString(made['height'] / made['rows'], "f", 1))
         return made, note
+
+
+def height_data(path) -> np.ndarray:
+    """The heights of a file as grey values with white high: a picture or an ASCII grid.
+
+    A picture is read with QImage, so it takes every format a user can drop on the window;
+    a `.asc` file is read as text and the cells of the ESRI ASCII grid become the heights,
+    north row first. A file that cannot be read or is not a height file is a `ValueError`
+    with what is wrong with it.
+    """
+    path = str(path)
+    if os.path.splitext(path)[1].lower() == ".asc":
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                heights, _cell = topo_map.read_asc(f.read())
+        except OSError:
+            raise ValueError(tr("The height file could not be read.")) from None
+        return heights
+    image = QImage()
+    if not image.load(path):
+        raise ValueError(tr("The height file could not be read as a picture."))
+    if max(image.width(), image.height()) > 1024:
+        image = image.scaled(1024, 1024, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+    image = image.convertToFormat(QImage.Format_Grayscale8)
+    rows, cols = image.height(), image.width()
+    line = image.bytesPerLine()
+    data = np.frombuffer(image.constBits(), dtype=np.uint8,
+                         count=line * rows).reshape(rows, line)[:, :cols]
+    return data.astype(float) / 255.0            # white is the high of a height map
+
+
+class TopoPreview(QWidget):
+    """The levels of a height map as nested shades, for the "Topographic Map…" dialog."""
+
+    MARGIN = 10
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.made = None
+        self.step = 1.0
+        self.setMinimumSize(260, 190)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+    def set_map(self, made, step):
+        """What to draw: the stack of layers (None when there is none) and the millimetres
+        one layer stands from the next, to lay them over each other again."""
+        self.made = made
+        self.step = float(step)
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor("#ffffff"))
+        box = self.rect().adjusted(self.MARGIN, self.MARGIN, -self.MARGIN, -self.MARGIN)
+        p.setPen(QPen(QColor("#c8c8c8")))
+        p.drawRect(box)
+        if self.made is None or box.width() <= 0 or box.height() <= 0:
+            p.setPen(QColor("#808080"))
+            p.drawText(box, Qt.AlignCenter, tr("no height data"))
+            return
+        w, h = self.made["size"]
+        scale = min(box.width() / w, box.height() / h)
+        ox = box.x() + 0.5 * (box.width() - w * scale)
+        oy = box.bottom() - 0.5 * (box.height() - h * scale)
+        n = len(self.made["layers"])
+        for k, layer in enumerate(self.made["layers"]):
+            t = k / float(n - 1) if n > 1 else 1.0     # 0 at the base, 1 at the top
+            color = QColor(int(120 + 115 * t), int(90 + 135 * t), int(60 + 145 * t))
+            dx = -k * self.step                        # the layers stand on each other here
+            path = QPainterPath()
+            path.setFillRule(Qt.OddEvenFill)
+            for loop in layer["cut"]:
+                q = np.asarray(loop, dtype=float)
+                path.addPolygon(QPolygonF([QPointF(ox + (float(pt[0]) + dx) * scale,
+                                                   oy - float(pt[1]) * scale) for pt in q]))
+            p.fillPath(path, color)
+
+
+class TopoMapDialog(QDialog):
+    """The "Topographic Map…" dialog: a height map as a stack of relief layers for the laser.
+
+    Pick the height data - a greyscale picture, white = high, or an ESRI ASCII grid - and
+    the map is cut at evenly spaced levels: every level is one layer on its own sheet,
+    with the two registration holes where the layer has room for them and its number
+    engraved inside it, so the layers glue up in order. The preview shows the levels as
+    nested shades while the fields are turned, the line under them says how many layers of
+    what size come out or what is wrong, and the settings - and the last file - are
+    remembered in the window.
+    """
+
+    #: mm between two layers on the worksheet
+    GAP = 5.0
+
+    def __init__(self, win):
+        super().__init__(win)
+        s = win.settings
+        self.heights = None
+        self.path_text = ""
+        self.error = ""
+        self.setWindowTitle(tr("Topographic Map"))
+        lay = QFormLayout(self)
+
+        file_row = QHBoxLayout()
+        self.file_label = QLabel()
+        self.file_label.setToolTip(tr("The height data the layers are cut from"))
+        self.pick = QPushButton(tr("Height data…"))
+        self.pick.setToolTip(tr("A greyscale picture - white is the high - or an ESRI ASCII "
+                                "grid (.asc)"))
+        self.pick.clicked.connect(self._pick)
+        file_row.addWidget(self.file_label, 1)
+        file_row.addWidget(self.pick)
+        lay.addRow(tr("Height data"), file_row)
+
+        self.layers = QSpinBox()
+        self.layers.setRange(topo_map.MIN_LAYERS, topo_map.MAX_LAYERS)
+        self.layers.setValue(int(s.topo_layers))
+        self.layers.setToolTip(tr("How many sheets the map is stacked on"))
+        self.layers.valueChanged.connect(self.refresh)
+
+        self.width = QDoubleSpinBox()
+        self.width.setRange(20.0, 1000.0)
+        self.width.setDecimals(0)
+        self.width.setSingleStep(10.0)
+        self.width.setSuffix(" mm")
+        self.width.setValue(float(s.topo_width))
+        self.width.setToolTip(tr("The width of one layer of the map; the height follows from "
+                                 "the shape of the height data"))
+        self.width.valueChanged.connect(self.refresh)
+
+        self.smooth = QDoubleSpinBox()
+        self.smooth.setRange(0.0, 5.0)
+        self.smooth.setDecimals(1)
+        self.smooth.setSingleStep(0.5)
+        self.smooth.setSuffix(" mm")
+        self.smooth.setValue(float(s.topo_smooth))
+        self.smooth.setToolTip(tr("How far a contour may stray from the height it follows: "
+                                  "less keeps more of the curve"))
+        self.smooth.valueChanged.connect(self.refresh)
+
+        self.min_area = QDoubleSpinBox()
+        self.min_area.setRange(0.0, 100.0)
+        self.min_area.setDecimals(0)
+        self.min_area.setSingleStep(1.0)
+        self.min_area.setSuffix(" mm²")
+        self.min_area.setValue(float(s.topo_min_area))
+        self.min_area.setToolTip(tr("The smallest island and hole of a layer: a speck on a "
+                                    "contour map is no hill"))
+        self.min_area.valueChanged.connect(self.refresh)
+
+        self.hole = QDoubleSpinBox()
+        self.hole.setRange(0.0, 8.0)
+        self.hole.setDecimals(1)
+        self.hole.setSingleStep(0.5)
+        self.hole.setSuffix(" mm")
+        self.hole.setValue(float(s.topo_hole))
+        self.hole.setToolTip(tr("The diameter of the two registration holes near two opposite "
+                                "corners, for a skewer or a dowel; 0 leaves them out"))
+        self.hole.valueChanged.connect(self.refresh)
+
+        self.numbers = QCheckBox(tr("Engrave the layer numbers"))
+        self.numbers.setChecked(bool(s.topo_numbers))
+        self.numbers.setToolTip(tr("The number of every layer inside it, at the place of the "
+                                   "layer farthest from its edge"))
+        self.numbers.toggled.connect(self.refresh)
+
+        self.preview = TopoPreview()
+        self.note = QLabel()
+        self.note.setWordWrap(True)
+        self.note.setTextFormat(Qt.PlainText)
+
+        lay.addRow(tr("Number of layers"), self.layers)
+        lay.addRow(tr("Width of the map"), self.width)
+        lay.addRow(tr("Smoothing"), self.smooth)
+        lay.addRow(tr("Smallest island"), self.min_area)
+        lay.addRow(tr("Registration holes"), self.hole)
+        lay.addRow("", self.numbers)
+        lay.addRow(tr("Preview"), self.preview)
+        lay.addRow("", self.note)
+        self.buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        self.buttons.accepted.connect(self.accept)
+        self.buttons.rejected.connect(self.reject)
+        lay.addRow(self.buttons)
+
+        # the last file, when it is still there and still readable
+        want = str(s.topo_file or "")
+        if want:
+            try:
+                self.heights = height_data(want)
+                self.path_text = want
+            except (ValueError, OSError):
+                self.heights = None
+                self.path_text = ""
+        self.refresh()
+
+    def _pick(self):
+        """The file chooser of the height data; a file that cannot be read says why."""
+        path, _filter = QFileDialog.getOpenFileName(
+            self, tr("Height data"), self.path_text or "",
+            "Height maps (*.png *.jpg *.jpeg *.tif *.tiff *.bmp);;"
+            "ESRI ASCII grid (*.asc);;All files (*)")
+        if not path:
+            return
+        try:
+            self.heights = height_data(path)
+        except ValueError as e:
+            self.heights = None
+            self.error = str(e)
+            self.refresh()
+            return
+        self.path_text = str(path)
+        self.error = ""
+        self.refresh()
+
+    def options(self) -> dict:
+        """What the dialog gives back: the height data and the choices they are cut with."""
+        return {"path": self.path_text, "heights": self.heights,
+                "layers": int(self.layers.value()),
+                "width": round(float(self.width.value()), 3),
+                "smooth": round(float(self.smooth.value()), 3),
+                "min_area": round(float(self.min_area.value()), 3),
+                "hole": round(float(self.hole.value()), 3),
+                "numbers": bool(self.numbers.isChecked())}
+
+    def made(self):
+        """The stack of layers of the settings as they are, or None when there is no data."""
+        if self.heights is None:
+            return None
+        o = self.options()
+        return topo_map.topo_map(self.heights, n_layers=o["layers"], width_mm=o["width"],
+                                 smooth=o["smooth"], min_area=o["min_area"],
+                                 hole_d=o["hole"], numbers=o["numbers"], gap=self.GAP)
+
+    def refresh(self, *_):
+        """The preview and the line under it: how many layers come out, or what is wrong."""
+        self.file_label.setText(self.path_text or tr("no file yet"))
+        made, error = None, self.error
+        if made is None and not error:
+            try:
+                made = self.made()
+            except ValueError as e:
+                error = str(e)
+        if error:
+            self.note.setStyleSheet(f"color: {theme.color('invalid')};")
+            self.note.setText(error)
+            self.preview.set_map(None, 1.0)
+            self.buttons.button(QDialogButtonBox.Ok).setEnabled(False)
+            return
+        if made is None:
+            self.note.setStyleSheet("")
+            self.note.setText(tr("Choose the height data first: a greyscale picture or an "
+                                 "ESRI ASCII grid."))
+            self.preview.set_map(None, 1.0)
+            self.buttons.button(QDialogButtonBox.Ok).setEnabled(False)
+            return
+        self.note.setStyleSheet("")
+        n = len(made["layers"])
+        w, h = made["size"]
+        loc = QLocale()                         # 49,5 in Dutch, like the spin boxes
+        self.note.setText(trn("{n} layer of {w} x {h} mm", "{n} layers of {w} x {h} mm", n)
+                          .format(n=n, w=loc.toString(w, "f", 0), h=loc.toString(h, "f", 0)))
+        self.preview.set_map(made, w + self.GAP)
+        self.buttons.button(QDialogButtonBox.Ok).setEnabled(True)
+
+    def accept(self):
+        if self.heights is not None:
+            super().accept()
 
 
 class NameListDialog(QDialog):
