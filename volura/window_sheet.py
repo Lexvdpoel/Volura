@@ -21,7 +21,8 @@ import numpy as np
 from PySide6.QtWidgets import QDialog
 
 from . import (background, boxgen, cam, cabinet, collisions, dxf, errors, fonts, gcode,
-               gcode_mill, gears, inlay, jigsaw, linking, nesting, ops, photo_trace, sheet3d,
+               gcode_mill, gears, inlay, jigsaw, linking, nesting, ops, photo_trace, rotary,
+               sheet3d,
                sheet_image, sheettools, speaker_bandpass, speaker_bandpass_cab,
                speaker_box, speaker_dialogs, speaker_horn, speaker_hornload,
                speaker_schematic, speaker_top, stencil, svg, tiling, vector_export)
@@ -2439,13 +2440,18 @@ class SheetMixin:
 
     @staticmethod
     def _write_vector(drawing, path, kind, layers, fill_layers=(),
-                      s_max=GCODE_S_MAX_DEFAULT, dynamic=True):
-        """Write one drawing to an SVG, DXF or G-code file, with the chosen layers."""
+                      s_max=GCODE_S_MAX_DEFAULT, dynamic=True, setup=None):
+        """Write one drawing to an SVG, DXF or G-code file, with the chosen layers.
+
+        `setup` is the rotary of `volura/rotary.py` for a G-code export, or None: the Y of
+        the worksheet is then the surface of the object and the machine gets millimetres of
+        Y or degrees of A instead.
+        """
         if kind == "dxf":
             dxf.write_dxf(drawing, path, layers=layers)
         elif kind == "gcode":
-            text = gcode.grbl_laser(drawing, s_max=s_max, dynamic=dynamic,
-                                    pictures=sheet_image.pictures_of(drawing))
+            text = rotary.laser_gcode(drawing, s_max=s_max, dynamic=dynamic,
+                                      pictures=sheet_image.pictures_of(drawing), setup=setup)
             with open(path, "w", encoding="utf-8", newline="\n") as fh:
                 fh.write(text)
         elif kind == "mill":

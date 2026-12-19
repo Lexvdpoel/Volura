@@ -1160,6 +1160,11 @@ gets for free.
 - **G-code for a GRBL laser**: File > Export > *G-code for a GRBL Laser* writes the laser
   layers as plain G-code for the machine, with the S maximum and M3 or M4 of the controller
   and the time of the job in the status bar
+- **A cup on a rotary**: the same export has a *Rotary* group for a roller or a chuck that
+  turns the object on the Y axis or on an A axis; the worksheet stays flat and its Y is the
+  surface of the object, unrolled, so the Y words come out as millimetres of the machine or
+  as degrees of A. The dialog says the circumference of the object and warns when the
+  drawing is taller than it
 - **G-code for a mill**: File > Export > *G-code for a Mill* writes the mill and drill
   layers of the worksheet as 2.5D G-code, and the *CNC* tab runs it from *From the
   worksheet*. Z = 0 is the top of the material, so every layer goes down to its depth in

@@ -33,7 +33,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog,
                                QPushButton, QSpinBox, QTableWidget, QTableWidgetItem,
                                QVBoxLayout)
 
-from . import gcode, gcode_mill, grbl, laser, laser_image, panels, sheet_image
+from . import gcode_mill, grbl, laser, laser_image, panels, rotary, sheet_image
 from . import laser_profiles as profiles
 from .i18n import tr
 from .settings import qsettings
@@ -386,6 +386,7 @@ class LaserWindow(QWidget):
         self.worker = None
         self.job: list[str] = []
         self.job_name = ""
+        self._job_rotary = False         #: the job of the worksheet turns the object
         self.image = None
         self.image_name = ""
         self._dots = (None, None)       # (what they were made of, the dots of the picture)
@@ -1313,23 +1314,25 @@ class LaserWindow(QWidget):
         return box
 
     def load_job(self):
-        """The worksheet as a job, with the layers and the power of the export dialog."""
+        """The worksheet as a job, with the layers, the power and the rotary of the dialog."""
         options = self.win.sheet_export_options("mill" if self.is_cnc else "gcode")
         if not options:
             return
         try:
             drawing = self.win.sheet_export_drawing(options)
+            setup = None if self.is_cnc else rotary.setup_of(options)
             if self.is_cnc:
                 # the drawing carries the compensation the dialog asked for already
                 text = gcode_mill.grbl_mill(drawing, compensate=False)
             else:
-                text = gcode.grbl_laser(drawing, s_max=int(options.get("s_max") or 1000),
-                                        dynamic=bool(options.get("dynamic", True)),
-                                        pictures=sheet_image.pictures_of(drawing))
+                # the same G-code the export writes, the rotary and all
+                text = rotary.laser_gcode(drawing, s_max=int(options.get("s_max") or 1000),
+                                          dynamic=bool(options.get("dynamic", True)),
+                                          pictures=sheet_image.pictures_of(drawing), setup=setup)
         except Exception as e:
             QMessageBox.critical(self, self.windowTitle(), str(e))
             return
-        self.set_job(grbl.job_lines(text), tr("the worksheet"))
+        self.set_job(grbl.job_lines(text), tr("the worksheet"), rotary_on=setup is not None)
 
     def open_job(self):
         """A G-code file from elsewhere, sent as it stands."""
@@ -1345,11 +1348,19 @@ class LaserWindow(QWidget):
             return
         self.set_job(grbl.job_lines(text), os.path.basename(path))
 
-    def set_job(self, lines, name):
-        """The blocks to send, and where they came from."""
+    def set_job(self, lines, name, rotary_on=False):
+        """The blocks to send, where they came from, and whether a rotary turns the object."""
         self.job = [str(line) for line in lines]
         self.job_name = str(name)
+        self._job_rotary = bool(rotary_on)
         self.refresh()
+
+    def _job_text(self) -> str:
+        """What the job is under the buttons: how many blocks, from where, and the rotary."""
+        if not self.job:
+            return tr("There is no job to send yet.")
+        text = tr("{n} blocks from {where}").format(n=len(self.job), where=self.job_name)
+        return text + "\n" + tr("rotary on") if self._job_rotary else text
 
     def start_job(self):
         """Begin the job: the thread sends it as fast as the board has room for it."""
@@ -1416,9 +1427,7 @@ class LaserWindow(QWidget):
         self.feed_override_label.setText(f"{int(round(s.feed_override))}%")
         self.power_override_label.setText(f"{int(round(s.power_override))}%")
         self.rapid_override_label.setText(f"{int(round(s.rapid_override))}%")
-        self.job_label.setText(tr("{n} blocks from {where}").format(n=len(self.job),
-                                                                   where=self.job_name)
-                               if self.job else tr("There is no job to send yet."))
+        self.job_label.setText(self._job_text())
         self.bar.setValue(int(round(s.fraction * 100.0)))
         self.b_connect.setText(tr("Disconnect") if self.connected else tr("Connect"))
         self.port_box.setEnabled(not self.connected)

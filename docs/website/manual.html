@@ -3138,6 +3138,27 @@ volura</code></pre>
       <li><b>G-code voor een frees</b> schrijft in plaats daarvan de frees- en boorlagen, als 2,5D frezen; het staat uitgelegd bij <a href="#milling">Frezen vanaf het werkblad</a>.</li>
       <li><b>G-code voor een freesmachine van het model (.nc)</b> laat het werkblad met rust en volgt het oppervlak van het 3D-model zelf; het staat uitgelegd bij <a href="#mill3d">Het 3D-model frezen</a>.</li>
     </ul>
+    <h3 id="rotary"><span lang="en">A cup or a bottle on a rotary</span><span lang="nl">Een beker of fles op een rotatie</span></h3>
+    <p lang="en">The worksheet stays flat: its Y is the surface of the object, unrolled. A roller rotary lays the object on two driven rollers, a chuck rotary clamps it and turns it with it; the rotary takes the place of the Y motor or it drives an A axis.</p>
+    <p lang="nl">Het werkblad blijft plat: de Y is het oppervlak van het voorwerp, afgewikkeld. Een roller legt het voorwerp op twee aangedreven rollen, een klauwplaat klemt het vast en draait het mee; de rotatie neemt de plaats in van de Y-motor of hij stuurt een A-as aan.</p>
+    <p class="where" lang="en">Where: the <b>Rotary</b> group of <b>File &gt; Export &gt; G-code for a GRBL Laser…</b>, and <b>From the worksheet…</b> in the <b>Laser Controller</b></p>
+    <p class="where" lang="nl">Waar: de groep <b>Rotatie-as</b> bij <b>Bestand &gt; Exporteren &gt; G-code voor een GRBL-laser…</b>, en <b>Uit het werkblad…</b> in de <b>Lasercontroller</b></p>
+    <ul lang="en">
+      <li><b>Roller</b> or <b>Chuck</b>: the object lies on two driven rollers, so one turn of a roller moves the surface by pi × the roller diameter, whatever the diameter of the object; in a chuck the object is turned with it, so one turn moves the surface by pi × its own diameter. The dialog says the circumference of the object and the height of the drawing.</li>
+      <li><b>mm per rotation</b> is what the Y axis travels per turn of the Y motor as the controller is configured, with the gear ratio of the rotary folded in - 40 mm for a 20-tooth GT2 pulley. Mark the roller, jog 100 mm of Y and divide 100 by the turns the roller made.</li>
+      <li><b>Y axis</b> or <b>A axis</b>: on the Y axis the rotary stands in place of the Y motor and the controller still thinks in millimetres; on an A axis the Y words of the G-code become A words in degrees, and X stays.</li>
+      <li><b>The feed is not scaled</b>: the F words stay as they were written, so the feed is exact for the X moves and off by the factor for the Y moves. With a roller whose mm per rotation is near pi × the roller diameter the factor is near 1; otherwise choose the speed of the layer for the slower of the two directions.</li>
+      <li><b>Keep the design the height of the circumference</b>: the drawing wraps around the object once when it is as tall as pi × its diameter, and the dialog warns when it is taller. An object that is barely bigger than the rollers may slip.</li>
+      <li>The <b>Laser Controller</b> says <b>rotary on</b> under the job when the job was loaded with a rotary; the preview stays the flat worksheet.</li>
+    </ul>
+    <ul lang="nl">
+      <li><b>Rollen</b> of <b>Klauwplaat</b>: het voorwerp ligt op twee aangedreven rollen, dus één omwenteling van een rol verplaatst het oppervlak over pi × de diameter van de rol, hoe groot het voorwerp ook is; in een klauwplaat wordt het voorwerp met gedraaid, dus één omwenteling verplaatst het oppervlak over pi × zijn eigen diameter. Het venster zegt de omtrek van het voorwerp en de hoogte van de tekening.</li>
+      <li><b>mm per omwenteling</b> is wat de Y-as aflegt per omwenteling van de Y-motor zoals de controller is ingesteld, met de overbrenging van de rotatie erin - 40 mm voor een GT2-pulley van 20 tanden. Marker de rol, jog 100 mm in Y en deel 100 door het aantal omwentelingen dat de rol maakte.</li>
+      <li><b>Y-as</b> of <b>A-as</b>: op de Y-as staat de rotatie op de plaats van de Y-motor en denkt de controller nog in millimeters; op een A-as worden de Y-woorden van de G-code A-woorden in graden, en de X blijft.</li>
+      <li><b>Het voeren wordt niet geschaald</b>: de F-woorden blijven zoals ze geschreven zijn, dus het voeren klopt voor de X-verplaatsingen en zit langs de factor af voor de Y-verplaatsingen. Bij een roller waarvan de mm per omwenteling bijna pi × de diameter van de rol is is de factor bijna 1; kies anders de snelheid van de laag voor de langzamere van de twee richtingen.</li>
+      <li><b>Houd het ontwerp even hoog als de omtrek</b>: de tekening loopt één keer om het voorwerp heen als hij even hoog is als pi × de diameter, en het venster waarschuwt als hij hoger is. Een voorwerp dat nauwelijks groter is dan de rollen kan slippen.</li>
+      <li>De <b>Lasercontroller</b> zegt <b>rotatie-as aan</b> onder het werk wanneer het werk met een rotatie is geladen; het voorbeeld blijft het platte werkblad.</li>
+    </ul>
     <h3 id="milling"><span lang="en">Milling from the worksheet</span><span lang="nl">Frezen vanaf het werkblad</span></h3>
     <p lang="en">The mill and drill layers of the worksheet as the code a GRBL mill runs: the cutter goes down in levels and cuts the part loose last.</p>
     <p lang="nl">De frees- en boorlagen van het werkblad als de code die een GRBL-frees draait: de frees gaat in stappen naar beneden en snijdt het onderdeel als laatste los.</p>

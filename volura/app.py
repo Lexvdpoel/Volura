@@ -40,7 +40,7 @@ from . import (__version__, background, bag_clip, ball_joint, battery_holder, be
                nesting, ops, part_favourites, pegboard, pen_cup, phone_stand, planetary,
                photo_trace, plant_label, plant_pot, pulley,
                qr,
-               plates, printer_link, print_history, print_queue, print_watch,
+               plates, printer_link, print_history, print_queue, print_watch, rotary,
                sheet3d, sheettools, slice_presets, stencil, svg, tiling,
                spacemouse, spool_adapter, spools, spring, standoff, storage_bin, text3d, theme, threads, tie_mount,
                tool_insert,
@@ -6202,7 +6202,7 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
         Volura finds them again when reading it.
 
         `kind` "gcode" writes the same drawing as G-code for a GRBL laser
-        (`volura/gcode.py`), with the S maximum and M4 of the dialog, and says in the
+        (`volura/gcode.py`), with the S maximum, M4 and rotary of the dialog, and says in the
         status bar how long that job takes according to the job estimate. `kind` "mill"
         writes it as G-code for a 2.5D mill (`volura/gcode_mill.py`), with the depth, the
         feed and the spindle of every mill layer, and the time of the milling instead.
@@ -6244,6 +6244,7 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                   if drawing.layers.get(n) is not None and drawing.layers[n].op == "raster"]
         s_max = int(options.get("s_max") or GCODE_S_MAX_DEFAULT)
         dynamic = bool(options.get("dynamic", True))
+        setup = rotary.setup_of(options) if kind == "gcode" else None
         per_sheet = bool(options.get("per_sheet")) and bool(self.doc.sheet.sheet_w) \
             and bool(self.doc.sheet.sheet_h)
         files = []
@@ -6258,21 +6259,21 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                             one = self.layer_file_name(target, nm, ext)
                             self._write_vector(sub, one, kind, [nm],
                                                [nm] if nm in filled else [],
-                                               s_max=s_max, dynamic=dynamic)
+                                               s_max=s_max, dynamic=dynamic, setup=setup)
                             files.append(one)
                     else:
                         self._write_vector(sub, target, kind, names, filled,
-                                           s_max=s_max, dynamic=dynamic)
+                                           s_max=s_max, dynamic=dynamic, setup=setup)
                         files.append(target)
             elif options.get("per_layer"):
                 for n in names:
                     one = self.layer_file_name(path, n, ext)
                     self._write_vector(drawing, one, kind, [n], [n] if n in filled else [],
-                                       s_max=s_max, dynamic=dynamic)
+                                       s_max=s_max, dynamic=dynamic, setup=setup)
                     files.append(one)
             else:
                 self._write_vector(drawing, path, kind, names, filled,
-                                   s_max=s_max, dynamic=dynamic)
+                                   s_max=s_max, dynamic=dynamic, setup=setup)
                 files.append(path)
         except Exception as e:
             QMessageBox.critical(self, tr("Export Failed"), str(e))

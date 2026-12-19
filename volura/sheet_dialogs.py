@@ -19,7 +19,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
                                QListWidgetItem, QPushButton, QRadioButton, QSizePolicy, QSpinBox,
                                QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
-from . import boxgen, cabinet, inlay, jigsaw, nesting, stencil, theme, tiling, vector_export
+from . import (boxgen, cabinet, inlay, jigsaw, nesting, rotary, stencil, theme, tiling,
+               vector_export)
 from .i18n import tr, trn
 from .panels import note, swatch
 from .settings import qsettings
@@ -175,6 +176,18 @@ EXPORT_EXT = {"svg": "svg", "dxf": "dxf", "gcode": "gcode", "mill": "nc"}
 GCODE_S_MAX_KEY = "gcode_s_max"
 GCODE_DYNAMIC_KEY = "gcode_dynamic"
 GCODE_S_MAX_DEFAULT = 1000         # $30 of a modern 32-bit board, 255 on an old 8-bit one
+#: the rotary attachment of the G-code export, remembered like the power: the next cup is
+#: often the same size, and the roller and the chuck stay where they are wired
+ROTARY_ON_KEY = "rotary_on"
+ROTARY_KIND_KEY = "rotary_kind"
+ROTARY_AXIS_KEY = "rotary_axis"
+ROTARY_MM_KEY = "rotary_mm_per_rotation"
+ROTARY_ROLLER_D_KEY = "rotary_roller_diameter"
+ROTARY_OBJECT_D_KEY = "rotary_object_diameter"
+#: what the fields of the rotary allow, mm
+ROTARY_MM_RANGE = (1.0, 400.0)     # the Y travel of one turn of the Y motor
+ROTARY_ROLLER_RANGE = (5.0, 100.0)  # the rollers of a roller rotary
+ROTARY_OBJECT_RANGE = (10.0, 300.0)  # a cup, a bottle, a glass
 
 
 def sheet_export_kind(kind) -> str:
@@ -194,6 +207,38 @@ def gcode_export_defaults() -> dict:
             "dynamic": q.value(GCODE_DYNAMIC_KEY, True) in (True, "true", "1", 1)}
 
 
+def _remembered(key, low, high, default):
+    """A millimetres field of the settings: a number within its range, else the default."""
+    q = qsettings()
+    try:
+        value = float(q.value(key, default))
+    except (TypeError, ValueError):
+        return float(default)
+    return min(float(high), max(float(low), value))
+
+
+def _remembered_choice(key, choices, default):
+    """A choice of the settings that only allows the words it knows."""
+    value = str(qsettings().value(key, default))
+    for choice in choices:
+        if value.lower() == str(choice).lower():
+            return choice
+    return default
+
+
+def rotary_defaults() -> dict:
+    """The rotary of the last G-code export, as the dialog starts it: off until it is asked."""
+    return {"on": qsettings().value(ROTARY_ON_KEY, False) in (True, "true", "1", 1),
+            "kind": _remembered_choice(ROTARY_KIND_KEY, rotary.KINDS, "roller"),
+            "axis": _remembered_choice(ROTARY_AXIS_KEY, rotary.AXES, "Y"),
+            "mm_per_rotation": _remembered(ROTARY_MM_KEY, *ROTARY_MM_RANGE,
+                                           rotary.DEFAULT_MM_PER_ROTATION),
+            "roller_d": _remembered(ROTARY_ROLLER_D_KEY, *ROTARY_ROLLER_RANGE,
+                                    rotary.DEFAULT_ROLLER_D),
+            "object_d": _remembered(ROTARY_OBJECT_D_KEY, *ROTARY_OBJECT_RANGE,
+                                    rotary.DEFAULT_OBJECT_D)}
+
+
 class SheetExportDialog(QDialog):
     """The "Export for Laser/Mill" dialog: which layers may go and which compensation.
 
@@ -207,7 +252,9 @@ class SheetExportDialog(QDialog):
     For G-code the dialog also asks what the machine understands of the power: the
     highest S word (`$30`) and whether the beam follows the feed (M4) or burns at a fixed
     power (M3). Both come back next time, since they belong to the machine and not to the
-    drawing.
+    drawing. The same goes for the rotary: a roller or a chuck on the Y axis or on an A
+    axis, with the diameters of the rollers and of the object, and the worksheet stays
+    flat - its Y is the surface of the object, unrolled (`volura/rotary.py`).
     """
 
     def __init__(self, win, kind="svg"):
@@ -234,7 +281,7 @@ class SheetExportDialog(QDialog):
         lay.addWidget(self.compensate)
         lay.addWidget(self.per_layer)
         lay.addWidget(self.per_sheet)
-        self.s_max = self.dynamic = None
+        self.s_max = self.dynamic = self.rotary = None
         if self.kind == "gcode":
             power = QHBoxLayout()
             power.addWidget(QLabel(tr("Max power (S)")))
@@ -251,6 +298,8 @@ class SheetExportDialog(QDialog):
             power.addStretch(1)
             lay.addLayout(power)
             lay.addWidget(self.dynamic)
+            self.rotary = self._rotary_box()
+            lay.addWidget(self.rotary)
         self.warning = QLabel("")
         self.warning.setWordWrap(True)
         self.warning.setStyleSheet(f"color: {theme.color('invalid')};")
@@ -283,6 +332,93 @@ class SheetExportDialog(QDialog):
         self.compensate.toggled.connect(self.refresh)
         self.refresh()
 
+    def _rotary_box(self) -> QGroupBox:
+        """The rotary group of the G-code export: off until it is checked, and it remembers."""
+        box = QGroupBox(tr("Rotary"))
+        box.setCheckable(True)
+        box.setToolTip(tr("The object turns on a roller or a chuck; the worksheet stays flat "
+                          "and its Y is the surface of the object"))
+        form = QFormLayout(box)
+        remembered = rotary_defaults()
+        self.rotary_kind = QComboBox()
+        self.rotary_kind.addItem(tr("Roller"), "roller")
+        self.rotary_kind.addItem(tr("Chuck"), "chuck")
+        self.rotary_kind.setToolTip(tr("The object lies on two driven rollers, or it is clamped "
+                                       "in a chuck and turned with it"))
+        self.rotary_axis = QComboBox()
+        self.rotary_axis.addItem(tr("Y axis"), "Y")
+        self.rotary_axis.addItem(tr("A axis"), "A")
+        self.rotary_axis.setToolTip(tr("The rotary takes the place of the Y motor, or it drives "
+                                       "an A axis of the controller"))
+        self.rotary_mm = QDoubleSpinBox()
+        self.rotary_mm.setRange(*ROTARY_MM_RANGE)
+        self.rotary_mm.setSuffix(" mm")
+        self.rotary_mm.setToolTip(tr("What the Y axis travels per turn of the Y motor as it is "
+                                     "configured, with the gear ratio of the rotary folded in: "
+                                     "40 mm for a 20-tooth GT2 pulley"))
+        self.rotary_roller = QDoubleSpinBox()
+        self.rotary_roller.setRange(*ROTARY_ROLLER_RANGE)
+        self.rotary_roller.setSuffix(" mm")
+        self.rotary_roller.setToolTip(tr("The diameter of the rollers the object lies on"))
+        self.rotary_object = QDoubleSpinBox()
+        self.rotary_object.setRange(*ROTARY_OBJECT_RANGE)
+        self.rotary_object.setSuffix(" mm")
+        self.rotary_object.setToolTip(tr("The diameter of the object at the place it is engraved"))
+        self.rotary_info = note("")
+        for widget, key in ((self.rotary_kind, "kind"), (self.rotary_axis, "axis")):
+            widget.setCurrentIndex([widget.itemData(i) for i in range(widget.count())]
+                                   .index(remembered[key]))
+            widget.currentIndexChanged.connect(self._rotary_changed)
+        self.rotary_mm.setValue(float(remembered["mm_per_rotation"]))
+        self.rotary_roller.setValue(float(remembered["roller_d"]))
+        self.rotary_object.setValue(float(remembered["object_d"]))
+        form.addRow(tr("Kind"), self.rotary_kind)
+        form.addRow(tr("Drives"), self.rotary_axis)
+        form.addRow(tr("mm per rotation"), self.rotary_mm)
+        form.addRow(tr("Roller diameter"), self.rotary_roller)
+        form.addRow(tr("Object diameter"), self.rotary_object)
+        form.addRow(self.rotary_info)
+        for widget in (self.rotary_mm, self.rotary_roller, self.rotary_object):
+            widget.valueChanged.connect(self._rotary_changed)
+        box.toggled.connect(self._rotary_changed)
+        box.setChecked(bool(remembered["on"]))   # a checkable group starts checked
+        self.rotary = box
+        self._rotary_changed()
+        return box
+
+    def _rotary_changed(self, *_):
+        """What the rotary fields need of each other, and what the drawing says of it."""
+        if self.rotary is None:
+            return
+        on = self.rotary.isChecked()
+        self.rotary_mm.setEnabled(on and self.rotary_axis.currentData() == "Y")
+        self.rotary_roller.setEnabled(on and self.rotary_kind.currentData() == "roller")
+        self.rotary_object.setEnabled(on)
+        self.rotary_info.setEnabled(on)
+        self.rotary_info.setText(self._rotary_text() if on else "")
+
+    def rotary_setup(self) -> dict | None:
+        """The rotary of these choices as the fields of one, or None when it is off."""
+        if self.kind != "gcode" or self.rotary is None or not self.rotary.isChecked():
+            return None
+        return {"kind": self.rotary_kind.currentData(), "axis": self.rotary_axis.currentData(),
+                "mm_per_rotation": float(self.rotary_mm.value()),
+                "roller_d": float(self.rotary_roller.value()),
+                "object_d": float(self.rotary_object.value())}
+
+    def _rotary_text(self) -> str:
+        """The circumference of the object, the height of the drawing and what is wrong with it."""
+        setup = rotary.setup_of({"rotary": self.rotary_setup()})
+        preview = getattr(self, "preview", None)     # not built yet while the dialog is built
+        bounds = rotary.drawing_bounds(getattr(preview, "drawing", None))
+        if bounds is None:
+            text = tr("circumference {c} mm").format(c=rotary.mm(setup.circumference()))
+        else:
+            text = tr("circumference {c} mm; the drawing is {h} mm high").format(
+                c=rotary.mm(setup.circumference()), h=rotary.mm(bounds[3] - bounds[1]))
+        warnings = rotary.check(bounds, setup)
+        return text if not warnings else text + "\n" + "\n".join(warnings)
+
     def options(self) -> dict:
         names = []
         for i in range(self.list.count()):
@@ -294,6 +430,7 @@ class SheetExportDialog(QDialog):
         if self.kind == "gcode":
             out["s_max"] = int(self.s_max.value())
             out["dynamic"] = self.dynamic.isChecked()
+            out["rotary"] = self.rotary_setup()
         return out
 
     def accept(self):
@@ -301,6 +438,12 @@ class SheetExportDialog(QDialog):
             q = qsettings()
             q.setValue(GCODE_S_MAX_KEY, int(self.s_max.value()))
             q.setValue(GCODE_DYNAMIC_KEY, bool(self.dynamic.isChecked()))
+            q.setValue(ROTARY_ON_KEY, bool(self.rotary.isChecked()))
+            q.setValue(ROTARY_KIND_KEY, str(self.rotary_kind.currentData()))
+            q.setValue(ROTARY_AXIS_KEY, str(self.rotary_axis.currentData()))
+            q.setValue(ROTARY_MM_KEY, float(self.rotary_mm.value()))
+            q.setValue(ROTARY_ROLLER_D_KEY, float(self.rotary_roller.value()))
+            q.setValue(ROTARY_OBJECT_D_KEY, float(self.rotary_object.value()))
             q.sync()
         super().accept()
 
@@ -311,6 +454,7 @@ class SheetExportDialog(QDialog):
             self.preview.set_drawing(self.win.sheet_export_drawing(self.options()))
         except Exception:                       # the preview must never break a dialog
             self.preview.set_drawing(None)
+        self._rotary_changed()
         try:
             n = len(nesting.outside_paths(self.win.doc.sheet))
         except Exception:
