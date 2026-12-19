@@ -3,6 +3,23 @@
 What changed in each version of Volura. Downloads are on the
 [releases page](https://github.com/Lexvdpoel/Volura/releases).
 
+## 0.2.105 — 2026-12-19
+
+### New
+- **Material test for the laser.** *Laser and Mill > Material Test…* lays out a grid of squares,
+  power from left to right and speed from bottom to top, each on its own layer with its own
+  settings and labelled, so a new material shows which setting engraves or cuts it best.
+- **Vinyl cutters.** *File > Export > HPGL for a vinyl cutter (.plt)…* writes the worksheet for a
+  drag-knife cutter: the blade offset is compensated with a swivel around sharp corners, closed
+  shapes get an overcut, inner shapes are cut first, with an optional weed box and weeding lines
+  and mirroring for heat-transfer vinyl.
+- **Names from a list.** *Laser and Mill > Names from a List…* turns a pasted list of names into
+  one tag per name - a rounded rectangle, an ellipse or a shape you select - with the name fitted
+  inside and an optional key-ring hole, laid out in a grid over as many sheets as it takes.
+- **Boxes with a sliding lid.** The finger-jointed box has a third lid: a lid that slides in from
+  the front between rails built from glued spacer and cover strips, since a laser cannot cut a
+  groove, with a finger hole to pull it out.
+
 ## 0.2.104 — 2026-12-19
 
 ### New
