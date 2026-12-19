@@ -270,6 +270,20 @@ def test_every_layer_with_room_gets_its_number_inside_it():
                     f"layer {k + 1}: the number hangs over the edge of the layer"
 
 
+def test_a_layer_of_two_hills_gets_its_number_on_one_of_them():
+    made = topo_map.topo_map(peaks(), n_layers=8, width_mm=200.0)
+    for k, layer in enumerate(made["layers"]):
+        hills = outers(layer)
+        if len(hills) < 2:
+            continue
+        assert layer["engrave"], f"layer {k + 1} of two hills has no number"
+        pts = np.vstack(layer["engrave"])
+        x0, y0 = pts.min(axis=0)
+        x1, y1 = pts.max(axis=0)
+        corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+        assert any(all(_inside(c, hill) for c in corners) for hill in hills),             f"layer {k + 1}: the number is not inside one hill"
+
+
 def test_a_tiny_top_layer_gets_no_number():
     made = topo_map.topo_map(cone(), n_layers=5, width_mm=30.0)
     assert made["layers"][0]["engrave"], "the base layer is big enough"

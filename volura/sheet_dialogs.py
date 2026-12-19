@@ -2025,7 +2025,10 @@ class TopoMapDialog(QDialog):
 
     def refresh(self, *_):
         """The preview and the line under it: how many layers come out, or what is wrong."""
-        self.file_label.setText(self.path_text or tr("no file yet"))
+        self.file_label.setText(os.path.basename(self.path_text) if self.path_text
+                                else tr("no file yet"))
+        self.file_label.setToolTip(self.path_text
+                                   or tr("The height data the layers are cut from"))
         made, error = None, self.error
         if made is None and not error:
             try:

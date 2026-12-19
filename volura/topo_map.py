@@ -141,10 +141,35 @@ def layer_loops(h01, threshold, width_mm, smooth=1.0, min_area=4.0) -> list:
     for loop in _contours(mask):
         pts = np.asarray(loop, dtype=float)
         mm = np.column_stack([pts[:, 0] * cell, (rows - pts[:, 1]) * cell])
+        if len(mm) < 3 or abs(polygon_area(mm)) < float(min_area):
+            continue                            # a speck: not worth straightening
         mm = _simplify(mm, float(smooth))
         if len(mm) >= 3 and abs(polygon_area(mm)) >= float(min_area):
             loops.append(mm)
     return _orient(loops)
+
+
+#: the most cells across a map is traced at; finer pictures are averaged down to it
+MAX_CELLS = 400
+
+
+def _coarse(values) -> np.ndarray:
+    """The grid averaged down to at most `MAX_CELLS` columns and rows (NaN where all NaN).
+
+    A photo of 1000 pixels across has cells far finer than a laser layer needs, and
+    tracing every speck of its noise costs seconds; blocks of cells are averaged instead.
+    """
+    rows, cols = values.shape
+    f = int(np.ceil(max(rows, cols) / float(MAX_CELLS)))
+    if f <= 1:
+        return values
+    r, c = rows // f * f, cols // f * f
+    blocks = values[:r, :c].reshape(r // f, f, c // f, f)
+    with np.errstate(all="ignore"):
+        import warnings
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            return np.nanmean(blocks, axis=(1, 3))
 
 
 def registration_holes(width_mm, height_mm, d=3.0, inset=6.0) -> list:
@@ -214,40 +239,68 @@ def number_loops(region, label) -> list:
     return [np.ascontiguousarray(loop + shift, dtype=float) for loop in glyphs]
 
 
+def _inside_many(points, poly) -> np.ndarray:
+    """Whether each of `points` (N x 2) is within the closed polygon `poly`, even-odd."""
+    pts = np.asarray(points, dtype=float)
+    a = np.asarray(poly, dtype=float)
+    b = np.roll(a, -1, axis=0)
+    x, y = pts[:, 0:1], pts[:, 1:2]
+    crosses = (a[None, :, 1] > y) != (b[None, :, 1] > y)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        cut = a[None, :, 0] + (y - a[None, :, 1]) * (b[None, :, 0] - a[None, :, 0])             / (b[None, :, 1] - a[None, :, 1])
+    return (np.count_nonzero(crosses & (x < cut), axis=1) % 2) == 1
+
+
+def _in_material(points, outers, holes) -> np.ndarray:
+    """For each point the index of the outer loop it lies in (outside every hole), else -1."""
+    pts = np.asarray(points, dtype=float)
+    owner = np.full(len(pts), -1, dtype=int)
+    for j, loop in enumerate(outers):
+        owner[(owner < 0) & _inside_many(pts, loop)] = j
+    for loop in holes:
+        owner[_inside_many(pts, loop)] = -1
+    return owner
+
+
 def _place(region) -> np.ndarray | None:
     """The point of a region with the most room around it that the spot of the number fits.
 
     The candidates are the points of a grid over the bounding box of the region; of those
-    where the whole spot (8 x 6 mm) lies in the material - in an outer loop, in no hole -
-    the one with the greatest distance to the boundary of the region wins. None when the
-    region is too narrow for the spot anywhere.
+    where the whole spot (8 x 6 mm) lies in the material of one island - in its outer
+    loop, in none of the holes - the one with the greatest distance to the boundary of
+    the region wins. None when the region is too narrow for the spot anywhere.
     """
     half = np.array([NUMBER_W, NUMBER_H]) / 2.0
-    outers = [loop for loop, d in zip(region, _depths(region)) if d % 2 == 0]
-    holes = [loop for loop, d in zip(region, _depths(region)) if d % 2]
+    depth = _depths(region)
+    outers = [np.asarray(loop, dtype=float) for loop, d in zip(region, depth) if d % 2 == 0]
+    holes = [np.asarray(loop, dtype=float) for loop, d in zip(region, depth) if d % 2]
     if not outers:
         return None
     pts = np.vstack(region)
     x0, y0 = pts.min(axis=0)
     x1, y1 = pts.max(axis=0)
-    xs = np.arange(x0, x1 + 1e-9, NUMBER_STEP)
-    ys = np.arange(y0, y1 + 1e-9, NUMBER_STEP)
+    step = max(NUMBER_STEP, float(np.sqrt((x1 - x0) * (y1 - y0) / 4000.0)))
+    xs = np.arange(x0, x1 + 1e-9, step)
+    ys = np.arange(y0, y1 + 1e-9, step)
     grid = np.stack(np.meshgrid(xs, ys, indexing="ij"), axis=-1).reshape(-1, 2)
-    if len(grid) > 20000:                    # a very large map: a coarser grid is enough
-        step = int(np.ceil(len(grid) / 20000.0))
-        grid = grid[::step]
-    # the distance to the boundary, as the distance to its nearest point
-    reach = np.hypot(grid[:, None, 0] - pts[None, :, 0],
-                     grid[:, None, 1] - pts[None, :, 1]).min(axis=1)
-    probes = grid[:, None, :] + np.array([[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0],
-                                          [-1.0, 1.0], [0.0, -1.0], [0.0, 1.0],
-                                          [-1.0, 0.0], [1.0, 0.0]])[None, :, :] * half
-    # the roomiest candidates first: the spot usually fits at the first of them
-    for i in np.argsort(-reach):
-        if all(all(_inside(p, loop) for p in probes[i]) for loop in outers) \
-                and not any(_inside(p, loop) for p in probes[i] for loop in holes):
-            return grid[i]
-    return None
+    owner = _in_material(grid, outers, holes)
+    for dx, dy in ((-1, -1), (1, -1), (1, 1), (-1, 1), (0, -1), (0, 1), (-1, 0), (1, 0)):
+        keep = owner >= 0
+        probe = _in_material(grid[keep] + np.array([dx, dy]) * half, outers, holes)
+        sub = owner[keep]
+        sub[probe != sub] = -1
+        owner[keep] = sub
+    good = grid[owner >= 0]
+    if not len(good):
+        return None
+    # the distance to the boundary, as the distance to its nearest point, in blocks
+    edge = pts[::max(1, len(pts) // 4000)]
+    reach = np.empty(len(good))
+    for i in range(0, len(good), 1024):
+        g = good[i:i + 1024]
+        reach[i:i + 1024] = np.hypot(g[:, None, 0] - edge[None, :, 0],
+                                     g[:, None, 1] - edge[None, :, 1]).min(axis=1)
+    return good[int(np.argmax(reach))]
 
 
 # --------------------------------------------------------------------------
@@ -271,7 +324,7 @@ def topo_map(h01, n_layers=8, width_mm=200.0, smooth=1.0, min_area=4.0,
 
     "size" is the (width, height) of one layer in millimetres.
     """
-    values = normalise(h01)
+    values = _coarse(normalise(h01))
     rows, cols = values.shape
     width_mm = float(width_mm)
     if width_mm <= 0.0:
