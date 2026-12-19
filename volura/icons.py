@@ -340,6 +340,11 @@ SVG = {
     "fit_test": f'<path d="M2.5 6 L5 6 L5 13 L6.2 13 L6.2 6 L9 6 L9 13 L10.6 13 L10.6 6 L13.5 6 '
                 f'L13.5 13 L15.5 13 L15.5 6 L18.5 6 L18.5 13 L21.5 13 L21.5 18 L2.5 18 Z" '
                 f'fill="#e8c897" {S(w=1.3)}/>',
+    # jigsaw puzzle: two pieces of a puzzle, one with a knob and one with a socket
+    "jigsaw": f'<path d="M3 3 L11 3 L11 6.4 A2.1 2.1 0 0 1 11 10.6 L11 14 L7.6 14 '
+              f'A2.1 2.1 0 0 0 3.4 14 L3 14 Z" fill="#e8c897" {S(w=1.3)}/>'
+              f'<path d="M13 3 L21 3 L21 14 L17.6 14 A2.1 2.1 0 0 1 13.4 14 L13 14 L13 10.6 '
+              f'A2.1 2.1 0 0 0 13 6.4 Z" fill="#cfe0f5" {S(w=1.3)}/>',
     # bearing block: a pillow block seen from the front, a ring on a web over a base with two bolts
     "bearing_block": f'<rect x="8.5" y="10" width="7" height="8" fill="#cfe0f5" {S()}/>'
                      f'<circle cx="12" cy="10.5" r="6.4" fill="#cfe0f5" {S()}/>'

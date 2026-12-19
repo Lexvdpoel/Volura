@@ -34,6 +34,7 @@ from . import (__version__, background, bag_clip, ball_joint, battery_holder, be
                dxf, enclosure, errors, face_text, face_texture, fan_guard, filament_clip,
                fileio, french_cleat, gcode, gcode_mill, gcode_thumbnail, gears, gridfinity, grommet,
                hex_key_holder, hinge, hinge_place, hose_adapter, hose_clamp, i18n, joints,
+               jigsaw,
                keyschemes, knob, label_plate, lamp_shade, lattice, linking, lithophane, loft,
                soap_dish, screw_jar, snap_fit,
                nesting, ops, part_favourites, pegboard, pen_cup, phone_stand, planetary,
@@ -698,6 +699,43 @@ class Settings:
         except (TypeError, ValueError):
             self.fit_test_count = 5
         self.fit_test_count = max(2, min(10, self.fit_test_count))
+        self.jigsaw_over = str(self.q.value("jigsaw_over", "rect"))
+        self.jigsaw_over = self.jigsaw_over if self.jigsaw_over in ("rect", "shape") else "rect"
+        try:
+            self.jigsaw_width = float(self.q.value("jigsaw_width", 297.0))
+        except (TypeError, ValueError):
+            self.jigsaw_width = 297.0
+        self.jigsaw_width = max(10.0, min(2000.0, self.jigsaw_width))
+        try:
+            self.jigsaw_height = float(self.q.value("jigsaw_height", 210.0))
+        except (TypeError, ValueError):
+            self.jigsaw_height = 210.0
+        self.jigsaw_height = max(10.0, min(2000.0, self.jigsaw_height))
+        try:
+            self.jigsaw_rows = int(float(self.q.value("jigsaw_rows", 4)))
+        except (TypeError, ValueError):
+            self.jigsaw_rows = 4
+        self.jigsaw_rows = max(2, min(jigsaw.MAX_LINES, self.jigsaw_rows))
+        try:
+            self.jigsaw_cols = int(float(self.q.value("jigsaw_cols", 6)))
+        except (TypeError, ValueError):
+            self.jigsaw_cols = 6
+        self.jigsaw_cols = max(2, min(jigsaw.MAX_LINES, self.jigsaw_cols))
+        try:
+            self.jigsaw_knob = float(self.q.value("jigsaw_knob", 0.22))
+        except (TypeError, ValueError):
+            self.jigsaw_knob = 0.22
+        self.jigsaw_knob = max(0.05, min(jigsaw.KNOB_RISE, self.jigsaw_knob))
+        try:
+            self.jigsaw_jitter = float(self.q.value("jigsaw_jitter", 0.15))
+        except (TypeError, ValueError):
+            self.jigsaw_jitter = 0.15
+        self.jigsaw_jitter = max(0.0, min(0.3, self.jigsaw_jitter))
+        try:
+            self.jigsaw_seed = int(float(self.q.value("jigsaw_seed", 1)))
+        except (TypeError, ValueError):
+            self.jigsaw_seed = 1
+        self.jigsaw_seed = max(1, min(999999, self.jigsaw_seed))
         try:
             self.gear_teeth = int(float(self.q.value("gear_teeth", 20)))
         except (TypeError, ValueError):
@@ -2455,6 +2493,14 @@ class Settings:
         self.q.setValue("fit_test_first", self.fit_test_first)
         self.q.setValue("fit_test_step", self.fit_test_step)
         self.q.setValue("fit_test_count", self.fit_test_count)
+        self.q.setValue("jigsaw_over", self.jigsaw_over)
+        self.q.setValue("jigsaw_width", self.jigsaw_width)
+        self.q.setValue("jigsaw_height", self.jigsaw_height)
+        self.q.setValue("jigsaw_rows", self.jigsaw_rows)
+        self.q.setValue("jigsaw_cols", self.jigsaw_cols)
+        self.q.setValue("jigsaw_knob", self.jigsaw_knob)
+        self.q.setValue("jigsaw_jitter", self.jigsaw_jitter)
+        self.q.setValue("jigsaw_seed", self.jigsaw_seed)
         self.q.setValue("gear_teeth", self.gear_teeth)
         self.q.setValue("gear_module", self.gear_module)
         self.q.setValue("gear_angle", self.gear_angle)
@@ -4010,6 +4056,12 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                             lambda checked=False: self.fit_test_dialog(), None, "fit_test", False,
                              tr("A comb of slots that shows which offset gives a good press "
                                 "fit for the sheet you are cutting"))
+        # ---- jigsaw puzzle
+        self.a_jigsaw = A(tr("Jigsaw Puzzle…"),
+                          lambda checked=False: self.jigsaw_dialog(), None, "jigsaw", False,
+                          tr("The cut lines of a jigsaw puzzle with knob-and-socket edges, over "
+                             "a rectangle or over a selected shape, for a photo engraved on "
+                             "plywood"))
         # ---- bearing block
         self.a_bearing_block = A(tr("Bearing Block…"),
                                  lambda checked=False: self.bearing_block_dialog(), None,
@@ -4639,7 +4691,7 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
         only("2d", m)
         self.laser_menu = m
         self.fill(m, (self.a_sheet_plaat, self.a_sheet_nest, None,
-                      self.a_fit_test, None,
+                      self.a_fit_test, self.a_jigsaw, None,
                       self.a_holding_tabs, self.a_stencil, self.a_dogbone_corners,
                       self.a_make_inlay, None,
                       self.a_job_estimate, None, self.a_laser_controller,

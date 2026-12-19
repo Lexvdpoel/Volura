@@ -1118,6 +1118,12 @@ gets for free.
   thickness you choose
 - **Fit test**: a small comb of slots that shows which offset gives a good press fit for
   the sheet you cut, with that offset engraved under every slot
+- **Jigsaw puzzle**: Laser and Mill > *Jigsaw Puzzle…* lays a grid of pieces over a
+  rectangle or over a selected closed shape and cuts every inner line once, with one knob
+  in the middle on a random side, so a photo engraved on the sheet turns into a puzzle and
+  the laser never burns a shared line twice; you choose the rows and columns or the size of
+  a piece, the size of the knobs, how much they vary and the seed, with a preview of the
+  lines before they go on the worksheet
 - **Holding tabs**: leave a few small uncut bridges in the selected closed contours, so a
   part stays in the sheet until the job is done; by default only the outer contours, since
   the scrap of a hole falls out on its own

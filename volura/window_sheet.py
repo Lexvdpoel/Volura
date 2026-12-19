@@ -21,10 +21,10 @@ import numpy as np
 from PySide6.QtWidgets import QDialog
 
 from . import (background, boxgen, cam, cabinet, collisions, dxf, errors, gcode, gcode_mill,
-               gears, inlay, linking, nesting, ops, photo_trace, sheet3d, sheet_image,
-               sheettools, speaker_bandpass, speaker_bandpass_cab, speaker_box,
-               speaker_dialogs, speaker_horn, speaker_hornload, speaker_schematic,
-               speaker_top, stencil, svg,
+               gears, inlay, jigsaw, linking, nesting, ops, photo_trace, sheet3d,
+               sheet_image, sheettools, speaker_bandpass, speaker_bandpass_cab,
+               speaker_box, speaker_dialogs, speaker_horn, speaker_hornload,
+               speaker_schematic, speaker_top, stencil, svg,
                vector_export)
 from .brep import Entities
 from .i18n import tr, tr_noop, trn
@@ -34,7 +34,7 @@ from .panels import swatch
 from .part_dialogs import SpurGearDialog
 from .sheet_dialogs import (AutoArrangeDialog, BoxJointDialog, CabinetDialog, DogboneCornersDialog,
                             FitTestDialog, GCODE_S_MAX_DEFAULT, HoldingTabsDialog,
-                            InlayDialog, LivingHingeDialog, RoundCornersDialog,
+                            InlayDialog, JigsawDialog, LivingHingeDialog, RoundCornersDialog,
                             SheetExportDialog, SheetSettingsDialog, StencilDialog,
                             VectorExportDialog, VentPatternDialog)
 from .sheettools import joined_paths
@@ -1135,6 +1135,83 @@ class SheetMixin:
         self.sheet_view._refresh_outside(announce=False)
         self.hint.setText(tr("Spur gear with {n} teeth added (pitch diameter {d} mm).")
                           .format(n=teeth, d=f"{gears.pitch_diameter(teeth, module):.2f}"))
+        return added
+
+    # ------------------------------------------------------------ jigsaw puzzle
+    def jigsaw_dialog(self):
+        """View > Jigsaw Puzzle…: the cut lines of a puzzle over a rectangle or a shape."""
+        shapes = [p for p in self.sheet_view.selected_paths() if p.closed and len(p.pts) >= 3]
+        dlg = JigsawDialog(self, shapes)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        self.settings.jigsaw_over = str(options["over"])
+        self.settings.jigsaw_width = float(options["width"])
+        self.settings.jigsaw_height = float(options["height"])
+        self.settings.jigsaw_rows = int(options["rows"])
+        self.settings.jigsaw_cols = int(options["cols"])
+        self.settings.jigsaw_knob = float(options["knob"])
+        self.settings.jigsaw_jitter = float(options["jitter"])
+        self.settings.jigsaw_seed = int(options["seed"])
+        self.settings.save()
+        made = self.make_jigsaw_sheet(options)
+        self.setFocus()
+        return made
+
+    def make_jigsaw_sheet(self, options):
+        """The cut lines of a puzzle on the cut layer: one undo step.
+
+        Over a rectangle the puzzle takes the free place to the right of the drawing, one
+        gap further on, like the fit test, and its border is cut along with the inner
+        lines. Over a selected shape the shape stays where it is: its own outline is
+        already on the worksheet and cutting it twice would burn the wood, so only the
+        inner lines are added, cut off at that outline.
+        """
+        self.set_mode("2d")
+        sheet = self.doc.sheet
+        over = str(options.get("over", "rect"))
+        rows, cols = int(options["rows"]), int(options["cols"])
+        knob = float(options["knob"])
+        jitter, seed = float(options["jitter"]), int(options["seed"])
+        layer = sheet.default_layer("cut") or default_layer_names("cut")[0]
+        try:
+            if over == "shape":
+                loops = [p.pts for p in self.sheet_view.selected_paths()
+                         if p.closed and len(p.pts) >= 3]
+                if not loops:
+                    raise ValueError(tr("Select the closed shapes for the puzzle first."))
+                pts = np.vstack([np.asarray(q, dtype=float) for q in loops])
+                made = jigsaw.clip(jigsaw.puzzle(float(pts[:, 0].max() - pts[:, 0].min()),
+                                                 float(pts[:, 1].max() - pts[:, 1].min()),
+                                                 rows, cols, seed, knob, jitter), loops)
+                dx = dy = 0.0
+            else:
+                made = jigsaw.puzzle(float(options["width"]), float(options["height"]),
+                                     rows, cols, seed, knob, jitter)
+                b = sheet.bounds()
+                dx = float(b[2]) + max(0.0, float(sheet.sheet_gap or 0.0)) if b is not None else 0.0
+                dy = float(b[1]) if b is not None else 0.0
+            drawing = Drawing()
+            for line in made["edges"]:
+                drawing.add_path(np.asarray(line, dtype=float) + np.array([dx, dy]),
+                                 closed=False, layer=layer, src=1)
+            if over != "shape" and made["border"] is not None:
+                drawing.add_path(np.asarray(made["border"], dtype=float) + np.array([dx, dy]),
+                                 closed=True, layer=layer, src=1)
+        except Exception as e:                      # the generator must never crash
+            return self._box_failure(e, "the jigsaw puzzle", tr("The jigsaw puzzle failed: {error}"))
+        self.doc.checkpoint()
+        added = sheet.merge(drawing)
+        self.doc.notify()
+        self.sheet_view.set_selection(added)
+        self.sheet_view.zoom_extents()
+        self.sheet_view._refresh_outside(announce=False)
+        pieces = rows * cols
+        self.hint.setText(tr("{n} pieces: cut the inner lines and the border of the puzzle.")
+                          .format(n=pieces) if over != "shape" else
+                          tr("{n} pieces over the selected shape: cut the inner lines, its "
+                             "outline is already there.").format(n=pieces))
         return added
 
     # ------------------------------------------------------------ holding tabs

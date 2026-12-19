@@ -2,23 +2,24 @@
 
 The vector export of the 3D model and the export for laser and mill, the size of the
 sheet, the auto arrange, and the dialogs of the Laser and Mill menu: the box with finger
-joints, the living hinge, the vent pattern, the fit test, holding tabs, the stencil, round
-and dogbone corners and the job estimate. `volura/app.py` builds the actions that open them.
+joints, the living hinge, the vent pattern, the fit test, the jigsaw puzzle, holding tabs,
+the stencil, round and dogbone corners and the job estimate. `volura/app.py` builds the
+actions that open them.
 """
 from __future__ import annotations
 
 import random
 
 import numpy as np
-from PySide6.QtCore import QPointF, QSize, Qt
-from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
+from PySide6.QtCore import QLocale, QPointF, QSize, Qt
+from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog,
                                QDialogButtonBox, QDoubleSpinBox, QFormLayout, QGroupBox,
                                QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget,
                                QListWidgetItem, QPushButton, QRadioButton, QSizePolicy, QSpinBox,
                                QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
-from . import boxgen, cabinet, inlay, nesting, stencil, theme, vector_export
+from . import boxgen, cabinet, inlay, jigsaw, nesting, stencil, theme, vector_export
 from .i18n import tr, trn
 from .panels import note, swatch
 from .settings import qsettings
@@ -1021,6 +1022,220 @@ class FitTestDialog(QDialog):
     def options(self) -> dict:
         return {"t": round(self.t.value(), 6), "first": round(self.first.value(), 6),
                 "step": round(self.step.value(), 6), "count": int(self.count.value())}
+
+
+class JigsawPreview(QWidget):
+    """The cut lines of a puzzle as they will be cut, for the "Jigsaw Puzzle…" dialog."""
+
+    MARGIN = 10
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.border = None
+        self.lines = []
+        self.setMinimumSize(260, 190)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+    def set_puzzle(self, made):
+        """What to draw: the border of the puzzle (None over a shape) and its inner lines."""
+        self.border = None if made is None else made["border"]
+        self.lines = [] if made is None else list(made["edges"])
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor("#ffffff"))
+        box = self.rect().adjusted(self.MARGIN, self.MARGIN, -self.MARGIN, -self.MARGIN)
+        p.setPen(QPen(QColor("#c8c8c8")))
+        p.drawRect(box)
+        lines = ([self.border] if self.border is not None else []) + list(self.lines)
+        if not lines or box.width() <= 0 or box.height() <= 0:
+            p.setPen(QColor("#808080"))
+            p.drawText(box, Qt.AlignCenter, tr("no cut lines"))
+            return
+        pts = np.vstack([np.asarray(q, dtype=float) for q in lines])
+        lo, hi = pts.min(axis=0), pts.max(axis=0)
+        w = max(float(hi[0] - lo[0]), 1e-6)
+        h = max(float(hi[1] - lo[1]), 1e-6)
+        scale = min(box.width() / w, box.height() / h)
+        ox = box.x() + 0.5 * (box.width() - w * scale)
+        oy = box.bottom() - 0.5 * (box.height() - h * scale)
+
+        def point(xy):
+            return QPointF(ox + (float(xy[0]) - float(lo[0])) * scale,
+                           oy - (float(xy[1]) - float(lo[1])) * scale)
+
+        for q in ([self.border] if self.border is not None else []):
+            pen = QPen(QColor("#808080"))
+            pen.setWidthF(1.0)
+            p.setPen(pen)
+            p.drawPolygon(QPolygonF([point(xy) for xy in np.asarray(q, dtype=float)]))
+        pen = QPen(QColor("#d23b3b"))
+        pen.setWidthF(1.2)
+        p.setPen(pen)
+        for q in self.lines:
+            q = np.asarray(q, dtype=float)
+            if len(q) < 2:
+                continue
+            line = QPainterPath(point(q[0]))
+            for xy in q[1:]:
+                line.lineTo(point(xy))
+            p.drawPath(line)
+
+
+class JigsawDialog(QDialog):
+    """The "Jigsaw Puzzle…" dialog: the cut lines of a puzzle for the laser.
+
+    A photo engraved on plywood becomes a puzzle when the lines of the pieces run over
+    it: the grid lies over a rectangle of the size you give or over a selected closed
+    shape, every inner edge is cut once and over a shape the shape itself stays as it is
+    on the worksheet. The knobs, the jitter and the seed decide how the puzzle looks, so
+    the dialog redraws a small preview on every change and remembers the last settings.
+    """
+
+    KNOBS = (("Small", 0.18), ("Normal", 0.22), ("Large", 0.26))
+
+    def __init__(self, win, shapes=None):
+        super().__init__(win)
+        s = win.settings
+        self.shapes = list(shapes or ())
+        self.setWindowTitle(tr("Jigsaw Puzzle"))
+        lay = QFormLayout(self)
+
+        self.over = QComboBox()
+        if self.shapes:
+            self.over.addItem(tr("A selected shape"), "shape")
+        self.over.addItem(tr("A rectangle"), "rect")
+        if str(s.jigsaw_over) == "shape" and self.shapes:
+            self.over.setCurrentIndex(0)
+        self.over.setToolTip(tr("Over a shape the outline of that shape is the border of the "
+                                "puzzle and stays as it is"))
+        self.over.currentIndexChanged.connect(self.refresh)
+
+        def size(value):
+            sp = QDoubleSpinBox()
+            sp.setRange(10.0, 2000.0)
+            sp.setDecimals(1)
+            sp.setSingleStep(1.0)
+            sp.setSuffix(" mm")
+            sp.setValue(float(value))
+            return sp
+
+        self.width = size(s.jigsaw_width)
+        self.width.setToolTip(tr("Width of the puzzle"))
+        self.height = size(s.jigsaw_height)
+        self.height.setToolTip(tr("Height of the puzzle"))
+        self.rows = QSpinBox()
+        self.rows.setRange(2, jigsaw.MAX_LINES)
+        self.rows.setValue(int(s.jigsaw_rows))
+        self.rows.setToolTip(tr("Rows of pieces, counted from the bottom up"))
+        self.cols = QSpinBox()
+        self.cols.setRange(2, jigsaw.MAX_LINES)
+        self.cols.setValue(int(s.jigsaw_cols))
+        self.cols.setToolTip(tr("Columns of pieces, counted from the left"))
+        self.rows.valueChanged.connect(self.refresh)
+        self.cols.valueChanged.connect(self.refresh)
+        self.width.valueChanged.connect(self.refresh)
+        self.height.valueChanged.connect(self.refresh)
+
+        self.note = QLabel()
+        self.note.setToolTip(tr("The size of one piece of the puzzle"))
+
+        self.knob = QComboBox()
+        for name, value in self.KNOBS:
+            self.knob.addItem(tr(name), value)
+        want = float(s.jigsaw_knob)
+        self.knob.setCurrentIndex(min(range(len(self.KNOBS)),
+                                      key=lambda i: abs(self.KNOBS[i][1] - want)))
+        self.knob.setToolTip(tr("How big the knob of an edge is, as a fraction of that edge"))
+        self.knob.currentIndexChanged.connect(self.refresh)
+
+        self.jitter = QDoubleSpinBox()
+        self.jitter.setRange(0.0, 0.3)
+        self.jitter.setDecimals(2)
+        self.jitter.setSingleStep(0.05)
+        self.jitter.setValue(float(s.jigsaw_jitter))
+        self.jitter.setToolTip(tr("How much every knob moves along its edge, varies in size and "
+                                  "bends the straight parts: 0 gives identical knobs"))
+        self.jitter.valueChanged.connect(self.refresh)
+
+        self.seed = QSpinBox()
+        self.seed.setRange(1, 999999)
+        self.seed.setValue(int(s.jigsaw_seed))
+        self.seed.setToolTip(tr("The knobs of the same seed are the same every time"))
+        self.seed.valueChanged.connect(self.refresh)
+        self.new_seed = QPushButton(tr("New Pattern"))
+        self.new_seed.setToolTip(tr("Another set of knobs"))
+        self.new_seed.clicked.connect(self._new_pattern)
+        seed_row = QHBoxLayout()
+        seed_row.addWidget(self.seed)
+        seed_row.addWidget(self.new_seed)
+        seed_row.addStretch(1)
+
+        self.preview = JigsawPreview()
+
+        lay.addRow(tr("Over"), self.over)
+        lay.addRow(tr("Width"), self.width)
+        lay.addRow(tr("Height"), self.height)
+        lay.addRow(tr("Rows"), self.rows)
+        lay.addRow(tr("Columns"), self.cols)
+        lay.addRow("", self.note)
+        lay.addRow(tr("Knob size"), self.knob)
+        lay.addRow(tr("Jitter"), self.jitter)
+        lay.addRow(tr("Seed"), seed_row)
+        lay.addRow(tr("Preview"), self.preview)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        lay.addRow(bb)
+        self.refresh()
+
+    def _new_pattern(self):
+        """Another set of knobs: a new seed, and the preview with it."""
+        self.seed.setValue(random.randint(1, 999999))
+
+    def loops(self) -> list:
+        """The loops of the selected shape the puzzle can be laid over."""
+        return [np.asarray(p.pts, dtype=float) for p in self.shapes]
+
+    def options(self) -> dict:
+        return {"over": str(self.over.currentData()),
+                "width": round(self.width.value(), 3), "height": round(self.height.value(), 3),
+                "rows": int(self.rows.value()), "cols": int(self.cols.value()),
+                "knob": float(self.knob.currentData()),
+                "jitter": round(self.jitter.value(), 3), "seed": int(self.seed.value())}
+
+    def refresh(self, *_):
+        """The preview and the size of a piece of the puzzle of the settings as they are."""
+        shape = str(self.over.currentData()) == "shape"
+        self.width.setEnabled(not shape)
+        self.height.setEnabled(not shape)
+        made, note = self._made()
+        self.preview.set_puzzle(made)
+        self.note.setText(note)
+
+    def _made(self):
+        """The puzzle of the current settings, or the text that says why there is none."""
+        o = self.options()
+        try:
+            if o["over"] == "shape":
+                loops = self.loops()
+                pts = np.vstack(loops)
+                made = jigsaw.clip(jigsaw.puzzle(float(pts[:, 0].max() - pts[:, 0].min()),
+                                                 float(pts[:, 1].max() - pts[:, 1].min()),
+                                                 o["rows"], o["cols"], o["seed"], o["knob"],
+                                                 o["jitter"]), loops)
+            else:
+                made = jigsaw.puzzle(o["width"], o["height"], o["rows"], o["cols"], o["seed"],
+                                     o["knob"], o["jitter"])
+        except ValueError as e:                 # too many pieces for the size: say so
+            return None, str(e)
+        loc = QLocale()                         # 49,5 in Dutch, like the spin boxes
+        note = tr("{w} × {h} mm per piece").format(
+            w=loc.toString(made['width'] / made['cols'], "f", 1),
+            h=loc.toString(made['height'] / made['rows'], "f", 1))
+        return made, note
 
 
 class HoldingTabsDialog(QDialog):
