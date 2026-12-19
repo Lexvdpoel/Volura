@@ -76,6 +76,11 @@ SVG = {
     "face_text": f'<path d="M3 14 L10 10.5 L21 13.5 L14 18 Z" fill="#e8eef7" {S()}/>'
                  f'<path d="M8.4 15.4 L12.2 7.4 L16 16 M9.9 13.4 L14.9 14.6" {N} stroke="#8fa6c3" '
                  f'stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>',
+    # texture on a face: the top face of a part with a diamond knurl on it
+    "face_texture": f'<path d="M3 14 L10 10.5 L21 13.5 L14 18 Z" fill="#e8eef7" {S()}/>'
+                    f'<path d="M6.4 14.1 L13.4 10.9 M10 15.9 L17 12.7 M8.2 12.3 L15.2 15.3 '
+                    f'M11.8 10.7 L18.8 13.7" {N} stroke="#8fa6c3" stroke-width="0.9" '
+                    f'stroke-linecap="round"/>',
     "pushpull": f'<path d="M4 13 L12 17 L20 13 L20 18 L12 22 L4 18 Z" fill="#b8c9de" {S()}/>'
                 f'<path d="M4 13 L12 9 L20 13 L12 17 Z" fill="#e8eef7" {S()}/>'
                 f'<path d="M12 13 L12 2 M8.5 5.5 L12 2 L15.5 5.5" {N} stroke="#d23b3b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',

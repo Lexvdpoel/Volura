@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QColorDialog, QDialog, QDia
 from . import (bag_clip, ball_joint, battery_holder, bearing_block, bin_rack, bit_holder, bracket,
                braille, cable_chain, cable_clip, cable_comb, cable_gland, cable_winder,
                card_holder, coaster, cookie_cutter, desk_hook, door_wedge, drawer_organizer,
-               enclosure, face_text, fan_guard, filament_clip, fonts, french_cleat, gears,
+               enclosure, face_text, face_texture, fan_guard, filament_clip, fonts, french_cleat, gears,
                gridfinity, grommet, hex_key_holder, hinge, hinge_place, hose_adapter, hose_clamp,
                kicad_board, knob, label_plate, lamp_shade, lithophane, loft, pegboard, pen_cup,
                phone_stand, planetary, plant_label, plant_pot, pulley, qr, screw_jar, snap_fit,
@@ -1605,6 +1605,128 @@ class FaceTextDialog(QDialog):
         self._note("" if check.on_face else
                    (tr("The quiet zone of the code falls off the face.") if spec.source == "qr"
                     else tr("The shape stands out over the edge of the face.")), not check.on_face)
+        self.bb.button(QDialogButtonBox.Ok).setEnabled(True)
+
+    def _note(self, text, bad):
+        """A line under the fields: amber when something is off, plain when it is gone again."""
+        self.info.setStyleSheet(f"color: {theme.color('warn')};" if bad else "")
+        self.info.setText(text)
+
+    def done(self, result):
+        self.win.view.clear_overlay_solid()
+        super().done(result)
+
+    def closeEvent(self, event):
+        self.win.view.clear_overlay_solid()
+        super().closeEvent(event)
+
+
+class FaceTextureDialog(QDialog):
+    """The "Texture on Face…" dialog: knurling, ribs or dimples on one flat face of a part.
+
+    The pattern goes on the face the way the letters of the text on a face do - the same flat
+    face, the same reading direction, the same outline with its holes - and is cut into the face
+    or raised on it. The pattern is the diamond of a knurl, two families of V-grooves at plus and
+    minus 45 degrees to the way the face reads, the straight ribs of one family at the angle that
+    is asked for, or the round dimples of a hexagonal grid; the pitch is how far apart they stand,
+    the depth how deep they go, the margin how far inside the outline of the face they stop, so
+    the edge stays clean. A pitch under twice the depth of a V-groove would cut away the whole
+    surface, and a face smaller than the margin all round has nothing to carry the pattern, so
+    both are said and take OK away; a face so large that the pattern would need thousands upon
+    thousands of grooves is said too, because those booleans would take a day. The ghost above
+    the model shows what is about to be made while the fields are touched, red for a cut and blue
+    for a raise, and the values come from Settings and are remembered.
+    """
+
+    def __init__(self, win, g, fid):
+        super().__init__(win)
+        self.win, self.g, self.fid = win, g, fid
+        s = win.settings
+        self.setWindowTitle(tr("Texture on Face"))
+        lay = QFormLayout(self)
+
+        def spin(lo, hi, value, step=0.5, suffix=" mm"):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(2)
+            sp.setSingleStep(step)
+            sp.setSuffix(suffix)
+            sp.setValue(float(value))
+            sp.valueChanged.connect(self._changed)
+            return sp
+
+        self.part = QLabel(str(g.name))
+        self.pattern = QComboBox()
+        for label, key in ((tr("Knurl"), "knurl"), (tr("Ribs"), "ribs"),
+                           (tr("Dimples"), "dimples")):
+            self.pattern.addItem(label, key)
+        self.pattern.setCurrentIndex(max(0, self.pattern.findData(s.face_texture_pattern)))
+        self.pattern.setToolTip(tr("Which texture the face gets: a diamond knurl, straight ribs "
+                                   "or round dimples"))
+        self.pitch = spin(face_texture.PITCH_MIN, face_texture.PITCH_MAX, s.face_texture_pitch)
+        self.pitch.setToolTip(tr("How far apart the grooves or the dimples stand"))
+        self.depth = spin(face_texture.DEPTH_MIN, face_texture.DEPTH_MAX, s.face_texture_depth,
+                          0.1)
+        self.depth.setToolTip(tr("How deep the grooves or the dimples go into the face, or how "
+                                 "high they stand above it"))
+        self.angle = spin(face_texture.ANGLE_MIN, face_texture.ANGLE_MAX, s.face_texture_angle,
+                          5.0, " °")
+        self.angle.setToolTip(tr("How far the pattern turns in the face, from the way that face "
+                                 "reads"))
+        self.margin = spin(face_texture.MARGIN_MIN, face_texture.MARGIN_MAX, s.face_texture_margin)
+        self.margin.setToolTip(tr("How far inside the outline of the face the texture stops, so "
+                                  "the edge stays clean"))
+        self.mode = QComboBox()
+        for label, key in ((tr("Cut"), "cut"), (tr("Raise"), "raise")):
+            self.mode.addItem(label, key)
+        self.mode.setCurrentIndex(max(0, self.mode.findData(s.face_texture_mode)))
+        self.mode.setToolTip(tr("Whether the texture is cut into the face or stands above it"))
+        self.info = QLabel()
+        self.info.setWordWrap(True)
+        lay.addRow(tr("Part"), self.part)
+        lay.addRow(tr("Pattern"), self.pattern)
+        lay.addRow(tr("Pitch"), self.pitch)
+        lay.addRow(tr("Depth"), self.depth)
+        lay.addRow(tr("Angle"), self.angle)
+        lay.addRow(tr("Margin"), self.margin)
+        lay.addRow(tr("Style"), self.mode)
+        lay.addRow("", self.info)
+        self.bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        self.bb.accepted.connect(self.accept)
+        self.bb.rejected.connect(self.reject)
+        lay.addRow(self.bb)
+        self.pattern.currentIndexChanged.connect(self._changed)
+        self.mode.currentIndexChanged.connect(self._changed)
+        self._changed()
+
+    def spec(self) -> face_texture.Spec:
+        """What goes on the face now, as the core of the feature reads it."""
+        return face_texture.Spec(pattern=str(self.pattern.currentData()),
+                                 pitch=round(self.pitch.value(), 6),
+                                 depth=round(self.depth.value(), 6),
+                                 angle=round(self.angle.value(), 6),
+                                 margin=round(self.margin.value(), 6),
+                                 mode=str(self.mode.currentData()))
+
+    def _changed(self, *_):
+        """The ghost of the pattern over the model, and what the dialog has to say about it.
+
+        A pattern that cannot be built at all - a pitch under twice the depth of the grooves, a
+        face too small for the margin, a face too large for the pitch - is said in the same line
+        and takes OK away, because there is nothing to press OK with."""
+        spec = self.spec()
+        self.layout().setRowVisible(self.angle, spec.pattern != "dimples")
+        try:
+            pat = face_texture.preview(self.g, self.fid, spec)
+        except ValueError as exc:
+            self.win.view.clear_overlay_solid()
+            self._note(str(exc), True)
+            self.bb.button(QDialogButtonBox.Ok).setEnabled(False)
+            return
+        self.win.view.set_overlay_solid(
+            None if pat.is_empty() else MeshData(pat),
+            RAISED_COLOR if spec.mode == "raise" else ENGRAVED_COLOR)
+        self._note("", False)
         self.bb.button(QDialogButtonBox.Ok).setEnabled(True)
 
     def _note(self, text, bad):

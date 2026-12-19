@@ -316,6 +316,13 @@ gets for free.
   part is thick under that face is refused. A raised shape wears a colour you pick — the colour of the part by
   default — so a name in another filament prints as one part with two colours, and a face of the
   part that was painted keeps its paint
+- **Texture on Face** (Tools > Modify): knurling, ribs or dimples on one flat face of a part, cut
+  into it or raised on it. A knurl is two families of V-grooves at ±45° to the way the face
+  reads, ribs are one family at the angle you choose, and dimples are a hexagonal grid of round
+  caps; you set the pitch, the depth and a margin, the band inside the outline of the face where
+  the texture stops so the edge stays clean. Select one flat face and watch the pattern as a
+  ghost in the model before you accept; one undo takes it off again, and a face of the part that
+  was painted keeps its paint
 - **Cable Clip** (Draw > Parts): a printable clip that keeps a cable, a hose or a bundle
   where it belongs: a ring of the cable diameter with a mouth narrower than the cable, so you push
   the cable in and it stays, on a foot you screw to a wall or under a desk. The clip prints lying

@@ -31,7 +31,7 @@ from . import (__version__, background, bag_clip, ball_joint, battery_holder, be
                card_holder, cabinet,
                coaster, cookie_cutter,
                desk_hook, door_wedge, drawer_organizer,
-               dxf, enclosure, errors, face_text, fan_guard, filament_clip,
+               dxf, enclosure, errors, face_text, face_texture, fan_guard, filament_clip,
                fileio, french_cleat, gcode, gcode_mill, gcode_thumbnail, gears, gridfinity, grommet,
                hex_key_holder, hinge, hinge_place, hose_adapter, hose_clamp, i18n, joints,
                keyschemes, knob, label_plate, lamp_shade, linking, lithophane, loft, soap_dish, screw_jar, snap_fit,
@@ -1002,6 +1002,39 @@ class Settings:
         # empty means: the color of the part itself, which is only known when the dialog opens
         if self.face_text_color and not QColor(self.face_text_color).isValid():
             self.face_text_color = ""
+        self.face_texture_pattern = str(self.q.value("face_texture_pattern", "knurl"))
+        if self.face_texture_pattern not in face_texture.PATTERNS:
+            self.face_texture_pattern = "knurl"
+        self.face_texture_mode = str(self.q.value("face_texture_mode", "cut"))
+        if self.face_texture_mode not in face_texture.MODES:
+            self.face_texture_mode = "cut"
+        try:
+            self.face_texture_pitch = float(self.q.value("face_texture_pitch",
+                                                         face_texture.PITCH_START))
+        except (TypeError, ValueError):
+            self.face_texture_pitch = face_texture.PITCH_START
+        self.face_texture_pitch = max(face_texture.PITCH_MIN,
+                                      min(face_texture.PITCH_MAX, self.face_texture_pitch))
+        try:
+            self.face_texture_depth = float(self.q.value("face_texture_depth",
+                                                         face_texture.DEPTH_START))
+        except (TypeError, ValueError):
+            self.face_texture_depth = face_texture.DEPTH_START
+        self.face_texture_depth = max(face_texture.DEPTH_MIN,
+                                      min(face_texture.DEPTH_MAX, self.face_texture_depth))
+        try:
+            self.face_texture_angle = float(self.q.value("face_texture_angle", 0.0))
+        except (TypeError, ValueError):
+            self.face_texture_angle = 0.0
+        self.face_texture_angle = max(face_texture.ANGLE_MIN,
+                                      min(face_texture.ANGLE_MAX, self.face_texture_angle))
+        try:
+            self.face_texture_margin = float(self.q.value("face_texture_margin",
+                                                          face_texture.MARGIN_START))
+        except (TypeError, ValueError):
+            self.face_texture_margin = face_texture.MARGIN_START
+        self.face_texture_margin = max(face_texture.MARGIN_MIN,
+                                       min(face_texture.MARGIN_MAX, self.face_texture_margin))
         try:
             self.clip_cable_d = float(self.q.value("clip_cable_d", 6.0))
         except (TypeError, ValueError):
@@ -2366,6 +2399,12 @@ class Settings:
         self.q.setValue("face_text_offset_x", self.face_text_offset_x)
         self.q.setValue("face_text_offset_y", self.face_text_offset_y)
         self.q.setValue("face_text_color", self.face_text_color)
+        self.q.setValue("face_texture_pattern", self.face_texture_pattern)
+        self.q.setValue("face_texture_mode", self.face_texture_mode)
+        self.q.setValue("face_texture_pitch", self.face_texture_pitch)
+        self.q.setValue("face_texture_depth", self.face_texture_depth)
+        self.q.setValue("face_texture_angle", self.face_texture_angle)
+        self.q.setValue("face_texture_margin", self.face_texture_margin)
         self.q.setValue("clip_cable_d", self.clip_cable_d)
         self.q.setValue("clip_width", self.clip_width)
         self.q.setValue("clip_wall", self.clip_wall)
@@ -3369,6 +3408,13 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                              "face_text", False,
                              tr("Raise text or an SVG or DXF drawing on a flat face of a part, or "
                                 "engrave it in that face: select one flat face of a part first"))
+        # ---- a texture on a face of a part
+        self.a_face_texture = A(tr("Texture on Face…"),
+                                lambda checked=False: self.face_texture_dialog(), None,
+                                "face_texture", False,
+                                tr("Cut knurling, ribs or dimples into a flat face of a part, or "
+                                   "raise them on it: select one flat face of a part first"))
+        self.a_face_texture.setEnabled(False)
 
         self.a_extents = A(tr("Zoom Extents"), self.zoom_extents, ["Ctrl+Shift+E", "Shift+Z"],
                            "zoom_extents")
@@ -4355,7 +4401,7 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
         threads_menu = sub(tr("&Screw Threads"), m,
                            (self.a_thread, self.a_thread_ext, self.a_thread_int,
                             self.a_thread_bolt, self.a_thread_nut))
-        modify = sub(tr("&Modify"), m, (self.a_face_text,))
+        modify = sub(tr("&Modify"), m, (self.a_face_text, self.a_face_texture))
         align = sub(tr("&Align"), m, tuple(self.sheet_align_actions.values()))
         distribute = sub(tr("&Distribute"), m, tuple(self.sheet_distribute_actions.values()))
         self.fill(m, only("3d", T["select"], T["eraser"], T["paint"], None,

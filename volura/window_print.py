@@ -33,7 +33,7 @@ from . import (background, bag_clip, ball_joint, battery_holder, bearing_block, 
                cable_winder,
                calibration_cube, collisions,
                card_holder, coaster, cookie_cutter, desk_hook, door_wedge, drawer_organizer,
-               enclosure, face_text, fan_guard, fileio, filament_clip, first_layer_test,
+               enclosure, face_text, face_texture, fan_guard, fileio, filament_clip, first_layer_test,
                flow_rate_test, french_cleat, gears, gridfinity, grommet, hex_key_holder, hinge, hinge_place, hose_adapter,
                hose_clamp,
                joints, kicad_board, knob, label_plate, lamp_shade, lithophane, loft, max_speed_test, ops, paint_split,
@@ -56,7 +56,7 @@ from .part_dialogs import (BagClipDialog, BallJointDialog, BatteryHolderDialog, 
                            CableChainDialog, CableClipDialog, CableCombDialog, CableGlandDialog,
                            CableWinderDialog,
                            CardHolderDialog, CoasterDialog, CookieCutterDialog, DeskHookDialog,
-                           DoorWedgeDialog, DrawerOrganizerDialog, FaceTextDialog,
+                           DoorWedgeDialog, DrawerOrganizerDialog, FaceTextDialog, FaceTextureDialog,
                            FanGuardDialog, FilamentClipDialog, FrenchCleatDialog, FunnelAdapterDialog,
                            GridfinityDialog, GrommetDialog, HexKeyHolderDialog,
                            HingeDialog, HingeOnFacesDialog, HoseAdapterDialog, HoseClampDialog, KnobDialog,
@@ -756,6 +756,76 @@ class PrintMixin:
             self.view.set_status(tr("Text or logo on face failed: {error}").format(error=exc))
 
         background.run(self, work, text=tr("Building the shape…"), on_done=done,
+                       on_error=failed)
+        return g
+
+    # ------------------------------------------------------------ texture on a face
+    def _update_face_texture_action(self):
+        """Texture on Face only when exactly one flat face of one part is selected, the way the
+        command itself asks for it when it runs."""
+        try:
+            self.a_face_texture.setEnabled(self._face_text_face() is not None)
+        except AttributeError:
+            pass                      # the action is not built yet while the window starts
+
+    def face_texture_dialog(self):
+        """Tools > Modify > Texture on Face…: knurling, ribs or dimples cut into the flat face
+        that is selected on a part, or raised on it."""
+        face = self._face_text_face()
+        if face is None:
+            self.view.set_status(tr("First select one flat face of a part."))
+            return None
+        g, fid = face
+        if g.locked:
+            self.warn_locked()
+            return None
+        dlg = FaceTextureDialog(self, g, fid)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        spec = dlg.spec()
+        self.settings.face_texture_pattern = spec.pattern
+        self.settings.face_texture_pitch = spec.pitch
+        self.settings.face_texture_depth = spec.depth
+        self.settings.face_texture_angle = spec.angle
+        self.settings.face_texture_margin = spec.margin
+        self.settings.face_texture_mode = spec.mode
+        self.settings.save()
+        made = self._apply_face_texture(g, fid, spec)
+        self.setFocus()
+        return made
+
+    def _apply_face_texture(self, g, fid, spec):
+        """The new geometry of `g`, with the texture of `spec` on the face `fid`: one undo step.
+
+        The part is a closed volume that is cut or grown, and a knurl is thousands of grooves, so
+        this is work for the background like the face text does, and the window keeps responding.
+        The name, the color and what the part remembers stay with it; the group is selected again
+        afterwards, because the texture belongs to it now, and the faces of the part keep the
+        color they had - a painted face included - while the new faces of a groove or a dimple
+        wear the color of the part. A part that is not a closed volume and a texture that would
+        leave nothing of the part are refused here, in the words of the core, in the status bar.
+        """
+        doc = self.doc
+        cut = spec.mode == "cut"
+
+        def work(report):
+            report(0.1, tr("Building the texture…"))
+            return face_texture.textured(g, fid, spec)
+
+        def done(ents):
+            doc.checkpoint()                # one undo takes the texture away again
+            g.ents = ents
+            doc.set_selection([("g", g.id, g.id)])
+            doc.notify()
+            self.view.set_status(
+                tr("The texture is cut in {name}.").format(name=g.name) if cut
+                else tr("The texture stands on {name}.").format(name=g.name))
+
+        def failed(exc):
+            self.view.set_status(tr("Texture on face failed: {error}").format(error=exc))
+
+        background.run(self, work, text=tr("Building the texture…"), on_done=done,
                        on_error=failed)
         return g
 

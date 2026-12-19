@@ -507,6 +507,7 @@ class UiMixin:
     def on_selection_changed(self):
         self.outliner.refresh()
         self.info.refresh()
+        self._update_face_texture_action()
 
     def update_title(self):
         name = os.path.basename(self.doc.path) if self.doc.path else tr("Untitled")
