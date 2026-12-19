@@ -3,6 +3,29 @@
 What changed in each version of Volura. Downloads are on the
 [releases page](https://github.com/Lexvdpoel/Volura/releases).
 
+## 0.2.103 — 2026-12-19
+
+### New
+- **Doors and drawers for cabinets.** The cabinet dialog closes the carcass with overlay doors on
+  cup hinges (the 35 mm cup bores in the door and the screw holes of the plates in the side drilled) or with
+  drawer fronts and their boxes on runners, all in the cut list, on the worksheet and in the 3D
+  preview.
+- **Trace tools on a photo.** *File > Trace Tools on Photo…*: lay your tools on a sheet of A4 or
+  Letter and photograph it from above. Volura finds the paper, straightens the perspective and
+  traces every tool at its true size, grown by the clearance you choose, ready for *Tool Insert*.
+- **Seam position per part.** *Tools > Seam Position…* chooses where the seam of one part goes -
+  the choices of the slice dialog, or up a side face you select - while the rest of the print
+  keeps the seam of the dialog.
+- **V-carving.** A worksheet layer can carve its shapes with a V-bit: the depth follows the width
+  of every stroke, with a flat pocket where the shape is wider than the cone, for sharp lettering
+  in wood.
+- **Stencils.** *Laser and Mill > Make Stencil…* turns text or a logo into a stencil: every island
+  that would drop out - the middle of an O, A or 8 - keeps bridges to the plate, and the plate is
+  checked to come off the machine in one piece.
+- **Inlays.** *Laser and Mill > Make Inlay…* makes a pocket and a mirrored plug from one closed
+  shape that fit with the gap you choose: every corner is rounded to the cutter so both can be
+  milled exactly, and the plug stands 0.5 mm proud to be sanded flush.
+
 ## 0.2.102 — 2026-12-19
 
 ### New
