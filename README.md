@@ -966,8 +966,9 @@ gets for free.
 - **Sheet size and automatic arrange** (nesting) over one or more sheets
 - **Boxes with finger joints**, on the worksheet or as a 3D preview
 - **Cabinets from sheet material**: a carcass with sides, top, bottom, fixed shelves, an
-  inset back, a plinth and dowel or confirmat joints, with its rabbets, shelf-pin holes and
-  end-grain marks on the worksheet, a cut list and a 3D preview
+  inset back, a plinth and dowel or confirmat joints, closed with nothing, overlay doors
+  on cup hinges or drawer fronts with boxes on runners, with its rabbets, shelf-pin holes
+  and end-grain marks on the worksheet, a cut list and a 3D preview
 - **Speaker cabinet**: a box, a horn, a two-way top or a bandpass subwoofer (4th order, 6th
   order, with horn mouth) from the Thiele-Small data of a driver -
   over 120 pro drivers of eighteen brands to choose from, by brand, or one of your own -

@@ -10,6 +10,10 @@ puts one group per panel into the model, centred on the bed, and the union of th
 the carcass of the width, depth and height of the Spec. The dialog remembers every
 field in the settings.
 
+The front is checked here too: a "Front" combo turns the fields of the front it chooses
+on and the others off, the cut list follows it, and the 3D preview gives every door and
+every drawer a group of its own.
+
 Run with:  python -m pytest tests/test_cabinet_dialog.py
 """
 import os
@@ -35,6 +39,12 @@ _app = QApplication.instance() or QApplication(sys.argv[:1])
 #: a carcass the tests build: the sizes of `cabinet.Spec`, as the dialog hands them on
 CAB = dict(width=600.0, height=720.0, depth=560.0, t=18.0, back="inset", back_t=8.0,
            shelves=1, shelf_pins=True, plinth=0.0, joint="dowel", tool_d=6.0)
+
+
+def front_height(n):
+    """The height of one of `n` drawer fronts of the cabinet the tests build."""
+    room = CAB["height"] - 2 * cabinet.DOOR_GAP
+    return (room - (n - 1) * cabinet.FRONT_GAP) / n
 
 
 @pytest.fixture()
@@ -86,9 +96,53 @@ def test_the_dialog_builds_with_the_sizes_of_the_settings(win, fresh_settings):
                                                       s.cabinet_shelves)
     assert (o["shelf_pins"], o["plinth"], o["joint"], o["tool_d"]) == \
            (s.cabinet_shelf_pins, s.cabinet_plinth, s.cabinet_joint, s.cabinet_tool_d)
+    assert (o["front"], o["doors"], o["drawers"]) == (s.cabinet_front, s.cabinet_doors or 2,
+                                                      s.cabinet_drawers)
+    assert (o["front_t"], o["drawer_t"]) == (s.cabinet_front_t, s.cabinet_drawer_t)
     assert o["mode"] == CabinetDialog.SHEET
     assert dlg.to_sheet.isEnabled() and dlg.to_model.isEnabled()
     assert dlg.cuts.rowCount() == len(cabinet.cut_list(dlg.spec()))
+
+
+def test_switching_the_front_turns_on_its_own_fields(win, fresh_settings):
+    dlg = dialog(win)
+    assert not dlg.doors.isEnabled() and not dlg.drawers.isEnabled()
+    assert not dlg.front_t.isEnabled() and not dlg.drawer_t.isEnabled()
+    assert dlg.shelves.isEnabled() and dlg.pins.isEnabled()
+    dlg.front.setCurrentIndex(dlg.front.findData("doors"))
+    assert dlg.doors.isEnabled() and dlg.front_t.isEnabled()
+    assert not dlg.drawers.isEnabled() and not dlg.drawer_t.isEnabled()
+    assert "cup hinges" in dlg.info.text()
+    dlg.front.setCurrentIndex(dlg.front.findData("drawers"))
+    assert dlg.drawers.isEnabled() and dlg.drawer_t.isEnabled() and dlg.front_t.isEnabled()
+    assert not dlg.doors.isEnabled()
+    assert not dlg.shelves.isEnabled() and not dlg.pins.isEnabled()
+    runner = cabinet.runner_length(dlg.spec())
+    assert f"{runner:g} mm" in dlg.info.text(), dlg.info.text()
+    assert "left out" in dlg.info.text()
+    dlg.front.setCurrentIndex(dlg.front.findData("none"))
+    assert not dlg.doors.isEnabled() and not dlg.drawers.isEnabled()
+    assert not dlg.front_t.isEnabled() and not dlg.drawer_t.isEnabled()
+    assert dlg.shelves.isEnabled() and dlg.pins.isEnabled()
+    assert dlg.cuts.rowCount() == len(cabinet.cut_list(dlg.spec()))
+
+
+def test_the_front_fields_reach_the_cut_list(win, fresh_settings):
+    dlg = dialog(win)
+    dlg.front.setCurrentIndex(dlg.front.findData("doors"))
+    dlg.doors.setValue(1)
+    dlg.front_t.setValue(12.0)
+    spec = dlg.spec()
+    assert (spec.front, spec.doors, spec.front_t) == ("doors", 1, 12.0)
+    names = [dlg.cuts.item(r, 0).text() for r in range(dlg.cuts.rowCount())]
+    assert names == [cabinet.panel_label(r["name"]) for r in cabinet.cut_list(spec)]
+    assert "door 1" in names
+    dlg.front.setCurrentIndex(dlg.front.findData("drawers"))
+    dlg.drawers.setValue(2)
+    assert dlg.cuts.rowCount() == len(cabinet.cut_list(dlg.spec()))
+    names = [dlg.cuts.item(r, 0).text() for r in range(dlg.cuts.rowCount())]
+    assert "drawer front 2" in names and "drawer 2 side left" in names
+    assert not [n for n in names if n.startswith("shelf")]
 
 
 def test_the_cut_list_follows_the_fields(win, fresh_settings):
@@ -204,6 +258,43 @@ def test_preview_in_3d_puts_every_panel_in_the_model_in_one_undo_step(win, fresh
     assert win.doc.groups == [], "one undo did not take the cabinet away"
 
 
+def test_the_preview_of_doors_and_drawers_puts_every_door_and_drawer_in_its_own_group(win,
+                                                                                     fresh_settings):
+    steps = len(win.doc.undo_stack)
+    doors = win.make_cabinet_model(dict(CAB, front="doors", mode="model"))
+    assert len(win.doc.undo_stack) == steps + 1, "not one undo step"
+    names = {g.name for g in doors}
+    assert "Cabinet - door 1" in names and "Cabinet - door 2" in names
+    assert len(doors) == len(cabinet.cabinet_panels(cabinet.Spec(**CAB, front="doors")))
+    # a door stands in front of the carcass and is as wide as two overlay doors leave
+    door = [g for g in doors if g.name == "Cabinet - door 1"][0]
+    x0, y0, _z0, x1, y1, _z1 = door.ents.to_manifold().bounding_box()
+    assert (x1 - x0) == pytest.approx((CAB["width"] - 2 * cabinet.DOOR_GAP - cabinet.FRONT_GAP)
+                                      / 2.0, abs=1e-6)
+    assert (y1 - y0) == pytest.approx(CAB["t"], abs=1e-6)      # front_t 0 takes the panel
+    # and it is the front of the cabinet, in front of everything else
+    front = min(g.ents.to_manifold().bounding_box()[1] for g in doors)
+    assert y0 == pytest.approx(front, abs=1e-6)
+    win.doc.undo()
+    assert win.doc.groups == []
+
+    drawers = win.make_cabinet_model(dict(CAB, front="drawers", mode="model"))
+    names = {g.name for g in drawers}
+    assert names == {"Cabinet - left side", "Cabinet - right side", "Cabinet - top panel",
+                     "Cabinet - bottom panel", "Cabinet - back panel", "Cabinet - drawer 1",
+                     "Cabinet - drawer 2", "Cabinet - drawer 3"}
+    assert len(drawers) == 8, "three drawers and five panels of the carcass"
+    box = [g for g in drawers if g.name == "Cabinet - drawer 2"][0]
+    x0, y0, z0, x1, y1, z1 = box.ents.to_manifold().bounding_box()
+    runner = cabinet.runner_length(cabinet.Spec(**CAB, front="drawers"))
+    # the drawer reaches from its front, in front of the carcass, to the back of its box
+    assert (y1 - y0) == pytest.approx(runner + CAB["t"], abs=1e-6)
+    assert (x1 - x0) == pytest.approx(CAB["width"] - 2 * cabinet.DOOR_GAP, abs=1e-6)
+    assert (z1 - z0) == pytest.approx(front_height(3), abs=1e-6)   # the front, not the box
+    win.doc.undo()
+    assert win.doc.groups == [], "one undo did not take the drawers away"
+
+
 # ------------------------------------------------------------------ the settings
 
 def test_every_field_round_trips_through_the_settings(win, fresh_settings):
@@ -212,6 +303,8 @@ def test_every_field_round_trips_through_the_settings(win, fresh_settings):
     s.cabinet_t, s.cabinet_back, s.cabinet_back_t = 12.0, "none", 3.0
     s.cabinet_shelves, s.cabinet_shelf_pins = 4, False
     s.cabinet_plinth, s.cabinet_joint, s.cabinet_tool_d = 100.0, "screw", 8.0
+    s.cabinet_front, s.cabinet_doors, s.cabinet_drawers = "doors", 1, 4
+    s.cabinet_front_t, s.cabinet_drawer_t = 15.0, 9.0
     s.save()
     again = app_module.Settings()
     assert (again.cabinet_width, again.cabinet_height, again.cabinet_depth) == \
@@ -220,8 +313,29 @@ def test_every_field_round_trips_through_the_settings(win, fresh_settings):
     assert (again.cabinet_shelves, again.cabinet_shelf_pins) == (4, False)
     assert (again.cabinet_plinth, again.cabinet_joint, again.cabinet_tool_d) == \
            (100.0, "screw", 8.0)
+    assert (again.cabinet_front, again.cabinet_doors, again.cabinet_drawers) == \
+           ("doors", 1, 4)
+    assert (again.cabinet_front_t, again.cabinet_drawer_t) == (15.0, 9.0)
     dlg = CabinetDialog(win)
     assert dlg.options()["shelves"] == 4 and dlg.options()["joint"] == "screw"
+    assert (dlg.options()["front"], dlg.options()["doors"], dlg.options()["drawers"]) == \
+           ("doors", 1, 4)
+    assert (dlg.options()["front_t"], dlg.options()["drawer_t"]) == (15.0, 9.0)
+    assert dlg.doors.isEnabled() and dlg.front_t.isEnabled()
+    assert not dlg.drawers.isEnabled() and not dlg.drawer_t.isEnabled()
+
+
+def test_a_stored_front_out_of_range_falls_back(win, fresh_settings):
+    q = qsettings()
+    q.setValue("cabinet_front", "sliding")         # no such front
+    q.setValue("cabinet_doors", 7)                 # more doors than a cabinet may have
+    q.setValue("cabinet_drawers", 0)               # no drawers at all
+    q.setValue("cabinet_drawer_t", 2.0)            # thinner than any sheet may be
+    q.sync()
+    s = app_module.Settings()
+    assert s.cabinet_front == "none"
+    assert s.cabinet_doors == 2 and s.cabinet_drawers == 1
+    assert s.cabinet_drawer_t == cabinet.MIN_THICKNESS
 
 
 def test_a_stored_size_out_of_range_falls_back(win, fresh_settings):

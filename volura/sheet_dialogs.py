@@ -586,7 +586,12 @@ class CabinetDialog(QDialog):
     cut list under the fields shows every panel of `cabinet.cut_list` and Copy puts
     it on the clipboard; an impossible size shows its reason and disables both
     buttons. The values are remembered in the settings, so the dialog starts where
-    the user left them."""
+    the user left them.
+
+    **Front** says what closes the cabinet: nothing, doors or drawers. The fields of
+    the front that is not chosen stay off, and with drawers the fixed shelves and their
+    pin holes are left out - a drawer takes their place - while the line under the
+    fields names the runners the boxes run on."""
 
     SHEET = "sheet"
     MODEL = "model"
@@ -636,6 +641,28 @@ class CabinetDialog(QDialog):
         self.joint.setToolTip(tr("How the boards are joined to the sides"))
         self.tool = spin(0.5, 50.0, s.cabinet_tool_d, 0.5)
         self.tool.setToolTip(tr("Diameter of the router bit; the cut and drill layers carry it"))
+        self.front = QComboBox()
+        self.front.addItem(tr("none (nothing in front)"), "none")
+        self.front.addItem(tr("doors"), "doors")
+        self.front.addItem(tr("drawers"), "drawers")
+        self.front.setCurrentIndex(max(0, self.front.findData(str(s.cabinet_front))))
+        self.front.setToolTip(tr("What closes the front of the cabinet"))
+        self.doors = QSpinBox()
+        self.doors.setRange(1, 2)
+        self.doors.setValue(int(s.cabinet_doors) or (2 if s.cabinet_width > cabinet.TWO_DOORS
+                                                     else 1))
+        self.doors.setToolTip(tr("The number of doors: full overlay, on cup hinges"))
+        self.drawers = QSpinBox()
+        self.drawers.setRange(1, cabinet.MAX_DRAWERS)
+        self.drawers.setValue(int(s.cabinet_drawers))
+        self.drawers.setToolTip(tr("The number of drawers, of equal height"))
+        self.front_t = spin(0.0, cabinet.MAX_THICKNESS, s.cabinet_front_t, 0.5)
+        self.front_t.setToolTip(tr("Thickness of a door or of a drawer front; 0 takes the "
+                                   "thickness of the panels"))
+        self.drawer_t = spin(cabinet.MIN_THICKNESS, cabinet.MAX_THICKNESS, s.cabinet_drawer_t,
+                             0.5)
+        self.front_t.setSpecialValueText(tr("as the panels"))
+        self.drawer_t.setToolTip(tr("Thickness of the box of a drawer"))
         lay.addRow(tr("Width"), self.w)
         lay.addRow(tr("Height"), self.h)
         lay.addRow(tr("Depth"), self.d)
@@ -644,6 +671,11 @@ class CabinetDialog(QDialog):
         lay.addRow(tr("Back thickness"), self.back_t)
         lay.addRow(tr("Fixed shelves"), self.shelves)
         lay.addRow("", self.pins)
+        lay.addRow(tr("Front"), self.front)
+        lay.addRow(tr("Doors"), self.doors)
+        lay.addRow(tr("Drawers"), self.drawers)
+        lay.addRow(tr("Front thickness"), self.front_t)
+        lay.addRow(tr("Drawer box thickness"), self.drawer_t)
         lay.addRow(tr("Plinth"), self.plinth)
         lay.addRow(tr("Joint"), self.joint)
         lay.addRow(tr("Router bit"), self.tool)
@@ -651,6 +683,7 @@ class CabinetDialog(QDialog):
         self.info.setWordWrap(True)
         lay.addRow(self.info)
         self.cuts = QTableWidget(0, 6)
+        self.cuts.setMinimumHeight(170)
         self.cuts.setHorizontalHeaderLabels((tr("Panel"), tr("Length"), tr("Width"),
                                              tr("Thickness"), tr("Count"), tr("Note")))
         self.cuts.verticalHeader().setVisible(False)
@@ -683,12 +716,13 @@ class CabinetDialog(QDialog):
         self.to_model.clicked.connect(lambda checked=False: self._choose(self.MODEL))
         lay.addRow(bb)
         for widget in (self.w, self.h, self.d, self.t, self.back_t, self.shelves, self.plinth,
-                       self.tool):
+                       self.tool, self.doors, self.drawers, self.front_t, self.drawer_t):
             widget.valueChanged.connect(self._refresh)
         self.back.currentIndexChanged.connect(self._refresh)
         self.joint.currentIndexChanged.connect(self._refresh)
+        self.front.currentIndexChanged.connect(self._front_changed)
         self.pins.toggled.connect(self._refresh)
-        self._refresh()
+        self._front_changed()
 
     def spec(self) -> cabinet.Spec:
         """The sizes of the fields as a `cabinet.Spec`."""
@@ -700,7 +734,23 @@ class CabinetDialog(QDialog):
                             shelf_pins=self.pins.isChecked(),
                             plinth=round(self.plinth.value(), 6),
                             joint=str(self.joint.currentData()),
-                            tool_d=round(self.tool.value(), 6))
+                            tool_d=round(self.tool.value(), 6),
+                            front=str(self.front.currentData()),
+                            doors=int(self.doors.value()),
+                            drawers=int(self.drawers.value()),
+                            front_t=round(self.front_t.value(), 6),
+                            drawer_t=round(self.drawer_t.value(), 6))
+
+    def _front_changed(self, *_args):
+        """Which of the fields of the front belong to the front that is chosen."""
+        front = str(self.front.currentData())
+        self.doors.setEnabled(front == "doors")
+        self.drawers.setEnabled(front == "drawers")
+        self.front_t.setEnabled(front != "none")
+        self.drawer_t.setEnabled(front == "drawers")
+        self.shelves.setEnabled(front != "drawers")
+        self.pins.setEnabled(front != "drawers")
+        self._refresh()
 
     def _rows(self) -> list:
         """The cut list of the current fields; `ValueError` for an impossible carcass."""
@@ -721,8 +771,15 @@ class CabinetDialog(QDialog):
             return
         self.to_sheet.setEnabled(True)
         self.to_model.setEnabled(True)
-        self.info.setText(tr("Cabinet of {w:g} × {d:g} × {h:g} mm, {n} panels.").format(
-            w=self.w.value(), d=self.d.value(), h=self.h.value(), n=len(rows)))
+        text = tr("Cabinet of {w:g} × {d:g} × {h:g} mm, {n} panels.").format(
+            w=self.w.value(), d=self.d.value(), h=self.h.value(), n=len(rows))
+        front = str(self.front.currentData())
+        if front == "doors":
+            text += " " + tr("Doors on cup hinges, closed in front of the carcass.")
+        elif front == "drawers":
+            text += " " + tr("Drawers on {d:g} mm runners; the fixed shelves are left out.") \
+                .format(d=cabinet.runner_length(self.spec()))
+        self.info.setText(text)
         self.cuts.setRowCount(len(rows))
         for r, row in enumerate(rows):
             for c, key in enumerate(("name", "length", "width", "thickness", "count", "notes")):

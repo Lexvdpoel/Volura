@@ -443,7 +443,11 @@ class SheetMixin:
         return added
 
     def make_cabinet_model(self, options):
-        """"Preview in 3D": every panel as its own group, in its place in the carcass."""
+        """"Preview in 3D": every panel as its own group, in its place in the carcass.
+
+        A door is one group and so is a drawer - its front and its box - because those
+        are pieces of furniture and not a list of panels; every other panel stands on
+        its own."""
         self.set_mode("3d")
         try:
             spec = self.cabinet_spec_from(options)
@@ -456,11 +460,12 @@ class SheetMixin:
         shift = (bx / 2.0 - W / 2.0, by / 2.0 - D / 2.0, 0.0)
         self.doc.checkpoint()
         groups = []
-        for p, man in zip(panels, solids):
+        for name, take in cabinet.model_parts(panels):
+            man = mf.Manifold.batch_boolean([solids[i] for i in take], mf.OpType.Add)
             g = ops.group_from_manifold(self.doc, man.translate(shift),
                                         self.settings.current_color,
                                         tr("Cabinet - {name}").format(
-                                            name=cabinet.panel_label(p.name)))
+                                            name=cabinet.panel_label(name)))
             groups.append(g)
         self.doc.set_selection([("g", g.id, g.id) for g in groups])
         self.doc.notify()

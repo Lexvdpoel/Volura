@@ -41,9 +41,19 @@ covers is left out, as is a hole that would run into a hole of a joint.
 
 The **plinth** raises the bottom and a board stands under it, set back `PLINTH_SETBACK`
 (50 mm) behind the front edge and between the two sides, so it never crosses a side.
+
+The **front** is "none" (nothing in front of the carcass), "doors" or "drawers". Both are
+full overlay: they close in front of the carcass, cover its side edges, keep 2 mm to the
+outside edge and to the top, start at the top of the plinth and keep 3 mm between two of
+them. A door gets its cup-hinge bores (35 mm, 12.5 mm deep) in the inside face and the
+side gets the screw holes of the mounting plate; a shelf-pin hole that a plate hole lands
+on is left out, because the hinge wins. A drawer is a front and a box behind it, on
+side-mount runners that come in steps of 50 mm, and with drawers the fixed shelves and
+their pin holes are left out.
 """
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass, field
 
@@ -64,6 +74,7 @@ TOP = "top"
 
 BACK_KINDS = ("inset", "none")
 JOINTS = ("dowel", "screw")
+FRONT_KINDS = ("none", "doors", "drawers")
 
 RABBET = 10.0            # how deep the rabbet for an inset back goes into the panel (mm)
 GROOVE_PLAY = 0.5        # the rabbet is this much wider than the back (mm)
@@ -93,9 +104,39 @@ MAX_SHELVES = 10
 MAX_PLINTH = 150.0
 MIN_CLEAR = 100.0        # the room between two shelves at least (mm)
 
+DOOR_GAP = 2.0           # a front keeps this much to the outside edge and to the top (mm)
+FRONT_GAP = 3.0          # ... and this much between two fronts (mm)
+TWO_DOORS = 500.0        # a wider cabinet takes two doors rather than one (mm)
+MIN_DOOR_W = 150.0       # a door narrower than this is no door (mm)
+MIN_DOOR_H = 250.0       # a door shorter than this takes no hinge (mm)
+
+CUP_D = 35.0             # the bore of a cup hinge (mm)
+CUP_DEPTH = 12.5         # ... and its depth in the inside face of the door (mm)
+CUP_EDGE = 22.5          # its centre stands this far from the hinge edge of the door (mm)
+CUP_END = 100.0          # the first and the last bore from the top and the bottom (mm)
+CUP_LONG = 900.0         # a door up to this high takes two hinges (mm)
+CUP_WIDE = 1600.0        # ... three up to this one, four above it (mm)
+PLATE_D = 5.0            # the screw hole of a mounting plate (mm)
+PLATE_DEPTH = 12.0       # ... and its depth in the side (mm)
+PLATE_SPREAD = 32.0      # the two holes of a plate, one above the other (mm)
+PLATE_FRONT = 37.0       # the plate screws this far from the front edge of the side (mm)
+
+RUNNER_GAP = 13.0        # the room a side-mount runner needs at each side of a box (mm)
+RUNNER_STEP = 50.0       # ... and the lengths they come in (mm)
+RUNNER_ROOM = 20.0       # ... and the room a runner leaves at the back of the carcass (mm)
+MIN_BOX_D = 250.0        # a box shallower than this takes no runner (mm)
+BOTTOM_T = 6.0           # the bottom of a drawer box (mm)
+GROOVE_H = 6.0           # the height of the groove that takes it (mm)
+GROOVE_D = 8.0           # ... and its depth into the box (mm)
+GROOVE_UP = 10.0         # the groove stands this far above the lower edge of the box (mm)
+DRAWER_DROP = 40.0       # a drawer box is this much shorter than its front (mm)
+MAX_DRAWERS = 8
+
 #: what the cut list says about the holes that cannot be made on a flatbed router
 END_NOTES = {"dowel": tr("drill by hand: 8 mm x 25, {n}x per end"),
              "screw": tr("drill by hand: pilot 5 mm x 50, {n}x per end")}
+#: ... and about the work of a door and of a drawer box
+FRONT_NOTES = {"door": tr("hinge bores {d:g} mm"), "runner": tr("runner {d:g} mm")}
 
 #: the names of the panels as data (a cut list keeps them); `panel_label` shows them
 #: in the current language
@@ -103,21 +144,50 @@ PANEL_LABELS = {"left side": tr_noop("left side"), "right side": tr_noop("right 
                 "top": tr_noop("top panel"), "bottom": tr_noop("bottom panel"),
                 "back": tr_noop("back panel"), "plinth": tr_noop("plinth")}
 SHELF_NAME = tr_noop("shelf {n}")
+DOOR_NAME = tr_noop("door {n}")
+DRAWER_NAME = tr_noop("drawer front {n}")
+DRAWER_ONE = tr_noop("drawer {n}")
+DRAWER_PART = tr_noop("drawer {n} {part}")
+DRAWER_WORDS = {"side left": tr_noop("side left"), "side right": tr_noop("side right"),
+                "box front": tr_noop("box front"), "box back": tr_noop("box back"),
+                "bottom": tr_noop("bottom panel")}
 
 _SHELF_RE = re.compile(r"^shelf (\d+)$")
+_DOOR_RE = re.compile(r"^door (\d+)$")
+_DRAWER_RE = re.compile(r"^drawer front (\d+)$")
+_DRAWER_PART_RE = re.compile(r"^drawer (\d+) (side left|side right|box front|box back|bottom)$")
+_DRAWER_ONLY_RE = re.compile(r"^drawer (\d+)$")
+_DRAWER_OF_RE = re.compile(r"^drawer(?: front)? (\d+)(?:\s.+)?$")
 
 
 def panel_label(name) -> str:
     """The name of a panel in the current language, for showing (cut list, 3D model).
 
     The data names of the panels stay English, so the translation is done here: the
-    fixed names map to keys of their own in the translation table, and a shelf takes its
-    number out of "shelf 3" and puts it into the translation of "shelf {n}"."""
+    fixed names map to keys of their own in the translation table, and a shelf, a door
+    and a drawer take their number out of the name and put it into the translation of
+    "shelf {n}", "door {n}" or "drawer front {n}". The parts of a drawer box are named
+    "drawer 1 side left": their number goes the same way and the word comes from
+    `DRAWER_WORDS`, and "drawer 1" on its own is the drawer of the 3D model."""
     text = str(name)
     if text in PANEL_LABELS:
         return tr(PANEL_LABELS[text])
     m = _SHELF_RE.match(text)
-    return tr(SHELF_NAME).format(n=m.group(1)) if m else text
+    if m:
+        return tr(SHELF_NAME).format(n=m.group(1))
+    m = _DRAWER_RE.match(text)
+    if m:
+        return tr(DRAWER_NAME).format(n=m.group(1))
+    m = _DRAWER_PART_RE.match(text)
+    if m:
+        return tr(DRAWER_PART).format(n=m.group(1), part=tr(DRAWER_WORDS[m.group(2)]))
+    m = _DOOR_RE.match(text)
+    if m:
+        return tr(DOOR_NAME).format(n=m.group(1))
+    m = _DRAWER_ONLY_RE.match(text)
+    if m:
+        return tr(DRAWER_ONE).format(n=m.group(1))
+    return text
 
 
 # --------------------------------------------------------------------------
@@ -135,6 +205,12 @@ class Spec:
     `shelf_pins` gives the holes of the 32 mm system in the sides. `plinth` raises the
     bottom and stands a board under it. `joint` is "dowel" (8 mm dowels) or "screw"
     (confirmat screws through the side into the end grain). `tool_d` is the router bit.
+
+    The **front** is "none", "doors" or "drawers". `doors` is 1 or 2 and 0 takes the
+    number the width asks for (two above `TWO_DOORS`, one below); `drawers` is 1 to 8.
+    `front_t` is the thickness of a door or of a drawer front and 0 takes the thickness
+    of the panels; `drawer_t` is the material of the box of a drawer. With "drawers" the
+    fixed shelves and their pin holes are left out.
     """
 
     width: float = 600.0
@@ -148,6 +224,11 @@ class Spec:
     plinth: float = 0.0
     joint: str = "dowel"
     tool_d: float = 6.0
+    front: str = "none"
+    doors: int = 0
+    drawers: int = 3
+    front_t: float = 0.0
+    drawer_t: float = 12.0
 
 
 def _spec(spec) -> Spec:
@@ -158,7 +239,10 @@ def _spec(spec) -> Spec:
 
 
 def _sizes(spec) -> Spec:
-    """The sizes of `spec`, checked; `ValueError` for a carcass that cannot be built."""
+    """The sizes of `spec`, checked; `ValueError` for a carcass that cannot be built.
+
+    It also fills in `front_t`: a front that asks for no thickness of its own takes the
+    thickness of the panels."""
     s = _spec(spec)
     W, D, H, t = float(s.width), float(s.depth), float(s.height), float(s.t)
     if min(W, D, H) <= 0.0:
@@ -189,7 +273,131 @@ def _sizes(spec) -> Spec:
     floor, ceiling = float(s.plinth) + t, H - t
     if s.shelves and (ceiling - floor) / (int(s.shelves) + 1) < MIN_CLEAR:
         raise ValueError(tr("There must be at least 100 mm between two shelves."))
+    _check_front(s)
+    if not float(s.front_t):
+        s.front_t = t
     return s
+
+
+# --------------------------------------------------------------------------
+#  the front: doors and drawers
+# --------------------------------------------------------------------------
+
+def _front_frame(s) -> tuple[float, float, float, float]:
+    """The rectangle in front of the carcass that the fronts fill, as x0, z0, width, height.
+
+    A full-overlay front covers the side edges of the carcass: it starts `DOOR_GAP`
+    inside the outside edge, 2 mm below the top and 2 mm above the top of the plinth, so it
+    covers the front edge of the bottom as it covers those of the sides and the top, and two
+    fronts keep `FRONT_GAP` between them.
+    """
+    W, H, plinth = float(s.width), float(s.height), float(s.plinth)
+    z0 = plinth + DOOR_GAP
+    return DOOR_GAP, z0, W - 2.0 * DOOR_GAP, H - DOOR_GAP - z0
+
+
+def _front_height(s, n) -> float:
+    """The height of one of `n` drawer fronts: the room they have, less the gaps between."""
+    _x0, _z0, _w, h = _front_frame(s)
+    return (h - (int(n) - 1) * FRONT_GAP) / float(n)
+
+
+def _door_count(s) -> int:
+    """The number of doors: the one that was asked for, or as many as the width asks for."""
+    n = int(s.doors)
+    return n if n else (2 if float(s.width) > TWO_DOORS else 1)
+
+
+def _door_width(s) -> float:
+    """The width of one door of a cabinet of `s`."""
+    x0, _z0, w, _h = _front_frame(s)
+    n = _door_count(s)
+    return (w - (n - 1) * FRONT_GAP) / n
+
+
+def _hinge_count(height) -> int:
+    """The hinges of a door of `height` mm: two up to 900, three up to 1600, four above."""
+    if float(height) <= CUP_LONG:
+        return 2
+    return 3 if float(height) <= CUP_WIDE else 4
+
+
+def _hinge_heights(height) -> list[float]:
+    """The heights of the hinges of a door of `height` mm, from its bottom edge: the first
+    and the last `CUP_END` from the ends of the door and the rest evenly between them."""
+    n = _hinge_count(height)
+    lo, hi = CUP_END, float(height) - CUP_END
+    return [lo + (hi - lo) * i / (n - 1) for i in range(n)]
+
+
+def _plate_holes(z0, height) -> list[Hole]:
+    """The screw holes of the mounting plates of the hinges of one side, in the frame of
+    that side: `PLATE_FRONT` from the front edge, `PLATE_SPREAD` apart, centred on the
+    height of a hinge."""
+    return [Hole(np.array([PLATE_FRONT, z0 + v + k * 0.5 * PLATE_SPREAD], dtype=float),
+                 PLATE_D, PLATE_DEPTH)
+            for v in _hinge_heights(height) for k in (-1.0, 1.0)]
+
+
+def runner_length(spec) -> float:
+    """The length of a side-mount runner, and so the depth of a drawer box: the largest
+    multiple of `RUNNER_STEP` that fits inside `depth - back_t - RUNNER_ROOM` mm.
+
+    `ValueError` when the carcass is too shallow for a runner of `MIN_BOX_D` mm."""
+    s = _spec(spec)
+    room = float(s.depth) - float(s.back_t) - RUNNER_ROOM
+    out = float(math.floor(room / RUNNER_STEP + 1e-9)) * RUNNER_STEP
+    if out < MIN_BOX_D - 1e-9:
+        raise ValueError(tr("A drawer box needs a depth of at least 250 mm for its runners."))
+    return out
+
+
+def _box_sizes(s) -> tuple[float, float, float]:
+    """The outside sizes of a drawer box: its width - the inner width of the carcass less
+    the room of a runner at each side - its depth, the length of a runner, and its
+    height, the front less `DRAWER_DROP`."""
+    inner = float(s.width) - 2.0 * float(s.t)
+    return (inner - 2.0 * RUNNER_GAP, runner_length(s),
+            _front_height(s, int(s.drawers)) - DRAWER_DROP)
+
+
+def _check_front(s) -> None:
+    """The sizes of the front, checked: `ValueError` for a door or a drawer that cannot
+    be built."""
+    front = str(s.front or "none").strip().lower()
+    if front not in FRONT_KINDS:
+        raise ValueError(tr('The front is "none" (nothing), "doors" or "drawers".'))
+    if float(s.front_t) and not MIN_THICKNESS <= float(s.front_t) <= MAX_THICKNESS:
+        raise ValueError(tr("The front is between 6 and 40 mm thick, or 0 for the thickness "
+                            "of the panels."))
+    if front == "none":
+        return
+    if front == "doors":
+        if not 0 <= int(s.doors) <= 2:
+            raise ValueError(tr("A cabinet has one or two doors."))
+        if _door_width(s) < MIN_DOOR_W:
+            raise ValueError(tr("A door must be at least 150 mm wide."))
+        if _front_frame(s)[3] < MIN_DOOR_H:
+            raise ValueError(tr("A door must be at least 250 mm high to take a hinge."))
+        return
+    if not 1 <= int(s.drawers) <= MAX_DRAWERS:
+        raise ValueError(tr("A cabinet has between 1 and 8 drawers."))
+    if not 0.0 < float(s.drawer_t) <= MAX_THICKNESS:
+        raise ValueError(tr("The drawer box is between 6 and 40 mm thick."))
+    bw, _bd, bh = _box_sizes(s)
+    if bh <= 0.0:
+        raise ValueError(tr("A drawer front must be more than 40 mm high to take a box."))
+    if bw - 2.0 * float(s.drawer_t) <= 0.0:
+        raise ValueError(tr("The drawers are too narrow for a box."))
+
+
+def _corner_dowels(length) -> list[float]:
+    """The places of the dowels along a joint of `length` mm of a drawer box: the two of
+    `_joint_positions`, moved inside a joint that is too short for `DOWEL_EDGE` at each end."""
+    out = _joint_positions(length)
+    if float(length) <= 2.0 * DOWEL_EDGE:
+        out = [0.25 * float(length), 0.75 * float(length)]
+    return out
 
 
 # --------------------------------------------------------------------------
@@ -266,15 +474,14 @@ def _pin_rows(height) -> list[float]:
     return out
 
 
-def _pin_holes(height, depth, spans, joint_holes) -> list[Hole]:
+def _pin_holes(height, depth, spans, joint_holes, wins=()) -> list[Hole]:
     """The shelf-pin holes of one side, in the frame of that side.
 
     Two columns, `PIN_EDGE` from the front and from the back edge, rows from 96 mm above
     the bottom to 96 mm below the top on the 32 mm grid. A row a fixed shelf covers is
     not drilled - the shelf is fixed there and a pin would do nothing - and neither is a
-    hole that would run into a hole of a joint, so that the 8 mm of a dowel keeps its
-    `HOLE_CLEAR` of material to the 5 mm of a pin.
-    """
+    hole that would run into a hole of a joint or of a hinge plate (`wins`), so that the
+    8 mm of a dowel keeps its `HOLE_CLEAR` of material to the 5 mm of a pin."""
     cols = [PIN_EDGE, depth - PIN_EDGE]
     out = []
     for z in _pin_rows(height):
@@ -283,8 +490,8 @@ def _pin_holes(height, depth, spans, joint_holes) -> list[Hole]:
         for y in cols:
             q = np.array([y, z], dtype=float)
             if any(float(np.hypot(*(q - np.asarray(h.centre, float)))) <
-                   0.5 * (PIN_D + float(h.d)) + HOLE_CLEAR for h in joint_holes):
-                continue                                # a hole of a joint is here
+                   0.5 * (PIN_D + float(h.d)) + HOLE_CLEAR for h in list(joint_holes) + list(wins)):
+                continue                                # a hole of a joint or of a hinge is here
             out.append(Hole(q, PIN_D, PIN_DEPTH))
     return out
 
@@ -293,20 +500,107 @@ def _pin_holes(height, depth, spans, joint_holes) -> list[Hole]:
 #  the panels
 # --------------------------------------------------------------------------
 
+def _door_parts(s) -> tuple[list[CabinetPanel], list[Hole], list[Hole]]:
+    """The doors of a carcass, and the screw holes of their hinges in the two sides.
+
+    Every door closes in front of the carcass, its inside face against the front of the
+    sides, and gets its cup-hinge bores in that inside face. The first door hangs on the
+    left side and the second on the right, so the bores stand at the hinge edge of each
+    and the sides get the holes of their mounting plates - which the shelf pins then
+    keep clear of.
+    """
+    x0, z0, _w, h = _front_frame(s)
+    each, n = _door_width(s), _door_count(s)
+    front_t = float(s.front_t)
+    parts, left, right = [], [], []
+    for i in range(n):
+        u = x0 + i * (each + FRONT_GAP)
+        hinge_right = i == n - 1 and n > 1               # a single door hangs on the left
+        edge = each - CUP_EDGE if hinge_right else CUP_EDGE
+        name = f"door {i + 1}"
+        parts.append(_panel(name, each, h,
+                            boxgen._matrix(boxgen.X, boxgen.Z, -boxgen.Y, (u, 0.0, z0)),
+                            front_t,
+                            [Pocket(circle_loop(np.array([edge, v], dtype=float), 0.5 * CUP_D),
+                                    CUP_DEPTH, BOTTOM) for v in _hinge_heights(h)]))
+        (right if hinge_right else left).extend(_plate_holes(z0, h))
+    return parts, left, right
+
+
+def _drawer_parts(s) -> list[CabinetPanel]:
+    """The fronts of the drawers and the box behind each of them, in the closed position.
+
+    A drawer is a full-overlay front and a box that stands behind it between the two
+    sides, `RUNNER_GAP` clear of each on the side-mount runners. The box has two sides
+    along the depth, a front and a back between them, joined like a carcass with a dowel
+    or a screw in every corner, and a bottom that sits in a groove of `GROOVE_H` ×
+    `GROOVE_D` along the inside faces of those four, `GROOVE_UP` above their lower edge.
+    """
+    dt, front_t = float(s.drawer_t), float(s.front_t)
+    dowel = str(s.joint).strip().lower() == "dowel"
+    hole_d = DOWEL_D if dowel else SCREW_D
+    face_depth = min(DOWEL_DEPTH, dt) if dowel else dt + THROUGH
+    end_depth = END_DEPTH if dowel else PILOT_DEPTH
+    x0, z0, w, _h = _front_frame(s)
+    n, fh = int(s.drawers), _front_height(s, int(s.drawers))
+    bw, bd, bh = _box_sizes(s)
+    inner = bw - 2.0 * dt                     # the length of the front and the back of a box
+    bx = float(s.t) + RUNNER_GAP              # where the box starts, inside the left side
+    parts = []
+    for i in range(n):
+        fz = z0 + i * (fh + FRONT_GAP)
+        bz = fz + 0.5 * (fh - bh)
+        parts.append(_panel(f"drawer front {i + 1}", w, fh,
+                            boxgen._matrix(boxgen.X, boxgen.Z, -boxgen.Y, (x0, 0.0, fz)),
+                            front_t))
+        # -- the groove the bottom sits in: a strip along the inside face of the panel
+        sides = [("side left", bx, TOP), ("side right", bx + bw - dt, BOTTOM)]
+        for side, x, face in sides:
+            parts.append(_panel(f"drawer {i + 1} {side}", bd, bh,
+                                boxgen._matrix(boxgen.Y, boxgen.Z, boxgen.X, (x, 0.0, bz)),
+                                dt, [Pocket(_rect(0.0, GROOVE_UP, bd, GROOVE_H), GROOVE_D, face)],
+                                [Hole(np.array([q, v], dtype=float), hole_d, face_depth)
+                                 for q in (DOWEL_EDGE, bd - DOWEL_EDGE)
+                                 for v in _corner_dowels(bh)]))
+        # -- the front and the back of the box: between the two sides, in the end grain
+        marks = [Hole(np.array([u, v], dtype=float), hole_d, end_depth)
+                 for u in (0.0, inner) for v in _corner_dowels(bh)]
+        ends = [("box front", 0.0, TOP), ("box back", bd - dt, BOTTOM)]
+        for name, y, face in ends:
+            parts.append(_panel(f"drawer {i + 1} {name}", inner, bh,
+                                boxgen._matrix(boxgen.X, boxgen.Z, boxgen.Y,
+                                               (bx + dt, y, bz)),
+                                dt, [Pocket(_rect(0.0, GROOVE_UP, inner, GROOVE_H),
+                                            GROOVE_D, face)], [], marks))
+        # -- the bottom: in the four grooves, so it reaches GROOVE_D into each of them
+        parts.append(_panel(f"drawer {i + 1} bottom", inner + 2.0 * GROOVE_D,
+                            bd - 2.0 * dt + 2.0 * GROOVE_D,
+                            boxgen._matrix(boxgen.X, boxgen.Y, boxgen.Z,
+                                           (bx + dt - GROOVE_D, dt - GROOVE_D,
+                                            bz + GROOVE_UP)),
+                            BOTTOM_T))
+    return parts
+
+
 def cabinet_panels(spec) -> list[CabinetPanel]:
     """The panels of a carcass: left and right side, top, bottom, the fixed shelves,
-    the back and the plinth, each in its place in the cabinet.
+    the back, the plinth and the front, each in its place in the cabinet.
 
     The sides run the full height and depth, the top, the bottom and the shelves are
     `width - 2t` long and sit between them; with an inset back the sides, the top and
     the bottom get their rabbet and the back is cut to the sizes in the module
     docstring. Every panel carries the holes and pockets of its own frame, so
     `cabinet_drawing` and `cabinet_solids` can put them where they belong.
+
+    With `front` "doors" the doors come last, closed in front of the carcass, and with
+    "drawers" the drawer fronts and their boxes. A drawer takes the place of a shelf, so
+    with "drawers" the fixed shelves and their pin holes are left out.
     """
     s = _sizes(spec)
     W, D, H, t = float(s.width), float(s.depth), float(s.height), float(s.t)
     back, back_t, plinth = str(s.back).strip().lower(), float(s.back_t), float(s.plinth)
     joint = str(s.joint).strip().lower()
+    front = str(s.front).strip().lower()
     inset = back == "inset"
     groove = back_t + GROOVE_PLAY               # the width of the rabbet, along the edge
     reach = RABBET - EDGE_PLAY                  # how far the back reaches into the rabbet
@@ -314,10 +608,11 @@ def cabinet_panels(spec) -> list[CabinetPanel]:
 
     # -- the boards between the two sides: (name, the z of its underside, its depth).
     #    The top and the bottom reach to the back edge and take the rabbet; a shelf
-    #    stops in front of the back and takes none.
+    #    stops in front of the back and takes none. With drawers there is no shelf: the
+    #    boxes stand where the shelves would be.
     inner = W - 2.0 * t                         # the length of the boards between the sides
     floor, ceiling = plinth + t, H - t
-    n = int(s.shelves)
+    n = 0 if front == "drawers" else int(s.shelves)
     shelves = [(SHELF_NAME.format(n=i + 1), floor + (ceiling - floor) * (i + 1) / (n + 1),
                 shelf_d) for i in range(n)]
     boards = [("top", ceiling, D), ("bottom", plinth, D)] + shelves
@@ -335,15 +630,25 @@ def cabinet_panels(spec) -> list[CabinetPanel]:
         end_marks[name] = [Hole(np.array([u, q], dtype=float), hole_d, end_depth)
                            for u in (0.0, inner) for q in places]
     spans = [(z0, z0 + t) for _n, z0, _d in shelves]
-    pins = _pin_holes(H, D, spans, joint_holes) if s.shelf_pins else []
+    fronts, plate_left, plate_right = [], [], []
+    if front == "doors":
+        fronts, plate_left, plate_right = _door_parts(s)
+    elif front == "drawers":
+        fronts = _drawer_parts(s)
+    pins = (_pin_holes(H, D, spans, joint_holes, plate_left)
+            if s.shelf_pins and front != "drawers" else [])
 
     # -- the sides: the same frame on both, the thickness toward the outside of the
     #    cabinet, so the inner face of the left side is at local z = t and the one of
     #    the right side at local z = 0, and the rabbet is on that face
     sides = [("left side", 0.0, TOP), ("right side", W - t, BOTTOM)]
-    parts = [_panel(name, D, H, boxgen._matrix(boxgen.Y, boxgen.Z, boxgen.X, (x, 0.0, 0.0)),
-                    t, [Pocket(_rect(D - groove, 0.0, groove, H), RABBET, face)] if inset else [],
-                    list(joint_holes) + list(pins)) for name, x, face in sides]
+    plates = [plate_left, plate_right]
+    parts = []
+    for (name, x, face), plate in zip(sides, plates):
+        rabbet = [Pocket(_rect(D - groove, 0.0, groove, H), RABBET, face)] if inset else []
+        parts.append(_panel(name, D, H,
+                            boxgen._matrix(boxgen.Y, boxgen.Z, boxgen.X, (x, 0.0, 0.0)),
+                            t, rabbet, list(joint_holes) + list(pins) + list(plate)))
     for name, z0, length in boards:
         rabbet = inset and name in ("top", "bottom")
         pockets = [Pocket(_rect(0.0, D - groove, inner, groove), RABBET,
@@ -367,6 +672,7 @@ def cabinet_panels(spec) -> list[CabinetPanel]:
                             boxgen._matrix(boxgen.X, boxgen.Z, -boxgen.Y,
                                            (t, PLINTH_SETBACK + t, 0.0)),
                             t))
+    parts.extend(fronts)
     return parts
 
 
@@ -485,6 +791,36 @@ def cabinet_solids(spec) -> list:
     return out
 
 
+def _drawer_of(name) -> str | None:
+    """The number of the drawer a panel belongs to, or None when it is no drawer."""
+    m = _DRAWER_OF_RE.match(str(name))
+    return m.group(1) if m else None
+
+
+def model_parts(panels) -> list[tuple[str, list[int]]]:
+    """The groups of the 3D model: the name of the group and the indices of its panels.
+
+    Every door is a group of its own and so is every drawer - its front and its box -
+    because a drawer is one piece of furniture and not six panels; every other panel is
+    a group of its own as well. The panels of a drawer follow their front, so a group is
+    always a run of panels in `panels`.
+    """
+    out, i = [], 0
+    while i < len(panels):
+        n = _drawer_of(panels[i].name)
+        if n is None:
+            out.append((str(panels[i].name), [i]))
+            i += 1
+            continue
+        take = [i]
+        while i + 1 < len(panels) and _drawer_of(panels[i + 1].name) == n:
+            take.append(i + 1)
+            i += 1
+        out.append((f"drawer {n}", take))
+        i += 1
+    return out
+
+
 # --------------------------------------------------------------------------
 #  the cut list
 # --------------------------------------------------------------------------
@@ -495,10 +831,12 @@ def cut_list(spec) -> list[dict]:
 
     Length is the longer of the two sides of a panel, width the shorter, so a row reads
     as the sheet it needs. The note of a panel with holes in the end grain says what the
-    hand drill has to do there, because the router cannot.
+    hand drill has to do there, because the router cannot; a door says how many cup-hinge
+    bores it gets and a side of a drawer box the length of its runner.
     """
     s = _sizes(spec)
     joint = str(s.joint).strip().lower()
+    runner = runner_length(s) if str(s.front).strip().lower() == "drawers" else 0.0
     rows = []
     for p in cabinet_panels(s):
         pts = p.points
@@ -507,6 +845,10 @@ def cut_list(spec) -> list[dict]:
         note = ""
         if p.marks:
             note = END_NOTES[joint].format(n=max(1, len(p.marks) // 2))
+        if _DOOR_RE.match(str(p.name)):
+            note = FRONT_NOTES["door"].format(d=CUP_D)
+        elif runner and _DRAWER_PART_RE.match(str(p.name)):
+            note = FRONT_NOTES["runner"].format(d=runner)
         rows.append({"name": p.name, "count": 1, "length": max(a, b), "width": min(a, b),
                      "thickness": float(p.thickness), "notes": note})
     return rows

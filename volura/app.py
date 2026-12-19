@@ -626,6 +626,30 @@ class Settings:
         except (TypeError, ValueError):
             self.cabinet_tool_d = 6.0
         self.cabinet_tool_d = max(0.5, min(50.0, self.cabinet_tool_d))
+        self.cabinet_front = str(self.q.value("cabinet_front", "none") or "none").strip().lower()
+        if self.cabinet_front not in cabinet.FRONT_KINDS:
+            self.cabinet_front = "none"
+        try:
+            self.cabinet_doors = int(float(self.q.value("cabinet_doors", 0)))
+        except (TypeError, ValueError):
+            self.cabinet_doors = 0
+        self.cabinet_doors = max(0, min(2, self.cabinet_doors))
+        try:
+            self.cabinet_drawers = int(float(self.q.value("cabinet_drawers", 3)))
+        except (TypeError, ValueError):
+            self.cabinet_drawers = 3
+        self.cabinet_drawers = max(1, min(cabinet.MAX_DRAWERS, self.cabinet_drawers))
+        try:
+            self.cabinet_front_t = float(self.q.value("cabinet_front_t", 0.0))
+        except (TypeError, ValueError):
+            self.cabinet_front_t = 0.0
+        self.cabinet_front_t = max(0.0, min(cabinet.MAX_THICKNESS, self.cabinet_front_t))
+        try:
+            self.cabinet_drawer_t = float(self.q.value("cabinet_drawer_t", 12.0))
+        except (TypeError, ValueError):
+            self.cabinet_drawer_t = 12.0
+        self.cabinet_drawer_t = max(cabinet.MIN_THICKNESS,
+                                    min(cabinet.MAX_THICKNESS, self.cabinet_drawer_t))
         self.vent_shape = str(self.q.value("vent_shape", "hex") or "hex").strip().lower()
         if self.vent_shape not in boxgen.VENT_SHAPES:
             self.vent_shape = "hex"
@@ -2342,6 +2366,11 @@ class Settings:
         self.q.setValue("cabinet_plinth", self.cabinet_plinth)
         self.q.setValue("cabinet_joint", self.cabinet_joint)
         self.q.setValue("cabinet_tool_d", self.cabinet_tool_d)
+        self.q.setValue("cabinet_front", self.cabinet_front)
+        self.q.setValue("cabinet_doors", self.cabinet_doors)
+        self.q.setValue("cabinet_drawers", self.cabinet_drawers)
+        self.q.setValue("cabinet_front_t", self.cabinet_front_t)
+        self.q.setValue("cabinet_drawer_t", self.cabinet_drawer_t)
         self.q.setValue("vent_shape", self.vent_shape)
         self.q.setValue("vent_size", self.vent_size)
         self.q.setValue("vent_web", self.vent_web)

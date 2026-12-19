@@ -8,6 +8,11 @@ be, the solids of the panels do not stand in each other's way and together they 
 the holes of the 32 mm system and of the joints are where the router and the hand drill
 need them.
 
+The front is checked the same way: with "none" the cabinet is what it always was, with
+"doors" the doors close in front of the carcass with their cup-hinge bores and the screw
+holes of their plates in the sides, and with "drawers" the fronts and their boxes fill the
+front between the two sides, on runners that come in steps of 50 mm.
+
 Run with:  python -m pytest tests/test_cabinet.py
 """
 import os
@@ -346,6 +351,247 @@ def test_the_end_grain_holes_are_guides_and_no_machine_sees_them():
         assert np.all(np.isfinite(lo)) and np.all(np.isfinite(hi))
 
 
+def bore_centre(pocket):
+    """The centre of a pocket given as its points, and its diameter across."""
+    q = np.asarray(pocket.pts, dtype=float)
+    lo, hi = q.min(axis=0), q.max(axis=0)
+    return 0.5 * (lo + hi), hi - lo
+
+
+# ------------------------------------------------------------------ the front
+
+def test_no_front_leaves_the_carcass_what_it_was():
+    """`front` "none" is the cabinet of before there were doors: the same panels, in the
+    same order, in the same place, with the same cut list."""
+    plain = cabinet.Spec()
+    busy = cabinet.Spec(front="none", doors=2, drawers=8, front_t=12.0, drawer_t=9.0)
+    a, b = cabinet.cabinet_panels(plain), cabinet.cabinet_panels(busy)
+    assert [p.name for p in a] == [p.name for p in b]
+    for x, y in zip(a, b):
+        assert np.allclose(x.points, y.points), x.name
+        assert x.thickness == y.thickness and np.allclose(x.matrix(), y.matrix()), x.name
+        assert len(x.pockets) == len(y.pockets) and len(x.drills) == len(y.drills)
+    note = "drill by hand: 8 mm x 25, 3x per end"
+    rows = cabinet.cut_list(plain)
+    assert [(r["name"], r["length"], r["width"], r["thickness"], r["notes"]) for r in rows] == [
+        ("left side", 720.0, 560.0, T, ""), ("right side", 720.0, 560.0, T, ""),
+        ("top", 564.0, 560.0, T, note), ("bottom", 564.0, 560.0, T, note),
+        ("shelf 1", 564.0, 550.5, T, note), ("back", 703.0, 583.0, BT, "")]
+    assert cabinet.model_parts(a) == [(p.name, [i]) for i, p in enumerate(a)]
+
+
+def test_the_doors_cover_the_front_with_the_gaps_of_full_overlay():
+    parts = named(front="doors")
+    each = (W - 2 * cabinet.DOOR_GAP - cabinet.FRONT_GAP) / 2.0
+    high = H - 2 * cabinet.DOOR_GAP
+    for name in ("door 1", "door 2"):
+        assert size(parts[name]) == pytest.approx((each, high))
+        assert float(parts[name].thickness) == pytest.approx(T)
+    lo, hi = bbox(solid_of("door 1", front="doors"))
+    assert lo == pytest.approx((cabinet.DOOR_GAP, -T, cabinet.DOOR_GAP))
+    assert hi == pytest.approx((cabinet.DOOR_GAP + each, 0.0, cabinet.DOOR_GAP + high))
+    lo, hi = bbox(solid_of("door 2", front="doors"))
+    assert lo[0] == pytest.approx(cabinet.DOOR_GAP + each + cabinet.FRONT_GAP)
+    assert hi[0] == pytest.approx(W - cabinet.DOOR_GAP)
+    # a single door covers the whole front and hangs on the left side
+    one = named(front="doors", doors=1)
+    assert size(one["door 1"])[0] == pytest.approx(W - 2 * cabinet.DOOR_GAP)
+    # a narrow cabinet takes one door rather than two
+    assert len([p for p in panels(front="doors", width=400.0)]) == 7
+
+
+def test_a_door_gets_its_cup_hinge_bores_at_the_hinge_edge():
+    parts = named(front="doors")
+    for name, right in (("door 1", False), ("door 2", True)):
+        a, _b = size(parts[name])
+        bores = parts[name].pockets
+        assert len(bores) == 2, f"{name}: {len(bores)} bores"
+        edge = a - cabinet.CUP_EDGE if right else cabinet.CUP_EDGE
+        for pocket, v in zip(bores, (cabinet.CUP_END, size(parts[name])[1] - cabinet.CUP_END)):
+            assert pocket.depth == pytest.approx(cabinet.CUP_DEPTH)
+            assert pocket.face == cabinet.BOTTOM          # the inside face of the door
+            centre, across = bore_centre(pocket)
+            assert centre == pytest.approx((edge, v))
+            assert across == pytest.approx(cabinet.CUP_D, abs=0.02)
+
+
+def test_a_tall_door_takes_more_hinges():
+    parts = named(front="doors", height=1004.0)          # a door of 1000 mm
+    door = parts["door 1"]
+    assert size(door)[1] == pytest.approx(1000.0)
+    assert len(door.pockets) == 3
+    v = sorted(float(bore_centre(q)[0][1]) for q in door.pockets)
+    assert v == pytest.approx([cabinet.CUP_END, 500.0, 1000.0 - cabinet.CUP_END])
+    # and the door above 1600 mm takes four
+    four = named(front="doors", height=1700.0)["door 1"]
+    assert len(four.pockets) == 4
+
+
+def plate_zs(height):
+    """The heights of the screw holes of the mounting plates of one side, in the model."""
+    return sorted(z for v in (cabinet.CUP_END, height - cabinet.CUP_END)
+                  for z in (cabinet.DOOR_GAP + v - 0.5 * cabinet.PLATE_SPREAD,
+                            cabinet.DOOR_GAP + v + 0.5 * cabinet.PLATE_SPREAD))
+
+
+def test_the_sides_get_the_screw_holes_of_the_mounting_plates():
+    parts = named(front="doors")
+    want = plate_zs(size(parts["door 1"])[1])
+    assert len(want) == 4
+    for name in ("left side", "right side"):
+        holes = [h for h in parts[name].drills
+                 if float(h.centre[0]) == cabinet.PLATE_FRONT
+                 and any(abs(float(h.centre[1]) - z) < 1e-9 for z in want)]
+        assert len(holes) == 4, f"{name}: {len(holes)} plate holes"
+        for h in holes:
+            assert h.d == pytest.approx(cabinet.PLATE_D)
+            assert h.depth == pytest.approx(cabinet.PLATE_DEPTH)
+            assert float(h.centre[0]) == pytest.approx(cabinet.PLATE_FRONT)
+
+
+def test_a_shelf_pin_hole_that_a_plate_hole_lands_on_is_left_out():
+    parts = named(front="doors")
+    plates = plate_zs(size(parts["door 1"])[1])
+    rows = [cabinet.PIN_END + k * cabinet.PIN_PITCH for k in range(20)]
+    clear = 0.5 * (cabinet.PIN_D + cabinet.PLATE_D) + cabinet.HOLE_CLEAR
+    near = [z for z in rows for p in plates if abs(z - p) < clear]
+    assert near, "this cabinet should have a pin hole that a plate hole lands on"
+    for name in ("left side", "right side"):
+        zs = {round(float(h.centre[1]), 6) for h in parts[name].drills
+              if float(h.centre[0]) == cabinet.PIN_EDGE}
+        assert not set(near) & zs, f"{name}: a pin stands on a plate hole"
+        for p in plates:
+            assert round(p, 6) in zs, f"{name}: the plate hole at {p} is missing"
+
+
+def test_the_front_of_a_cabinet_is_named_and_labelled():
+    assert cabinet.panel_label("door 2") == "door 2"
+    assert cabinet.panel_label("drawer front 3") == "drawer front 3"
+    assert cabinet.panel_label("drawer 2 side left") == "drawer 2 side left"
+    assert cabinet.panel_label("drawer 1 bottom") == "drawer 1 bottom panel"
+    from volura import i18n
+    try:
+        i18n.set_language("nl")
+        assert (cabinet.panel_label("door 2"), cabinet.panel_label("drawer front 3")) == \
+            ("deur 2", "ladefront 3")
+        assert cabinet.panel_label("drawer 2 side left") == "lade 2 zijkant links"
+        assert cabinet.panel_label("drawer 1 box back") == "lade 1 box achterwand"
+        assert cabinet.panel_label("drawer 1") == "lade 1"
+    finally:
+        i18n.set_language("en")
+
+
+def test_the_cut_list_says_what_the_bores_of_a_door_and_the_runners_of_a_box_are():
+    doors = {r["name"]: r for r in cabinet.cut_list(cabinet.Spec(front="doors"))}
+    assert doors["door 1"]["notes"] == "hinge bores 35 mm"
+    assert doors["door 2"]["notes"] == "hinge bores 35 mm"
+    boxes = {r["name"]: r for r in cabinet.cut_list(cabinet.Spec(front="drawers"))}
+    runner = cabinet.runner_length(cabinet.Spec(front="drawers"))
+    assert boxes["drawer 1 side left"]["notes"] == f"runner {runner:g} mm"
+    assert boxes["drawer 3 bottom"]["notes"] == f"runner {runner:g} mm"
+    assert boxes["drawer front 1"]["notes"] == ""
+
+
+# ------------------------------------------------------------------ drawers
+
+def test_the_drawers_fill_the_front_with_their_gaps():
+    parts = named(front="drawers")
+    fronts = [p for p in parts.values() if p.name.startswith("drawer front ")]
+    assert [p.name for p in fronts] == ["drawer front 1", "drawer front 2", "drawer front 3"]
+    room = H - 2 * cabinet.DOOR_GAP
+    fh = (room - 2 * cabinet.FRONT_GAP) / 3.0
+    for p in fronts:
+        assert size(p) == pytest.approx((W - 2 * cabinet.DOOR_GAP, fh))
+        assert float(p.thickness) == pytest.approx(T)
+    low = sorted(float(p.position3d[2][3]) for p in fronts)
+    assert low == pytest.approx([cabinet.DOOR_GAP + i * (fh + cabinet.FRONT_GAP)
+                                 for i in range(3)])
+    assert low[-1] + fh == pytest.approx(H - cabinet.DOOR_GAP)
+    assert 3 * fh + 2 * cabinet.FRONT_GAP == pytest.approx(room)
+    # the fronts close in front of the carcass, as the doors do
+    lo, hi = bbox(solid_of("drawer front 3", front="drawers"))
+    assert lo == pytest.approx((cabinet.DOOR_GAP, -T, low[-1]))
+    assert hi[1] == pytest.approx(0.0)
+
+
+def test_a_drawer_box_is_the_size_of_its_runner_and_stands_between_the_sides():
+    spec = cabinet.Spec(front="drawers")
+    parts = named(front="drawers")
+    bw = W - 2 * T - 2 * cabinet.RUNNER_GAP
+    bd = cabinet.runner_length(spec)
+    assert bd % cabinet.RUNNER_STEP == 0 and bd >= cabinet.MIN_BOX_D
+    dt = float(spec.drawer_t)
+    fh = (H - 2 * cabinet.DOOR_GAP - 2 * cabinet.FRONT_GAP) / 3.0
+    bh = fh - cabinet.DRAWER_DROP
+    lo, hi = bbox(solid_of("drawer 1 side left", front="drawers"))
+    rlo, rhi = bbox(solid_of("drawer 1 side right", front="drawers"))
+    assert hi[0] - lo[0] == pytest.approx(dt) and rhi[0] - rlo[0] == pytest.approx(dt)
+    assert rhi[0] - lo[0] == pytest.approx(bw)
+    assert hi[1] - lo[1] == pytest.approx(bd)
+    assert hi[2] - lo[2] == pytest.approx(bh)
+    assert lo[0] == pytest.approx(T + cabinet.RUNNER_GAP)
+    # the front of the box stands between the two sides and the back of it at the end
+    front = parts["drawer 1 box front"]
+    assert size(front) == pytest.approx((bw - 2 * dt, bh))
+    flo, fhi = bbox(solid_of("drawer 1 box front", front="drawers"))
+    assert flo == pytest.approx((lo[0] + dt, 0.0, lo[2]))
+    assert fhi[1] == pytest.approx(dt)
+    # and the bottom sits in the grooves of those four, 6 mm thick
+    bottom = parts["drawer 1 bottom"]
+    assert float(bottom.thickness) == pytest.approx(cabinet.BOTTOM_T)
+    assert size(bottom) == pytest.approx((bw - 2 * dt + 2 * cabinet.GROOVE_D,
+                                          bd - 2 * dt + 2 * cabinet.GROOVE_D))
+    for name in ("side left", "side right", "box front", "box back"):
+        groove = parts[f"drawer 1 {name}"].pockets[0]
+        assert groove.depth == pytest.approx(cabinet.GROOVE_D)
+        assert size_of(groove.pts)[1] == pytest.approx(cabinet.GROOVE_H)
+        assert float(groove.pts[:, 1].min()) == pytest.approx(cabinet.GROOVE_UP)
+
+
+def test_the_grooves_and_the_joints_of_a_drawer_box_are_where_the_bottom_and_the_dowels_go():
+    parts = named(front="drawers")
+    side = parts["drawer 1 side left"]
+    dowels = [h for h in side.drills if h.d == pytest.approx(cabinet.DOWEL_D)]
+    assert len(dowels) == 4, f"{side.name}: {len(dowels)} dowels"       # two per corner
+    for h in dowels:
+        assert float(h.centre[0]) in (cabinet.DOWEL_EDGE, 500.0 - cabinet.DOWEL_EDGE)
+        assert h.depth == pytest.approx(cabinet.DOWEL_DEPTH)
+    marks = parts["drawer 1 box front"].marks
+    assert len(marks) == 4
+    for h in marks:
+        assert float(h.centre[0]) in (0.0, size(parts["drawer 1 box front"])[0])
+        assert h.depth == pytest.approx(cabinet.END_DEPTH)
+    rows = sorted({round(float(h.centre[1]), 6) for h in dowels})
+    assert rows == sorted({round(float(h.centre[1]), 6) for h in marks})
+
+
+def test_the_drawers_take_the_place_of_the_shelves():
+    parts = named(front="drawers", shelves=4)
+    assert not [p.name for p in parts.values() if p.name.startswith("shelf")]
+    for name in ("left side", "right side"):
+        holes = parts[name].drills
+        assert holes and all(h.d == pytest.approx(cabinet.DOWEL_D) for h in holes)
+    lo, hi = bbox(mf.Manifold.batch_boolean(cabinet.cabinet_solids(cabinet.Spec(
+        front="drawers")), mf.OpType.Add))
+    assert hi == pytest.approx((W, D, H), abs=1e-6)
+
+
+def test_the_solids_of_a_cabinet_with_drawers_do_not_stand_in_each_other():
+    sol = cabinet.cabinet_solids(cabinet.Spec(front="drawers"))
+    for a, b in itertools.combinations(range(len(sol)), 2):
+        assert (sol[a] ^ sol[b]).volume() < 1.0, f"panels {a} and {b} overlap"
+
+
+def test_the_groups_of_the_model_are_the_doors_and_the_drawers():
+    parts = cabinet.cabinet_panels(cabinet.Spec(front="drawers"))
+    assert [name for name, _take in cabinet.model_parts(parts)] == \
+        ["left side", "right side", "top", "bottom", "back", "drawer 1", "drawer 2",
+         "drawer 3"]
+    assert cabinet.model_parts(parts)[5][1] == [5, 6, 7, 8, 9, 10]
+    doors = cabinet.model_parts(cabinet.cabinet_panels(cabinet.Spec(front="doors")))
+    assert [name for name, _take in doors][-2:] == ["door 1", "door 2"]
+
+
 IMPOSSIBLE = [
     ({"depth": 99.0}, "at least 100 mm"),
     ({"t": 5.0}, "between 6 and 40 mm"),
@@ -363,6 +609,16 @@ IMPOSSIBLE = [
     ({"width": 30.0}, "narrower than twice the material thickness"),
     ({"height": 0.0}, "greater than zero"),
     ({"t": 9.0}, "rabbet"),
+    ({"front": "sliders"}, '"none"'),
+    ({"front": "doors", "doors": 3}, "one or two doors"),
+    ({"front": "doors", "doors": 2, "width": 300.0}, "150 mm wide"),
+    ({"front": "doors", "height": 250.0}, "250 mm high"),
+    ({"front": "drawers", "drawers": 0}, "1 and 8 drawers"),
+    ({"front": "drawers", "drawers": 9}, "1 and 8 drawers"),
+    ({"front": "drawers", "depth": 250.0, "shelves": 0}, "at least 250 mm"),
+    ({"front": "drawers", "height": 340.0, "shelves": 0, "drawers": 8}, "40 mm high"),
+    ({"front": "doors", "front_t": 4.0}, "between 6 and 40 mm thick"),
+    ({"front": "drawers", "drawer_t": 0.0}, "drawer box is between 6 and 40"),
 ]
 
 
