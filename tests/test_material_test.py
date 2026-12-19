@@ -359,7 +359,9 @@ def test_the_kind_of_the_dialog_comes_from_the_settings(win):
 
 def test_the_material_test_follows_the_jigsaw_puzzle_in_the_laser_menu(win):
     labels = menu_labels(win, "Laser and Mill")
-    assert labels.index("Material Test") == labels.index("Jigsaw Puzzle") + 1
+    # the jigsaw, then the names from a list, then the material test
+    assert labels.index("Material Test") == labels.index("Names from a List") + 1
+    assert labels.index("Names from a List") == labels.index("Jigsaw Puzzle") + 1
 
 
 if __name__ == "__main__":
