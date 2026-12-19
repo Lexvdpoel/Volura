@@ -1755,8 +1755,10 @@ class NameListDialog(QDialog):
         self.names.setStyleSheet("")
         self.info.setStyleSheet("")
         n = len(made["names"])
-        self.info.setText(trn("{n} tag on {s} sheet", "{n} tags on {s} sheets", n)
-                          .format(n=n, s=made["sheets"]))
+        s = int(made["sheets"])
+        # the tags and the sheets each take their own singular or plural
+        self.info.setText(trn("{n} tag", "{n} tags", n).format(n=n) + " "
+                          + trn("on {s} sheet", "on {s} sheets", s).format(s=s))
         self.bb.button(QDialogButtonBox.Ok).setEnabled(n > 0)
 
     def _made(self):

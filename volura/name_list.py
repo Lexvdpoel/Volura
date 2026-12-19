@@ -247,7 +247,9 @@ def name_tags(text, kind="rounded", w=60.0, h=20.0, radius=3.0, margin=3.0, hole
         loop = np.asarray(custom, dtype=float)
         if loop.ndim != 2 or len(loop) < 3:
             raise ValueError(tr("The outline of a tag is not a closed shape."))
-        loop = np.ascontiguousarray(loop, dtype=float)
+        # centred on the origin like the built-in outlines, wherever the shape lies
+        loop = np.ascontiguousarray(loop - 0.5 * (loop.min(axis=0) + loop.max(axis=0)),
+                                    dtype=float)
     else:
         loop = outline(kind, w, h, radius)
     hole_loop = hole(loop, hole_d, margin=margin)
@@ -255,7 +257,9 @@ def name_tags(text, kind="rounded", w=60.0, h=20.0, radius=3.0, margin=3.0, hole
     if hole_loop is not None:
         # the name fits in the part of the outline beside the hole
         shrunk = _shrunk(loop, margin)
-        region = _clip_right(shrunk, float(hole_loop[:, 0].max())) if shrunk is not None else None
+        # a little material between the hole and the first letter as well
+        clear = float(hole_loop[:, 0].max()) + min(abs(float(margin)), 2.0)
+        region = _clip_right(shrunk, clear) if shrunk is not None else None
         if region is None:
             raise ValueError(tr("The tag has no room left beside the hole: make the tag "
                                 "larger or the hole smaller."))

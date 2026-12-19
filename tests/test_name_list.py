@@ -356,6 +356,8 @@ def test_the_dialog_counts_the_tags_and_sheets(win):
     assert not dlg.bb.button(QDialogButtonBox.Ok).isEnabled()
     dlg.names.setPlainText("\n".join(f"N{i}" for i in range(40)))
     assert dlg.info.text() == "40 tags on 2 sheets"
+    dlg.names.setPlainText("\n".join(f"N{i}" for i in range(12)))
+    assert dlg.info.text() == "12 tags on 1 sheet", "tags and sheets each take their own plural"
     assert dlg.bb.button(QDialogButtonBox.Ok).isEnabled()
     dlg.names.setPlainText("\n".join(f"N{i}" for i in range(501)))
     assert "500" in dlg.info.text()
@@ -398,3 +400,12 @@ def test_the_dialog_starts_at_the_last_values_and_remembers_the_new_ones(win, mo
     dlg = NameListDialog(win)
     assert dlg.names.toPlainText() == "Ann\nBob\nCy", "the list comes back on the next dialog"
     assert dlg.kind.currentData() == "ellipse"
+
+
+def test_a_custom_outline_far_from_the_origin_is_centred_on_each_tag():
+    tri = np.array([[500.0, 300.0], [560.0, 300.0], [530.0, 340.0]])
+    made = name_list.name_tags("Ann\nBob", custom=tri, area=(300.0, 200.0))
+    for loop in made["outlines"]:
+        lo, hi = loop.min(axis=0), loop.max(axis=0)
+        assert lo[0] >= -1e-9 and lo[1] >= -1e-9, "the tags start on the sheet"
+        assert hi[0] <= 300.0 and hi[1] <= 200.0, "and stay on it"
