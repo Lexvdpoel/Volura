@@ -34,7 +34,8 @@ from . import (__version__, background, bag_clip, ball_joint, battery_holder, be
                dxf, enclosure, errors, face_text, face_texture, fan_guard, filament_clip,
                fileio, french_cleat, gcode, gcode_mill, gcode_thumbnail, gears, gridfinity, grommet,
                hex_key_holder, hinge, hinge_place, hose_adapter, hose_clamp, i18n, joints,
-               keyschemes, knob, label_plate, lamp_shade, linking, lithophane, loft, soap_dish, screw_jar, snap_fit,
+               keyschemes, knob, label_plate, lamp_shade, lattice, linking, lithophane, loft,
+               soap_dish, screw_jar, snap_fit,
                nesting, ops, part_favourites, pegboard, pen_cup, phone_stand, planetary,
                plant_label, plant_pot, pulley,
                qr,
@@ -328,6 +329,23 @@ class Settings:
         except (TypeError, ValueError):
             self.mouse_ear_height = ops.MOUSE_EAR_HEIGHT
         self.mouse_ear_height = max(0.1, min(2.0, self.mouse_ear_height))
+        try:
+            self.lattice_cell = float(self.q.value("lattice_cell", lattice.CELL))
+        except (TypeError, ValueError):
+            self.lattice_cell = lattice.CELL
+        self.lattice_cell = max(lattice.CELL_MIN, min(lattice.CELL_MAX, self.lattice_cell))
+        try:
+            self.lattice_thickness = float(self.q.value("lattice_thickness", lattice.THICKNESS))
+        except (TypeError, ValueError):
+            self.lattice_thickness = lattice.THICKNESS
+        self.lattice_thickness = max(lattice.THICKNESS_MIN,
+                                     min(lattice.THICKNESS_MAX, self.lattice_thickness))
+        try:
+            self.lattice_shell = float(self.q.value("lattice_shell", lattice.SHELL))
+        except (TypeError, ValueError):
+            self.lattice_shell = lattice.SHELL
+        self.lattice_shell = max(lattice.SHELL_MIN, min(lattice.SHELL_MAX, self.lattice_shell))
+        self.lattice_open_bottom = self._bool("lattice_open_bottom", False)
         self.screw_hole_size = str(self.q.value("screw_hole_size", "M3"))
         if self.screw_hole_size not in threads.SCREW_HOLES:
             self.screw_hole_size = "M3"
@@ -2245,6 +2263,10 @@ class Settings:
         self.q.setValue("elephant_foot_size", self.elephant_foot_size)
         self.q.setValue("mouse_ear_diameter", self.mouse_ear_diameter)
         self.q.setValue("mouse_ear_height", self.mouse_ear_height)
+        self.q.setValue("lattice_cell", self.lattice_cell)
+        self.q.setValue("lattice_thickness", self.lattice_thickness)
+        self.q.setValue("lattice_shell", self.lattice_shell)
+        self.q.setValue("lattice_open_bottom", self.lattice_open_bottom)
         self.q.setValue("screw_hole_size", self.screw_hole_size)
         self.q.setValue("screw_hole_kind", self.screw_hole_kind)
         self.q.setValue("screw_hole_clearance", self.screw_hole_clearance)
@@ -3631,6 +3653,10 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                               lambda checked=False: self.mouse_ears_dialog(), None, None, False,
                               tr("Thin discs on the bed under the sharp bottom corners of a "
                                  "part, so those corners do not lift while printing"))
+        self.a_lattice = A(tr("Lattice Infill…"),
+                           lambda checked=False: self.lattice_dialog(), None, None, False,
+                           tr("A gyroid sheet of plastic inside a shell of the part, so it "
+                              "prints with a fraction of the filament"))
         self.a_orient_print = A(tr("Orient for Printing"),
                                 lambda checked=False: self.orient_for_printing(), None, None,
                                 False,
@@ -4432,7 +4458,7 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                       self.a_arrange_plates, None,
                       self.a_cutplane, self.a_cut_join, None,
                       self.a_support_blocker, self.a_support_enforcer, self.a_modifier_volume,
-                      self.a_elephant, self.a_mouse_ears, None,
+                      self.a_elephant, self.a_mouse_ears, self.a_lattice, None,
                       self.a_clearance_test, self.a_overhang_test, self.a_calibration_cube,
                       self.a_bridge_test, self.a_stringing_test, self.a_first_layer_test,
                       self.a_temperature_tower, self.a_pressure_advance_test,
@@ -6406,6 +6432,63 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
             QMessageBox.warning(self, "Volura", str(exc))    # nothing changed, so no undo
 
         background.run(self, work, text=tr("Adding mouse ears…"),
+                       on_done=done, on_error=failed)
+
+    # ------------------------------------------------------------ lattice infill
+
+    def _run_lattice(self, gids, cell, thickness, shell, open_bottom, manifolds=None):
+        """The background run of Lattice Infill: every selected part becomes shell and
+        lattice, one undo step for all of them together. `manifolds` ({group id: Manifold})
+        are those the dialog already read for its estimate."""
+        manifolds = dict(manifolds or {})
+
+        def work(report):
+            # the lattice of every part is the slow part: seconds for a big model, so it
+            # happens here and the window keeps responding
+            out, thin, bad = [], 0, 0
+            for n, gid in enumerate(gids):
+                report(n / len(gids), tr("Filling with a lattice…"))
+                g = self.doc.group(gid)
+                m = manifolds.get(gid)
+                if m is None:
+                    try:
+                        m = ops.closed_manifold(g)
+                    except ValueError:
+                        bad += 1
+                        continue
+                res = lattice.lattice_part(m, cell, thickness, shell, open_bottom)
+                if res.too_thin:
+                    thin += 1
+                else:
+                    out.append((g, Entities.from_manifold(res.manifold)))
+            return out, thin, bad
+
+        def done(result):
+            out, thin, bad = result
+            if not out:
+                # nothing changed: no undo step either
+                self.hint.setText(tr("None of these parts could get a lattice: it is thinner "
+                                     "than twice the shell, or not a closed volume."))
+                return
+            self.doc.checkpoint()         # one undo brings all the old shapes back
+            for g, ents in out:
+                g.ents = ents
+            self.doc.notify()
+            msg = trn("Filled {n} part with a lattice.",
+                      "Filled {n} parts with a lattice.", len(out)).format(n=len(out))
+            if thin:
+                msg += " " + trn("{n} part is thinner than twice the shell and stayed solid.",
+                                 "{n} parts are thinner than twice the shell and stayed solid.",
+                                 thin).format(n=thin)
+            if bad:
+                msg += " " + trn("{n} part is not a closed volume.",
+                                 "{n} parts are not closed volumes.", bad).format(n=bad)
+            self.hint.setText(msg)
+
+        def failed(exc):
+            QMessageBox.warning(self, "Volura", str(exc))    # nothing changed, so no undo
+
+        background.run(self, work, text=tr("Filling with a lattice…"),
                        on_done=done, on_error=failed)
 
     # ------------------------------------------------------------ orient for printing

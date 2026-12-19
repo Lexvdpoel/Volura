@@ -1,9 +1,10 @@
-"""The general dialogs of the window: Simplify Model, Model Info and Preferences.
+"""The general dialogs of the window: Simplify Model, Lattice Infill, Model Info and Preferences.
 
-The quality slider of Tools > Simplify Model, the pages of Window > Model Info (units,
-statistics and print bed) and of Window > Preferences (general, display, drawing,
-printers, 3D mouse, AI assistant and the editable shortcuts). The window they talk to
-and the actions that open them live in `volura/app.py`.
+The quality slider of Tools > Simplify Model and the cell, the walls and the shell of
+3D Printing > Lattice Infill, both with a live estimate of what they do; the pages of
+Window > Model Info (units, statistics and print bed) and of Window > Preferences (general,
+display, drawing, printers, 3D mouse, AI assistant and the editable shortcuts). The window
+they talk to and the actions that open them live in `volura/app.py`.
 """
 from __future__ import annotations
 
@@ -18,7 +19,8 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox,
                                QSlider, QSpinBox, QStackedWidget, QTreeWidget,
                                QTreeWidgetItem, QVBoxLayout, QWidget)
 
-from . import ai_models, background, i18n, keyschemes, ops, part_favourites, printer_link, theme
+from . import ai_models, background, i18n, keyschemes, lattice, ops, part_favourites
+from . import printer_link, theme
 from .i18n import tr, tr_noop
 from .panels import note
 from .tools import format_length, set_length_precision
@@ -162,6 +164,129 @@ class SimplifyDialog(QDialog):
         self.preview_label.setText(
             tr("{before} triangles -> {after} triangles ({pct} % fewer)")
             .format(before=before, after=after, pct=pct))
+
+
+class LatticeDialog(QDialog):
+    """3D Printing > Lattice Infill: the cell of the lattice, its walls and its shell.
+
+    Under the spin boxes and the "open bottom" switch a line says what the lattice does to
+    the parts - "about 35 % of the solid part, 42 g of filament less". That line runs in the
+    background (no progress dialog, so the spin boxes never stutter on a big model) and only
+    the last calculation counts: an older one that finishes later is ignored. A part too big
+    for a lattice answers with the advice of `lattice.estimate` in that same line. OK returns
+    the choices and the manifolds it has read already; the window does the filling.
+    """
+
+    def __init__(self, win, groups):
+        super().__init__(win)
+        self.win = win
+        self.groups = list(groups)
+        self.manifolds = {}                   # group id -> its closed manifold (None: not one)
+        self._lock = threading.Lock()
+        self._token = 0
+        self._job = None
+        s = win.settings
+        self.cell = float(s.lattice_cell)
+        self.thickness = float(s.lattice_thickness)
+        self.shell = float(s.lattice_shell)
+        self.open_bottom = bool(s.lattice_open_bottom)
+        self.setWindowTitle(tr("Lattice Infill"))
+        self.setMinimumWidth(340)
+        form = QFormLayout(self)
+        self.cell_sp = self._spin(lattice.CELL_MIN, lattice.CELL_MAX, self.cell, 0.5)
+        self.thickness_sp = self._spin(lattice.THICKNESS_MIN, lattice.THICKNESS_MAX,
+                                       self.thickness, 0.1)
+        self.shell_sp = self._spin(lattice.SHELL_MIN, lattice.SHELL_MAX, self.shell, 0.2)
+        self.open_cb = QCheckBox(tr("Open bottom"))
+        self.open_cb.setChecked(self.open_bottom)
+        self.preview_label = QLabel()
+        self.preview_label.setWordWrap(True)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        form.addRow(tr("Cell size"), self.cell_sp)
+        form.addRow(tr("Wall thickness"), self.thickness_sp)
+        form.addRow(tr("Shell"), self.shell_sp)
+        form.addRow(self.open_cb)
+        form.addRow(self.preview_label)
+        form.addRow(bb)
+        self.cell_sp.valueChanged.connect(self._changed)
+        self.thickness_sp.valueChanged.connect(self._changed)
+        self.shell_sp.valueChanged.connect(self._changed)
+        self.open_cb.toggled.connect(lambda _on: self._changed())
+        self._estimate()
+
+    @staticmethod
+    def _spin(lo, hi, value, step):
+        sp = QDoubleSpinBox()
+        sp.setRange(lo, hi)
+        sp.setDecimals(2)
+        sp.setSuffix(" mm")
+        sp.setSingleStep(step)
+        sp.setValue(value)
+        return sp
+
+    def _changed(self):
+        """Take the choices as they are now and ask for a new estimate of the weight."""
+        self.cell = float(self.cell_sp.value())
+        self.thickness = float(self.thickness_sp.value())
+        self.shell = float(self.shell_sp.value())
+        self.open_bottom = self.open_cb.isChecked()
+        self._estimate()
+
+    def _estimate(self):
+        """What the parts weigh with this lattice, off the GUI thread."""
+        if self._job is not None and not self._job.done:
+            self._job.cancel()
+        self._token += 1
+        token = self._token
+        self.preview_label.setText(tr("Calculating…"))
+        groups = list(self.groups)
+        cell, thickness, shell = self.cell, self.thickness, self.shell
+        manifolds, lock = self.manifolds, self._lock
+
+        def task(report):
+            report(0.0)
+            solid = filled = 0.0
+            for g in groups:
+                # the manifold of a group is read once (seconds on a big model); every turn
+                # of a spin box after that only measures the lattice in a piece of it
+                with lock:              # a quick second step waits instead of doing it again
+                    if g.id not in manifolds:
+                        try:
+                            manifolds[g.id] = ops.closed_manifold(g)
+                        except ValueError:
+                            manifolds[g.id] = None
+                m = manifolds[g.id]
+                if m is None or m.is_empty():
+                    continue
+                try:
+                    solid += m.volume()
+                    filled += lattice.estimate(m, cell, thickness, shell)["volume"]
+                except ValueError as e:      # too big for a lattice: the line says so
+                    return solid, filled, str(e)
+            return solid, filled, None
+
+        def done(result):
+            # the dialog may be closed and deleted while the estimate was on its way
+            if token == self._token and background.alive(self.preview_label):
+                self._show_estimate(*result)
+
+        self._job = background.run(None, task, text=tr("Calculating…"), can_cancel=False,
+                                   show_dialog=False, on_done=done)
+
+    def _show_estimate(self, solid, filled, error):
+        if error:
+            self.preview_label.setText(error)
+            return
+        if solid <= 0.0:
+            self.preview_label.setText(tr("These parts are not closed volumes."))
+            return
+        density = float(self.win.settings.filament_density)
+        grams = (solid - filled) / 1000.0 * density
+        self.preview_label.setText(
+            tr("About {pct} % of the solid part: {grams:.0f} g of filament less.")
+            .format(pct=round(100 * filled / solid), grams=grams))
 
 
 class PageDialog(QDialog):

@@ -715,6 +715,11 @@ gets for free.
   a classic trick for ABS and ASA and for large flat parts; a corner is sharp when its angle is at
   most 100°, so a box gets an ear on each corner and a cylinder gets none, and the discs are cut off
   after printing
+- **Lattice Infill** (3D Printing): a gyroid sheet of plastic inside a shell of the selected
+  groups, so a part prints with a fraction of the filament and does not warp: you choose the cell
+  (10 mm), the thickness of the walls (1.2 mm) and the shell around them (1.6 mm), the dialog says
+  how much filament that saves before you press OK, *Open bottom* leaves the bottom face away for a
+  lamp or a show piece, and a part thinner than twice the shell is left alone
 - **Support Blocker, Support Enforcer and Modifier Volume** (3D Printing): volumes in the model
   that tell the print what to do, where no slicer setting can reach. *Add Support Blocker*, *Add
   Support Enforcer* and *Add Modifier Volume* put a cube of 20 mm in the model - against the face

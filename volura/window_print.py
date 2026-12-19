@@ -46,7 +46,7 @@ from . import (background, bag_clip, ball_joint, battery_holder, bearing_block, 
                tie_mount, tool_insert, wall_hook)
 from . import gcode_preview, gcode_thumbnail
 from .print_preview import FILAMENT_STYLE, PrintPreviewDialog
-from .app_dialogs import SimplifyDialog
+from .app_dialogs import LatticeDialog, SimplifyDialog
 from .brep import Entities
 from .i18n import tr, tr_noop, trn
 from .inference import GeoCache
@@ -4595,6 +4595,26 @@ class PrintMixin:
         self.settings.mouse_ear_height = height
         self.settings.save()
         self._run_mouse_ears(gids, diameter, height)
+
+    # ------------------------------------------------------------ lattice infill
+
+    def lattice_dialog(self):
+        """3D Printing > Lattice Infill…: a gyroid sheet inside a shell of the selected
+        parts, so a part prints with a fraction of the filament and warps less."""
+        groups = self.unlocked(self.doc.selected_groups())
+        if not groups:
+            self.hint.setText(tr("Select the part(s) to fill with a lattice first."))
+            return
+        dlg = LatticeDialog(self, groups)
+        if dlg.exec() != QDialog.Accepted:
+            return
+        self.settings.lattice_cell = dlg.cell
+        self.settings.lattice_thickness = dlg.thickness
+        self.settings.lattice_shell = dlg.shell
+        self.settings.lattice_open_bottom = dlg.open_bottom
+        self.settings.save()
+        self._run_lattice([g.id for g in groups], dlg.cell, dlg.thickness, dlg.shell,
+                          dlg.open_bottom, dlg.manifolds)
 
     # ------------------------------------------------------------ support volumes
 

@@ -308,7 +308,9 @@ def test_the_settings_clamp_what_they_read():
 
 def test_the_action_is_in_the_3d_printing_menu_after_the_mouse_ears(win):
     labels = [clean(a.text()) for a in win.flat_actions(win.print_tools_menu)]
-    assert labels.index("Clearance Test") == labels.index("Mouse Ears") + 1
+    # the lattice infill sits between the mouse ears and the clearance tests
+    assert labels[labels.index("Mouse Ears") + 1] == "Lattice Infill"
+    assert labels.index("Clearance Test") == labels.index("Mouse Ears") + 2
 
 
 if __name__ == "__main__":
