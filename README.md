@@ -404,7 +404,11 @@ gets for free.
   baseplate carries a grid of the size you choose. Bins drop into the plate and stand on each
   other. A bin can have a finger scoop, the rounding between the floor and the inside of the front
   wall so you slide small parts out with a finger, and a label shelf under the top of the inside of
-  the back wall, at 45 degrees, in which a printed label stands
+  the back wall, at 45 degrees, in which a printed label stands. There is also a **baseplate for a
+  drawer**: you give the inside width and depth of the drawer, and the plate is cut into pieces
+  that each print on your bed, with the millimetres the drawer has left over as filler against its
+  walls and a small loose dovetail key for every joint that goes in from below, in the wall
+  between two squares, so the pieces hold each other together and nothing stands where a bin goes
 - **Tool Insert** (Draw > Parts): a bin or a block for a drawer with a pocket shaped like every
   tool, so the tools stand where you can see them and reach them. The outlines come from the
   closed shapes selected on the worksheet or from an SVG or DXF drawing, read the way the cookie

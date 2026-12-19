@@ -1374,7 +1374,7 @@ class Settings:
             self.chain_bend = 60.0
         self.chain_bend = max(cable_chain.BEND_MIN, min(cable_chain.BEND_MAX, self.chain_bend))
         self.grid_kind = str(self.q.value("grid_kind", "bin") or "bin")
-        if self.grid_kind not in ("bin", "baseplate"):
+        if self.grid_kind not in ("bin", "baseplate", "drawer"):
             self.grid_kind = "bin"
         for key, default, lo, hi in (("grid_cols", 2, gridfinity.COLS_MIN, gridfinity.COLS_MAX),
                                      ("grid_rows", 1, gridfinity.COLS_MIN, gridfinity.COLS_MAX),
@@ -1385,6 +1385,18 @@ class Settings:
             except (TypeError, ValueError):
                 value = default
             setattr(self, key, max(lo, min(hi, value)))
+        for key, default, lo, hi in (("gridfinity_drawer_w", gridfinity.DRAWER_W,
+                                      gridfinity.DRAWER_MIN, gridfinity.DRAWER_MAX),
+                                     ("gridfinity_drawer_d", gridfinity.DRAWER_D,
+                                      gridfinity.DRAWER_MIN, gridfinity.DRAWER_MAX),
+                                     ("gridfinity_clearance", gridfinity.CLEAR_DEFAULT,
+                                      gridfinity.CLEAR_MIN, gridfinity.CLEAR_MAX)):
+            try:
+                value = float(self.q.value(key, default))
+            except (TypeError, ValueError):
+                value = default
+            setattr(self, key, max(lo, min(hi, value)))
+        self.gridfinity_joints = self._bool("gridfinity_joints", True)
         self.grid_lip = self._bool("grid_lip", True)
         self.peg_kind = str(self.q.value("peg_kind", "hook") or "hook")
         if self.peg_kind not in pegboard.KINDS:
@@ -2639,6 +2651,9 @@ class Settings:
             self.q.setValue(key, getattr(self, key))
         for key in ("grid_kind", "grid_cols", "grid_rows", "grid_units", "grid_divisions",
                     "grid_lip", "grid_magnets", "grid_scoop", "grid_label"):
+            self.q.setValue(key, getattr(self, key))
+        for key in ("gridfinity_drawer_w", "gridfinity_drawer_d", "gridfinity_clearance",
+                    "gridfinity_joints"):
             self.q.setValue(key, getattr(self, key))
         self.q.setValue("rack_panel_cols", self.rack_panel_cols)
         self.q.setValue("tab_count", self.tab_count)

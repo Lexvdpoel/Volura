@@ -4200,7 +4200,7 @@ class PrintMixin:
 
     # ------------------------------------------------------------ gridfinity
     def gridfinity_dialog(self):
-        """Draw > Parts > Storage > Gridfinity…: a bin or a baseplate of the open storage grid."""
+        """Draw > Parts > Storage > Gridfinity…: a bin, a baseplate, or a baseplate for a drawer."""
         dlg = GridfinityDialog(self)
         if dlg.exec() != QDialog.Accepted:
             self.setFocus()
@@ -4209,13 +4209,18 @@ class PrintMixin:
         for key in ("kind", "cols", "rows", "units", "divisions", "lip", "magnets", "scoop",
                     "label"):
             setattr(self.settings, "grid_" + key, options[key])
+        for key in ("drawer_w", "drawer_d", "clearance", "joints"):
+            setattr(self.settings, "gridfinity_" + key, options[key])
         self.settings.save()
         made = self.make_gridfinity_model(options)
         self.setFocus()
         return made
 
     def make_gridfinity_model(self, options):
-        """The bin or the baseplate as a printed part: one undo step, next to the model."""
+        """The bin, the baseplate or the baseplate for a drawer as printed parts: one undo step,
+        next to the model."""
+        if options["kind"] == "drawer":
+            return self.make_drawer_baseplate(options)
         self.set_mode("3d")
         doc = self.doc
         kind = options["kind"]
@@ -4314,6 +4319,53 @@ class PrintMixin:
             self.view.set_status(tr("Tool insert failed: {error}").format(error=exc))
 
         background.run(self, work, text=tr("Building the tool insert…"), on_done=done,
+                       on_error=failed)
+
+    def make_drawer_baseplate(self, options):
+        """A baseplate that fills a drawer, as the pieces it prints as: one undo step, laid out on
+        the free bed.
+
+        The drawer and the bed are what the dialog was given, and `gridfinity.fitted_baseplate`
+        says into how many pieces the plate is cut and where the keys of its joints go, so the
+        whole thing is built in the background like every other part. The pieces and the keys come
+        as one group each, side by side on the bed with 5 mm between them and standing on `z = 0`,
+        inside one checkpoint, so one undo takes all of them away again.
+        """
+        self.set_mode("3d")
+        doc = self.doc
+        drawer_w = float(options["drawer_w"])
+        drawer_d = float(options["drawer_d"])
+        joints = bool(options["joints"])
+        bb = doc.model_bbox()
+        bx, by, _bz = self.settings.bed_size
+        x_start = 0.0 if bb is None else min(float(bx), float(bb[1][0]) + 10.0)
+
+        def work(report):
+            report(0.1, tr("Building the Gridfinity part…"))
+            parts = gridfinity.fitted_baseplate(drawer_w, drawer_d, bx, by,
+                                                float(options["clearance"]), joints)
+            for _name, m in parts:
+                if m.status() != mf.Error.NoError or m.is_empty():
+                    raise ValueError(tr("the result is not a valid volume"))
+            low = np.asarray([m.bounding_box()[:3] for _n, m in parts], dtype=float)
+            x, y, z = (float(v) for v in low.min(axis=0))
+            return [(name, m.translate((x_start - x, -y, -z))) for name, m in parts]
+
+        def done(parts):
+            doc.checkpoint()                # one undo takes the whole plate away again
+            groups = [ops.group_from_manifold(doc, m, self.settings.current_color, name)
+                      for name, m in parts]
+            doc.set_selection([("g", g.id, g.id) for g in groups])
+            doc.notify()
+            n_plate = sum(1 for name, _m in parts if name.startswith(tr("Gridfinity baseplate")))
+            self.view.set_status(trn("{n} piece of the drawer baseplate and {k} key added.",
+                                     "{n} pieces of the drawer baseplate and {k} keys added.",
+                                     n_plate).format(n=n_plate, k=len(parts) - n_plate))
+
+        def failed(exc):
+            self.view.set_status(tr("Gridfinity failed: {error}").format(error=exc))
+
+        background.run(self, work, text=tr("Building the Gridfinity part…"), on_done=done,
                        on_error=failed)
 
     # ------------------------------------------------------------ cable chain

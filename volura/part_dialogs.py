@@ -5501,12 +5501,15 @@ class HoseClampDialog(QDialog):
 
 
 class GridfinityDialog(QDialog):
-    """The "Gridfinity…" dialog: a bin or a baseplate of the open storage grid of 42 mm.
+    """The "Gridfinity…" dialog: a bin, a baseplate or a baseplate that fills a drawer.
 
     The kind says which part, the columns and rows how many squares of the grid it covers; a bin
     also has its height in units of 7 mm, its compartments, the stacking lip, the magnet pockets,
     the finger scoop in the front and the shelf for a label in the back. What only a bin has is
-    greyed out for a baseplate. The values come from Settings and
+    greyed out for a baseplate. A baseplate for a drawer instead takes the width and the depth of
+    the drawer, the clearance between the plate and the wall of it and the keys that hold the
+    pieces together, and the line under the fields says what that comes to: how many squares fit,
+    in how many pieces and how much filler is left over. The values come from Settings and
     are remembered.
     """
 
@@ -5514,6 +5517,7 @@ class GridfinityDialog(QDialog):
         super().__init__(win)
         s = win.settings
         self.setWindowTitle(tr("Gridfinity"))
+        self.bed = tuple(float(v) for v in s.bed_size)
         lay = QFormLayout(self)
 
         def count(lo, hi, value, tip):
@@ -5523,9 +5527,20 @@ class GridfinityDialog(QDialog):
             sp.setToolTip(tip)
             return sp
 
+        def mm(lo, hi, value, step, tip):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(1)
+            sp.setSingleStep(step)
+            sp.setSuffix(" mm")
+            sp.setValue(float(value))
+            sp.setToolTip(tip)
+            return sp
+
         self.kind = QComboBox()
         self.kind.addItem(tr("Bin"), "bin")
         self.kind.addItem(tr("Baseplate"), "baseplate")
+        self.kind.addItem(tr("Baseplate for a drawer"), "drawer")
         self.kind.setCurrentIndex(max(0, self.kind.findData(s.grid_kind)))
         self.cols = count(gridfinity.COLS_MIN, gridfinity.COLS_MAX, s.grid_cols,
                           tr("How many squares of 42 mm across"))
@@ -5535,6 +5550,17 @@ class GridfinityDialog(QDialog):
                            tr("The height of the bin in units of 7 mm, the foot included"))
         self.divisions = count(gridfinity.DIV_MIN, gridfinity.DIV_MAX, s.grid_divisions,
                                tr("How many compartments the bin has along its length"))
+        self.drawer_w = mm(gridfinity.DRAWER_MIN, gridfinity.DRAWER_MAX, s.gridfinity_drawer_w,
+                           10.0, tr("The inside width of the drawer, across the squares"))
+        self.drawer_d = mm(gridfinity.DRAWER_MIN, gridfinity.DRAWER_MAX, s.gridfinity_drawer_d,
+                           10.0, tr("The inside depth of the drawer, from wall to wall"))
+        self.clearance = mm(gridfinity.CLEAR_MIN, gridfinity.CLEAR_MAX, s.gridfinity_clearance,
+                            0.1, tr("How much air the plate leaves between itself and the wall of "
+                                    "the drawer, so it drops in"))
+        self.joints = QCheckBox(tr("Keys for the joints"))
+        self.joints.setChecked(bool(s.gridfinity_joints))
+        self.joints.setToolTip(tr("A loose double dovetail for every joint, so the pieces of the "
+                                  "plate hold each other together instead of lying side by side"))
         self.lip = QCheckBox(tr("Stacking lip"))
         self.lip.setChecked(bool(s.grid_lip))
         self.lip.setToolTip(tr("A lip on top of the wall, in which the foot of a bin above stands"))
@@ -5551,26 +5577,65 @@ class GridfinityDialog(QDialog):
         self.scoop.setChecked(bool(s.grid_scoop))
         self.scoop.setToolTip(tr("A rounding between the floor and the inside of the front wall, so "
                                  "you slide small parts out with a finger"))
+        self.info = QLabel()
+        self.info.setWordWrap(True)
+        self.bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         lay.addRow(tr("Part"), self.kind)
         lay.addRow(tr("Columns"), self.cols)
         lay.addRow(tr("Rows"), self.rows)
         lay.addRow(tr("Height units"), self.units)
         lay.addRow(tr("Compartments"), self.divisions)
+        lay.addRow(tr("Drawer width"), self.drawer_w)
+        lay.addRow(tr("Drawer depth"), self.drawer_d)
+        lay.addRow(tr("Clearance"), self.clearance)
+        lay.addRow("", self.joints)
         lay.addRow("", self.lip)
         lay.addRow("", self.magnets)
         lay.addRow("", self.scoop)
         lay.addRow("", self.label)
+        lay.addRow(self.info)
         self.kind.currentIndexChanged.connect(self._kind_changed)
+        for w in (self.cols, self.rows, self.drawer_w, self.drawer_d, self.clearance):
+            w.valueChanged.connect(self._changed)
+        self.joints.toggled.connect(self._changed)
         self._kind_changed()
-        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        bb.accepted.connect(self.accept)
-        bb.rejected.connect(self.reject)
-        lay.addRow(bb)
+        self.bb.accepted.connect(self.accept)
+        self.bb.rejected.connect(self.reject)
+        lay.addRow(self.bb)
 
     def _kind_changed(self, *_):
-        is_bin = self.kind.currentData() == "bin"
+        kind = self.kind.currentData()
+        is_bin, is_drawer = kind == "bin", kind == "drawer"
         for w in (self.units, self.divisions, self.lip, self.magnets, self.scoop, self.label):
             w.setEnabled(is_bin)
+        for w in (self.cols, self.rows):
+            w.setEnabled(not is_drawer)
+        for w in (self.drawer_w, self.drawer_d, self.clearance, self.joints):
+            w.setEnabled(is_drawer)
+        self._changed()
+
+    def _changed(self, *_):
+        """The line under the fields: what a drawer of this size comes to on this bed, or why there
+        is nothing to print, which is what `drawer_layout` says."""
+        ok = self.bb.button(QDialogButtonBox.Ok)
+        if self.kind.currentData() != "drawer":
+            self.info.setText("")
+            ok.setEnabled(True)
+            return
+        try:
+            lay = gridfinity.drawer_layout(self.drawer_w.value(), self.drawer_d.value(),
+                                           self.bed[0], self.bed[1], self.clearance.value())
+        except ValueError as e:
+            self.info.setStyleSheet(f"color: {theme.color('warn')};")
+            self.info.setText("<i>" + str(e) + "</i>")
+            ok.setEnabled(False)
+            return
+        self.info.setStyleSheet("")
+        self.info.setText("<i>" + tr("{cols} × {rows} squares in {n} pieces, {pad_x:g} / {pad_y:g} "
+                                     "mm filler")
+                          .format(cols=lay["cols"], rows=lay["rows"], n=len(lay["pieces"]),
+                                  pad_x=lay["pad_x"], pad_y=lay["pad_y"]) + "</i>")
+        ok.setEnabled(True)
 
     def options(self) -> dict:
         return {"kind": str(self.kind.currentData()),
@@ -5578,6 +5643,10 @@ class GridfinityDialog(QDialog):
                 "rows": int(self.rows.value()),
                 "units": int(self.units.value()),
                 "divisions": int(self.divisions.value()),
+                "drawer_w": round(self.drawer_w.value(), 6),
+                "drawer_d": round(self.drawer_d.value(), 6),
+                "clearance": round(self.clearance.value(), 6),
+                "joints": bool(self.joints.isChecked()),
                 "lip": bool(self.lip.isChecked()),
                 "magnets": bool(self.magnets.isChecked()),
                 "scoop": bool(self.scoop.isChecked()),
