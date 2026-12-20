@@ -133,6 +133,22 @@ def test_every_kind_is_one_clean_counter_clockwise_loop(kind):
     assert abs(cs.area() - area) <= 0.001 * abs(area), "no self-intersections"
 
 
+def test_the_bell_is_a_bell_and_not_only_its_clapper():
+    """The profile of the bell ran clockwise and the union dropped it: only the clapper
+    ball was left, a circle."""
+    loop = ornament.shape("bell", 80.0)
+    w = float(loop[:, 0].max() - loop[:, 0].min())
+    assert w > 0.6 * 80.0, "the bell is no wider than a ball"
+    top = loop[loop[:, 1] > 30.0]
+    assert float(top[:, 0].max() - top[:, 0].min()) < 0.4 * w, "the bell is narrow at the top"
+
+
+def test_a_name_on_a_snowflake_that_does_not_fit_speaks_of_the_ornament():
+    need_fonts()
+    with pytest.raises(ValueError, match="ornament"):
+        ornament.ornament("snowflake", 80.0, name="Noor")
+
+
 def test_the_star_points_are_round():
     loop = ornament.shape("star", SIZE)
     r = np.hypot(loop[:, 0], loop[:, 1])
@@ -220,10 +236,14 @@ def test_no_cutouts_without_a_style():
     assert ornament.pattern("star", ornament.shape("star", SIZE), "none") == []
     with pytest.raises(ValueError, match="none, dots, stars"):
         ornament.pattern("star", ornament.shape("star", SIZE), "hearts")
-    # a ring of dots wider than the star's waist gives nothing, not a bad cut-out
+    # the ring of dots shrinks to the star's waist: dots, and every one of them inside
     a = ornament.ornament("star", SIZE, style="dots")
     b = ornament.ornament("star", SIZE)
-    assert len(a["cut"]) == len(b["cut"]) == 2, "outline and hole only"
+    assert len(b["cut"]) == 2, "outline and hole only"
+    assert len(a["cut"]) >= 2 + 4, "the dots shrink into the star"
+    room = ornament._shrunk(a["cut"][0], ornament.PATTERN_ROOM)
+    for dot in a["cut"][2:]:
+        assert all(ornament._point_in_poly(room, q) for q in dot)
 
 
 # ------------------------------------------------------------------ the name
@@ -347,10 +367,15 @@ def test_an_empty_list_makes_one_blank_ornament(win, monkeypatch):
 
 def test_the_dialog_counts_the_ornaments_and_their_size(win):
     dlg = OrnamentDialog(win)
-    assert dlg.info.text().startswith("1 ornaments of ")
+    dlg.kind.setCurrentIndex(ornament.KINDS.index("star"))
+    dlg.size.setValue(80.0)
+    assert dlg.info.text().startswith("1 ornament of ")
+    one = dlg.info.text().split(" of ", 1)[1]
     assert dlg.bb.button(QDialogButtonBox.Ok).isEnabled()
     dlg.names.setPlainText("Ann\nBob\nCy")
     assert dlg.info.text().startswith("3 ornaments of ")
+    # the size is that of one ornament, not of the whole sheet of three
+    assert dlg.info.text().split(" of ", 1)[1] == one
 
 
 def test_a_name_that_does_not_fit_is_a_clear_text(win):

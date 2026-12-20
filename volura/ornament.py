@@ -106,8 +106,9 @@ def _clip_below(loop, y_max):
 
 def _union(loops) -> np.ndarray:
     """Several overlapping closed loops as one: the manifold3d union, its outer loop."""
-    sections = [mf.CrossSection([np.ascontiguousarray(np.asarray(q, dtype=float))])
-                for q in loops]
+    # every loop counter-clockwise first: a clockwise loop is an empty region to
+    # manifold3d, and the union would silently lose it (the body of the bell did)
+    sections = [mf.CrossSection([np.ascontiguousarray(_ccw(q))]) for q in loops]
     cs = mf.CrossSection.batch_boolean(sections, mf.OpType.Add)
     polys = [np.asarray(q, dtype=float) for q in cs.to_polygons() if len(q) >= 3]
     if not polys:
@@ -404,7 +405,10 @@ def _name_loops(name, loop, hole_loop, family, bold, letters):
     if region is None:
         raise _no_fit(text)
     if letters is None:
-        loops = name_list.fit_name(text, region, margin=0.0, family=family, bold=bold)
+        try:
+            loops = name_list.fit_name(text, region, margin=0.0, family=family, bold=bold)
+        except ValueError:                      # its message speaks of a label
+            raise _no_fit(text) from None
     else:
         loops = _fit(text, region, letters)
     ink = np.concatenate(loops)
@@ -412,11 +416,13 @@ def _name_loops(name, loop, hole_loop, family, bold, letters):
                     float(ink[:, 0].max()), float(ink[:, 1].max())))
 
 
-def _dots(size) -> list[np.ndarray]:
-    """A ring of small circles at 0.6 of the size of the ornament."""
-    ring = 0.30 * float(size)
+def _dots(size, ring=0.30, centre=(0.0, 0.0)) -> list[np.ndarray]:
+    """A ring of small circles, `ring` times the size from `centre` (0.6 of the size
+    across by default)."""
+    ring = float(ring) * float(size)
     dot = max(1.5, 0.05 * float(size))
-    return [_circle(dot, (ring * math.cos(a), ring * math.sin(a)))
+    cx, cy = float(centre[0]), float(centre[1])
+    return [_circle(dot, (cx + ring * math.cos(a), cy + ring * math.sin(a)))
             for a in math.pi / 8.0 + np.arange(8) * (math.pi / 4.0)]
 
 
@@ -462,9 +468,26 @@ def pattern(kind, loop, style, hole=None, name_box=None) -> list[np.ndarray]:
             return []
         candidates = [_snowflake_loop(0.45 * size)]
     elif style == "dots":
-        candidates = _dots(size)
+        # a narrow shape - the bell, the tree - does not hold the ring at 0.6 of its
+        # size: the ring shrinks round the middle of the shape until most dots fit
+        lo, hi = region.min(axis=0), region.max(axis=0)
+        mid = 0.5 * (lo + hi)
+        best = []
+        for ring in (0.30, 0.26, 0.22, 0.18, 0.14):
+            got = _keep(_dots(size, ring, mid), region, hole, name_box)
+            if len(got) > len(best):
+                best = got
+            if len(got) >= 6:
+                break
+        return best
     else:
         candidates = _stars(size)
+    return _keep(candidates, region, hole, name_box)
+
+
+def _keep(candidates, region, hole, name_box) -> list[np.ndarray]:
+    """The cut-outs of `candidates` that lie inside `region` and stay `PATTERN_ROOM`
+    clear of the hanging hole, the name box and the cut-outs kept before them."""
     out = []
     for c in candidates:
         if not all(_point_in_poly(region, q) for q in c):

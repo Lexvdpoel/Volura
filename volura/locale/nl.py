@@ -7703,6 +7703,7 @@ TRANSLATIONS = {
     'The pattern of cut-outs inside the ornament': 'Het patroon van uitsparingen binnen de versiering',
     'How many ornaments of what size come out': 'Hoeveel versieringen van welke grootte eruitkomen',
     '{n} ornaments of {w} x {h} mm': '{n} versieringen van {w} x {h} mm',
+    '1 ornament of {w} x {h} mm': '1 versiering van {w} x {h} mm',
     'An ornament is a star, a bauble, a snowflake, a tree, a bell or a heart.': 'Een versiering is een ster, een kerstbal, een sneeuwvlok, een kerstboom, een klok of een hart.',
     'An ornament is between {lo:g} and {hi:g} mm high.': 'Een versiering is tussen de {lo:g} en {hi:g} mm hoog.',
     'The hanging hole is between {lo:g} and {hi:g} mm.': 'Het hanggat is tussen de {lo:g} en {hi:g} mm.',

@@ -3395,10 +3395,13 @@ class OrnamentDialog(QDialog):
             self.bb.button(QDialogButtonBox.Ok).setEnabled(False)
             return
         self.info.setStyleSheet("")
-        pts = np.vstack([np.asarray(L, dtype=float) for one in made for L in one["cut"]])
+        # the size of one ornament, not of the whole sheet of them
+        pts = np.vstack([np.asarray(L, dtype=float) for L in made[0]["cut"]])
         lo, hi = pts.min(axis=0), pts.max(axis=0)
         loc = QLocale()                         # 49,5 in Dutch, like the spin boxes
-        self.info.setText(tr("{n} ornaments of {w} x {h} mm").format(
+        text = (tr("1 ornament of {w} x {h} mm") if len(made) == 1
+                else tr("{n} ornaments of {w} x {h} mm"))
+        self.info.setText(text.format(
             n=len(made), w=loc.toString(float(hi[0] - lo[0]), "f", 0),
             h=loc.toString(float(hi[1] - lo[1]), "f", 0)))
         self.preview.set_face(made[0])
@@ -3470,6 +3473,7 @@ class ClockFacePreview(QWidget):
             path = QPainterPath(point(q[0]))
             for xy in q[1:]:
                 path.lineTo(point(xy))
+            path.closeSubpath()                 # the loops are closed: draw the last edge
             p.drawPath(path)
 
 
