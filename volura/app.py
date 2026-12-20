@@ -32,7 +32,8 @@ from . import (__version__, background, bag_clip, ball_joint, battery_holder, be
                card_holder, cabinet,
                coaster, cookie_cutter,
                desk_hook, door_wedge, drawer_organizer,
-               dxf, enclosure, errors, face_text, face_texture, fan_guard, filament_clip,
+               dxf, edge_lit, enclosure, errors, face_text, face_texture, fan_guard,
+               filament_clip,
                fileio, french_cleat, flatpack, gcode, gcode_mill, gcode_thumbnail, gears,
                gridfinity, grommet,
                hex_key_holder, hinge, hinge_place, hose_adapter, hose_clamp, i18n, joints,
@@ -2486,6 +2487,49 @@ class Settings:
         except (TypeError, ValueError):
             self.stencil_min_island = 1.0
         self.stencil_min_island = max(0.0, min(stencil.ISLAND_MAX, self.stencil_min_island))
+        # the edge-lit sign on the worksheet
+        try:
+            self.edgelit_margin = float(self.q.value("edgelit_margin", edge_lit.MARGIN))
+        except (TypeError, ValueError):
+            self.edgelit_margin = edge_lit.MARGIN
+        self.edgelit_margin = max(0.5, min(100.0, self.edgelit_margin))
+        self.edgelit_shape = str(self.q.value("edgelit_shape", "rect"))
+        if self.edgelit_shape not in ("rect", "contour"):
+            self.edgelit_shape = "rect"
+        try:
+            self.edgelit_radius = float(self.q.value("edgelit_radius", edge_lit.RADIUS))
+        except (TypeError, ValueError):
+            self.edgelit_radius = edge_lit.RADIUS
+        self.edgelit_radius = max(0.0, min(100.0, self.edgelit_radius))
+        self.edgelit_mirror = self._bool("edgelit_mirror", True)
+        try:
+            self.edgelit_acrylic = float(self.q.value("edgelit_acrylic", 3.0))
+        except (TypeError, ValueError):
+            self.edgelit_acrylic = 3.0
+        self.edgelit_acrylic = max(edge_lit.ACRYLIC_MIN, min(edge_lit.ACRYLIC_MAX,
+                                                            self.edgelit_acrylic))
+        try:
+            self.edgelit_sheet = float(self.q.value("edgelit_sheet", 3.0))
+        except (TypeError, ValueError):
+            self.edgelit_sheet = 3.0
+        self.edgelit_sheet = max(edge_lit.SHEET_MIN, min(edge_lit.SHEET_MAX,
+                                                        self.edgelit_sheet))
+        try:
+            self.edgelit_led_w = float(self.q.value("edgelit_led_w", edge_lit.LED_W))
+        except (TypeError, ValueError):
+            self.edgelit_led_w = edge_lit.LED_W
+        self.edgelit_led_w = max(1.0, min(100.0, self.edgelit_led_w))
+        try:
+            self.edgelit_led_h = float(self.q.value("edgelit_led_h", edge_lit.LED_H))
+        except (TypeError, ValueError):
+            self.edgelit_led_h = edge_lit.LED_H
+        self.edgelit_led_h = max(0.5, min(50.0, self.edgelit_led_h))
+        try:
+            self.edgelit_cable = float(self.q.value("edgelit_cable", edge_lit.CABLE_D))
+        except (TypeError, ValueError):
+            self.edgelit_cable = edge_lit.CABLE_D
+        self.edgelit_cable = max(edge_lit.CABLE_MIN, min(edge_lit.CABLE_MAX,
+                                                        self.edgelit_cable))
         try:
             self.stamp_margin = float(self.q.value("stamp_margin", 3.0))
         except (TypeError, ValueError):
@@ -3126,6 +3170,10 @@ class Settings:
         self.q.setValue("stencil_count", self.stencil_count)
         self.q.setValue("stencil_angle", self.stencil_angle)
         self.q.setValue("stencil_min_island", self.stencil_min_island)
+        for key in ("edgelit_margin", "edgelit_shape", "edgelit_radius", "edgelit_mirror",
+                    "edgelit_acrylic", "edgelit_sheet", "edgelit_led_w", "edgelit_led_h",
+                    "edgelit_cable"):
+            self.q.setValue(key, getattr(self, key))
         self.q.setValue("stamp_margin", self.stamp_margin)
         self.q.setValue("stamp_shape", self.stamp_shape)
         self.q.setValue("stamp_radius", self.stamp_radius)
@@ -4891,6 +4939,13 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                             "rubber stamp: the letters mirrored and standing, the background "
                             "around them burnt away and a shoulder of rings around every letter "
                             "so its edge does not break off, with the outline of the stamp to cut"))
+        # ---- edge-lit sign
+        self.a_edge_lit = A(tr("Edge-Lit Sign…"),
+                            lambda checked=False: self.edge_lit_dialog(), None, "edge_lit",
+                            False,
+                            tr("Turn the selected shapes into an edge-lit sign: the artwork "
+                               "engraved in an acrylic panel and a base of flat sheet with a "
+                               "channel for an LED strip"))
         # ---- print and cut
         self.a_printcut_marks = A(tr("Add Registration Marks…"),
                                   lambda checked=False: self.print_cut_marks_dialog(), None,
@@ -5110,7 +5165,7 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                       self.a_clock_face,
                       self.a_material_test, None,
                       self.a_holding_tabs, self.a_flatpack, self.a_split_tiles, self.a_stencil,
-                      printcut, self.a_stamp, self.a_dogbone_corners,
+                      printcut, self.a_stamp, self.a_edge_lit, self.a_dogbone_corners,
                       self.a_make_inlay, None,
                       self.a_job_estimate, None, self.a_laser_controller,
                       self.a_cnc_controller))
@@ -5128,8 +5183,8 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
         self._show_mode_menus(getattr(self, "mode", "3d"))
 
     def refresh_stencil(self):
-        """Make Stencil…, Rubber Stamp… and Split into Tiles… only work on closed shapes: they
-        are out of reach without them."""
+        """Make Stencil…, Rubber Stamp…, Edge-Lit Sign… and Split into Tiles… only work on
+        closed shapes: they are out of reach without them."""
         closed = any(p.closed and len(p.pts) >= 3
                      for p in self.sheet_view.selected_paths())
         a = getattr(self, "a_stencil", None)
@@ -5141,6 +5196,9 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
         c = getattr(self, "a_stamp", None)
         if c is not None:
             c.setEnabled(closed)
+        e = getattr(self, "a_edge_lit", None)
+        if e is not None:
+            e.setEnabled(closed)
 
     def refresh_flatpack(self):
         """Flat-Pack Joint… needs exactly one closed shape and one two-point line: it is out

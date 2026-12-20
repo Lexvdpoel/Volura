@@ -23,7 +23,8 @@ from PySide6.QtGui import (QBrush, QColor, QPainter, QPainterPath, QPageLayout, 
                            QPdfWriter, QPen, QPolygonF)
 from PySide6.QtWidgets import QDialog
 
-from . import (background, bed_photo, boxgen, cam, cabinet, clock_face, collisions, dxf, errors,
+from . import (background, bed_photo, boxgen, cam, cabinet, clock_face, collisions, dxf,
+               edge_lit, errors,
                flatpack, fonts, gcode, gcode_mill, gears, inlay, jigsaw, linking, material_test,
                name_list, nesting, ops, pen_plot, photo_trace, print_cut, rotary, sheet3d,
                sheet_image, sheettools, speaker_bandpass, speaker_bandpass_cab,
@@ -38,7 +39,7 @@ from .model import ROOT
 from .panels import swatch
 from .part_dialogs import SpurGearDialog
 from .sheet_dialogs import (AlignMarksDialog, AutoArrangeDialog, BoxJointDialog, CabinetDialog,
-                            ClockFaceDialog, DogboneCornersDialog,
+                            ClockFaceDialog, DogboneCornersDialog, EdgeLitDialog,
                             FitTestDialog, FlatPackJointDialog, GCODE_S_MAX_DEFAULT,
                             HoldingTabsDialog, InlayDialog, JigsawDialog, LivingHingeDialog,
                             MaterialTestDialog, NameListDialog, PrintCutMarksDialog,
@@ -2364,6 +2365,109 @@ class SheetMixin:
         return (sheet.default_layer("cut") or sheet.default_layer("mill_outside")
                 or sel[0].layer)
 
+    # ------------------------------------------------------------ edge-lit signs
+    def edge_lit_dialog(self):
+        """Laser and Mill > Edge-Lit Sign…: the artwork engraved in acrylic, in a base for
+        an LED strip."""
+        sel = self._closed_selection()
+        if not sel:
+            self.hint.setText(tr("Select the closed shapes to make a sign of first."))
+            self.setFocus()
+            return None
+        dlg = EdgeLitDialog(self, sel)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        self.settings.edgelit_margin = float(options["margin"])
+        self.settings.edgelit_shape = str(options["shape"])
+        self.settings.edgelit_radius = float(options["radius"])
+        self.settings.edgelit_mirror = bool(options["mirror"])
+        self.settings.edgelit_acrylic = float(options["acrylic"])
+        self.settings.edgelit_sheet = float(options["sheet"])
+        self.settings.edgelit_led_w = float(options["led_w"])
+        self.settings.edgelit_led_h = float(options["led_h"])
+        self.settings.edgelit_cable = float(options["cable_d"])
+        self.settings.save()
+        made = self.apply_edge_lit(options)
+        self.setFocus()
+        return made
+
+    def _edge_lit_layer(self, name, color, op):
+        """The layer a part of the sign goes on: made when it is not there yet, reused when
+        it is, so a second sign of the same worksheet lands on the same layers."""
+        sheet = self.doc.sheet
+        layer = sheet.layers.get(name)
+        if layer is None:
+            layer = sheet.ensure_layer(name, color, op)
+        else:
+            layer.op = op
+        return layer
+
+    def apply_edge_lit(self, options):
+        """The selected closed shapes as an edge-lit sign: one undo step.
+
+        The panel goes on the layer "Acrylic" as a cut, the engraving on "Acrylic
+        engraving" and the layers of the base on the cutting layer of the worksheet; both
+        new layers are made when they are not there yet and reused when they are. Everything
+        lands to the right of the selection, `edge_lit.GAP` millimetres clear of it, and
+        the selection itself stays as it is.
+        """
+        sel = self._closed_selection()
+        if not sel:
+            self.hint.setText(tr("Select the closed shapes to make a sign of first."))
+            return None
+        self.set_mode("2d")
+        sheet = self.doc.sheet
+        o = {"margin": self.settings.edgelit_margin, "shape": self.settings.edgelit_shape,
+             "radius": self.settings.edgelit_radius, "mirror": self.settings.edgelit_mirror,
+             "acrylic": self.settings.edgelit_acrylic, "sheet": self.settings.edgelit_sheet,
+             "led_w": self.settings.edgelit_led_w, "led_h": self.settings.edgelit_led_h,
+             "cable_d": self.settings.edgelit_cable}
+        o.update({k: v for k, v in (options or {}).items() if k in o})
+        want = {"margin": float(o["margin"]), "shape": str(o["shape"]),
+                "radius": float(o["radius"]), "mirror": bool(o["mirror"]),
+                "acrylic": float(o["acrylic"]), "sheet": float(o["sheet"]),
+                "led_w": float(o["led_w"]), "led_h": float(o["led_h"]),
+                "cable_d": float(o["cable_d"])}
+        try:
+            made = edge_lit.edge_lit([p.pts for p in sel], **want)
+        except ValueError as e:                 # a sign that cannot be made: say so
+            self.hint.setText(str(e))
+            return None
+        acrylic = self._edge_lit_layer(tr("Acrylic"), "#00a0e0", "cut")
+        engraving = self._edge_lit_layer(tr("Acrylic engraving"), "#0000ff", "engrave")
+        cut = sheet.default_layer("cut") or sheet.ensure_layer(tr("Cut"), "#ff0000", "cut").name
+        groups = [(made["panel"]["outline"], acrylic.name),
+                  (made["panel"]["engrave"], engraving.name)]
+        groups += [(layer["cut"], cut) for layer in made["base"]]
+        whole = np.vstack([np.asarray(q, dtype=float) for loops, _name in groups for q in loops])
+        mine = np.vstack([p.pts for p in sel])
+        shift = np.array([float(mine[:, 0].max()) + edge_lit.GAP - float(whole[:, 0].min()), 0.0])
+        self.doc.checkpoint()
+        keep = list(sheet.paths)
+        fresh = []
+        src = next_src(sheet.paths)
+        for number, (loops, name) in enumerate(groups):
+            for q in loops:
+                p = VPath(np.ascontiguousarray(np.asarray(q, dtype=float) + shift), True, name,
+                          True, "nonzero", src + number, {})
+                keep.append(p)
+                fresh.append(p)
+        sheet.paths = keep
+        self.doc.notify()
+        self.sheet_view.set_selection(fresh)
+        self.sheet_view._refresh_outside(announce=False)
+        size = made["size"]
+        self.hint.setText(tr("Edge-lit sign made: panel {w} x {h} mm, base {l} x {d} x {s} mm "
+                             "on {n} layers.").format(
+                                 w=f"{round(size['panel_w'], 1):g}",
+                                 h=f"{round(size['panel_h'], 1):g}",
+                                 l=f"{round(size['base_l'], 1):g}",
+                                 d=f"{round(size['base_d'], 1):g}",
+                                 s=f"{round(size['base_h'], 1):g}", n=len(made["base"])))
+        return fresh
+
     # ------------------------------------------------------------ round corners
     def round_corners_dialog(self):
         """View > Round Corners…: a radius in the sharp corners of the selected paths."""
@@ -2427,7 +2531,7 @@ class SheetMixin:
         return made
 
     def _closed_selection(self):
-        """The selected closed contours: what an inlay is made of."""
+        """The selected closed contours: what an inlay or an edge-lit sign is made of."""
         return [p for p in self.sheet_view.selected_paths() if p.closed and len(p.pts) >= 3]
 
     def update_inlay_action(self):

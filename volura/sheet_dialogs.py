@@ -4,8 +4,8 @@ The vector export of the 3D model and the export for laser and mill, the size of
 sheet, the auto arrange, and the dialogs of the Laser and Mill menu: the box with finger
 joints, the living hinge, the vent pattern, the fit test, the material test, the jigsaw
 puzzle, the topographic map, names from a list, holding tabs, splitting into tiles, the
-stencil, round and dogbone corners and the job estimate. `volura/app.py` builds the actions
-that open them.
+stencil, the edge-lit sign, round and dogbone corners and the job estimate. `volura/app.py`
+builds the actions that open them.
 """
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ import os
 import random
 
 import numpy as np
-from PySide6.QtCore import QLocale, QPointF, QSize, Qt
+from PySide6.QtCore import QLocale, QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import (QColor, QFont, QImage, QPainter, QPainterPath, QPen, QPolygonF,
                            QStandardItem, QStandardItemModel)
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog,
@@ -23,9 +23,9 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
                                QPushButton, QRadioButton, QSizePolicy, QSpinBox, QTableWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
-from . import (boxgen, cabinet, clock_face, flatpack, fonts, inlay, jigsaw, material_test,
-               name_list, nesting, pen_plot, print_cut, rotary, stamp, stencil, theme,
-               tiling, topo_map, vector_export)
+from . import (boxgen, cabinet, clock_face, edge_lit, flatpack, fonts, inlay, jigsaw,
+               material_test, name_list, nesting, pen_plot, print_cut, rotary, stamp,
+               stencil, theme, tiling, topo_map, vector_export)
 from .i18n import tr, trn
 from .panels import note, swatch
 from .settings import qsettings
@@ -3045,6 +3045,204 @@ class RubberStampDialog(QDialog):
                 "radius": round(self.radius.value(), 6), "mirror": bool(self.mirror.isChecked()),
                 "shoulder": round(self.shoulder.value(), 6), "steps": int(self.steps.value()),
                 "power": int(self.power.value())}
+
+
+class EdgeLitPreview(QWidget):
+    """The sign as it will be, for the "Edge-Lit Sign…" dialog.
+
+    The panel front-on - the cut in red, the engraving in blue, as they stand on their
+    layers - with the base below it seen from the front: every layer of the stack one
+    band, on the same scale as the panel.
+    """
+
+    MARGIN = 10
+    WOOD = "#e6d7b8"
+    WOOD_EDGE = "#9c8659"
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.made = None
+        self.sheet = 3.0
+        self.setMinimumSize(240, 200)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+    def set_sign(self, made, sheet):
+        """What to draw: `edge_lit.edge_lit`, the thickness of the sheet of the base, or None."""
+        self.made = made
+        self.sheet = max(0.1, float(sheet))
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor("#ffffff"))
+        box = self.rect().adjusted(self.MARGIN, self.MARGIN, -self.MARGIN, -self.MARGIN)
+        p.setPen(QPen(QColor("#c8c8c8")))
+        p.drawRect(box)
+        made = self.made
+        if not made or box.width() <= 0 or box.height() <= 0:
+            p.setPen(QColor("#808080"))
+            p.drawText(box, Qt.AlignCenter, tr("no cut lines"))
+            return
+        panel, size = made["panel"], made["size"]
+        lo, hi = panel["body_lo"], panel["body_hi"]
+        cx = 0.5 * (lo[0] + hi[0])
+        top = float(hi[1] - lo[1])               # the panel above the base
+        wide = max(float(size["base_l"]), float(panel["w"]), 1e-6)
+        tall = max(top + len(made["base"]) * self.sheet, 1e-6)
+        scale = min(box.width() / wide, box.height() / tall)
+        ox = box.x() + 0.5 * box.width()          # the middle of the panel
+        oy = box.y() + 0.5 * (box.height() - tall * scale)
+
+        def point(x, y):
+            """Millimetres of the sign to pixels: across the middle of the panel, up from
+            the bottom edge of the panel, where the base starts."""
+            return QPointF(ox + float(x) * scale, oy + (top - float(y)) * scale)
+
+        # the base from the front: one band per layer, the stack below the panel
+        left = point(-0.5 * float(size["base_l"]), 0.0).x()
+        for i in range(len(made["base"])):
+            high = point(0.0, -i * self.sheet).y()
+            p.setPen(QPen(QColor(self.WOOD_EDGE)))
+            p.setBrush(QColor(self.WOOD))
+            p.drawRect(QRectF(left, high, float(size["base_l"]) * scale, self.sheet * scale))
+        p.setBrush(Qt.NoBrush)
+        for q, colour in ([(q, "#d23b3b") for q in panel["outline"]]
+                          + [(q, "#2f6fd6") for q in panel["engrave"]]):
+            q = np.asarray(q, dtype=float)
+            if len(q) < 2:
+                continue
+            pen = QPen(QColor(colour))
+            pen.setWidthF(1.2)
+            p.setPen(pen)
+            curve = QPainterPath(point(q[0][0] - cx, q[0][1] - lo[1]))
+            for xy in q[1:]:
+                curve.lineTo(point(xy[0] - cx, xy[1] - lo[1]))
+            p.drawPath(curve)
+
+
+class EdgeLitDialog(QDialog):
+    """The "Edge-Lit Sign…" dialog: the acrylic panel and the base of a sign.
+
+    An edge-lit sign is clear acrylic with the artwork engraved in it - text turned into
+    paths, a logo - standing in a base of flat sheet with a channel for an LED strip. The
+    engraving goes on the back, mirrored, so the front stays smooth and the light of the
+    strip catches it. Here is the panel (the margin around the artwork, its shape and the
+    radius of its corners) and the base (the sheet it is cut from, the LED strip and the
+    cable that feeds it); the sign is drawn as it will be and the line under it says what
+    came out of it. The dialog starts where the user left the numbers (Settings) and
+    remembers the new ones.
+    """
+
+    SHAPES = ((tr("Rectangle"), "rect"), (tr("Follow the contour"), "contour"))
+
+    def __init__(self, win, paths=None):
+        super().__init__(win)
+        s = win.settings
+        self.loops = [np.asarray(p.pts, dtype=float) for p in (paths or ())
+                      if p.closed and len(p.pts) >= 3]
+        self.setWindowTitle(tr("Edge-Lit Sign"))
+        lay = QFormLayout(self)
+
+        def millimetres(lo, hi, value, step=0.5):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(2)
+            sp.setSingleStep(step)
+            sp.setSuffix(" mm")
+            sp.setValue(float(value))
+            return sp
+
+        self.margin = millimetres(0.5, 100.0, s.edgelit_margin)
+        self.margin.setToolTip(tr("Acrylic between the artwork and the edge of the panel"))
+        self.shape = QComboBox()
+        for label, key in self.SHAPES:
+            self.shape.addItem(label, key)
+        self.shape.setCurrentIndex(max(0, self.shape.findData(str(s.edgelit_shape))))
+        self.shape.setToolTip(tr("The outline of the panel: a rectangle, or the contour of the "
+                                 "artwork itself grown by the margin"))
+        self.radius = millimetres(0.0, 100.0, s.edgelit_radius)
+        self.radius.setToolTip(tr("The radius of the corners of a rectangular panel"))
+        self.mirror = QCheckBox(tr("Engrave the back (mirrored)"))
+        self.mirror.setToolTip(tr("Engrave the back of the panel, mirrored, so the front stays "
+                                  "smooth and the light catches the engraving"))
+        self.mirror.setChecked(bool(s.edgelit_mirror))
+        self.acrylic = millimetres(edge_lit.ACRYLIC_MIN, edge_lit.ACRYLIC_MAX,
+                                   s.edgelit_acrylic)
+        self.acrylic.setToolTip(tr("The thickness of the clear acrylic panel"))
+        self.base_sheet = millimetres(edge_lit.SHEET_MIN, edge_lit.SHEET_MAX, s.edgelit_sheet)
+        self.base_sheet.setToolTip(tr("The thickness of the sheet the base is cut from, "
+                                      "e.g. plywood"))
+        self.led_w = millimetres(1.0, 100.0, s.edgelit_led_w, 1.0)
+        self.led_w.setToolTip(tr("The width of the LED strip in the channel of the base"))
+        self.led_h = millimetres(0.5, 50.0, s.edgelit_led_h)
+        self.led_h.setToolTip(tr("The height of the LED strip: the frames of the base are "
+                                 "stacked until they are as high as it"))
+        self.cable = millimetres(edge_lit.CABLE_MIN, edge_lit.CABLE_MAX, s.edgelit_cable)
+        self.cable.setToolTip(tr("The diameter of the cable: the channel out of the back of "
+                                 "the base is that wide"))
+        self.preview = EdgeLitPreview()
+        self.info = QLabel()
+        for dial in (self.margin, self.radius, self.acrylic, self.base_sheet, self.led_w,
+                     self.led_h, self.cable):
+            dial.valueChanged.connect(self.refresh)
+        self.shape.currentIndexChanged.connect(self.refresh)
+        self.mirror.toggled.connect(self.refresh)
+        lay.addRow(tr("Panel margin"), self.margin)
+        lay.addRow(tr("Panel shape"), self.shape)
+        lay.addRow(tr("Corner radius"), self.radius)
+        lay.addRow("", self.mirror)
+        lay.addRow(tr("Acrylic thickness"), self.acrylic)
+        lay.addRow(tr("Base sheet thickness"), self.base_sheet)
+        lay.addRow(tr("LED strip width"), self.led_w)
+        lay.addRow(tr("LED strip height"), self.led_h)
+        lay.addRow(tr("Cable diameter"), self.cable)
+        lay.addRow(tr("Preview"), self.preview)
+        lay.addRow(self.info)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        lay.addRow(bb)
+        self.ok = bb.button(QDialogButtonBox.Ok)
+        self.ok.setEnabled(bool(self.loops))
+        self.refresh()
+
+    def refresh(self, *_):
+        """The preview and the line under the dials: what the sign comes out at."""
+        self.radius.setEnabled(self.shape.currentData() == "rect")
+        try:
+            made = edge_lit.edge_lit(self.loops, margin=self.margin.value(),
+                                     shape=str(self.shape.currentData()),
+                                     radius=self.radius.value(),
+                                     mirror=bool(self.mirror.isChecked()),
+                                     acrylic=self.acrylic.value(),
+                                     sheet=self.base_sheet.value(), led_w=self.led_w.value(),
+                                     led_h=self.led_h.value(), cable_d=self.cable.value())
+        except Exception as e:                 # the dialog never blocks on a strange shape
+            self.preview.set_sign(None, self.base_sheet.value())
+            self.info.setStyleSheet(f"color: {theme.color('invalid')};")
+            self.info.setText(str(e))
+            self.ok.setEnabled(False)
+            return
+        self.preview.set_sign(made, self.base_sheet.value())
+        self.info.setStyleSheet("")
+        size = made["size"]
+        self.info.setText(tr("Panel {w} x {h} mm, base {l} x {d} x {s} mm").format(
+            w=f"{round(size['panel_w'], 1):g}", h=f"{round(size['panel_h'], 1):g}",
+            l=f"{round(size['base_l'], 1):g}", d=f"{round(size['base_d'], 1):g}",
+            s=f"{round(size['base_h'], 1):g}"))
+        self.ok.setEnabled(bool(self.loops))
+
+    def options(self) -> dict:
+        return {"margin": round(self.margin.value(), 6),
+                "shape": str(self.shape.currentData()),
+                "radius": round(self.radius.value(), 6),
+                "mirror": bool(self.mirror.isChecked()),
+                "acrylic": round(self.acrylic.value(), 6),
+                "sheet": round(self.base_sheet.value(), 6),
+                "led_w": round(self.led_w.value(), 6),
+                "led_h": round(self.led_h.value(), 6),
+                "cable_d": round(self.cable.value(), 6)}
 
 
 class RoundCornersDialog(QDialog):

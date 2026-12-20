@@ -1157,6 +1157,12 @@ gets for free.
   piece; you choose the width of a bridge, how many every island gets, the angle they run
   at and the smallest island worth holding, and an island no bridge can reach is reported
   instead of quietly falling out
+- **Edge-lit signs**: Laser and Mill > *Edge-Lit Sign…* turns the selected closed shapes -
+  text turned into paths, a logo - into an edge-lit sign: the artwork engraved in a clear
+  acrylic panel with a tab at the bottom (on the back and mirrored, so the front stays
+  smooth and the light catches the engraving), standing in a base of flat sheet with a
+  channel for an LED strip and a hole for the cable; the panel goes on the layer *Acrylic*,
+  the engraving on *Acrylic engraving* and the layers of the base on the cut layer
 - **Rubber stamps**: turn the selected closed shapes - a line of text, a logo - into a rubber
   stamp (Laser and Mill > *Rubber Stamp…*): the letters are mirrored, because a stamp prints
   the other way round, the background around them is engraved away so that they stand, and a
