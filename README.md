@@ -1156,6 +1156,11 @@ gets for free.
 - **Names from a list**: paste a list of names - one per line - and get one tag per name on
   the worksheet (Laser and Mill > *Names from a List…*): the same outline for each, a
   rounded rectangle, an ellipse or a selected closed shape, with the name fitted inside it
+- **Layered sign**: Laser and Mill > *Layered Sign…* turns a line of text (or a selected
+  shape) into a sign of 2 to 5 stacked plates: the top plate the letters, every plate under
+  it the outline of the plate above grown by a step - a halo in another colour of plywood or
+  acrylic - and the bottom plate a backing (the last halo, a rounded rectangle or an ellipse
+  around everything), with alignment holes so the plates glue up in register
 - **Spirograph pattern**: Laser and Mill > *Spirograph Pattern…* engraves a rosette from a
   wheel rolling inside a ring or around it (hypotrochoid or epitrochoid, with the teeth of
   both, the distance of the pen and up to twelve turned copies that lie between each

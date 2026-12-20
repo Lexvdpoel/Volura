@@ -1167,6 +1167,43 @@ class Settings:
         self.name_list_hole = max(0.0, min(10.0, self.name_list_hole))
         self.name_list_family = str(self.q.value("name_list_family", "") or "")
         self.name_list_bold = bool(self.q.value("name_list_bold", False))
+        self.lsign_text = str(self.q.value("lsign_text", "Volura") or "")[:200]
+        self.lsign_family = str(self.q.value("lsign_family", "") or "")
+        self.lsign_bold = bool(self.q.value("lsign_bold", False))
+        try:
+            self.lsign_h = float(self.q.value("lsign_h", 50.0))
+        except (TypeError, ValueError):
+            self.lsign_h = 50.0
+        self.lsign_h = max(10.0, min(300.0, self.lsign_h))
+        try:
+            self.lsign_count = int(float(self.q.value("lsign_count", 3)))
+        except (TypeError, ValueError):
+            self.lsign_count = 3
+        self.lsign_count = max(2, min(5, self.lsign_count))
+        try:
+            self.lsign_step = float(self.q.value("lsign_step", 4.0))
+        except (TypeError, ValueError):
+            self.lsign_step = 4.0
+        self.lsign_step = max(1.0, min(30.0, self.lsign_step))
+        self.lsign_backing = str(self.q.value("lsign_backing", "rounded"))
+        self.lsign_backing = self.lsign_backing if self.lsign_backing in ("halo", "rounded",
+                                                                         "ellipse") else "rounded"
+        try:
+            self.lsign_margin = float(self.q.value("lsign_margin", 8.0))
+        except (TypeError, ValueError):
+            self.lsign_margin = 8.0
+        self.lsign_margin = max(0.0, min(100.0, self.lsign_margin))
+        try:
+            self.lsign_radius = float(self.q.value("lsign_radius", 6.0))
+        except (TypeError, ValueError):
+            self.lsign_radius = 6.0
+        self.lsign_radius = max(0.0, min(150.0, self.lsign_radius))
+        self.lsign_pins = bool(self.q.value("lsign_pins", True))
+        try:
+            self.lsign_pin_d = float(self.q.value("lsign_pin_d", 3.0))
+        except (TypeError, ValueError):
+            self.lsign_pin_d = 3.0
+        self.lsign_pin_d = max(0.5, min(10.0, self.lsign_pin_d))
         try:
             self.gear_teeth = int(float(self.q.value("gear_teeth", 20)))
         except (TypeError, ValueError):
@@ -3195,6 +3232,17 @@ class Settings:
         self.q.setValue("name_list_hole", self.name_list_hole)
         self.q.setValue("name_list_family", self.name_list_family)
         self.q.setValue("name_list_bold", self.name_list_bold)
+        self.q.setValue("lsign_text", self.lsign_text)
+        self.q.setValue("lsign_family", self.lsign_family)
+        self.q.setValue("lsign_bold", self.lsign_bold)
+        self.q.setValue("lsign_h", self.lsign_h)
+        self.q.setValue("lsign_count", self.lsign_count)
+        self.q.setValue("lsign_step", self.lsign_step)
+        self.q.setValue("lsign_backing", self.lsign_backing)
+        self.q.setValue("lsign_margin", self.lsign_margin)
+        self.q.setValue("lsign_radius", self.lsign_radius)
+        self.q.setValue("lsign_pins", self.lsign_pins)
+        self.q.setValue("lsign_pin_d", self.lsign_pin_d)
         self.q.setValue("gear_teeth", self.gear_teeth)
         self.q.setValue("gear_module", self.gear_module)
         self.q.setValue("gear_angle", self.gear_angle)
@@ -4896,6 +4944,15 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                                 "worksheet - place cards, name tags, key rings, drawer labels - "
                                 "with the name fitted inside a rounded rectangle, an ellipse or "
                                 "a selected shape and the tags laid out in a grid over the sheet"))
+        # ---- layered sign
+        self.a_layered_sign = A(tr("Layered Sign…"),
+                                lambda checked=False: self.layered_sign_dialog(), None,
+                                "text", False,
+                                tr("A sign of 2 to 5 stacked plates for the laser: the top plate "
+                                   "the letters, every plate under it the outline of the plate "
+                                   "above grown by a step - a halo in another colour - and a "
+                                   "backing around everything, with alignment holes so the "
+                                   "plates glue up in register"))
         # ---- bearing block
         self.a_bearing_block = A(tr("Bearing Block…"),
                                  lambda checked=False: self.bearing_block_dialog(), None,
@@ -5577,7 +5634,7 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
         self.fill(m, (self.a_sheet_plaat, self.a_sheet_nest, None,
                       self.a_fit_test, self.a_jigsaw, self.a_fold_box, self.a_topo_map,
                       self.a_slice_stack,
-                      self.a_sliceform, self.a_name_list,
+                      self.a_sliceform, self.a_name_list, self.a_layered_sign,
                       self.a_clock_face, self.a_game_board, self.a_kumiko, self.a_maze,
                       self.a_material_test, self.a_spiro, self.a_polygon_box, None,
                       self.a_holding_tabs, self.a_flatpack, self.a_split_tiles, self.a_stencil,

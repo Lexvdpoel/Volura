@@ -26,8 +26,8 @@ from PySide6.QtWidgets import QDialog
 from . import (background, bed_photo, boxgen, cam, cabinet, clock_face, collisions, dxf,
                edge_lit, errors, flatpack, fold_box, fonts, game_board, gcode, gcode_mill,
                gears, inlay,
-               jigsaw, kumiko, linking, material_test, maze, name_list, nesting, ops,
-               pen_plot, photo_trace, polygon_box,
+               jigsaw, kumiko, layered_sign, linking, material_test, maze, name_list,
+               nesting, ops, pen_plot, photo_trace, polygon_box,
                print_cut, rotary, sheet3d,
                sheet_image, sheettools, slice_stack, sliceform, speaker_bandpass,
                speaker_bandpass_cab,
@@ -46,6 +46,7 @@ from .sheet_dialogs import (AlignMarksDialog, AutoArrangeDialog, BoxJointDialog,
                             FitTestDialog, FlatPackJointDialog, FoldBoxDialog, GameBoardDialog,
                             GCODE_S_MAX_DEFAULT,
                             HoldingTabsDialog, InlayDialog, JigsawDialog, KumikoDialog,
+                            LayeredSignDialog,
                             LivingHingeDialog, MaterialTestDialog, MazeDialog, NameListDialog,
                             PrintCutMarksDialog, PolygonBoxDialog,
                             RoundCornersDialog, RubberStampDialog, SheetExportDialog,
@@ -53,7 +54,7 @@ from .sheet_dialogs import (AlignMarksDialog, AutoArrangeDialog, BoxJointDialog,
                             StencilDialog,
                             TilingDialog,
                             TopoMapDialog,
-                            VectorExportDialog, VentPatternDialog, spiro_pattern)
+                            VectorExportDialog, VentPatternDialog, sign_loops, spiro_pattern)
 from .sheettools import joined_paths
 from .tools import format_length
 from .vector2d import (SHEET_SPACING, Drawing, LASER_OPS, MILL_OPS, OP_LABELS, VPath,
@@ -1876,6 +1877,76 @@ class SheetMixin:
                               "{n} name tags on the worksheet, laid out over {s} sheets.",
                               sheets)
                           .format(n=n, s=sheets))
+        return added
+
+    # ------------------------------------------------------------ layered sign
+    def layered_sign_dialog(self):
+        """Laser and Mill > Layered Sign…: a sign of 2 to 5 stacked plates."""
+        shapes = [p for p in self.sheet_view.selected_paths() if p.closed and len(p.pts) >= 3]
+        dlg = LayeredSignDialog(self, shapes)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        self.settings.lsign_text = str(options["text"])[:200]
+        self.settings.lsign_family = str(options["family"])
+        self.settings.lsign_bold = bool(options["bold"])
+        self.settings.lsign_h = float(options["h"])
+        self.settings.lsign_count = int(options["count"])
+        self.settings.lsign_step = float(options["step"])
+        self.settings.lsign_backing = str(options["backing"])
+        self.settings.lsign_margin = float(options["margin"])
+        self.settings.lsign_radius = float(options["radius"])
+        self.settings.lsign_pins = bool(options["pins"])
+        self.settings.lsign_pin_d = float(options["pin_d"])
+        self.settings.save()
+        made = self.make_layered_sign(options)
+        self.setFocus()
+        return made
+
+    def make_layered_sign(self, options):
+        """The layered sign on the worksheet: one undo step.
+
+        Every plate - the letters, the halos, the backing and their alignment holes -
+        goes on the cut layer, laid out side by side in the free place to the right of
+        the drawing, the way the name tags are; the drawing itself stays as it is.
+        """
+        self.set_mode("2d")
+        sheet = self.doc.sheet
+        try:
+            made = layered_sign.sign_job(sign_loops(options or {}),
+                                         count=int(options.get("count", 3)),
+                                         step=float(options.get("step", 4.0)),
+                                         backing=str(options.get("backing", "rounded")),
+                                         margin=float(options.get("margin", 8.0)),
+                                         radius=float(options.get("radius", 6.0)),
+                                         pins=bool(options.get("pins", True)),
+                                         pin_d=float(options.get("pin_d", 3.0)),
+                                         gap=layered_sign.GAP)
+        except ValueError as e:                 # no artwork or a dial out of range: say so
+            self.hint.setText(str(e))
+            return None
+        b = sheet.bounds()
+        dx = float(b[2]) + max(0.0, float(sheet.sheet_gap or 0.0)) if b is not None else 0.0
+        dy = float(b[1]) if b is not None else 0.0
+        cut = sheet.default_layer("cut") or default_layer_names("cut")[0]
+        drawing = Drawing()
+        drawing.ensure_layer(cut, "#ff0000", "cut")
+        shift = np.array([dx, dy], dtype=float)
+        for plate in made["plates"]:
+            for loop in list(plate["loops"]) + list(plate["pins"]):
+                drawing.add_path(np.asarray(loop, dtype=float) + shift, closed=True, layer=cut,
+                                 filled=True, src=1)
+        self.doc.checkpoint()
+        added = sheet.merge(drawing)
+        self.doc.notify()
+        self.sheet_view.set_selection(added)
+        self.sheet_view.zoom_extents()
+        self.sheet_view._refresh_outside(announce=False)
+        w, h = made["size"]
+        self.hint.setText(tr("{n} plates, {w} x {h} mm on the worksheet")
+                          .format(n=len(made["plates"]), w=f"{round(w, 1):g}",
+                                  h=f"{round(h, 1):g}"))
         return added
 
     # ------------------------------------------------------------ clock face

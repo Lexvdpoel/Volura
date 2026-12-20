@@ -360,13 +360,14 @@ def test_the_kind_of_the_dialog_comes_from_the_settings(win):
 def test_the_material_test_follows_the_clock_face_in_the_laser_menu(win):
     labels = menu_labels(win, "Laser and Mill")
     # the jigsaw, the folding box or card, the topographic map, the slice command, the names
-    # from a list, the clock face, then the test
+    # from a list, the layered sign, the clock face, then the test
     assert labels.index("Folding Box or Card") == labels.index("Jigsaw Puzzle") + 1
     assert labels.index("Topographic Map") == labels.index("Folding Box or Card") + 1
     assert labels.index("Slice Model into Layers") == labels.index("Topographic Map") + 1
     assert labels.index("Interlocking Slices") == labels.index("Slice Model into Layers") + 1
     assert labels.index("Names from a List") == labels.index("Interlocking Slices") + 1
-    assert labels.index("Clock Face") == labels.index("Names from a List") + 1
+    assert labels.index("Layered Sign") == labels.index("Names from a List") + 1
+    assert labels.index("Clock Face") == labels.index("Layered Sign") + 1
     # the game board, the kumiko pattern and the maze stand between the clock face and the test
     assert labels.index("Kumiko Pattern") == labels.index("Clock Face") + 2
     assert labels.index("Maze") == labels.index("Kumiko Pattern") + 1

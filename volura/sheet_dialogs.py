@@ -25,8 +25,9 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
 
 from . import (boxgen, cabinet, clock_face, edge_lit, flatpack, fold_box, fonts, game_board,
                inlay, jigsaw,
-               kumiko, material_test, maze, name_list, nesting, ops, pen_plot,
-               polygon_box, print_cut, rotary, slice_stack, sliceform, spiro, stamp,
+               kumiko, layered_sign, material_test, maze, name_list, nesting, ops,
+               pen_plot, polygon_box, print_cut, rotary, slice_stack, sliceform, spiro,
+               stamp,
                stencil, theme, tiling, topo_map, vector_export)
 from .i18n import tr, trn
 from .panels import note, swatch
@@ -3024,6 +3025,231 @@ class NameListDialog(QDialog):
                                    radius=o["radius"], margin=o["margin"], hole_d=o["hole_d"],
                                    family=o["family"] or None, bold=o["bold"],
                                    custom=o["custom"], area=self._area())
+
+
+def sign_loops(options) -> list:
+    """The artwork of a layered sign: the selected shapes, or the text in its font."""
+    if options.get("use_shape") and options.get("custom"):
+        return [np.asarray(q, dtype=float) for q in options["custom"]]
+    return fonts.text_loops(str(options.get("text") or ""), options.get("family") or None,
+                            float(options.get("h", 50.0)), bool(options.get("bold")))
+
+
+class LayeredSignPreview(QWidget):
+    """The stacked sign as it will be, for the "Layered Sign…" dialog.
+
+    Every plate of the stack filled: the backing the lightest, the top the darkest, so
+    the halos show as borders of the colour of the plate below the letters, and the
+    counters of the letters show the plate below through them.
+    """
+
+    MARGIN = 10
+    LIGHT = np.array([238.0, 226.0, 202.0])     # the backing: light plywood
+    DARK = np.array([72.0, 52.0, 34.0])         # the top plate: dark plywood
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.stack = None
+        self.setMinimumSize(240, 200)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+    def set_stack(self, stack):
+        """What to draw: the `stack` of `layered_sign.sign_job`, or None."""
+        self.stack = stack
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor("#ffffff"))
+        box = self.rect().adjusted(self.MARGIN, self.MARGIN, -self.MARGIN, -self.MARGIN)
+        p.setPen(QPen(QColor("#c8c8c8")))
+        p.drawRect(box)
+        stack = self.stack
+        if not stack or box.width() <= 0 or box.height() <= 0:
+            p.setPen(QColor("#808080"))
+            p.drawText(box, Qt.AlignCenter, tr("no cut lines"))
+            return
+        pts = np.vstack([np.asarray(q, dtype=float) for plate in stack for q in plate["loops"]])
+        lo, hi = pts.min(axis=0), pts.max(axis=0)
+        w = max(float(hi[0] - lo[0]), 1e-6)
+        h = max(float(hi[1] - lo[1]), 1e-6)
+        scale = min(box.width() / w, box.height() / h)
+        ox = box.x() + 0.5 * (box.width() - w * scale)
+        oy = box.bottom() - 0.5 * (box.height() - h * scale)
+
+        def point(xy):
+            return QPointF(ox + (float(xy[0]) - float(lo[0])) * scale,
+                           oy - (float(xy[1]) - float(lo[1])) * scale)
+
+        steps = max(1, len(stack) - 1)
+        for i, plate in reversed(list(enumerate(stack))):
+            shade = self.DARK + (self.LIGHT - self.DARK) * (i / steps)
+            colour = QColor(int(shade[0]), int(shade[1]), int(shade[2]))
+            p.setPen(QPen(colour.darker(130)))
+            p.setBrush(colour)
+            path = QPainterPath()
+            path.setFillRule(Qt.OddEvenFill)
+            for q in plate["loops"]:
+                q = np.asarray(q, dtype=float)
+                if len(q) < 3:
+                    continue
+                path.moveTo(point(q[0]))
+                for xy in q[1:]:
+                    path.lineTo(point(xy))
+                path.closeSubpath()
+            p.drawPath(path)
+
+
+class LayeredSignDialog(QDialog):
+    """The "Layered Sign…" dialog: a sign of 2 to 5 stacked plates for the laser.
+
+    The text - or the shape you selected - is the top plate; every plate under it is
+    its outline grown by a step, a halo in another colour of plywood or acrylic, and
+    the bottom plate is the backing: the last halo, a rounded rectangle or an ellipse
+    around everything. Two alignment holes hold the plates in register while the glue
+    sets. The preview shows the stack as it will be and the line under it what came
+    out of it, or why there is none; the dialog starts where the user left the numbers
+    (Settings) and remembers the new ones.
+    """
+
+    BACKINGS = ((tr("Halo"), "halo"), (tr("Rounded Rectangle"), "rounded"),
+                (tr("Ellipse"), "ellipse"))
+
+    def __init__(self, win, shapes=None):
+        super().__init__(win)
+        s = win.settings
+        self.shapes = [np.asarray(p.pts, dtype=float) for p in (shapes or ())
+                       if p.closed and len(p.pts) >= 3]
+        self.setWindowTitle(tr("Layered Sign"))
+        lay = QFormLayout(self)
+
+        def spin(lo, hi, value, step=1.0):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(1)
+            sp.setSingleStep(step)
+            sp.setSuffix(" mm")
+            sp.setValue(float(value))
+            sp.valueChanged.connect(self.refresh)
+            return sp
+
+        self.text = QLineEdit(str(s.lsign_text or "Volura"))
+        self.text.setToolTip(tr("The text of the sign"))
+        self.text.textChanged.connect(self.refresh)
+        self.family = QFontComboBox()
+        self.family.setCurrentFont(QFont(s.lsign_family or fonts.default_family()))
+        self.family.setToolTip(tr("The font of the letters"))
+        self.family.currentFontChanged.connect(self.refresh)
+        self.bold = QCheckBox(tr("Bold"))
+        self.bold.setChecked(bool(s.lsign_bold))
+        self.bold.setToolTip(tr("Thicker strokes, which read from further away"))
+        self.bold.toggled.connect(self.refresh)
+        self.height = spin(10.0, 300.0, s.lsign_h)
+        self.height.setToolTip(tr("The height of the letters"))
+        self.use_shape = QCheckBox(tr("Use the selected shape"))
+        self.use_shape.setEnabled(bool(self.shapes))
+        self.use_shape.setToolTip(tr("The top plate is the selected shape instead of the text"))
+        self.use_shape.toggled.connect(self.refresh)
+        self.count = QSpinBox()
+        self.count.setRange(layered_sign.MIN_PLATES, layered_sign.MAX_PLATES)
+        self.count.setValue(int(s.lsign_count))
+        self.count.setToolTip(tr("How many plates the sign has: the top, the halos and the backing"))
+        self.count.valueChanged.connect(self.refresh)
+        self.step = spin(layered_sign.STEP_MIN, layered_sign.STEP_MAX, s.lsign_step)
+        self.step.setToolTip(tr("How much wider every plate is than the plate above it"))
+        self.backing = QComboBox()
+        for label, key in self.BACKINGS:
+            self.backing.addItem(label, key)
+        self.backing.setCurrentIndex(max(0, self.backing.findData(str(s.lsign_backing))))
+        self.backing.setToolTip(tr("The bottom plate: the last halo, a rounded rectangle or "
+                                   "an ellipse around everything"))
+        self.backing.currentIndexChanged.connect(self.refresh)
+        self.margin = spin(0.0, 100.0, s.lsign_margin, 0.5)
+        self.margin.setToolTip(tr("The band of the backing around the plate above it"))
+        self.radius = spin(0.0, 150.0, s.lsign_radius, 0.5)
+        self.radius.setToolTip(tr("The rounding of the corners of the backing"))
+        self.pins = QCheckBox(tr("Alignment holes"))
+        self.pins.setChecked(bool(s.lsign_pins))
+        self.pins.setToolTip(tr("Two holes through the plates below the top, for a toothpick "
+                                "or a dowel to line them up with"))
+        self.pins.toggled.connect(self.refresh)
+        self.pin_d = spin(0.5, 10.0, s.lsign_pin_d, 0.5)
+        self.pin_d.setToolTip(tr("The diameter of the alignment holes"))
+        self.preview = LayeredSignPreview()
+        self.info = QLabel()
+        self.info.setWordWrap(True)
+        lay.addRow(tr("Text"), self.text)
+        lay.addRow(tr("Font"), self.family)
+        lay.addRow("", self.bold)
+        lay.addRow(tr("Letter height"), self.height)
+        lay.addRow("", self.use_shape)
+        lay.addRow(tr("Plates"), self.count)
+        lay.addRow(tr("Step"), self.step)
+        lay.addRow(tr("Backing"), self.backing)
+        lay.addRow(tr("Margin"), self.margin)
+        lay.addRow(tr("Corner radius"), self.radius)
+        lay.addRow("", self.pins)
+        lay.addRow(tr("Hole diameter"), self.pin_d)
+        lay.addRow(tr("Preview"), self.preview)
+        lay.addRow(self.info)
+        self.bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        self.bb.accepted.connect(self.accept)
+        self.bb.rejected.connect(self.reject)
+        lay.addRow(self.bb)
+        self.ok = self.bb.button(QDialogButtonBox.Ok)
+        self.refresh()
+
+    def options(self) -> dict:
+        return {"text": self.text.text(),
+                "family": self.family.currentFont().family(),
+                "bold": bool(self.bold.isChecked()),
+                "h": round(self.height.value(), 3),
+                "use_shape": bool(self.use_shape.isChecked() and self.shapes),
+                "custom": [np.asarray(q, dtype=float).copy() for q in self.shapes],
+                "count": int(self.count.value()),
+                "step": round(self.step.value(), 3),
+                "backing": str(self.backing.currentData()),
+                "margin": round(self.margin.value(), 3),
+                "radius": round(self.radius.value(), 3),
+                "pins": bool(self.pins.isChecked()),
+                "pin_d": round(self.pin_d.value(), 3)}
+
+    def _made(self):
+        """The sign of the current settings, or the ValueError that says why there is none."""
+        o = self.options()
+        return layered_sign.sign_job(sign_loops(o), count=o["count"], step=o["step"],
+                                     backing=o["backing"], margin=o["margin"],
+                                     radius=o["radius"], pins=o["pins"], pin_d=o["pin_d"],
+                                     gap=layered_sign.GAP)
+
+    def refresh(self, *_):
+        """The preview and the line under the dials: what the sign comes out at."""
+        shape = self.use_shape.isChecked()
+        for dial in (self.text, self.family, self.bold, self.height):
+            dial.setEnabled(not shape)
+        halo = self.backing.currentData() == "halo"
+        self.margin.setEnabled(not halo)
+        self.radius.setEnabled(not halo)
+        try:
+            made = self._made()
+        except ValueError as e:                 # no artwork or a dial out of range: say so
+            self.preview.set_stack(None)
+            self.info.setStyleSheet(f"color: {theme.color('invalid')};")
+            self.info.setText(str(e))
+            self.ok.setEnabled(False)
+            return
+        self.preview.set_stack(made["stack"])
+        self.info.setStyleSheet("")
+        n, (w, h) = len(made["plates"]), made["size"]
+        self.info.setText(tr("{n} plates, {w} x {h} mm").format(n=n, w=_mm1(w), h=_mm1(h)))
+        for k, plate in enumerate(made["plates"]):
+            if k and plate["pieces"] > 1:       # a halo that fell apart: a hint, not a block
+                self.info.setStyleSheet(f"color: {theme.color('warn')};")
+                self.info.setText(tr("Plate {k} falls apart into {n} pieces: make the step "
+                                     "bigger.").format(k=k + 1, n=plate["pieces"]))
+                break
+        self.ok.setEnabled(True)
 
 
 class ClockFacePreview(QWidget):
