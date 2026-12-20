@@ -167,11 +167,12 @@ def test_a_card_in_half_folds_over_one_line():
     assert polygon_area(made["cut"][0]) > 0.0
 
 
-def test_the_middle_panel_of_a_card_in_three_is_narrower():
+def test_the_panel_that_folds_in_first_of_a_card_in_three_is_narrower():
+    # a letter fold: the last panel folds in under the first one, the middle is the back
     made = fold_box.card(150.0, 100.0, folds="tri")
     assert made["size"][0] == pytest.approx(3 * 150.0 - fold_box.TRI_INNER)
-    assert panels_of(made, made["score"]) == pytest.approx([150.0, 150.0 - fold_box.TRI_INNER,
-                                                            150.0])
+    assert panels_of(made, made["score"]) == pytest.approx([150.0, 150.0,
+                                                            150.0 - fold_box.TRI_INNER])
 
 
 def test_a_gatefold_has_two_outer_panels_of_half_the_width():
@@ -419,3 +420,16 @@ def test_the_preview_draws_the_layout(win):
 
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-q"]))
+
+def test_the_dialog_shows_only_the_rows_of_the_chosen_kind(win):
+    dlg = FoldBoxDialog(win)
+    dlg.show()
+    dlg.kind.setCurrentIndex(dlg.kind.findData("box"))
+    QApplication.processEvents()
+    assert not dlg.form.labelForField(dlg.card_w).isVisible(), "no card label next to the box"
+    assert dlg.form.labelForField(dlg.length).isVisible()
+    dlg.kind.setCurrentIndex(dlg.kind.findData("card"))
+    QApplication.processEvents()
+    assert dlg.form.labelForField(dlg.card_w).isVisible()
+    assert not dlg.form.labelForField(dlg.length).isVisible(), "no box label next to the card"
+    dlg.reject()

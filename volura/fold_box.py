@@ -38,7 +38,7 @@ TUCK_MAX = 20.0
 LOCK_SLIT = 2.0
 #: mm, how far the lock slits stand from the ends of the fold they belong to
 LOCK_SLIT_INSET = 1.0
-#: mm, the middle panel of a tri-fold card is this much narrower than the outer two
+#: mm, the panel of a tri-fold card that folds in first is this much narrower than the others
 TRI_INNER = 2.0
 #: degrees, the taper of the glue flap at both of its ends
 GLUE_TAPER = 15.0
@@ -174,8 +174,8 @@ def card(w, h, folds="half", orientation="landscape") -> dict:
     """The flat layout of a folded card of the finished size w x h mm.
 
     A card in half is two panels with one score line between them; a card in three has
-    two score lines and a middle panel `TRI_INNER` mm narrower, so it folds inside the
-    outer two; a gatefold has two outer panels of half the width folding to the middle.
+    two score lines and a last panel `TRI_INNER` mm narrower, so it folds in first under
+    the first one (a letter fold); a gatefold has two outer panels of half the width folding to the middle.
     In landscape the folds run vertically and the panels stand side by side, in portrait
     horizontally and stacked.
     """
@@ -189,7 +189,9 @@ def card(w, h, folds="half", orientation="landscape") -> dict:
     if folds == "half":
         panels = [w, w]
     elif folds == "tri":
-        panels = [w, w - TRI_INNER, w]
+        # a letter fold: the last panel folds in first, under the first one, so it is the
+        # narrower one; the middle panel is the back of the folded card
+        panels = [w, w, w - TRI_INNER]
     else:
         panels = [0.5 * w, w, 0.5 * w]
     if orientation == "landscape":
@@ -197,7 +199,7 @@ def card(w, h, folds="half", orientation="landscape") -> dict:
     else:
         across = [h] * len(panels)         # they stand on each other
         if folds == "tri":
-            across[1] -= TRI_INNER         # the middle one folds inside the outer two
+            across[2] -= TRI_INNER         # the last one folds inside, under the first
     if min(across) <= 0.0:
         raise ValueError(tr("The card is too narrow for a panel that folds inside it."))
 

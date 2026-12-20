@@ -1956,6 +1956,7 @@ class FoldBoxDialog(QDialog):
                            self.dust]
         self.card_fields = [self.card_w, self.card_h, self.folds, self.orient]
 
+        self.form = lay
         lay.addRow(tr("Type"), self.kind)
         lay.addRow(tr("Inner length"), self.length)
         lay.addRow(tr("Inner width"), self.width)
@@ -2008,10 +2009,11 @@ class FoldBoxDialog(QDialog):
     def refresh(self, *_):
         """The fields of the kind that is chosen, the preview and the line under it."""
         box = str(self.kind.currentData()) == "box"
+        # the whole row - label and field - so no label of the other kind is left behind
         for w in self.box_fields:
-            w.setVisible(box)
+            self.form.setRowVisible(w, box)
         for w in self.card_fields:
-            w.setVisible(not box)
+            self.form.setRowVisible(w, not box)
         perf = str(self.lines.currentData()) == "perf"
         self.dash.setEnabled(perf)
         self.gap.setEnabled(perf)
