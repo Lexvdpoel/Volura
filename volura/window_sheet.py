@@ -23,8 +23,8 @@ from PySide6.QtGui import (QBrush, QColor, QPainter, QPainterPath, QPageLayout, 
                            QPdfWriter, QPen, QPolygonF)
 from PySide6.QtWidgets import QDialog
 
-from . import (background, bed_photo, boxgen, cam, cabinet, clock_face, collisions, dxf,
-               edge_lit, errors, flatpack, fold_box, fonts, game_board, gcode, gcode_mill,
+from . import (background, bed_photo, birdhouse, boxgen, cam, cabinet, clock_face, collisions,
+               dxf, edge_lit, errors, flatpack, fold_box, fonts, game_board, gcode, gcode_mill,
                gears, inlay,
                jigsaw, kumiko, layered_sign, linking, material_test, maze, name_list,
                nesting, ops, ornament, pen_plot, photo_trace, polygon_box,
@@ -41,7 +41,8 @@ from .icons import icon
 from .model import ROOT
 from .panels import swatch
 from .part_dialogs import SpurGearDialog
-from .sheet_dialogs import (AlignMarksDialog, AutoArrangeDialog, BoxJointDialog, CabinetDialog,
+from .sheet_dialogs import (AlignMarksDialog, AutoArrangeDialog, BirdhouseDialog, BoxJointDialog,
+                            CabinetDialog,
                             ClockFaceDialog, DogboneCornersDialog, EdgeLitDialog,
                             FitTestDialog, FlatPackJointDialog, FoldBoxDialog, GameBoardDialog,
                             GCODE_S_MAX_DEFAULT,
@@ -507,6 +508,117 @@ class SheetMixin:
         self.doc.notify()
         self.view.zoom_extents()
         self.hint.setText(tr("{n} panels of the box placed in the model ({w:g} × {d:g} × {h:g} mm)")
+                          .format(n=len(groups), w=W, d=D, h=H))
+        return groups
+
+    # ------------------------------------------------------------ birdhouse
+    def birdhouse_dialog(self):
+        """Laser and Mill > Birdhouse…: the flat parts of a nesting box on the worksheet
+        or the assembled house in the model."""
+        dlg = BirdhouseDialog(self)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        self.settings.birdhouse_bird = str(options["bird"])
+        self.settings.birdhouse_t = float(options["t"])
+        self.settings.birdhouse_hole = float(options["hole"])
+        self.settings.birdhouse_floor_w = float(options["floor_w"])
+        self.settings.birdhouse_floor_d = float(options["floor_d"])
+        self.settings.birdhouse_overhang = float(options["overhang"])
+        self.settings.birdhouse_slope = float(options["slope"])
+        self.settings.birdhouse_drain = bool(options["drain"])
+        self.settings.birdhouse_marks = bool(options["marks"])
+        self.settings.save()
+        if options["mode"] == BirdhouseDialog.MODEL:
+            made = self.make_birdhouse_model(options)
+        else:
+            made = self.make_birdhouse_sheet(options)
+        self.setFocus()
+        return made
+
+    def birdhouse_spec_from(self, options):
+        """The keyword arguments of `birdhouse.parts` from an options dict as the dialog
+        gave it: the hole and the floor only matter for Custom, the birds have their own."""
+        o = dict(options or {})
+        bird = str(o.get("bird", birdhouse.DEFAULT_BIRD))
+        custom = bird == "custom"
+        return {"bird": bird,
+                "t": float(o.get("t", birdhouse.DEFAULT_THICKNESS)),
+                "hole": float(o.get("hole", birdhouse.CUSTOM_HOLE)) if custom else None,
+                "floor": (float(o.get("floor_w", birdhouse.CUSTOM_FLOOR[0])),
+                          float(o.get("floor_d", birdhouse.CUSTOM_FLOOR[1]))) if custom else None,
+                "roof_overhang": float(o.get("overhang", birdhouse.DEFAULT_ROOF_OVERHANG)),
+                "slope": float(o.get("slope", birdhouse.DEFAULT_ROOF_SLOPE)),
+                "drain": bool(o.get("drain", True))}
+
+    def make_birdhouse_sheet(self, options):
+        """"On Worksheet": the flat parts on the cut layer and the pilot marks on the
+        engrave layer, in the free place to the right of the drawing.
+
+        One undo step, the same as the box: the parts go on in the same step and come
+        back together when it is undone. Without the marks the engrave layer gets
+        nothing.
+        """
+        self.set_mode("2d")
+        sheet = self.doc.sheet
+        try:
+            made = birdhouse.parts(**self.birdhouse_spec_from(options))
+        except Exception as e:                      # the generator must never crash
+            return self._box_failure(e, "the birdhouse", tr("The birdhouse failed: {error}"))
+        b = sheet.bounds()
+        dx = float(b[2]) + max(0.0, float(sheet.sheet_gap or 0.0)) if b is not None else 0.0
+        dy = float(b[1]) if b is not None else 0.0
+        off = np.array([dx, dy])
+        cut = sheet.default_layer("cut") or default_layer_names("cut")[0]
+        engrave = sheet.default_layer("engrave") or default_layer_names("engrave")[0]
+        marks = bool(options.get("marks", True))
+        drawing = Drawing()
+        drawing.ensure_layer(cut, "#ff0000", "cut")
+        if marks:
+            drawing.ensure_layer(engrave, "#0000ff", "engrave")
+        for part in made["cut"]:
+            drawing.add_path(np.asarray(part["loop"], dtype=float) + off, closed=True,
+                             layer=cut, filled=True, src=int(part["panel"]) + 1)
+        if marks:
+            for part in made["marks"]:
+                drawing.add_path(np.asarray(part["loop"], dtype=float) + off, closed=True,
+                                 layer=engrave, filled=True, src=int(part["panel"]) + 1)
+        self.doc.checkpoint()
+        added = sheet.merge(drawing)
+        self.doc.notify()
+        self.sheet_view.set_selection(added)
+        self.sheet_view.zoom_extents()
+        self.sheet_view._refresh_outside(announce=False)
+        W, D, H = made["size"]
+        self.hint.setText(tr("{n} parts of the birdhouse on the worksheet ({w:g} × {d:g} × {h:g} mm)")
+                          .format(n=len(made["panels"]), w=W, d=D, h=H))
+        return added
+
+    def make_birdhouse_model(self, options):
+        """"In the model": the assembled house, every panel as its own group, the way
+        `make_box_model` places the panels of the box."""
+        self.set_mode("3d")
+        try:
+            made = birdhouse.parts(**self.birdhouse_spec_from(options))
+            panels = made["panels"]
+            solids = boxgen.panels_to_manifolds(panels)
+        except Exception as e:                      # the generator must never crash
+            return self._box_failure(e, "the birdhouse", tr("The birdhouse failed: {error}"))
+        W, D, H = made["size"]
+        bx, by, _bz = self.settings.bed_size
+        shift = (bx / 2.0 - W / 2.0, by / 2.0 - D / 2.0, 0.0)
+        self.doc.checkpoint()
+        groups = []
+        for p, man in zip(panels, solids):
+            g = ops.group_from_manifold(self.doc, man.translate(shift),
+                                        self.settings.current_color,
+                                        tr("Birdhouse - {name}").format(name=p.name))
+            groups.append(g)
+        self.doc.set_selection([("g", g.id, g.id) for g in groups])
+        self.doc.notify()
+        self.view.zoom_extents()
+        self.hint.setText(tr("{n} panels of the birdhouse placed in the model ({w:g} × {d:g} × {h:g} mm)")
                           .format(n=len(groups), w=W, d=D, h=H))
         return groups
 

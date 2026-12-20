@@ -23,8 +23,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
                                QPushButton, QRadioButton, QSizePolicy, QSpinBox, QTableWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
-from . import (boxgen, cabinet, clock_face, edge_lit, flatpack, fold_box, fonts, game_board,
-               inlay, jigsaw,
+from . import (birdhouse, boxgen, cabinet, clock_face, edge_lit, flatpack, fold_box, fonts,
+               game_board, inlay, jigsaw,
                kumiko, layered_sign, material_test, maze, name_list, nesting, ops,
                ornament, pen_plot, polygon_box, print_cut, rotary, slice_stack, sliceform, spiro,
                stamp,
@@ -1019,6 +1019,224 @@ class BoxJointDialog(QDialog):
                 "kerf": round(self.kerf.value(), 6), "lid": str(self.lid.currentData()),
                 "pin_d": round(self.pin.value(), 6),
                 "labels": self.labels.isChecked(), "mode": self.mode}
+
+
+class BirdhousePreview(QWidget):
+    """The flat parts of the birdhouse as they will be cut, for the "Birdhouse…" dialog.
+
+    The cut outlines in red and the pilot-hole marks in blue, the way the layers of the
+    worksheet show them; the parts sit in the row they were laid out in, with the holes
+    of each panel inside its outline.
+    """
+
+    MARGIN = 12
+    SIDE = 250
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.cut = []
+        self.marks = []
+        self.setFixedSize(self.SIDE, self.SIDE)
+
+    def set_parts(self, cut, marks):
+        """What to draw: the cut loops and the mark loops of `birdhouse.parts`, or none."""
+        self.cut = list(cut or ())
+        self.marks = list(marks or ())
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor("#ffffff"))
+        box = self.rect().adjusted(self.MARGIN, self.MARGIN, -self.MARGIN, -self.MARGIN)
+        p.setPen(QPen(QColor("#c8c8c8")))
+        p.drawRect(box)
+        allp = [np.asarray(q, dtype=float) for q in list(self.cut) + list(self.marks)]
+        if not allp or box.width() <= 0 or box.height() <= 0:
+            p.setPen(QColor("#808080"))
+            p.drawText(box, Qt.AlignCenter, tr("no parts yet"))
+            return
+        pts = np.vstack(allp)
+        lo, hi = pts.min(axis=0), pts.max(axis=0)
+        w = max(float(hi[0] - lo[0]), 1e-6)
+        h = max(float(hi[1] - lo[1]), 1e-6)
+        scale = min(box.width() / w, box.height() / h)
+        ox = box.x() + 0.5 * (box.width() - w * scale)
+        oy = box.bottom() - 0.5 * (box.height() - h * scale)
+
+        def point(xy):
+            return QPointF(ox + (float(xy[0]) - float(lo[0])) * scale,
+                           oy - (float(xy[1]) - float(lo[1])) * scale)
+
+        for loops, color in ((self.cut, "#ff0000"), (self.marks, "#0000ff")):
+            p.setPen(QPen(QColor(color)))
+            for q in loops:
+                q = np.asarray(q, dtype=float)
+                if len(q) < 2:
+                    continue
+                path = QPainterPath(point(q[0]))
+                for xy in q[1:]:
+                    path.lineTo(point(xy))
+                path.closeSubpath()
+                p.drawPath(path)
+
+
+class BirdhouseDialog(QDialog):
+    """The "Birdhouse…" dialog: the bird, the board and the roof of a nesting box.
+
+    The bird decides the entrance hole and the inner floor; Custom lets you set them
+    yourself. The preview shows the flat parts as they will be cut — the outlines in
+    red, the pilot-hole marks in blue — and the line under it says how many parts there
+    are and what the entrance is, or why the sizes cannot work. "On Worksheet" puts the
+    parts on the cut layer (the marks on the engrave layer) in the free place, "In the
+    model" places the assembled house.
+    """
+
+    SHEET = "sheet"
+    MODEL = "model"
+
+    def __init__(self, win):
+        super().__init__(win)
+        self.win = win
+        self.mode = self.SHEET
+        self.setWindowTitle(tr("Birdhouse"))
+        s = win.settings
+        lay = QFormLayout(self)
+        self.form = lay
+
+        def spin(lo, hi, value, step=0.5):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(1)
+            sp.setSingleStep(step)
+            sp.setSuffix(" mm")
+            sp.setValue(float(value))
+            return sp
+
+        self.bird = QComboBox()
+        for key, (label, _hole, _floor, _height) in birdhouse.BIRDS.items():
+            self.bird.addItem(label, key)
+        self.bird.setCurrentIndex(max(0, self.bird.findData(str(s.birdhouse_bird))))
+        self.bird.setToolTip(tr("The bird the house is for; the hole and the floor follow it"))
+        self.t = spin(birdhouse.THICKNESS_MIN, birdhouse.THICKNESS_MAX, s.birdhouse_t)
+        self.t.setToolTip(tr("Board thickness: thin plywood for the laser, thicker boards "
+                             "for the mill"))
+        self.hole = spin(10.0, 100.0, s.birdhouse_hole)
+        self.hole.setToolTip(tr("The entrance hole; only for Custom, the birds have their own"))
+        self.floor_w = spin(birdhouse.FLOOR_MIN, birdhouse.FLOOR_MAX, s.birdhouse_floor_w, 5.0)
+        self.floor_w.setToolTip(tr("The width of the inner floor"))
+        self.floor_d = spin(birdhouse.FLOOR_MIN, birdhouse.FLOOR_MAX, s.birdhouse_floor_d, 5.0)
+        self.floor_d.setToolTip(tr("The depth of the inner floor"))
+        self.overhang = spin(birdhouse.ROOF_OVERHANG_MIN, birdhouse.ROOF_OVERHANG_MAX,
+                             s.birdhouse_overhang, 5.0)
+        self.overhang.setToolTip(tr("How far the roof reaches over the front"))
+        self.slope = spin(birdhouse.SLOPE_MIN, birdhouse.SLOPE_MAX, s.birdhouse_slope, 1.0)
+        self.slope.setSuffix(" °")
+        self.slope.setToolTip(tr("The degrees the roof slopes down to the front"))
+        self.drain = QCheckBox(tr("Drain holes"))
+        self.drain.setToolTip(tr("Four drain holes in the floor, so rain that gets in can run "
+                                 "off"))
+        self.drain.setChecked(bool(s.birdhouse_drain))
+        self.marks = QCheckBox(tr("Mark the pilot holes"))
+        self.marks.setToolTip(tr("Put the pilot holes for the screws or nails on the engrave "
+                                 "layer, so you can drill them or let the laser mark them"))
+        self.marks.setChecked(bool(s.birdhouse_marks))
+        self.preview = BirdhousePreview()
+        self.info = QLabel()
+        self.info.setWordWrap(True)
+        self.info.setToolTip(tr("How many parts there are and what the entrance is"))
+        self.note = QLabel(tr("Hang it 2 to 4 m high, the hole facing north-east, away from "
+                              "the afternoon sun."))
+        self.note.setWordWrap(True)
+        lay.addRow(tr("Bird"), self.bird)
+        lay.addRow(tr("Board thickness"), self.t)
+        lay.addRow(tr("Entrance hole"), self.hole)
+        lay.addRow(tr("Floor width"), self.floor_w)
+        lay.addRow(tr("Floor depth"), self.floor_d)
+        lay.addRow(tr("Roof overhang"), self.overhang)
+        lay.addRow(tr("Roof slope"), self.slope)
+        lay.addRow("", self.drain)
+        lay.addRow("", self.marks)
+        lay.addRow(tr("Preview"), self.preview)
+        lay.addRow(self.info)
+        lay.addRow(self.note)
+        bb = QDialogButtonBox(QDialogButtonBox.Cancel)
+        to_sheet = QPushButton(tr("On Worksheet"))
+        to_sheet.setToolTip(tr("Put the flat parts on the worksheet and the pilot marks on "
+                               "the engrave layer, in the free place"))
+        to_model = QPushButton(tr("In the model"))
+        to_model.setToolTip(tr("Place the assembled house in the model, the way it looks "
+                               "in the garden"))
+        bb.addButton(to_sheet, QDialogButtonBox.AcceptRole)
+        bb.addButton(to_model, QDialogButtonBox.AcceptRole)
+        bb.rejected.connect(self.reject)
+        to_sheet.clicked.connect(lambda checked=False: self._choose(self.SHEET))
+        to_model.clicked.connect(lambda checked=False: self._choose(self.MODEL))
+        lay.addRow(bb)
+        self.bb = bb
+        self.to_sheet, self.to_model = to_sheet, to_model
+        self.bird.currentIndexChanged.connect(self._bird_changed)
+        for sp in (self.t, self.hole, self.floor_w, self.floor_d, self.overhang, self.slope):
+            sp.valueChanged.connect(self._refresh)
+        self.drain.toggled.connect(self._refresh)
+        self._bird_changed()
+        self._refresh()
+
+    def _choose(self, mode):
+        self.mode = mode
+        self.accept()
+
+    def _bird_changed(self, *_args):
+        """The hole and the floor belong to the bird, unless Custom is chosen."""
+        custom = str(self.bird.currentData()) == "custom"
+        self.hole.setEnabled(custom)
+        self.floor_w.setEnabled(custom)
+        self.floor_d.setEnabled(custom)
+        if not custom:
+            _label, hole_d, (fw, fd), _height = birdhouse.BIRDS[str(self.bird.currentData())]
+            self.hole.setValue(float(np.clip(hole_d, self.hole.minimum(),
+                                             self.hole.maximum())))
+            self.floor_w.setValue(float(np.clip(fw, self.floor_w.minimum(),
+                                                self.floor_w.maximum())))
+            self.floor_d.setValue(float(np.clip(fd, self.floor_d.minimum(),
+                                                self.floor_d.maximum())))
+
+    def options(self) -> dict:
+        return {"bird": str(self.bird.currentData()), "t": round(self.t.value(), 3),
+                "hole": round(self.hole.value(), 3),
+                "floor_w": round(self.floor_w.value(), 3),
+                "floor_d": round(self.floor_d.value(), 3),
+                "overhang": round(self.overhang.value(), 3),
+                "slope": round(self.slope.value(), 3),
+                "drain": bool(self.drain.isChecked()), "marks": bool(self.marks.isChecked()),
+                "mode": self.mode}
+
+    def _refresh(self, *_args):
+        """The preview of the flat parts and the line under it."""
+        o = self.options()
+        custom = o["bird"] == "custom"
+        try:
+            made = birdhouse.parts(o["bird"], o["t"],
+                                   o["hole"] if custom else None,
+                                   (o["floor_w"], o["floor_d"]) if custom else None,
+                                   None, o["overhang"], o["slope"], o["drain"])
+        except ValueError as e:                 # sizes that cannot work: say so
+            self.preview.set_parts([], [])
+            self.info.setStyleSheet(f"color: {theme.color('invalid')};")
+            self.info.setText(str(e))
+            self.to_sheet.setEnabled(False)
+            self.to_model.setEnabled(False)
+            return
+        self.preview.set_parts([m["loop"] for m in made["cut"]],
+                               [m["loop"] for m in made["marks"]])
+        self.info.setStyleSheet("")
+        self.to_sheet.setEnabled(True)
+        self.to_model.setEnabled(True)
+        if made["hole"] > 0.0:
+            self.info.setText(tr("{n} parts, entrance {d} mm")
+                              .format(n=len(made["panels"]), d=f"{made['hole']:g}"))
+        else:
+            self.info.setText(tr("{n} parts, open front").format(n=len(made["panels"])))
 
 
 class CabinetDialog(QDialog):

@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QColorDialog, QComboBox,
                                QToolBar, QToolButton, QVBoxLayout)
 
 from . import (__version__, background, bag_clip, ball_joint, battery_holder, bed_photo,
-               bearing_block,
+               bearing_block, birdhouse,
                bin_rack, bit_holder, boxgen, bracket, braille,
                cable_chain, cable_clip, cable_comb, cable_gland, cable_winder, calibrations, cam,
                card_holder, cabinet,
@@ -967,6 +967,26 @@ class Settings:
                 setattr(self, key, default)
         self.maze_engrave = self._bool("maze_engrave", False)
         self.maze_solution = self._bool("maze_solution", True)
+        # Laser and Mill > Birdhouse: the bird and the sizes of the last nesting box
+        self.birdhouse_bird = str(self.q.value("birdhouse_bird", birdhouse.DEFAULT_BIRD))
+        if self.birdhouse_bird not in birdhouse.BIRDS:
+            self.birdhouse_bird = birdhouse.DEFAULT_BIRD
+        for key, default, lo, hi in (
+                ("birdhouse_t", birdhouse.DEFAULT_THICKNESS,
+                 birdhouse.THICKNESS_MIN, birdhouse.THICKNESS_MAX),
+                ("birdhouse_hole", 32.0, 10.0, 100.0),
+                ("birdhouse_floor_w", 130.0, birdhouse.FLOOR_MIN, birdhouse.FLOOR_MAX),
+                ("birdhouse_floor_d", 130.0, birdhouse.FLOOR_MIN, birdhouse.FLOOR_MAX),
+                ("birdhouse_overhang", birdhouse.DEFAULT_ROOF_OVERHANG,
+                 birdhouse.ROOF_OVERHANG_MIN, birdhouse.ROOF_OVERHANG_MAX),
+                ("birdhouse_slope", birdhouse.DEFAULT_ROOF_SLOPE,
+                 birdhouse.SLOPE_MIN, birdhouse.SLOPE_MAX)):
+            try:
+                setattr(self, key, max(lo, min(hi, float(self.q.value(key, default)))))
+            except (TypeError, ValueError):
+                setattr(self, key, default)
+        self.birdhouse_drain = self._bool("birdhouse_drain", True)
+        self.birdhouse_marks = self._bool("birdhouse_marks", True)
         try:
             self.topo_width = float(self.q.value("topo_width", 200.0))
         except (TypeError, ValueError):
@@ -3095,6 +3115,15 @@ class Settings:
         self.q.setValue("maze_braid", self.maze_braid)
         self.q.setValue("maze_engrave", self.maze_engrave)
         self.q.setValue("maze_solution", self.maze_solution)
+        self.q.setValue("birdhouse_bird", self.birdhouse_bird)
+        self.q.setValue("birdhouse_t", self.birdhouse_t)
+        self.q.setValue("birdhouse_hole", self.birdhouse_hole)
+        self.q.setValue("birdhouse_floor_w", self.birdhouse_floor_w)
+        self.q.setValue("birdhouse_floor_d", self.birdhouse_floor_d)
+        self.q.setValue("birdhouse_overhang", self.birdhouse_overhang)
+        self.q.setValue("birdhouse_slope", self.birdhouse_slope)
+        self.q.setValue("birdhouse_drain", self.birdhouse_drain)
+        self.q.setValue("birdhouse_marks", self.birdhouse_marks)
         self.q.setValue("spiro_kind", self.spiro_kind)
         self.q.setValue("spiro_fixed", self.spiro_fixed)
         self.q.setValue("spiro_rolling", self.spiro_rolling)
@@ -4856,6 +4885,12 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                              False,
                              tr("Box with finger joints for the laser cutter, on the worksheet "
                                 "or as a preview in 3D"))
+        self.a_birdhouse = A(tr("Birdhouse…"),
+                             lambda checked=False: self.birdhouse_dialog(), None, "boxjoint",
+                             False,
+                             tr("Birdhouse for the garden: the flat parts of a nesting box for "
+                                "the laser or the mill, with the entrance hole sized for the "
+                                "bird you choose"))
         self.a_cabinet = A(tr("Cabinet…"),
                            lambda checked=False: self.cabinet_dialog(), None, None,
                            False,
@@ -5680,7 +5715,8 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                       self.a_sliceform, self.a_name_list, self.a_layered_sign,
                       self.a_ornament,
                       self.a_clock_face, self.a_game_board, self.a_kumiko, self.a_maze,
-                      self.a_material_test, self.a_spiro, self.a_polygon_box, None,
+                      self.a_material_test, self.a_spiro, self.a_polygon_box, self.a_birdhouse,
+                      None,
                       self.a_holding_tabs, self.a_flatpack, self.a_split_tiles, self.a_stencil,
                       printcut, self.a_stamp, self.a_edge_lit, self.a_dogbone_corners,
                       self.a_make_inlay, None,
@@ -5906,7 +5942,8 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
               self.a_sheet_to_layer)),
             ("LaserToolbar", tr("Laser and Mill"),
              (self.a_sheet_plaat, self.a_sheet_nest, None,
-              self.a_box_joint, self.a_spur_gear, self.a_fit_test, self.a_speaker, None,
+              self.a_box_joint, self.a_spur_gear, self.a_fit_test, self.a_speaker,
+              self.a_birdhouse, None,
               self.a_holding_tabs, self.a_dogbone_corners, self.a_make_inlay, None,
               self.a_sheet_to_model, self.a_job_estimate)),
         )
@@ -5936,14 +5973,16 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
         workspace = workspaces.normal(workspace or self.workspace)
         if workspace == workspaces.LASER:
             return (self.a_sheet_plaat, self.a_sheet_nest, None,
-                    self.a_box_joint, self.a_spur_gear, self.a_fit_test, self.a_speaker, None,
+                    self.a_box_joint, self.a_spur_gear, self.a_fit_test, self.a_speaker,
+                    self.a_birdhouse, None,
                     self.a_holding_tabs, None, self.a_job_estimate)
         if workspace == workspaces.CNC:
             return (self.a_sheet_plaat, self.a_sheet_nest, None,
-                    self.a_box_joint, self.a_spur_gear, self.a_speaker, None,
+                    self.a_box_joint, self.a_spur_gear, self.a_speaker, self.a_birdhouse, None,
                     self.a_holding_tabs, self.a_dogbone_corners, self.a_make_inlay)
         return (self.a_sheet_plaat, self.a_sheet_nest, None,
-                self.a_box_joint, self.a_spur_gear, self.a_speaker, None, self.a_sheet_to_model)
+                self.a_box_joint, self.a_spur_gear, self.a_speaker, self.a_birdhouse, None,
+                self.a_sheet_to_model)
 
     def _fill_machine_toolbar(self):
         """Fill the third column on the left with the commands of the tab."""

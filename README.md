@@ -984,6 +984,10 @@ gets for free.
 - **Boxes with finger joints**, on the worksheet or as a 3D preview, open, with a fixed lid or
   with a sliding lid that runs on glued rails, or a hinged lid on a pin hinge cut from the
   same sheet
+- **Birdhouses**: six flat panels - front with the entrance hole of a blue tit, great tit,
+  house sparrow, starling or your own size, a back with a hanging tab, two sides with a sloping
+  top, a floor on drip edges with drain holes and a roof with an overhang - with a cleaning door
+  on one side and pilot marks for the screws
 - **Polygon boxes** for the laser: five to twelve sides, an N-gon bottom and lid and the walls
   as one strip that bends at every corner on a living hinge, with a tab into every slot of the
   bottom plate and a lid with a centring lip
