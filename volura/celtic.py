@@ -1,35 +1,49 @@
 """Celtic knotwork for the laser and the mill: plaited panels, borders and round knots.
 
-Celtic knotwork is a plait of cords that pass over and under each other. This module draws
-that plait on a grid, in millimetres with the bottom-left at the origin and Y up, and shows
-the crossings with a gap in the cord that goes under, the way a plait is drawn.
+Celtic knotwork is a plait of cords that pass over and under each other. This module draws it
+the classic way, on a lattice of nodes, in millimetres with the bottom-left at the origin and
+Y up, and shows the crossings with a gap in the cord that goes under, the way a plait is
+drawn.
 
 The construction (one consistent rule, stated here so the tests can check it):
 
-- The grid is `cols` x `rows` cells of size `cell`, and a crossing sits in the middle of
-  every cell: C(i, j) = ((i + 1/2) cell, (j + 1/2) cell). Two families of cords run through
-  those centres - one family straight across along each row, one straight down along each
-  column - so they cross each other at right angles in the middle of every cell and nowhere
-  else. A diagonal lattice cannot do this: a line at 45 degrees through one cell centre
-  never meets another cell centre, so the crossings of a plaid sit on the rows and columns.
-- Walking along any cord its crossings go over, under, over, under: the cord of row j is
-  over at the cell (i, j) when i + j is even and under when it is odd, and the cord of
-  column i does the opposite. That checkerboard is what makes it a plait, and `knot` asserts
-  the alternation.
-- The number of cords of a plaid is `cols + rows` - one across and one down - and a plaid of
-  n crossings has two cords (a ring of n crossings is a plait of two strands).
-- The cords run on to the frame: in cut mode the background between them is cut away and the
-  cords hang on the frame, so the knot comes out of the machine in one piece. "border" adds a
-  round knot border - a rounded rectangle of half a cell in from the grid with corners of at
-  least a quarter of a cell - that the outer cords run into.
-- A ring is two cords that wind around a middle radius and cross n times, alternating over
-  and under; the disc in the middle is left in one piece so the plait stays connected.
-
-The band is `cell * 0.35` wide by default. `knot` hands back the cords, the crossings with
-over and under, and the bands with the gaps cut at the under-crossings; `ring` does the same
-for a round knot; and `knot_job` turns either into the loops for the machine: the band
-outlines to engrave, or - in cut mode - the background cut away so the knot stays as one
-piece in its frame.
+- The lattice has a node at every (x, y) with 0 <= x <= 2 * cols and 0 <= y <= 2 * rows, half
+  a cell apart. A node with x + y odd inside the lattice is a crossing; a node with x + y odd
+  on the border is a reflection point; the nodes with x + y even are never visited.
+- A cord walks diagonally from node to node. At a crossing it goes straight on; at a
+  reflection it bounces off the border: dx flips at x = 0 or 2 * cols, dy at y = 0 or
+  2 * rows. A break is a crossing turned into a reflection by the pattern: an "h" break flips
+  dy there, a "v" break flips dx. `pattern_breaks` gives the breaks of the presets - none for
+  a plain plait, "h" breaks along the middle row for a border, both for a panel - and a cord
+  walks on until it is back where it started, so every cord is closed.
+- At a crossing the two passes - the one with dx * dy = +1 and the one with dx * dy = -1 -
+  cross at right angles. The "/" pass is over when x is even and under when x is odd, the
+  "\\" pass the other way round, so over and under alternate along every cord: a straight
+  step flips the parity of x and a reflection keeps it. A cord may cross itself - then it is
+  over at one of its own passes and under at the other - and a plain plait of cols x rows has
+  gcd(cols, rows) of cords, the two passes of a crossing sitting on two cords where it does
+  not cross itself.
+- The corners at the reflections and the breaks are rounded: at each of them a cubic Bezier
+  from the midpoint of the incoming step to the midpoint of the outgoing step that runs on
+  along those steps and touches the node, sampled about every 0.5 mm; the crossings lie in
+  the middle of the straight runs and stay exactly on their nodes. The cord touching its
+  nodes is what makes the band at a border reflection reach half a band into the frame, so a
+  cut knot hangs on it however narrow the band is.
+- The band is `cell * 0.35` wide by default, the cord as material: the rectangle of every
+  segment plus a round disc at the joints, united with manifold3d. At a crossing the cord
+  that goes under gets a gap: the local stretch of the cord over - from the midpoint of its
+  incoming step to the midpoint of its outgoing step - buffered by band / 2 + gap (gap =
+  0.3 * band) is taken out of it, and the cord over runs through.
+- A ring is the same lattice as a strip, periodic in x - there is no reflection in x - with
+  the crossings at the middle and the reflections at the inner and the outer edge; the
+  mapping to the ring sends a node to angle 2 * pi * x / (2 * n) and radius r_in + (r_out -
+  r_in) * y / 2, and the bands curve with it.
+- `knot` hands back the cords, the crossings with over and under, and the bands with the
+  gaps; `ring` does the same for a round knot; `knot_job` turns either into the loops for the
+  machine: the band outlines to engrave, or - in cut mode - the background cut away so the
+  knot stays as one piece in its frame: the lattice border lies on the inner edge of the
+  frame so the bands at the reflections hold on to it, and the gap lines at the under-
+  crossings go on the engrave list when the crossings are engraved.
 """
 from __future__ import annotations
 
@@ -65,10 +79,12 @@ RING_MIN, RING_MAX = 6, 64
 SAMPLE = 0.5
 #: mm², an opening smaller than this is a sliver and stays in the sheet
 MIN_OPENING = 0.5
-#: mm, the arc a border turns on is at least a quarter of a cell
-TURN_FRACTION = 0.25
+#: the gap the cord over keeps clear of the cord under at a crossing, a part of a band
+GAP_FRACTION = 0.3
 #: mm, two points closer than this are the same point
 EPS = 1e-9
+#: mm, the thickness of the engraved gap lines in cut mode
+GAP_LINE = 0.2
 
 
 # --------------------------------------------------------------------------
@@ -86,25 +102,15 @@ def _circle(r: float, n: int = 128) -> np.ndarray:
     return np.stack([r * np.cos(a), r * np.sin(a)], axis=1)
 
 
+def _disc(p, r: float, n: int = 24) -> np.ndarray:
+    """A closed polygon approximating a disc of radius r round the point p."""
+    return _circle(r, n) + np.asarray(p, dtype=float)
+
+
 def _loop(loop) -> np.ndarray:
     """A closed loop the way round the worksheet fills it, counter clockwise."""
     loop = np.asarray(loop, dtype=float)
     return loop[::-1].copy() if polygon_area(loop) < 0.0 else loop
-
-
-def _resample(line: np.ndarray, step: float = SAMPLE) -> np.ndarray:
-    """A polyline sampled about every `step` mm, so a cord is fine enough for a laser."""
-    line = np.asarray(line, dtype=float)
-    if len(line) < 2:
-        return line
-    d = np.linalg.norm(np.diff(line, axis=0), axis=1)
-    total = float(np.sum(d))
-    if total <= 0.0:
-        return line[:1]
-    n = max(2, int(math.ceil(total / step)) + 1)
-    t = np.linspace(0.0, total, n)
-    s = np.concatenate([[0.0], np.cumsum(d)])
-    return np.stack([np.interp(t, s, line[:, 0]), np.interp(t, s, line[:, 1])], axis=1)
 
 
 def _band_poly(a, b, width: float) -> np.ndarray:
@@ -119,18 +125,50 @@ def _band_poly(a, b, width: float) -> np.ndarray:
     return np.array([a - nrm, b - nrm, b + nrm, a + nrm], dtype=float)
 
 
-def _rounded_rect(x0, y0, x1, y1, r: float, per: int = 16) -> np.ndarray:
-    """A closed rounded rectangle from (x0, y0) to (x1, y1) with corner radius r."""
-    r = min(float(r), 0.5 * min(x1 - x0, y1 - y0))
-    if r <= 0.0:
-        return _rect(x0, y0, x1, y1)
-    centres = [(x1 - r, y0 + r, -0.5 * math.pi), (x1 - r, y1 - r, 0.0),
-               (x0 + r, y1 - r, 0.5 * math.pi), (x0 + r, y0 + r, math.pi)]
-    pts = []
-    for cx, cy, a0 in centres:
-        for t in np.linspace(a0, a0 + 0.5 * math.pi, per, endpoint=False):
-            pts.append([cx + r * math.cos(t), cy + r * math.sin(t)])
-    return np.array(pts, dtype=float)
+def _capsule(a, b, r: float) -> list:
+    """The pieces of the capsule round the segment a - b: the rectangle and the round ends."""
+    return [_band_poly(a, b, 2.0 * r), _disc(a, r), _disc(b, r)]
+
+
+def _push(pts: list, p) -> None:
+    """The point p at the end of the polyline, unless it is the point that is already there."""
+    p = np.asarray(p, dtype=float)
+    if not pts or float(np.linalg.norm(pts[-1] - p)) > EPS:
+        pts.append(p)
+
+
+def _push_line(pts: list, points: list, step: float) -> None:
+    """The straight run through the points, sampled about every `step` mm."""
+    for i in range(len(points) - 1):
+        a, b = np.asarray(points[i], dtype=float), np.asarray(points[i + 1], dtype=float)
+        _push(pts, a)
+        d = b - a
+        long = float(np.linalg.norm(d))
+        if long <= EPS:
+            continue
+        k = max(1, int(math.ceil(long / step)))
+        for t in range(1, k + 1):
+            _push(pts, a + d * (t / k))
+
+
+def _push_corner(pts: list, a: np.ndarray, cur: np.ndarray, b: np.ndarray,
+                 step: float) -> None:
+    """The corner of the cord at its node: the cubic Bezier from a to b that leaves a on along
+    the step it comes in and arrives at b on along the step it goes out by, and touches the
+    node - the control points (4 * node - a) / 3 and (4 * node - b) / 3 put the curve through
+    the node at its middle - sampled about every `step` mm. The curve stays inside the lattice:
+    at a 90 degree corner it never gets further from the node than the half steps around it."""
+    p = (4.0 * cur - a) / 3.0
+    q = (4.0 * cur - b) / 3.0
+    t = np.linspace(0.0, 1.0, 33)[:, None]
+    rough = ((1.0 - t) ** 3 * a + 3.0 * (1.0 - t) ** 2 * t * p
+             + 3.0 * (1.0 - t) * t ** 2 * q + t ** 3 * b)
+    total = float(np.sum(np.linalg.norm(np.diff(rough, axis=0), axis=1)))
+    k = max(2, int(math.ceil(total / step)))
+    t = np.linspace(0.0, 1.0, k + 1)[:, None]
+    for point in ((1.0 - t) ** 3 * a + 3.0 * (1.0 - t) ** 2 * t * p
+                  + 3.0 * (1.0 - t) * t ** 2 * q + t ** 3 * b):
+        _push(pts, point)
 
 
 # --------------------------------------------------------------------------
@@ -177,168 +215,289 @@ def _check_frame(frame, w: float, h: float, mode: str) -> float:
 
 
 # --------------------------------------------------------------------------
-#  the plait on the grid
+#  the lattice and the breaks of the patterns
 # --------------------------------------------------------------------------
 
-def pattern_breaks(kind: str, cols: int, rows: int) -> set:
-    """The breaks of a preset: the grid edges where the cords turn back instead of crossing.
+def _crossing(x: int, y: int, cols: int, rows: int) -> bool:
+    """Whether the lattice node (x, y) is a crossing: inside the lattice, x + y odd."""
+    return (x + y) % 2 == 1 and 0 < x < 2 * cols and 0 < y < 2 * rows
 
-    A break is a grid edge, ("h" or "v", i, j), the classic way to vary a plait. "plait" has
-    no breaks, "border" breaks every 2 cells along the middle line and "panel" breaks the
-    four edges around the middle of the panel. The plaid of this module does not turn its
-    cords back at a break - it runs them on to the frame - but the presets are here to vary
-    a plait by hand.
+
+def _reflection(x: int, y: int, cols: int, rows: int) -> bool:
+    """Whether the lattice node (x, y) is a reflection point: on the border, x + y odd."""
+    return (x + y) % 2 == 1 and (x == 0 or x == 2 * cols or y == 0 or y == 2 * rows)
+
+
+def _node_pos(x, y, cell: float, ox: float = 0.0, oy: float = 0.0) -> np.ndarray:
+    """The position in mm of the lattice node (x, y), half a cell per step."""
+    return np.array([ox + 0.5 * cell * x, oy + 0.5 * cell * y])
+
+
+def pattern_breaks(kind: str, cols: int, rows: int) -> set:
+    """The breaks of a preset: the crossings the cords turn back at instead of crossing.
+
+    A break is a crossing node turned into a reflection, ("h", x, y) or ("v", x, y): an "h"
+    break makes the cord bounce off a horizontal wall through the node (dy flips), a "v" break
+    off a vertical wall (dx flips). "plait" has no breaks; "border" puts "h" breaks at every
+    second crossing of the middle lattice row; "panel" puts "v" breaks at every second
+    crossing of the middle column and "h" breaks at every second crossing of the middle row.
+    Every set gives closed cords: a cord walks on until it is back at
+    the state it started with.
     """
     kind = str(kind)
     if kind not in KINDS:
         raise ValueError(tr("There is no knot called {k}.").format(k=kind))
     cols, rows = int(cols), int(rows)
-    out = set()
     if kind == "border":
-        mid = rows // 2
-        for i in range(1, cols - 1, 2):
-            out.add(("h", i, mid))
-    elif kind == "panel":
-        ci, cj = cols // 2, rows // 2
-        for di, dj in ((-1, 0), (1, 0), (0, -1), (0, 1)):
-            i, j = ci + di, cj + dj
-            if 0 <= i < cols - 1 and 0 <= j < rows - 1:
-                out.add(("h" if dj else "v", i, j))
+        return _row_breaks(cols, rows)
+    if kind == "panel":
+        vbreaks = _col_breaks(cols, rows)
+        vnodes = {(x, y) for (_, x, y) in vbreaks}
+        return vbreaks | {b for b in _row_breaks(cols, rows)
+                          if (b[1], b[2]) not in vnodes}
+    return set()
+
+
+def _row_breaks(cols: int, rows: int) -> set:
+    """The "h" breaks at every second crossing of the middle lattice row y = rows."""
+    xs = [x for x in range(1, 2 * cols) if (x + rows) % 2 == 1]
+    return {("h", x, rows) for x in xs[1::2]}
+
+
+def _col_breaks(cols: int, rows: int) -> set:
+    """The "v" breaks at every second crossing of the middle lattice column x = cols."""
+    ys = [y for y in range(1, 2 * rows) if (y + cols) % 2 == 1]
+    return {("v", cols, y) for y in ys[1::2]}
+
+
+def _break_sets(breaks: set) -> tuple:
+    """The break nodes of each kind, as the sets the walk works with."""
+    return ({(x, y) for (k, x, y) in breaks if k == "h"},
+            {(x, y) for (k, x, y) in breaks if k == "v"})
+
+
+# --------------------------------------------------------------------------
+#  the walk of the cords
+# --------------------------------------------------------------------------
+
+def _leave(x: int, y: int, dx: int, dy: int, cols: int, rows: int,
+           hbreak: set, vbreak: set) -> tuple:
+    """The direction a cord leaves the node (x, y) with when it comes in along (dx, dy):
+    straight on at a crossing, bounced at a reflection point or a break."""
+    if _reflection(x, y, cols, rows):
+        if x == 0 or x == 2 * cols:
+            dx = -dx
+        if y == 0 or y == 2 * rows:
+            dy = -dy
+    if (x, y) in hbreak:
+        dy = -dy
+    if (x, y) in vbreak:
+        dx = -dx
+    return dx, dy
+
+
+def _reverse(x: int, y: int, dx: int, dy: int, cols: int, rows: int,
+             hbreak: set, vbreak: set) -> tuple:
+    """The state the walk back along the same steps uses at the node (x, y): the cord that
+    comes in along the direction the cord goes out with walks the same cord the other way."""
+    odx, ody = _leave(x, y, dx, dy, cols, rows, hbreak, vbreak)
+    return (x, y, -odx, -ody)
+
+
+def _rev_groups(count: int, state_at: dict, reverse) -> list:
+    """The cord index of every walk: the walk that follows the same steps back is the same
+    cord the other way round, so the walks pair up through the reversed states."""
+    parent = list(range(count))
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    for s, i in state_at.items():
+        j = state_at.get(reverse(s))
+        if j is not None:
+            a, b = find(i), find(j)
+            parent[a] = b
+    group, out = {}, []
+    for i in range(count):
+        g = find(i)
+        if g not in group:
+            group[g] = len(group)
+        out.append(group[g])
     return out
 
 
-def _crossing_points(cols: int, rows: int, cell: float) -> np.ndarray:
-    """The crossings: the centre of every cell of the grid, in row-major order."""
-    i, j = np.meshgrid(np.arange(cols), np.arange(rows), indexing="ij")
-    return np.stack([(i + 0.5) * cell, (j + 0.5) * cell], axis=-1).reshape(-1, 2)
+def _walk(cols: int, rows: int, breaks: set):
+    """Trace every cord of the knot on the lattice and return them as walks of the nodes.
 
-
-def _cords(cols: int, rows: int, cell: float, x0, y0, x1, y1) -> list:
-    """The cords of the plaid: one across along every row and one down along every column.
-
-    The cords run from one side of the frame to the other, so they hang on it when the
-    background is cut away. A cord is [(point, point)], the two ends of its centre line.
+    A cord starts at an unused (crossing, direction) pair and walks diagonally until it is
+    back at the start state; the walk back along the same steps is the same cord, so the
+    walks pair up into the cords. Returns (cords, crossings): every cord is the list of the
+    nodes it walks through, closed, and every crossing is (node, over, under, direction) -
+    the node in lattice steps, the index of the cord of the "/" and the "\\" pass, and the
+    direction the cord over comes in with, so its gap can be cut from the midpoint of the
+    incoming step to the midpoint of the outgoing step. Over and under alternate along every
+    cord - a straight step flips the parity of x and a reflection keeps it - and that is
+    asserted here.
     """
-    out = []
-    for j in range(rows):
-        y = (j + 0.5) * cell
-        out.append([(x0, y), (x1, y)])
-    for i in range(cols):
-        x = (i + 0.5) * cell
-        out.append([(x, y0), (x, y1)])
-    return out
-
-
-def _crossings(cols: int, rows: int, cell: float, cords: list) -> list:
-    """The crossings of the plaid, one in the middle of every cell.
-
-    Every crossing is [point, over cord, under cord]. The cord of a row is over when i + j
-    is even and the cord of a column is over when i + j is odd, so walking along any cord the
-    crossings go over, under, over, under.
-    """
-    out = []
-    for j in range(rows):
-        for i in range(cols):
-            p = np.array([(i + 0.5) * cell, (j + 0.5) * cell])
-            h, v = j, rows + i
-            if (i + j) % 2 == 0:
-                out.append((p, h, v))
-            else:
-                out.append((p, v, h))
-    return out
-
-
-def _gap_poly(p, direction, width: float, length: float) -> np.ndarray:
-    """The rectangle cut out of a cord at a crossing where it goes under.
-
-    `p` is the crossing, `direction` the unit vector along the cord that goes under and
-    `width` the width of that cord; the gap is `width` across the cord (so the cord over runs
-    through) and `length` along it.
-    """
-    p = np.asarray(p, dtype=float)
-    d = np.asarray(direction, dtype=float)
-    d = d / np.linalg.norm(d)
-    nrm = np.array([-d[1], d[0]])
-    a = p - d * (0.5 * length) - nrm * (0.5 * width)
-    b = p + d * (0.5 * length) - nrm * (0.5 * width)
-    c = p + d * (0.5 * length) + nrm * (0.5 * width)
-    e = p - d * (0.5 * length) + nrm * (0.5 * width)
-    return np.array([a, b, c, e], dtype=float)
-
-
-def _gap_length(band: float) -> float:
-    """How far a cord stops at a crossing where it goes under: its own width plus a margin."""
-    return band * 1.3
-
-
-def _bands(cords: list, crossings: list, band: float, x0, y0, x1, y1, gaps: bool = True) -> list:
-    """The band of every cord, with a gap cut where it goes under when `gaps`.
-
-    A cord is a band of `band` wide running from one side of the frame to the other. With
-    `gaps` a gap is cut out at every crossing where the cord goes under, `band * 1.3` long, so
-    the cord over runs through and the plait shows; the result is one list of closed polygons
-    per cord - the band before and after each gap, the segments of the plait. Without `gaps`
-    the cord stays joined: one closed rectangle per cord, the plait shown by engraved gap
-    lines instead of cut ones.
-    """
-    length = _gap_length(band)
-    out = []
-    for n, (a, b) in enumerate(cords):
-        polys = [np.ascontiguousarray(_band_poly(a, b, band))]
-        if gaps:
-            for (p, over, under) in crossings:
-                if under != n:
+    hbreak, vbreak = _break_sets(breaks)
+    seen = set()
+    orbits = []                                   # (states, nodes, flags) per directed walk
+    limit = 8 * 4 * cols * rows + 100
+    for y0 in range(1, 2 * rows):
+        for x0 in range(1, 2 * cols):
+            if not _crossing(x0, y0, cols, rows) or (x0, y0) in hbreak or (x0, y0) in vbreak:
+                continue
+            for dx, dy in ((1, 1), (1, -1), (-1, 1), (-1, -1)):
+                start = (x0, y0, dx, dy)
+                if start in seen:
                     continue
-                a = np.asarray(a, dtype=float)
-                b = np.asarray(b, dtype=float)
-                d = b - a
-                gap = _gap_poly(p, d / np.linalg.norm(d), band, length)
-                polys = _subtract_all(polys, gap)
-        out.append([_loop(lp) for lp in polys])
-    return out
+                states, nodes, flags = set(), [], []
+                state = start
+                for _ in range(limit):
+                    x, y, dx, dy = state
+                    states.add(state)
+                    seen.add(state)
+                    nodes.append((x, y))
+                    if _crossing(x, y, cols, rows) and (x, y) not in hbreak \
+                            and (x, y) not in vbreak:
+                        slash = 1 if dx * dy > 0 else -1
+                        flags.append((slash > 0) == (x % 2 == 0))
+                    odx, ody = _leave(x, y, dx, dy, cols, rows, hbreak, vbreak)
+                    state = (x + odx, y + ody, odx, ody)
+                    if state == start:
+                        break
+                else:
+                    raise AssertionError("a cord does not close")
+                orbits.append((states, nodes, flags))
+    state_at = {}
+    for i, (states, _, _) in enumerate(orbits):
+        for s in states:
+            state_at[s] = i
+    cord_of = _rev_groups(len(orbits), state_at,
+                          lambda s: _reverse(*s, cols, rows, hbreak, vbreak))
+    first = {}
+    for i in range(len(orbits)):
+        g = cord_of[i]
+        if g not in first:
+            first[g] = i
+            flags = orbits[i][2]
+            assert flags, "a cord has no crossings"
+            for k in range(len(flags)):
+                assert flags[k] != flags[(k + 1) % len(flags)], \
+                    "over and under do not alternate along a cord"
+    cords = [orbits[first[g]][1] for g in range(len(first))]
+    # the two passes of every crossing, and the cord of each of them
+    passes = {}
+    for i, (states, _, _) in enumerate(orbits):
+        g = cord_of[i]
+        for s in states:
+            x, y, dx, dy = s
+            if not _crossing(x, y, cols, rows) or (x, y) in hbreak or (x, y) in vbreak:
+                continue
+            slash = 1 if dx * dy > 0 else -1
+            both = passes.setdefault((x, y), {})
+            assert slash not in both or both[slash][0] == g, "a pass sits on two cords"
+            both[slash] = (g, (dx, dy))
+    crossings = []
+    for (x, y) in sorted(passes):
+        both = passes[(x, y)]
+        assert len(both) == 2, "a crossing has a pass missing"
+        over, under = (both[1], both[-1]) if x % 2 == 0 else (both[-1], both[1])
+        crossings.append(((x, y), over[0], under[0], over[1]))
+    return cords, crossings
 
 
-def _subtract_all(polys: list, gap: np.ndarray) -> list:
-    """Every band polygon with a gap rectangle cut out of it, as the pieces that are left.
+def _cord_polyline(nodes: list, corners: list, cell: float, step: float,
+                   run_nodes: bool) -> np.ndarray:
+    """The cord as a closed polyline in mm: through the node positions, the corners at the
+    reflections and the breaks rounded by the curve that runs on along the steps it comes and
+    goes by and touches the node - `_push_corner` - sampled about every `step` mm. With
+    `run_nodes` the crossings of a straight run are pushed as they are walked - they stay
+    exactly on their nodes - without them the run is a single segment, which is what the band
+    is built from. The cord touching its nodes is what makes the band at a border reflection
+    reach half a band into the frame, so a cut knot hangs on it however narrow the band is."""
+    pos = [_node_pos(x, y, cell) for (x, y) in nodes]
+    n = len(nodes)
+    idx = [i for i in range(n) if corners[i]]
+    pts = []
+    if not idx:                                   # a cord without a corner: never, but stay safe
+        for p in pos:
+            _push(pts, p)
+        return np.array(pts)
+    for k, ci in enumerate(idx):
+        prev, cur, nxt = pos[(ci - 1) % n], pos[ci], pos[(ci + 1) % n]
+        a = 0.5 * (prev + cur)
+        b = 0.5 * (cur + nxt)
+        _push_corner(pts, a, cur, b, step)
+        cj = idx[(k + 1) % len(idx)]
+        if run_nodes:
+            run = [b]
+            j = (ci + 1) % n
+            while j != cj:
+                run.append(pos[j])
+                j = (j + 1) % n
+            run.append(0.5 * (pos[cj] + pos[(cj - 1) % n]))
+            _push_line(pts, run, step)
+        else:
+            _push(pts, 0.5 * (pos[cj] + pos[(cj - 1) % n]))
+    if len(pts) > 1 and float(np.linalg.norm(pts[-1] - pts[0])) <= EPS:
+        pts.pop()
+    return np.array(pts)
 
-    The gap sits inside the band, so it cuts the band it crosses in two; both pieces are kept,
-    for the plait is the cord with a gap in it, not the cord with a piece missing.
-    """
+
+def _stroke_polys(verts: np.ndarray, band: float) -> list:
+    """The cord as material: the rectangle of every segment plus a round disc at every joint -
+    the stroke of the polyline with the band as its width, without gaps however it turns."""
+    verts = np.asarray(verts, dtype=float)
+    polys = []
+    m = len(verts)
+    for i in range(m):
+        a, b = verts[i], verts[(i + 1) % m]
+        if float(np.linalg.norm(b - a)) > EPS:
+            polys.append(_band_poly(a, b, band))
+        polys.append(_disc(a, 0.5 * band))
+    return polys
+
+
+def _bands_of(strokes: list, crossings: list, band: float, gaps: bool) -> list:
+    """The band of every cord, with at a crossing of another cord the gap cut where it goes
+    under: the local stretch of the cord over - from the midpoint of its incoming step to the
+    midpoint of its outgoing step - buffered by band / 2 + gap is taken out of it, and the
+    cord over runs through. A cord that crosses itself keeps its own crossings: it cannot go
+    under itself."""
+    r = band * (0.5 + GAP_FRACTION)
     out = []
-    for poly in polys:
-        a = mf.CrossSection([np.ascontiguousarray(poly)], mf.FillRule.NonZero)
-        b = mf.CrossSection([np.ascontiguousarray(gap)], mf.FillRule.NonZero)
-        for p in (a - b).to_polygons():
-            p = np.asarray(p, dtype=float)
-            if len(p) >= 3 and abs(polygon_area(p)) >= MIN_OPENING:
-                out.append(p)
+    for n, polys in enumerate(strokes):
+        cs = mf.CrossSection([np.ascontiguousarray(p) for p in polys if len(p) >= 3],
+                             mf.FillRule.NonZero)
+        if gaps:
+            cut = []
+            for (node, over, under, a, b) in crossings:
+                if under != n or over == under:
+                    continue
+                cut += _capsule(a, b, r)
+            if cut:
+                cs = cs - mf.CrossSection([np.ascontiguousarray(p) for p in cut],
+                                          mf.FillRule.NonZero)
+        out.append([np.asarray(p, dtype=float) for p in cs.to_polygons()
+                    if len(p) >= 3 and abs(polygon_area(p)) >= MIN_OPENING])
     return out
-
-
-def _border_band(cell: float, band: float, x0, y0, x1, y1) -> np.ndarray:
-    """The border cord: a rounded rectangle of half a cell in from the grid, as a band.
-
-    The centre line runs half a cell in from the grid with corners of at least a quarter of a
-    cell, so the outer cords run into it and the border hangs on the plait. The band is
-    `band` wide round that centre line.
-    """
-    inset = 0.5 * cell
-    r = max(TURN_FRACTION * cell, band)
-    outer = _rounded_rect(x0 + inset, y0 + inset, x1 - inset, y1 - inset, r + 0.5 * band)
-    inner = _rounded_rect(x0 + inset, y0 + inset, x1 - inset, y1 - inset, max(r - 0.5 * band, EPS))
-    return np.concatenate([outer, inner[::-1]], axis=0)
 
 
 def knot(cols: int, rows: int, cell: float, kind: str = "plait", band=None,
          gaps: bool = True) -> dict:
-    """The plait on a grid of `cols` x `rows` cells of size `cell`.
+    """The knot on a lattice of `cols` x `rows` cells of size `cell`.
 
     Returns `{"cords": the cords, "crossings": [(point, over, under)], "bands": the band of
-    every cord, "size": (w, h)}`. The band is `cell * 0.35` wide by default. The cords run
-    across and down through the middle of every cell, there are `cols + rows` of them, and
-    over and under alternate along every cord. With `gaps` (the default) the band of each cord
-    has a gap cut where it goes under; without it the cords stay joined. "border" adds the
-    border cord to `bands`.
+    every cord, "size": (w, h)}`. The band is `cell * 0.35` wide by default. The cords are
+    closed walks of the lattice, sampled smooth: rounded where they turn at the border and
+    at the breaks of the kind - `pattern_breaks` - and exactly on their nodes at the
+    crossings, of which there are gcd(cols, rows) cords in a plain plait, with over and under
+    alternating along every cord. With `gaps` (the default) the band of each cord has a gap
+    cut where it goes under at a crossing of another cord; without it the cords stay joined.
     """
     cols, rows, cell = int(cols), int(rows), float(cell)
     kind = str(kind)
@@ -346,58 +505,145 @@ def knot(cols: int, rows: int, cell: float, kind: str = "plait", band=None,
         raise ValueError(tr("There is no knot called {k}.").format(k=kind))
     _check_grid(cols, rows, cell)
     band = _check_band(band, cell)
-    w, h = cols * cell, rows * cell
-    cords = _cords(cols, rows, cell, 0.0, 0.0, w, h)
-    crossings = _crossings(cols, rows, cell, cords)
-    _check_alternation(cords, crossings)
-    bands = _bands(cords, crossings, band, 0.0, 0.0, w, h, gaps=gaps)
-    if kind == "border":
-        bands = bands + [[_border_band(cell, band, 0.0, 0.0, w, h)]]
-    return {"cords": cords, "crossings": crossings, "bands": bands, "size": (w, h)}
-
-
-def _check_alternation(cords: list, crossings: list) -> None:
-    """Check that the over and under alternate along every cord, as the plait demands.
-
-    Walking along a cord its crossings go over, under, over, under. The checkerboard of
-    `_crossings` does this by construction - the cord of a row is over at i + j even and the
-    cord of a column at i + j odd, and both flip as you step along - so this only checks it:
-    a cord that crossed itself, or two crossings in a row that agreed, would mean the plait
-    was drawn wrong.
-    """
-    along = {n: [] for n in range(len(cords))}
-    for k, (p, a, b) in enumerate(crossings):
-        along[a].append(k)
-        along[b].append(k)
-    for n in along:
-        seq = sorted(along[n], key=lambda k: _along_param(cords[n], crossings[k][0]))
-        states = ["O" if crossings[k][1] == n else "U" for k in seq]
-        assert all(s != t for s, t in zip(states, states[1:])), \
-            "the over and under do not alternate along a cord"
-    assert all(a != b for (p, a, b) in crossings), "a cord crosses itself at a crossing"
-
-
-def _along_param(cord, p: np.ndarray) -> float:
-    """Where the point p sits along the cord: the parameter of the nearest end."""
-    a = np.asarray(cord[0], dtype=float)
-    b = np.asarray(cord[1], dtype=float)
-    d = b - a
-    long = float(np.linalg.norm(d))
-    if long < EPS:
-        return 0.0
-    return float(np.dot(np.asarray(p, dtype=float) - a, d / long))
+    breaks = pattern_breaks(kind, cols, rows)
+    hbreak, vbreak = _break_sets(breaks)
+    walks, cross = _walk(cols, rows, breaks)
+    corners = [[_reflection(x, y, cols, rows) or (x, y) in hbreak or (x, y) in vbreak
+                for (x, y) in nodes] for nodes in walks]
+    cords = [_cord_polyline(nodes, cs, cell, SAMPLE, True)
+             for nodes, cs in zip(walks, corners)]
+    strokes = [_stroke_polys(_cord_polyline(nodes, cs, cell, max(SAMPLE, band / 6.0), False),
+                             band) for nodes, cs in zip(walks, corners)]
+    crossings = [(_node_pos(x, y, cell), over, under) for ((x, y), over, under, _) in cross]
+    stretches = []
+    for ((x, y), over, under, (dx, dy)) in cross:
+        p = _node_pos(x, y, cell)
+        q = np.array([0.25 * cell * dx, 0.25 * cell * dy])
+        stretches.append((p, over, under, p - q, p + q))
+    bands = _bands_of(strokes, stretches, band, gaps)
+    return {"cords": cords, "crossings": crossings, "bands": bands,
+            "size": (cols * cell, rows * cell)}
 
 
 # --------------------------------------------------------------------------
 #  the round knot
 # --------------------------------------------------------------------------
 
-def ring(n: int, r_in: float, r_out: float, band=None) -> dict:
-    """A round knot: a plait of 2 strands around a ring with n crossings.
+def _ring_map(x, y, n: int, r_in: float, r_out: float) -> np.ndarray:
+    """The position in mm of the lattice node (x, y) - fractions allowed - on the ring:
+    angle 2 * pi * x / (2 * n), radius r_in + (r_out - r_in) * y / 2."""
+    a = 2.0 * math.pi * x / (2.0 * n)
+    r = r_in + (r_out - r_in) * y / 2.0
+    return np.array([r * math.cos(a), r * math.sin(a)])
 
-    n is even and at least 6. The two strands wind around the middle radius between r_in and
-    r_out and cross n times, alternating over and under. Returns the same keys as `knot`; the
-    cords are closed and there are two of them.
+
+def _ring_walk(n: int):
+    """Trace the cords of the ring: the same walk as `_walk` on the strip lattice, periodic
+    in x - there is no reflection in x - with the crossings at y = 1 and the reflections at
+    y = 0 and y = 2, the inner and the outer edge. Returns (cords, crossings) the way
+    `_walk` does; the direction of the pass over is a lattice direction, and the gap of a
+    crossing is cut between the midpoints of the steps around its node."""
+    seen = set()
+    orbits = []
+    limit = 16 * n + 100
+    for x0 in range(0, 2 * n, 2):
+        for dx, dy in ((1, 1), (1, -1), (-1, 1), (-1, -1)):
+            start = (x0, 1, dx, dy)
+            if start in seen:
+                continue
+            states, nodes, flags = set(), [], []
+            state = start
+            for _ in range(limit):
+                x, y, dx, dy = state
+                states.add(state)
+                seen.add(state)
+                nodes.append((x, y))
+                if y == 1:
+                    slash = 1 if dx * dy > 0 else -1
+                    flags.append((slash > 0) == (x % 2 == 0))
+                ody = -dy if (y == 0 or y == 2) else dy
+                state = ((x + dx) % (2 * n), y + ody, dx, ody)
+                if state == start:
+                    break
+            else:
+                raise AssertionError("a cord of the ring does not close")
+            orbits.append((states, nodes, flags))
+    state_at = {}
+    for i, (states, _, _) in enumerate(orbits):
+        for s in states:
+            state_at[s] = i
+
+    def reverse(s):
+        x, y, dx, dy = s
+        ody = -dy if (y == 0 or y == 2) else dy
+        return (x, y, -dx, -ody)
+
+    cord_of = _rev_groups(len(orbits), state_at, reverse)
+    first = {}
+    for i in range(len(orbits)):
+        g = cord_of[i]
+        if g not in first:
+            first[g] = i
+            flags = orbits[i][2]
+            for k in range(len(flags)):
+                assert flags[k] != flags[(k + 1) % len(flags)], \
+                    "over and under do not alternate along a cord"
+    cords = [orbits[first[g]][1] for g in range(len(first))]
+    # the two passes of every crossing; x is even, so the "/" pass is over
+    passes = {}
+    for i, (states, _, _) in enumerate(orbits):
+        g = cord_of[i]
+        for s in states:
+            x, y, dx, dy = s
+            if y != 1:
+                continue
+            slash = 1 if dx * dy > 0 else -1
+            both = passes.setdefault((x, y), {})
+            assert slash not in both or both[slash][0] == g, "a pass sits on two cords"
+            both[slash] = (g, (dx, dy))
+    crossings = []
+    for (x, y) in sorted(passes):
+        both = passes[(x, y)]
+        assert len(both) == 2, "a crossing has a pass missing"
+        over, under = both[1], both[-1]
+        crossings.append(((x, y), over[0], under[0], over[1]))
+    return cords, crossings
+
+
+def _ring_polyline(nodes: list, n: int, r_in: float, r_out: float, step: float) -> np.ndarray:
+    """The cord of the ring in mm: the straight steps of the lattice sampled about every
+    `step` mm and mapped onto the ring, so the bands curve with it."""
+    pts = []
+    m = len(nodes)
+    dA = 2.0 * math.pi / (2.0 * n)
+    dr = 0.5 * (r_out - r_in)
+    for i in range(m):
+        x0, y0 = nodes[i]
+        x1, y1 = nodes[(i + 1) % m]
+        dxx = x1 - x0
+        if dxx > n:
+            dxx -= 2 * n
+        elif dxx < -n:
+            dxx += 2 * n
+        r0 = r_in + (r_out - r_in) * y0 / 2.0
+        r1 = r_in + (r_out - r_in) * y1 / 2.0
+        length = math.hypot(0.5 * (r0 + r1) * dA, dr)
+        k = max(1, int(math.ceil(length / step)))
+        for t in range(k):
+            pts.append(_ring_map(x0 + dxx * t / k, y0 + (y1 - y0) * t / k, n, r_in, r_out))
+    return np.array(pts)
+
+
+def ring(n: int, r_in: float, r_out: float, band=None, gaps: bool = True) -> dict:
+    """A round knot: the plait on a strip of the lattice wound round a ring with n crossings.
+
+    n is even and at least 6. The strip is periodic in x - there is no reflection in x - and
+    runs from the inner to the outer radius: the crossings sit at the middle of the strip,
+    the reflections at its edges, and the mapping to the ring sends a node to angle
+    2 * pi * x / (2 * n) and radius r_in + (r_out - r_in) * y / 2. Returns the same keys as
+    `knot`; there are two cords, they cross n times, and over and under alternate. With
+    `gaps` the band of each cord has a gap cut where it goes under at a crossing of the
+    other cord; without it the cords stay joined.
     """
     n = int(n)
     r_in, r_out = float(r_in), float(r_out)
@@ -409,75 +655,20 @@ def ring(n: int, r_in: float, r_out: float, band=None) -> dict:
                             "larger."))
     cell = r_out - r_in
     band = _check_band(band, 2.0 * cell)
-    r_mid = 0.5 * (r_in + r_out)
-    amp = 0.5 * (r_out - r_in)
-    k = n // 2
-    cords = []
-    for phase in (0.0, math.pi):
-        t = np.linspace(0.0, 2.0 * math.pi, 720, endpoint=False)
-        r = r_mid + amp * np.cos(k * t + phase)
-        cords.append(np.stack([r * np.cos(t), r * np.sin(t)], axis=1))
-    crossings = _ring_crossings(n, r_mid, amp, k)
-    bands = _ring_bands(cords, crossings, band, r_mid)
+    walks, cross = _ring_walk(n)
+    cords = [_ring_polyline(nodes, n, r_in, r_out, SAMPLE) for nodes in walks]
+    strokes = [_stroke_polys(_ring_polyline(nodes, n, r_in, r_out, max(SAMPLE, band / 6.0)),
+                             band) for nodes in walks]
+    crossings = [(_ring_map(x, y, n, r_in, r_out), over, under)
+                 for ((x, y), over, under, _) in cross]
+    stretches = []
+    for ((x, y), over, under, (dx, dy)) in cross:
+        a = _ring_map(x - 0.5 * dx, y - 0.5 * dy, n, r_in, r_out)
+        b = _ring_map(x + 0.5 * dx, y + 0.5 * dy, n, r_in, r_out)
+        stretches.append((_ring_map(x, y, n, r_in, r_out), over, under, a, b))
+    bands = _bands_of(strokes, stretches, band, gaps)
     return {"cords": cords, "crossings": crossings, "bands": bands,
             "size": (2.0 * r_out, 2.0 * r_out)}
-
-
-def _ring_crossings(n: int, r_mid: float, amp: float, k: int) -> list:
-    """The n crossings of the ring, where the two strands meet at the middle radius.
-
-    The strands meet where cos(k t) = 0, so at t = (pi/2 + m pi) / k for m in 0..n-1; the
-    first strand is over at the even ones and under at the odd, so they alternate.
-    """
-    out = []
-    for m in range(n):
-        t = (math.pi / 2.0 + m * math.pi) / k
-        p = np.array([r_mid * math.cos(t), r_mid * math.sin(t)])
-        out.append((p, 0, 1) if m % 2 == 0 else (p, 1, 0))
-    return out
-
-
-def _ring_bands(cords: list, crossings: list, band: float, r_mid: float) -> list:
-    """The band of each strand of the ring, with the gaps cut where it goes under.
-
-    The strand is a band of `band` wide round its winding; at a crossing where it goes under
-    a gap is cut out of it, so the strand over runs through. The band is sampled along the
-    winding and offset to both sides, which keeps it `band` wide however the strand turns.
-    """
-    out = []
-    for n, cord in enumerate(cords):
-        left, right = _offset_ring(cord, band)
-        poly = np.concatenate([left, right[::-1]], axis=0)
-        polys = [np.ascontiguousarray(poly)]
-        for (p, over, under) in crossings:
-            if under != n:
-                continue
-            polys = _subtract_all(polys, _ring_gap(p, band, r_mid))
-        out.append([_loop(lp) for lp in polys])
-    return out
-
-
-def _offset_ring(cord: np.ndarray, band: float) -> tuple:
-    """The two sides of a band of `band` wide round a closed winding."""
-    cord = np.asarray(cord, dtype=float)
-    d = np.gradient(cord, axis=0)
-    nrm = np.stack([-d[:, 1], d[:, 0]], axis=1)
-    nrm /= np.linalg.norm(nrm, axis=1)[:, None]
-    half = 0.5 * float(band)
-    return cord + nrm * half, cord - nrm * half
-
-
-def _ring_gap(p: np.ndarray, band: float, r_mid: float) -> np.ndarray:
-    """The rectangle cut out of a strand of the ring at a crossing where it goes under."""
-    p = np.asarray(p, dtype=float)
-    rad = p / max(np.linalg.norm(p), EPS)
-    tan = np.array([-rad[1], rad[0]])
-    length = _gap_length(band)
-    a = p - tan * (0.5 * length) - rad * (0.5 * band)
-    b = p + tan * (0.5 * length) - rad * (0.5 * band)
-    c = p + tan * (0.5 * length) + rad * (0.5 * band)
-    e = p - tan * (0.5 * length) + rad * (0.5 * band)
-    return np.array([a, b, c, e], dtype=float)
 
 
 # --------------------------------------------------------------------------
@@ -491,7 +682,8 @@ def knot_job(shape: str, size, cells, kind: str = "plait", mode: str = "engrave"
     shape is "rect" (size (w, h), cells (cols, rows), the cell the largest that fits, the
     knot centred) or "ring" (size the outer diameter, cells the crossings, the inner
     diameter half of the outer). mode "engrave" engraves the outlines of the bands; mode
-    "cut" cuts the background away so the knot stays as one piece in its frame. Returns
+    "cut" cuts the background away so the knot stays as one piece in its frame, the lattice
+    border on the inner edge of the frame so the bands hold on to it. Returns
     `{"cut": loops, "engrave": loops, "size": (w, h), "cords": the cords, "crossings": count}`.
     """
     shape = str(shape)
@@ -511,17 +703,22 @@ def knot_job(shape: str, size, cells, kind: str = "plait", mode: str = "engrave"
 def _rect_job(size, cells, kind, mode, band, frame, slots) -> dict:
     """A rectangular knot panel or border, centred in the rectangle, in a frame if cut.
 
-    The engraved knot shows the plait by cutting the gaps out of the cords; the cut one keeps
-    its cords joined, so the knot hangs on the frame in one piece.
+    The engraved knot shows the plait by cutting the gaps out of the cords; the cut one
+    keeps its cords joined, so the knot hangs on the frame in one piece: when it is cut the
+    lattice lies inside the frame, its border on the inner edge of it, so the bands at the
+    reflections overlap the frame by half a band and hold on to it.
     """
     w, h = float(size[0]), float(size[1])
     cols, rows = int(cells[0]), int(cells[1])
     if w <= 0.0 or h <= 0.0:
         raise ValueError(tr("A knot must have a width and a height."))
     _check_grid(cols, rows, 1.0)
-    cell = min(w / cols, h / rows)
-    _check_grid(cols, rows, cell)
     frame = _check_frame(frame, w, h, mode)
+    if mode == "cut":
+        cell = min((w - 2.0 * frame) / cols, (h - 2.0 * frame) / rows)
+    else:
+        cell = min(w / cols, h / rows)
+    _check_grid(cols, rows, cell)
     band = _check_band(band, cell)
     ox, oy = 0.5 * (w - cols * cell), 0.5 * (h - rows * cell)
     if mode == "engrave":
@@ -535,8 +732,7 @@ def _rect_job(size, cells, kind, mode, band, frame, slots) -> dict:
 def _shift(made: dict, dx: float, dy: float) -> dict:
     """The knot moved by (dx, dy), so it can be centred in the rectangle."""
     d = np.array([dx, dy])
-    cords = [[np.asarray(a, dtype=float) + d, np.asarray(b, dtype=float) + d]
-             for (a, b) in made["cords"]]
+    cords = [np.asarray(cord, dtype=float) + d for cord in made["cords"]]
     return {"cords": cords,
             "crossings": [(np.asarray(p, dtype=float) + d, a, b)
                           for (p, a, b) in made["crossings"]],
@@ -550,25 +746,54 @@ def _cut_job(made: dict, w: float, h: float, frame: float, slots: bool,
     """The rectangular knot with its background cut away: the frame and the knot as one
     piece, the openings between the cords cut out.
 
-    The cords run on to the frame and stay joined, so the background is the clean cells between
-    them and the knot hangs on the frame in one piece. With `slots` the gaps at the crossings
-    are engraved to show the plait instead of being left blank.
+    The lattice border lies on the inner edge of the frame, so the bands at the reflections
+    overlap the frame and the knot hangs on it in one piece. With `slots` the gap lines at
+    the under-crossings are engraved to show the plait instead of being left blank.
     """
     x0, y0, x1, y1 = frame, frame, w - frame, h - frame
     inner = mf.CrossSection([_rect(x0, y0, x1, y1)], mf.FillRule.NonZero)
-    material = _union(made["bands"])
-    holes = inner - material
+    holes = inner - _union(made["bands"])
     out = [_rect(0.0, 0.0, w, h)] + _loops(holes)
     engrave = _gap_loops(made, band) if slots else []
     return {"cut": out, "engrave": engrave, "size": (w, h), "cords": made["cords"],
             "crossings": len(made["crossings"])}
 
 
-def _ring_job(size, cells, mode, band, frame, slots) -> dict:
-    """A round knot of `cells` crossings in a disc of the outer diameter `size`.
+def _gap_loops(made: dict, band: float) -> list:
+    """The gap lines at the under-crossings, engraved so the plait shows in cut mode.
 
-    `size` is the outer diameter and `cells` the number of crossings; either may be given as
-    a single number or as a sequence whose first item it is.
+    The cords stay joined, so these short lines are the only trace of the crossings: one
+    across the under band on each side of the over band, where the under cord dives under
+    the over one. A cord that crosses itself keeps its own crossings - it cannot go under
+    itself - so they get no line. The crossings of `made` are already in sheet coordinates.
+    """
+    out = []
+    for (p, over, under) in made["crossings"]:
+        if over == under:
+            continue
+        cord = np.asarray(made["cords"][under], dtype=float)
+        p = np.asarray(p, dtype=float)
+        i = int(np.argmin(np.linalg.norm(cord - p, axis=1)))
+        d = cord[(i + 1) % len(cord)] - cord[(i - 1) % len(cord)]
+        d = d / max(float(np.linalg.norm(d)), EPS)
+        nrm = np.array([-d[1], d[0]])
+        for s in (-1.0, 1.0):
+            c = p + d * (s * 0.5 * band)
+            poly = np.array([c - nrm * (0.5 * band) - d * (0.5 * GAP_LINE),
+                             c + nrm * (0.5 * band) - d * (0.5 * GAP_LINE),
+                             c + nrm * (0.5 * band) + d * (0.5 * GAP_LINE),
+                             c - nrm * (0.5 * band) + d * (0.5 * GAP_LINE)], dtype=float)
+            out.append([_loop(poly)])
+    return out
+
+
+def _ring_job(size, cells, mode, band, frame, slots) -> dict:
+    """A round knot of `cells` crossings wound round a disc of the outer diameter `size`.
+
+    `size` is the outer diameter of the plait and `cells` the number of crossings; either
+    may be given as a single number or as a sequence whose first item it is. When it is cut,
+    the rim of `frame` around the plait and the disc in the middle are the material that
+    holds it, and the piece comes to the diameter of the plait plus the frame.
     """
     d = float(size[0] if isinstance(size, (list, tuple)) else size)
     n = int(cells[0] if isinstance(cells, (list, tuple)) else cells)
@@ -576,26 +801,30 @@ def _ring_job(size, cells, mode, band, frame, slots) -> dict:
         raise ValueError(tr("A ring must have a diameter."))
     r_out = 0.5 * d
     r_in = 0.25 * d
-    made = ring(n, r_in, r_out, band=band)
     if mode == "engrave":
+        made = ring(n, r_in, r_out, band=band)
         return {"cut": [], "engrave": made["bands"], "size": (d, d), "cords": made["cords"],
                 "crossings": n}
-    return _ring_cut_job(made, d, r_in, slots)
+    frame = _check_frame(frame, d, d, "cut")
+    made = ring(n, r_in, r_out, band=band, gaps=False)
+    return _ring_cut_job(made, r_in, r_out, frame, band, slots)
 
 
-def _ring_cut_job(made: dict, d: float, r_in: float, slots: bool) -> dict:
-    """The round knot with its background cut away: the plait as one piece in its ring.
+def _ring_cut_job(made: dict, r_in: float, r_out: float, frame: float, band: float,
+                  slots: bool) -> dict:
+    """The round knot with its background cut away: the plait, the disc in the middle and
+    the rim around it as one piece, the openings of the strip cut out.
 
-    The disc in the middle is left in one piece, so the strands - which wind from the inner
-    radius to the outer - hang on it and the knot comes out in one piece.
+    The cords wind from the inner to the outer radius and hang on the disc and the rim at
+    their reflections, so the knot comes out in one piece. With `slots` the gap lines at the
+    under-crossings are engraved to show the plait.
     """
-    r_out = 0.5 * d
-    annulus = mf.CrossSection([_circle(r_out), _circle(r_in)], mf.FillRule.NonZero)
-    material = _union(made["bands"])
-    holes = annulus - material
-    out = [_circle(r_out), _circle(r_in)] + _loops(holes)
-    return {"cut": out, "engrave": [], "size": (d, d), "cords": made["cords"],
-            "crossings": len(made["crossings"])}
+    strip = mf.CrossSection([_circle(r_out), _circle(r_in)], mf.FillRule.NonZero)
+    holes = strip - _union(made["bands"])
+    out = [_circle(r_out + frame)] + _loops(holes)
+    engrave = _gap_loops(made, band) if slots else []
+    return {"cut": out, "engrave": engrave, "size": (2.0 * (r_out + frame),) * 2,
+            "cords": made["cords"], "crossings": len(made["crossings"])}
 
 
 def _union(bands: list) -> mf.CrossSection:
@@ -621,22 +850,4 @@ def _loops(cs: mf.CrossSection) -> list:
         poly = np.asarray(poly, dtype=float)
         if len(poly) >= 3 and abs(polygon_area(poly)) >= MIN_OPENING:
             out.append(_loop(poly))
-    return out
-
-
-def _gap_loops(made: dict, band: float) -> list:
-    """The gap lines at the under-crossings, engraved so the plait shows in cut mode.
-
-    A gap is the rectangle that would be cut out of the cord under at a crossing; with `slots`
-    the cords stay joined and these rectangles are engraved instead, one per crossing, each as
-    its own band the way the engrave loops are. The crossings of `made` are already in sheet
-    coordinates, so they are used as they are.
-    """
-    gap = _gap_length(band)
-    out = []
-    for (p, a, b) in made["crossings"]:
-        cord = made["cords"][b]
-        d = np.asarray(cord[1], dtype=float) - np.asarray(cord[0], dtype=float)
-        poly = _gap_poly(np.asarray(p, dtype=float), d / np.linalg.norm(d), band, gap)
-        out.append([poly])
     return out

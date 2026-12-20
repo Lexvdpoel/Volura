@@ -7447,7 +7447,7 @@ TRANSLATIONS = {
     'Engrave the bands': 'De banden graveren',
     'Leave the sheet in one piece and engrave the outlines of the bands': 'Laat de plaat in één stuk en graveer de omtrekken van de banden',
     'Engrave the crossings': 'De kruisingen graveren',
-    'When the background is cut, engrave the gap at every crossing as well, so the plait still shows': 'Als de achtergrond wordt gesneden, graveer dan ook het gat bij elke kruising, zodat het vlechtwerk zichtbaar blijft',
+    'When the background is cut, engrave a short line at every crossing where the cord goes under as well, so the plait still shows': 'Als de achtergrond wordt gesneden, graveer dan ook een kort lijntje bij elke kruising waar het koord under gaat, zodat het vlechtwerk zichtbaar blijft',
     'How many cords and crossings the knot has, and how big it is': 'Hoeveel koorden en kruisingen de knoop heeft en hoe groot hij is',
     'no knot': 'geen knoop',
     '{n} cords, {c} crossings, {w} x {h} mm': '{n} koorden, {c} kruisingen, {w} x {h} mm',

@@ -1,11 +1,11 @@
 """Celtic knotwork: plaited panels, borders and round knots for the laser and the mill.
 
-`volura.celtic` draws the plait as data: cords across and down through the middle of every
-cell of a grid, crossing at right angles with the over and under going alternately, the band
-of every cord with a gap cut where it goes under. `knot_job` turns a knot into the job for
-the machine - the outlines of the bands to engrave, or the background cut away so the knot
-hangs on its frame in one piece. The window puts the cut loops on the cut layer and the band
-outlines on the engrave layer in one undo step.
+`volura.celtic` draws the plait as data: cords on diagonal steps across a lattice of cells,
+bouncing off the border and off the breaks of the kind, over and under going alternately
+along every cord; the band of every cord with a gap cut where it goes under another cord.
+`knot_job` turns a knot into the job for the machine - the bands to engrave, or the
+background cut away so the knot hangs on its frame in one piece. The window puts the cut
+loops on the cut layer and the bands on the engrave layer in one undo step.
 
 These tests (Qt offscreen) measure the cords and crossings of the plait, the gaps at the
 under-crossings, the ring, the refusals (too few cells, a band too narrow or too wide, a cut
@@ -14,6 +14,7 @@ pattern, the dialog that remembers its settings, the layers in one undo step).
 
 Run with:  python -m pytest tests/test_celtic.py
 """
+import math
 import os
 import sys
 
@@ -21,6 +22,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import numpy as np  # noqa: E402
+import manifold3d as mf  # noqa: E402
 import pytest  # noqa: E402
 from PySide6.QtCore import QCoreApplication  # noqa: E402
 from PySide6.QtGui import QImage  # noqa: E402
@@ -61,6 +63,27 @@ def inside(loop, p):
         if (y0 > y) != (y1 > y) and x < x0 + (y - y0) * (x1 - x0) / (y1 - y0):
             hit = not hit
     return hit
+
+
+def winding(band, p):
+    """The winding number of the point p over the contours of the band: what the band fills.
+
+    The contours of a band come out of manifold with their holes wound the other way round,
+    so the winding number over all of them is the fill of the band: zero in a gap, not zero
+    on the cord.
+    """
+    x, y = float(p[0]), float(p[1])
+    wind = 0
+    for loop in band:
+        loop = np.asarray(loop, dtype=float)
+        n = len(loop)
+        for i in range(n):
+            x0, y0 = loop[i]
+            x1, y1 = loop[(i + 1) % n]
+            if (y0 <= y) != (y1 <= y):
+                if x < x0 + (y - y0) * (x1 - x0) / (y1 - y0):
+                    wind += 1 if y1 > y0 else -1
+    return wind
 
 
 def ink(widget):
@@ -107,91 +130,91 @@ def menu_labels(win, title):
 
 # ------------------------------------------------------------------ the plait
 
-def test_the_plaid_has_a_cord_across_and_down_for_every_row_and_column():
-    made = celtic.knot(COLS, ROWS, 5.0)
-    assert len(made["cords"]) == COLS + ROWS, "one cord across and one down per cell line"
-    assert len(made["crossings"]) == COLS * ROWS, "a crossing in the middle of every cell"
-    assert made["size"] == (COLS * 5.0, ROWS * 5.0)
+def test_the_number_of_cords_is_the_greatest_common_divisor_of_the_cells():
+    for cols, rows in ((6, 4), (5, 3), (4, 4), (6, 3)):
+        made = celtic.knot(cols, rows, 5.0)
+        assert len(made["cords"]) == math.gcd(cols, rows)
+        assert made["size"] == (cols * 5.0, rows * 5.0)
 
 
-def test_every_crossing_sits_in_the_middle_of_a_cell():
+def test_a_crossing_sits_on_every_inner_lattice_node_of_a_plait():
     cols, rows, cell = 5, 3, 7.0
     made = celtic.knot(cols, rows, cell)
-    centres = {(i + 0.5) * cell for i in range(cols)}
-    centres_y = {(j + 0.5) * cell for j in range(rows)}
+    nodes = {(x, y) for x in range(1, 2 * cols) for y in range(1, 2 * rows)
+             if (x + y) % 2 == 1}
     seen = set()
     for (p, over, under) in made["crossings"]:
-        assert over != under, "a cord crosses itself"
-        assert round(float(p[0]), 6) in centres and round(float(p[1]), 6) in centres_y
-        seen.add((round(float(p[0]), 6), round(float(p[1]), 6)))
-    assert len(seen) == cols * rows, "every cell centre is crossed once"
+        x, y = round(float(p[0]) / (0.5 * cell)), round(float(p[1]) / (0.5 * cell))
+        assert (x, y) in nodes, "a crossing sits off the lattice"
+        seen.add((x, y))
+    assert len(made["crossings"]) == len(seen), "a crossing sits twice on one node"
+    assert seen == nodes, "a crossing is missing"
 
 
-def test_the_over_and_under_alternate_along_every_cord():
-    made = celtic.knot(COLS, ROWS, 5.0)
-    cross = made["crossings"]
-    for n, cord in enumerate(made["cords"]):
-        seq = sorted([k for k, (p, a, b) in enumerate(cross) if a == n or b == n],
-                     key=lambda k: celtic._along_param(cord, cross[k][0]))
-        states = ["O" if cross[k][1] == n else "U" for k in seq]
-        assert states and all(s != t for s, t in zip(states, states[1:])), \
-            f"cord {n} does not alternate: {states}"
+def test_the_breaks_of_the_kinds_take_crossings_away():
+    cols, rows = 6, 4
+    plain = celtic.knot(cols, rows, 5.0, kind="plait")
+    for kind in ("border", "panel"):
+        made = celtic.knot(cols, rows, 5.0, kind=kind)
+        breaks = celtic.pattern_breaks(kind, cols, rows)
+        assert breaks, "the kind has no breaks"
+        assert len(made["crossings"]) == len(plain["crossings"]) - len(breaks)
+        assert made["cords"], "the kind has no cords"
 
 
-def test_the_two_families_cross_at_right_angles():
-    made = celtic.knot(COLS, ROWS, 5.0)
-    for (a, b) in made["cords"]:
-        d = np.asarray(b, dtype=float) - np.asarray(a, dtype=float)
-        assert abs(d[0]) < 1e-9 or abs(d[1]) < 1e-9, "a cord is not across or down"
+def test_the_knot_makes_for_a_range_of_sizes_and_kinds():
+    for cols in range(2, 12):
+        for rows in range(2, 12):
+            for kind in ("plait", "border", "panel"):
+                made = celtic.knot(cols, rows, 5.0, kind=kind)
+                assert made["cords"] and made["crossings"]
 
 
 # ------------------------------------------------------------------ the bands
 
-def test_a_cord_that_goes_under_is_split_by_a_gap_at_every_under_crossing():
-    cols, rows, cell = 6, 6, 5.0
-    made = celtic.knot(cols, rows, cell)
-    cross = made["crossings"]
-    for n, pieces in enumerate(made["bands"]):
-        under = [k for k, (p, a, b) in enumerate(cross) if b == n]
-        # a cord with u under-crossings is split into u + 1 pieces
-        assert len(pieces) == len(under) + 1, "the gaps do not split the cord"
-        for loop in pieces:
-            assert abs(polygon_area(loop)) >= celtic.MIN_OPENING, "a sliver is left"
+def test_the_over_cord_runs_through_and_the_under_cord_has_a_gap():
+    for cols, rows in ((6, 4), (5, 3), (6, 6)):
+        for kind in ("plait", "border", "panel"):
+            made = celtic.knot(cols, rows, 5.0, kind=kind)
+            for (p, over, under) in made["crossings"]:
+                p = np.asarray(p, dtype=float)
+                if over == under:
+                    assert winding(made["bands"][under], p) != 0, \
+                        "a cord that crosses itself cannot go under itself"
+                    continue
+                assert winding(made["bands"][under], p) == 0, \
+                    "the under cord still covers its own gap"
+                assert winding(made["bands"][over], p) != 0, "the over cord has a gap"
 
 
-def test_the_gap_lets_the_cord_over_run_through():
-    cols, rows, cell = 6, 6, 5.0
-    made = celtic.knot(cols, rows, cell)
-    cross = made["crossings"]
-    # at an under-crossing the middle of the under cord is a gap: no piece of it covers it
-    (p, over, under) = cross[0]
-    p = np.asarray(p, dtype=float)
-    covered = any(inside(loop, p) for loop in made["bands"][under])
-    assert not covered, "the under cord still covers the middle of its own gap"
-    # the cord over still runs through: its band covers the crossing
-    assert any(inside(loop, p) for loop in made["bands"][over]), "the over cord has a gap too"
+def test_no_band_loop_is_a_sliver():
+    for kind in ("plait", "border", "panel"):
+        made = celtic.knot(COLS, ROWS, 5.0, kind=kind)
+        for band in made["bands"]:
+            for loop in band:
+                assert abs(polygon_area(loop)) >= celtic.MIN_OPENING, "a sliver is left"
 
 
 # ------------------------------------------------------------------ the kinds
 
-def test_the_slot_lines_are_centred_on_their_crossing():
+def test_the_slot_lines_sit_across_the_under_cord_at_every_crossing():
     made = knot(mode="cut", frame=FRAME, slots=True)
-    cell = min(W / COLS, H / ROWS)
+    cell = min((W - 2.0 * FRAME) / COLS, (H - 2.0 * FRAME) / ROWS)
     ox, oy = 0.5 * (W - COLS * cell), 0.5 * (H - ROWS * cell)
     km = celtic.knot(COLS, ROWS, cell, band=BAND)
-    spots = [np.asarray(p, dtype=float) + np.array([ox, oy]) for (p, a, b) in km["crossings"]]
-    assert len(made["engrave"]) == len(spots), "a slot line at every crossing"
-    for band in made["engrave"]:
-        centre = np.asarray(band[0], dtype=float).mean(axis=0)
-        assert any(np.allclose(centre, s) for s in spots), "a slot line sits off its crossing"
+    spots = [np.asarray(p, dtype=float) + np.array([ox, oy])
+             for (p, a, b) in km["crossings"] if a != b]
+    assert len(made["engrave"]) == 2 * len(spots), "two gap lines at every crossing"
+    mids = [np.asarray(band[0], dtype=float).mean(axis=0) for band in made["engrave"]]
+    for s in spots:
+        near = [m for m in mids if np.linalg.norm(m - s) < BAND]
+        assert len(near) == 2, "a crossing has its gap lines missing"
+        for m in near:
+            assert abs(np.linalg.norm(m - s) - 0.5 * BAND) < 0.2, \
+                "a gap line sits off its crossing"
 
 
-def test_the_border_adds_a_cord_around_the_plait():
-    plain = celtic.knot(COLS, ROWS, 5.0, kind="plait")
-    border = celtic.knot(COLS, ROWS, 5.0, kind="border")
-    assert len(border["bands"]) == len(plain["bands"]) + 1, "the border is one more cord"
-    assert border["cords"] == plain["cords"], "the border does not change the cords"
-
+# ------------------------------------------------------------------ the ring
 
 def test_a_ring_is_two_cords_that_cross_as_many_times_as_asked():
     for n in (6, 8, 12, 64):
@@ -203,6 +226,23 @@ def test_a_ring_is_two_cords_that_cross_as_many_times_as_asked():
         for cord in made["cords"]:
             r = np.linalg.norm(np.asarray(cord), axis=1)
             assert r.min() >= 15.0 - 1e-6 and r.max() <= 30.0 + 1e-6
+
+
+def test_the_over_and_under_alternate_along_every_ring_cord():
+    for n in (6, 12):
+        made = celtic.ring(n, 15.0, 30.0)
+        for c, cord in enumerate(made["cords"]):
+            cord = np.asarray(cord, dtype=float)
+            seq = sorted((k for k, (p, a, b) in enumerate(made["crossings"])
+                          if a == c or b == c),
+                         key=lambda k: int(np.argmin(np.linalg.norm(
+                             cord - np.asarray(made["crossings"][k][0], dtype=float),
+                             axis=1))))
+            states = ["O" if made["crossings"][k][1] == c else "U" for k in seq]
+            assert len(states) == n, "a cord crosses the ring's crossings all"
+            assert all(s != t for s, t in zip(states, states[1:])), \
+                f"cord {c} does not alternate: {states}"
+            assert states[0] != states[-1], "the alternation does not close the ring"
 
 
 # ------------------------------------------------------------------ the job
@@ -228,38 +268,43 @@ def test_cutting_puts_the_outer_rectangle_and_the_openings_on_the_cut_layer():
         assert polygon_area(loop) > 0, "the loops run counter clockwise"
 
 
-def test_no_opening_covers_the_cord_that_runs_over():
-    made = knot(mode="cut", frame=FRAME)
-    openings = made["cut"][1:]
-    cell = min(W / COLS, H / ROWS)
-    ox, oy = 0.5 * (W - COLS * cell), 0.5 * (H - ROWS * cell)
-    km = celtic.knot(COLS, ROWS, cell, band=BAND)
-    for (p, over, under) in km["crossings"]:
-        q = np.asarray(p, dtype=float) + np.array([ox, oy])
-        # a point on the centre line of the cord over, just past the gap in the cord under,
-        # is material: the cord over runs through the crossing
-        cord = km["cords"][over]
-        d = np.asarray(cord[1], dtype=float) - np.asarray(cord[0], dtype=float)
-        d /= np.linalg.norm(d)
-        probe = q + d * (celtic._gap_length(BAND) * 0.75)
-        assert not any(inside(loop, probe) for loop in openings), \
-            "an opening covers the cord that runs over"
+def material_of(made: dict, w: float, h: float, frame: float) -> mf.CrossSection:
+    """The material of a cut knot: the sheet with the background cut out of it."""
+    polys = [np.ascontiguousarray(lp) for band in made["bands"] for lp in band
+             if len(lp) >= 3]
+    bands = mf.CrossSection(polys, mf.FillRule.NonZero)
+    inner = mf.CrossSection([celtic._rect(frame, frame, w - frame, h - frame)],
+                            mf.FillRule.NonZero)
+    outer = mf.CrossSection([celtic._rect(0.0, 0.0, w, h)], mf.FillRule.NonZero)
+    return outer - (inner - bands)
 
 
-def test_slots_keep_the_cords_joined_and_engrave_the_gaps():
-    made = knot(mode="cut", frame=FRAME, slots=True)
-    assert made["cut"], "the background is still cut"
-    assert len(made["engrave"]) == COLS * ROWS, "a gap line at every crossing"
-    for band in made["engrave"]:
-        assert len(band) == 1
-        assert abs(polygon_area(band[0])) >= celtic.MIN_OPENING, "the gap line is a sliver"
+def test_the_cut_knot_hangs_on_its_frame_in_one_piece():
+    made = celtic.knot(COLS, ROWS, 18.0, kind="plait", band=BAND, gaps=False)
+    made = celtic._shift(made, FRAME, 0.5 * (H - ROWS * 18.0))
+    parts = material_of(made, W, H, FRAME).decompose()
+    assert len(parts) == 1, "the knot does not hang on its frame"
+    # the narrowest band the knot takes still holds on: half a band into the frame
+    made = celtic.knot(COLS, ROWS, 18.0, kind="plait", band=celtic.BAND_MIN, gaps=False)
+    made = celtic._shift(made, FRAME, 0.5 * (H - ROWS * 18.0))
+    assert len(material_of(made, W, H, FRAME).decompose()) == 1
 
 
 def test_a_ring_is_cut_from_one_sheet_too():
     made = celtic.knot_job("ring", 100.0, 12, mode="cut")
     assert made["cut"], "the background is cut"
-    assert np.allclose(made["cut"][0], celtic._circle(50.0)), "the outer circle is cut"
-    assert made["size"] == (100.0, 100.0)
+    assert np.allclose(made["cut"][0], celtic._circle(54.0)), \
+        "the outer circle is cut, the rim around the plait"
+    assert made["size"] == (108.0, 108.0)
+
+
+def test_slots_keep_the_cords_joined_and_engrave_the_gaps():
+    made = knot(mode="cut", frame=FRAME, slots=True)
+    assert made["cut"], "the background is still cut"
+    assert made["engrave"], "the gap lines are engraved"
+    for band in made["engrave"]:
+        assert len(band) == 1
+        assert abs(polygon_area(band[0])) >= celtic.MIN_OPENING, "the gap line is a sliver"
 
 
 # ------------------------------------------------------------------ what is refused
@@ -398,8 +443,8 @@ def test_the_dialog_starts_at_the_last_values_and_remembers_the_new_ones(win, mo
 def test_the_dialog_says_how_many_cords_and_crossings_it_makes(win):
     from volura.sheet_dialogs import CelticKnotDialog
     dlg = CelticKnotDialog(win)
-    cell = min(W / COLS, H / ROWS)
-    assert dlg.info.text() == f"{COLS + ROWS} cords, {COLS * ROWS} crossings, {W:g} x {H:g} mm"
+    assert dlg.info.text() == f"{math.gcd(COLS, ROWS)} cords, 38 crossings, " \
+                              f"{W:g} x {H:g} mm"
     dlg.frame.setValue(0.0)                        # a cut needs a frame
     dlg.cut.setChecked(True)
     QCoreApplication.processEvents()

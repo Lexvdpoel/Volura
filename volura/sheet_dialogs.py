@@ -5228,8 +5228,9 @@ class CelticKnotDialog(QDialog):
         row.addWidget(self.cut)
         row.addWidget(self.engrave)
         self.slots = QCheckBox(tr("Engrave the crossings"))
-        self.slots.setToolTip(tr("When the background is cut, engrave the gap at every crossing "
-                                 "as well, so the plait still shows"))
+        self.slots.setToolTip(tr("When the background is cut, engrave a short line at every "
+                                 "crossing where the cord goes under as well, so the plait "
+                                 "still shows"))
         self.slots.setChecked(bool(s.celtic_slots))
         self.preview = CelticKnotPreview()
         self.info = QLabel()
@@ -5288,10 +5289,15 @@ class CelticKnotDialog(QDialog):
                 "slots": bool(self.slots.isChecked())}
 
     def _cell(self, o) -> float:
-        """The size of one cell the band is measured against: the grid cell or the ring's."""
+        """The size of one cell the band is measured against: the grid cell or the ring's.
+        When the knot is cut the lattice lies inside the frame, so the frame comes off the
+        sheet before the cell is measured."""
         if o["shape"] == "ring":
             return 0.5 * (0.5 * o["d"] - 0.25 * o["d"])
-        return min(o["w"] / max(o["cols"], 1), o["h"] / max(o["rows"], 1))
+        w, h = float(o["w"]), float(o["h"])
+        if o["mode"] == "cut":
+            w, h = w - 2.0 * float(o["frame"]), h - 2.0 * float(o["frame"])
+        return min(w / max(o["cols"], 1), h / max(o["rows"], 1))
 
     def refresh(self, *_):
         """The preview and the line under it: what the knot comes to, or why there is none."""
