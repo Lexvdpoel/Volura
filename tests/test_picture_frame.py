@@ -104,7 +104,7 @@ def ten_fifteen(**kw):
 
 def test_a_10x15_frame_is_three_plates_of_the_size_of_the_photo_and_the_border():
     made = ten_fifteen()
-    assert [p["name"] for p in made["plates"]] == ["Front", "Spacer", "Back"]
+    assert [p["name"] for p in made["plates"]] == ["Front plate", "Spacer", "Back plate"]
     assert made["size"] == pytest.approx((100.0 - 8.0 + 50.0, 150.0 - 8.0 + 50.0))
     assert made["window"] == pytest.approx((92.0, 142.0))
     assert made["mat_window"] is None
@@ -122,7 +122,7 @@ def test_a_10x15_frame_is_three_plates_of_the_size_of_the_photo_and_the_border()
 
 def test_a_mat_grows_the_window_of_the_front_by_twice_its_width():
     made = ten_fifteen(mat=15.0)
-    assert [p["name"] for p in made["plates"]] == ["Front", "Mat", "Spacer", "Back"]
+    assert [p["name"] for p in made["plates"]] == ["Front plate", "Mat", "Spacer", "Back plate"]
     front, mat = made["plates"][0], made["plates"][1]
     fw, fh = bbox([window_of(front)])[1] - bbox([window_of(front)])[0]
     mw, mh = bbox([window_of(mat)])[1] - bbox([window_of(mat)])[0]
@@ -140,7 +140,7 @@ def test_landscape_turns_the_photo():
 
 def test_two_spacers_hold_a_photo_on_thick_card():
     made = ten_fifteen(spacers=2)
-    assert [p["name"] for p in made["plates"]] == ["Front", "Spacer", "Spacer", "Back"]
+    assert [p["name"] for p in made["plates"]] == ["Front plate", "Spacer", "Spacer", "Back plate"]
     assert made["plates"][1]["cut"][0].shape == made["plates"][2]["cut"][0].shape
 
 

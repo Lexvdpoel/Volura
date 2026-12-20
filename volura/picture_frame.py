@@ -325,7 +325,7 @@ def frame(photo=(100.0, 150.0), border=25.0, window="rect", radius=6.0, mat=0.0,
     outer = _outline(w, h)
     centre = np.array([0.5 * w, 0.5 * h], dtype=float)
     holes = _pin_holes(w, h, border, side) if pins else []
-    plates = [_plate(tr("Front"), [outer, _hole(_window(kind, fw, fh, radius, centre))]
+    plates = [_plate(tr("Front plate"), [outer, _hole(_window(kind, fw, fh, radius, centre))]
                      + holes, outer, (w, h))]
     if mat > 0.0:
         plates.append(_plate(tr("Mat"),
@@ -349,7 +349,7 @@ def frame(photo=(100.0, 150.0), border=25.0, window="rect", radius=6.0, mat=0.0,
                                 "{w} x {h} mm.").format(w=f"{w:g}", h=f"{h:g}"))
         open_paths.append(_tongue(x0, x1, y_root, tl))
         slits = _hinge(x0, x1, y_root)
-    plates.append(_plate(tr("Back"), cut + holes, outer, (w, h), open_paths, slits))
+    plates.append(_plate(tr("Back plate"), cut + holes, outer, (w, h), open_paths, slits))
     return {"plates": plates, "size": (float(w), float(h)), "window": (float(fw), float(fh)),
             "mat_window": (float(win_w), float(win_h)) if mat > 0.0 else None,
             "photo": (float(pw), float(ph)), "stack": plates}
