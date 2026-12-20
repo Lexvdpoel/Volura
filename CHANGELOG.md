@@ -3,6 +3,20 @@
 What changed in each version of Volura. Downloads are on the
 [releases page](https://github.com/Lexvdpoel/Volura/releases).
 
+## 0.2.107 — 2026-12-20
+
+### New
+- **A photo of the laser bed.** *View > Bed Photo* loads a photo of the bed, straightens it once
+  with its four corners to the real size of the bed and shows it under the worksheet, so a job
+  can be placed on a leftover piece of material. The corners are remembered for a fixed camera.
+- **Print and cut.** *Laser and Mill > Print and Cut* adds three registration marks around the
+  artwork, exports the artwork and the marks as a PDF at true size for the printer, and moves the
+  cut paths onto the print from the mark positions you measure on the machine, with a warning
+  when the printer did not print at 100 %.
+- **Edge-lit signs.** *Laser and Mill > Edge-Lit Sign…* turns selected text or a logo into an
+  acrylic panel, engraved on the back so the front stays smooth, with a tab that stands in a base
+  of stacked flat sheets with room for an LED strip and a channel for its cable.
+
 ## 0.2.106 — 2026-12-20
 
 ### New
