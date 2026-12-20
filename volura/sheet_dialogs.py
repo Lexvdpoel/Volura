@@ -25,8 +25,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
 
 from . import (boxgen, cabinet, clock_face, edge_lit, flatpack, fold_box, fonts, game_board,
                inlay, jigsaw,
-               kumiko, material_test, name_list, nesting, ops, pen_plot, print_cut, rotary,
-               slice_stack, sliceform, spiro, stamp,
+               kumiko, material_test, name_list, nesting, ops, pen_plot, polygon_box,
+               print_cut, rotary, slice_stack, sliceform, spiro, stamp,
                stencil, theme, tiling, topo_map, vector_export)
 from .i18n import tr, trn
 from .panels import note, swatch
@@ -2033,6 +2033,175 @@ class FoldBoxDialog(QDialog):
         self.note.setText(tr("{w} x {h} mm flat").format(w=loc.toString(w, "f", 1),
                                                          h=loc.toString(h, "f", 1)))
         self.preview.set_layout(made, perf)
+        self.buttons.button(QDialogButtonBox.Ok).setEnabled(True)
+
+
+class PolygonBoxPreview(QWidget):
+    """The flat parts of a polygon box as they will be cut, for the dialog: what is cut
+    through in red and the slits of the hinges in blue."""
+
+    MARGIN = 10
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.made = None
+        self.setMinimumSize(260, 190)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+    def set_parts(self, made):
+        """What to draw: the parts of the box, or None when the fields are not yet right."""
+        self.made = made
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor("#ffffff"))
+        box = self.rect().adjusted(self.MARGIN, self.MARGIN, -self.MARGIN, -self.MARGIN)
+        p.setPen(QPen(QColor("#c8c8c8")))
+        p.drawRect(box)
+        made = self.made
+        if made is None or box.width() <= 0 or box.height() <= 0:
+            p.setPen(QColor("#808080"))
+            p.drawText(box, Qt.AlignCenter, tr("no cut lines"))
+            return
+        lines = list(made["cut"]) + list(made["slits"])
+        pts = np.vstack([np.asarray(q, dtype=float) for q in lines if len(q)])
+        lo, hi = pts.min(axis=0), pts.max(axis=0)
+        w = max(float(hi[0] - lo[0]), 1e-6)
+        h = max(float(hi[1] - lo[1]), 1e-6)
+        scale = min(box.width() / w, box.height() / h)
+        ox = box.x() + 0.5 * (box.width() - w * scale)
+        oy = box.bottom() - 0.5 * (box.height() - h * scale)
+
+        def point(xy):
+            return QPointF(ox + (float(xy[0]) - float(lo[0])) * scale,
+                           oy - (float(xy[1]) - float(lo[1])) * scale)
+
+        def draw(q, close=False):
+            q = np.asarray(q, dtype=float)
+            if len(q) < 2:
+                return
+            path = QPainterPath(point(q[0]))
+            for xy in q[1:]:
+                path.lineTo(point(xy))
+            if close:
+                path.closeSubpath()
+            p.drawPath(path)
+
+        pen = QPen(QColor("#d02020"))          # what is cut through
+        pen.setWidthF(1.2)
+        p.setPen(pen)
+        for q in made["cut"]:
+            draw(q, close=True)
+        pen = QPen(QColor("#1f4fd8"))          # the slits of the hinges
+        pen.setWidthF(1.0)
+        p.setPen(pen)
+        for q in made["slits"]:
+            draw(q)
+
+
+class PolygonBoxDialog(QDialog):
+    """The "Polygon Box…" dialog: a box of five to twelve sides, cut from one sheet.
+
+    The box has an N-gon bottom and lid and one strip of wall that wraps around them and
+    bends at every corner on a living hinge. You set the number of sides, the across
+    corners diameter of the inside, the height of the walls and the thickness of the
+    sheet, and whether the lid comes with a lip that centres it on the walls. The dialog
+    draws the flat parts on every change, says how long the strip comes out or what the
+    sheet cannot do, and remembers the last settings.
+    """
+
+    def __init__(self, win):
+        super().__init__(win)
+        s = win.settings
+        self.setWindowTitle(tr("Polygon Box"))
+        lay = QFormLayout(self)
+
+        def mm(lo, hi, value, step=1.0):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(1)
+            sp.setSingleStep(step)
+            sp.setSuffix(" mm")
+            sp.setValue(float(value))
+            return sp
+
+        self.sides = QSpinBox()
+        self.sides.setRange(polygon_box.SIDES_MIN, polygon_box.SIDES_MAX)
+        self.sides.setValue(int(s.polybox_sides))
+        self.sides.setToolTip(tr("How many sides the box has: five is a pentagon and twelve "
+                                 "is nearly round"))
+        self.diameter = mm(polygon_box.DIAMETER_MIN, 1000.0, s.polybox_diameter)
+        self.diameter.setToolTip(tr("The inside of the box, from corner to corner"))
+        self.height = mm(polygon_box.HEIGHT_MIN, 500.0, s.polybox_height)
+        self.height.setToolTip(tr("How high the walls of the box are"))
+        self.thick = mm(polygon_box.THICKNESS_MIN, polygon_box.THICKNESS_MAX,
+                        s.polybox_thick, 0.1)
+        self.thick.setToolTip(tr("The thickness of the sheet; the walls bend on a living "
+                                 "hinge, so 3 mm or thinner is best"))
+        self.lid = QCheckBox(tr("Lid with a centring lip"))
+        self.lid.setToolTip(tr("A lid that sits on the walls, with a lip underneath that is a "
+                               "little smaller, so the lid centres itself"))
+        self.lid.setChecked(bool(s.polybox_lid))
+
+        self.preview = PolygonBoxPreview()
+        self.note = QLabel()
+        self.note.setWordWrap(True)
+        self.note.setTextFormat(Qt.PlainText)
+        self.hinge_note = QLabel(tr("The corners bend on a living hinge: plywood of 3 mm or "
+                                    "thinner bends best."))
+        self.hinge_note.setWordWrap(True)
+        self.hinge_note.setTextFormat(Qt.PlainText)
+        self.buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        self.buttons.accepted.connect(self.accept)
+        self.buttons.rejected.connect(self.reject)
+
+        for w in (self.sides, self.diameter, self.height, self.thick):
+            w.valueChanged.connect(self.refresh)
+        self.lid.toggled.connect(self.refresh)
+
+        lay.addRow(tr("Sides"), self.sides)
+        lay.addRow(tr("Inner diameter"), self.diameter)
+        lay.addRow(tr("Wall height"), self.height)
+        lay.addRow(tr("Sheet thickness"), self.thick)
+        lay.addRow("", self.lid)
+        lay.addRow(tr("Preview"), self.preview)
+        lay.addRow("", self.note)
+        lay.addRow("", self.hinge_note)
+        lay.addRow(self.buttons)
+        self.refresh()
+
+    def options(self) -> dict:
+        """What the dialog gives back: the sides, the size of the box and the lid."""
+        return {"sides": int(self.sides.value()),
+                "diameter": round(self.diameter.value(), 3),
+                "height": round(self.height.value(), 3),
+                "thick": round(self.thick.value(), 3),
+                "lid": bool(self.lid.isChecked())}
+
+    def made(self):
+        """The flat parts of the box of the settings as they are."""
+        o = self.options()
+        return polygon_box.polygon_box(o["sides"], o["diameter"], o["height"], o["thick"],
+                                       lid=o["lid"])
+
+    def refresh(self, *_):
+        """The preview and the line under it: how long the strip is, or what is wrong."""
+        try:
+            made = self.made()
+        except ValueError as e:                 # the sheet cannot do it: say so
+            self.note.setStyleSheet(f"color: {theme.color('invalid')};")
+            self.note.setText(str(e))
+            self.preview.set_parts(None)
+            self.buttons.button(QDialogButtonBox.Ok).setEnabled(False)
+            return
+        self.note.setStyleSheet("")
+        loc = QLocale()                         # 49,5 in Dutch, like the spin boxes
+        self.note.setText(tr("{n} sides, strip {l} mm long")
+                          .format(n=int(self.sides.value()),
+                                  l=loc.toString(made["strip_length"], "f", 1)))
+        self.preview.set_parts(made)
         self.buttons.button(QDialogButtonBox.Ok).setEnabled(True)
 
 

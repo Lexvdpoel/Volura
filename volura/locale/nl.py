@@ -7291,6 +7291,41 @@ TRANSLATIONS = {
     'moet groter zijn dan nul.',
     'The gap of a perforation cannot be smaller than nothing.': 'De ruimte tussen twee strepen '
     'van een perforatie kan niet kleiner zijn dan nul.',
+    # a polygon box for the laser: an N-gon bottom and lid and the walls as one strip
+    'Polygon Box…': 'Veelhoekige doos…',
+    'Polygon Box': 'Veelhoekige doos',
+    'A box of five to twelve sides from one sheet: an N-gon bottom and lid and the walls as '
+    'one strip that bends at every corner on a living hinge': 'Een doos van vijf tot twaalf '
+    'zijden uit één plaat: een N-hoekige bodem en deksel en de wanden als één strook die bij '
+    'elke hoek buigt op een levend scharnier',
+    'How many sides the box has: five is a pentagon and twelve is nearly round': 'Hoeveel '
+    'zijden de doos heeft: vijf is een vijfhoek en twaalf is bijna rond',
+    'Inner diameter': 'Binnendiameter',
+    'The inside of the box, from corner to corner': 'De binnenkant van de doos, van hoek tot '
+    'hoek',
+    'Wall height': 'Hoogte van de wand',
+    'How high the walls of the box are': 'Hoe hoog de wanden van de doos zijn',
+    'The thickness of the sheet; the walls bend on a living hinge, so 3 mm or thinner is '
+    'best': 'De dikte van de plaat; de wanden buigen op een levend scharnier, dus 3 mm of '
+    'dunner buigt het best',
+    'Lid with a centring lip': 'Deksel met centreerrand',
+    'A lid that sits on the walls, with a lip underneath that is a little smaller, so the lid '
+    'centres itself': 'Een deksel dat op de wanden ligt, met een rand eronder die een beetje '
+    'smaller is, zodat het deksel zichzelf centreert',
+    'The corners bend on a living hinge: plywood of 3 mm or thinner bends best.': 'De hoeken '
+    'buigen op een levend scharnier: multiplex van 3 mm of dunner buigt het best.',
+    '{n} sides, strip {l} mm long': '{n} zijden, strook van {l} mm',
+    'The polygon box failed: {error}': 'De veelhoekige doos mislukte: {error}',
+    'A polygon box has between {n} and {m} sides.': 'Een veelhoekige doos heeft tussen {n} en '
+    '{m} zijden.',
+    'The inside of a polygon box is at least {d:g} mm across the corners.': 'De binnenkant van '
+    'een veelhoekige doos is minstens {d:g} mm van hoek tot hoek.',
+    'The sheet of a polygon box is between {lo:g} and {hi:g} mm thick.': 'De plaat van een '
+    'veelhoekige doos is tussen {lo:g} en {hi:g} mm dik.',
+    'The walls of a polygon box are at least {h:g} mm high.': 'De wanden van een veelhoekige '
+    'doos zijn minstens {h:g} mm hoog.',
+    'The sides are too short for a bend: make the box bigger or use fewer sides.': 'De zijden '
+    'zijn te kort om te buigen: maak de doos groter of gebruik minder zijden.',
     # a kumiko panel for the laser: the laths in a frame and the openings between them
     'Kumiko Pattern…': 'Kumikopatroon…',
     'Kumiko Pattern': 'Kumikopatroon',

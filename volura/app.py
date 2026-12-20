@@ -43,7 +43,7 @@ from . import (__version__, background, bag_clip, ball_joint, battery_holder, be
                loft,
                material_test, soap_dish, screw_jar, snap_fit,
                nesting, ops, part_favourites, pegboard, pen_cup, phone_stand, planetary,
-               photo_trace, plant_label, plant_pot, pulley,
+               photo_trace, plant_label, plant_pot, polygon_box, pulley,
                qr,
                plates, printer_link, print_cut, print_history, print_queue, print_watch, rotary,
                sheet3d, sheet_image, sheettools, slice_presets, sliceform, stamp, stencil, svg,
@@ -803,6 +803,29 @@ class Settings:
         except (TypeError, ValueError):
             self.foldbox_gap = 1.0
         self.foldbox_gap = max(0.0, min(10.0, self.foldbox_gap))
+        try:
+            self.polybox_sides = int(float(self.q.value("polybox_sides", 6)))
+        except (TypeError, ValueError):
+            self.polybox_sides = 6
+        self.polybox_sides = max(polygon_box.SIDES_MIN,
+                                 min(polygon_box.SIDES_MAX, self.polybox_sides))
+        try:
+            self.polybox_diameter = float(self.q.value("polybox_diameter", 120.0))
+        except (TypeError, ValueError):
+            self.polybox_diameter = 120.0
+        self.polybox_diameter = max(polygon_box.DIAMETER_MIN, min(1000.0, self.polybox_diameter))
+        try:
+            self.polybox_height = float(self.q.value("polybox_height", 60.0))
+        except (TypeError, ValueError):
+            self.polybox_height = 60.0
+        self.polybox_height = max(polygon_box.HEIGHT_MIN, min(500.0, self.polybox_height))
+        try:
+            self.polybox_thick = float(self.q.value("polybox_thick", 3.0))
+        except (TypeError, ValueError):
+            self.polybox_thick = 3.0
+        self.polybox_thick = max(polygon_box.THICKNESS_MIN,
+                                 min(polygon_box.THICKNESS_MAX, self.polybox_thick))
+        self.polybox_lid = self._bool("polybox_lid", True)
         self.topo_file = str(self.q.value("topo_file", "") or "")
         try:
             self.topo_layers = int(float(self.q.value("topo_layers", 8)))
@@ -3072,6 +3095,11 @@ class Settings:
         self.q.setValue("foldbox_lines", self.foldbox_lines)
         self.q.setValue("foldbox_dash", self.foldbox_dash)
         self.q.setValue("foldbox_gap", self.foldbox_gap)
+        self.q.setValue("polybox_sides", self.polybox_sides)
+        self.q.setValue("polybox_diameter", self.polybox_diameter)
+        self.q.setValue("polybox_height", self.polybox_height)
+        self.q.setValue("polybox_thick", self.polybox_thick)
+        self.q.setValue("polybox_lid", self.polybox_lid)
         self.q.setValue("topo_file", self.topo_file)
         self.q.setValue("topo_layers", self.topo_layers)
         self.q.setValue("topo_width", self.topo_width)
@@ -4738,6 +4766,13 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                           tr("The cut lines of a jigsaw puzzle with knob-and-socket edges, over "
                              "a rectangle or over a selected shape, for a photo engraved on "
                              "plywood"))
+        # ---- polygon box
+        self.a_polygon_box = A(tr("Polygon Box…"),
+                               lambda checked=False: self.polygon_box_dialog(), None, None,
+                               False,
+                               tr("A box of five to twelve sides from one sheet: an N-gon "
+                                  "bottom and lid and the walls as one strip that bends at "
+                                  "every corner on a living hinge"))
         # ---- folding box or card
         self.a_fold_box = A(tr("Folding Box or Card…"),
                             lambda checked=False: self.fold_box_dialog(), None, "boxjoint",
@@ -5495,7 +5530,7 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                       self.a_slice_stack,
                       self.a_sliceform, self.a_name_list,
                       self.a_clock_face, self.a_game_board, self.a_kumiko,
-                      self.a_material_test, self.a_spiro, None,
+                      self.a_material_test, self.a_spiro, self.a_polygon_box, None,
                       self.a_holding_tabs, self.a_flatpack, self.a_split_tiles, self.a_stencil,
                       printcut, self.a_stamp, self.a_edge_lit, self.a_dogbone_corners,
                       self.a_make_inlay, None,

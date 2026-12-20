@@ -983,6 +983,9 @@ gets for free.
 - **Sheet size and automatic arrange** (nesting) over one or more sheets
 - **Boxes with finger joints**, on the worksheet or as a 3D preview, open, with a fixed lid or
   with a sliding lid that runs on glued rails
+- **Polygon boxes** for the laser: five to twelve sides, an N-gon bottom and lid and the walls
+  as one strip that bends at every corner on a living hinge, with a tab into every slot of the
+  bottom plate and a lid with a centring lip
 - **Cabinets from sheet material**: a carcass with sides, top, bottom, fixed shelves, an
   inset back, a plinth and dowel or confirmat joints, closed with nothing, overlay doors
   on cup hinges or drawer fronts with boxes on runners, with its rabbets, shelf-pin holes

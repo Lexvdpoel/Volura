@@ -27,7 +27,7 @@ from . import (background, bed_photo, boxgen, cam, cabinet, clock_face, collisio
                edge_lit, errors, flatpack, fold_box, fonts, game_board, gcode, gcode_mill,
                gears, inlay,
                jigsaw, kumiko, linking, material_test, name_list, nesting, ops, pen_plot,
-               photo_trace,
+               photo_trace, polygon_box,
                print_cut, rotary, sheet3d,
                sheet_image, sheettools, slice_stack, sliceform, speaker_bandpass,
                speaker_bandpass_cab,
@@ -47,7 +47,7 @@ from .sheet_dialogs import (AlignMarksDialog, AutoArrangeDialog, BoxJointDialog,
                             GCODE_S_MAX_DEFAULT,
                             HoldingTabsDialog, InlayDialog, JigsawDialog, KumikoDialog,
                             LivingHingeDialog, MaterialTestDialog, NameListDialog,
-                            PrintCutMarksDialog,
+                            PrintCutMarksDialog, PolygonBoxDialog,
                             RoundCornersDialog, RubberStampDialog, SheetExportDialog,
                             SheetSettingsDialog, SliceformDialog, SliceStackDialog, SpiroDialog,
                             StencilDialog,
@@ -1509,6 +1509,64 @@ class SheetMixin:
         self.sheet_view._refresh_outside(announce=False)
         w, h = made["size"]
         self.hint.setText(tr("{w} x {h} mm flat").format(w=f"{w:g}", h=f"{h:g}"))
+        return added
+
+    # ------------------------------------------------------------ polygon box
+    def polygon_box_dialog(self):
+        """Laser and Mill > Polygon Box…: a box of five to twelve sides from one sheet."""
+        dlg = PolygonBoxDialog(self)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        self.settings.polybox_sides = int(options["sides"])
+        self.settings.polybox_diameter = float(options["diameter"])
+        self.settings.polybox_height = float(options["height"])
+        self.settings.polybox_thick = float(options["thick"])
+        self.settings.polybox_lid = bool(options["lid"])
+        self.settings.save()
+        made = self.make_polygon_box_sheet(options)
+        self.setFocus()
+        return made
+
+    def make_polygon_box_sheet(self, options):
+        """The flat parts of the box on the cut layer: one undo step, in the free place
+        next to the drawing.
+
+        The strip, the bottom plate with its slots, the lid and its lip are all cut from
+        the same sheet; the slits of the hinges are cuts too and go on the cut layer as
+        well, so the wall bends at every corner.
+        """
+        self.set_mode("2d")
+        sheet = self.doc.sheet
+        try:
+            made = polygon_box.polygon_box(int(options["sides"]), float(options["diameter"]),
+                                           float(options["height"]), float(options["thick"]),
+                                           lid=bool(options.get("lid", True)))
+        except Exception as e:                      # the generator must never crash
+            return self._box_failure(e, "the polygon box",
+                                     tr("The polygon box failed: {error}"))
+        b = sheet.bounds()
+        dx = float(b[2]) + max(0.0, float(sheet.sheet_gap or 0.0)) if b is not None else 0.0
+        dy = float(b[1]) if b is not None else 0.0
+        shift = np.array([dx, dy], dtype=float)
+        cut = sheet.default_layer("cut") or default_layer_names("cut")[0]
+        drawing = Drawing()
+        drawing.ensure_layer(cut, "#ff0000", "cut")
+        for loop in made["cut"]:
+            drawing.add_path(np.asarray(loop, dtype=float) + shift, closed=True, layer=cut,
+                             src=1)
+        for slit in made["slits"]:
+            drawing.add_path(np.asarray(slit, dtype=float) + shift, closed=False, layer=cut,
+                             src=1)
+        self.doc.checkpoint()
+        added = sheet.merge(drawing)
+        self.doc.notify()
+        self.sheet_view.set_selection(added)
+        self.sheet_view.zoom_extents()
+        self.sheet_view._refresh_outside(announce=False)
+        self.hint.setText(tr("{n} sides, strip {l} mm long")
+                          .format(n=int(options["sides"]), l=f"{made['strip_length']:g}"))
         return added
 
     # ------------------------------------------------------------ topographic map
