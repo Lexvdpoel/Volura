@@ -3,6 +3,24 @@
 What changed in each version of Volura. Downloads are on the
 [releases page](https://github.com/Lexvdpoel/Volura/releases).
 
+## 0.2.108 — 2026-12-20
+
+### New
+- **Folding boxes and cards.** *Laser and Mill > Folding Box or Card…* draws the flat layout of a
+  tuck end box or a folded card (in half, a letter fold or a gatefold): the outline to cut and
+  the folds on a layer of their own that the laser burns lightly, or as a perforation of dashes.
+- **Spirograph patterns.** *Laser and Mill > Spirograph Pattern…* draws rosettes from a wheel
+  rolling inside a ring or around it, and guilloché patterns of wavy rings, to engrave.
+- **Game boards.** *Laser and Mill > Game Board…* draws a chess, draughts or backgammon board
+  with the squares or points engraved, coordinates around a chess board, and the pieces to cut
+  from the same sheet.
+- **Kumiko patterns.** *Laser and Mill > Kumiko Pattern…* draws Japanese lattice panels -
+  asanoha, goma, kikko or triangles - with the openings between the laths to cut, or only the
+  lines to engrave.
+- **Stacked slice sculptures.** *Laser and Mill > Slice Model into Layers…* cuts the 3D model
+  into flat layers of one sheet thickness, numbered and with alignment holes, to glue up into
+  the shape again.
+
 ## 0.2.107 — 2026-12-20
 
 ### New
