@@ -1181,9 +1181,9 @@ class Settings:
             self.lsign_count = 3
         self.lsign_count = max(2, min(5, self.lsign_count))
         try:
-            self.lsign_step = float(self.q.value("lsign_step", 4.0))
+            self.lsign_step = float(self.q.value("lsign_step", 6.0))
         except (TypeError, ValueError):
-            self.lsign_step = 4.0
+            self.lsign_step = 6.0
         self.lsign_step = max(1.0, min(30.0, self.lsign_step))
         self.lsign_backing = str(self.q.value("lsign_backing", "rounded"))
         self.lsign_backing = self.lsign_backing if self.lsign_backing in ("halo", "rounded",

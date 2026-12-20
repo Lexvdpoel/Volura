@@ -209,11 +209,31 @@ def test_a_sign_too_thin_for_a_hole_is_cut_without_them():
     made = layered_sign.sign_job([thin], count=2, step=1.0, backing="halo", pin_d=3.0)
     assert made["pins"] is False
     assert all(plate["pins"] == [] for plate in made["plates"])
-    made = layered_sign.sign_job([thin], count=2, step=1.0, backing="halo", pin_d=1.0)
-    assert made["pins"] is True, "a smaller dowel does fit"
+    made = layered_sign.sign_job([thin], count=2, step=4.0, backing="halo", pin_d=1.0)
+    assert made["pins"] is True, "a smaller dowel in a wider halo does fit"
     made = layered_sign.sign_job([SQUARE], count=3, step=4.0, pins=False)
     assert made["pins"] is False
     assert all(plate["pins"] == [] for plate in made["plates"])
+
+
+@pytest.mark.parametrize("step", [4.0, 6.0, 8.0])
+def test_the_alignment_holes_stay_clear_of_the_letters(step):
+    """The top plate lies on plate 1: a pin under a letter would stand in its way, so the
+    holes keep PIN_WALL clear of the letters and of the edge of plate 1."""
+    import manifold3d as mf
+    letters = [np.array([[x, 0.0], [x + 12.0, 0.0], [x + 12.0, 40.0], [x, 40.0]])
+               for x in (0.0, 20.0, 40.0, 90.0)]
+    made = layered_sign.sign_job(letters, count=3, step=step, pin_d=3.0)
+    holes = layered_sign._pin_holes(made["stack"], 3.0)
+    assert len(holes) == 2
+    wall = layered_sign.PIN_WALL - 0.05
+    art = layered_sign._section(letters).offset(wall, mf.JoinType.Round, 2.0)
+    plate = layered_sign._section(made["stack"][1]["loops"]).offset(-wall, mf.JoinType.Round,
+                                                                     2.0)
+    for h in holes:
+        hole = mf.CrossSection([np.ascontiguousarray(h)])
+        assert (hole ^ art).area() < 1e-3, "a hole lies under a letter of the top plate"
+        assert (hole - plate).area() < 1e-3, "a hole is too close to the edge of its plate"
 
 
 # ------------------------------------------------------------------ the job

@@ -20,7 +20,6 @@ import math
 import manifold3d as mf
 import numpy as np
 
-from . import cam
 from .i18n import tr
 from .name_list import outline as _tag_outline
 from .vector2d import polygon_area
@@ -34,6 +33,8 @@ STEP_MIN, STEP_MAX = 1.0, 30.0
 MARGIN, RADIUS = 8.0, 6.0
 #: mm, the diameter of the alignment holes: a toothpick or a small dowel
 PIN_D = 3.0
+#: mm, the material an alignment hole keeps round it, to the edge and to the letters
+PIN_WALL = 1.0
 #: mm, the gap between two plates laid out side by side
 GAP = 5.0
 #: mm2, a piece of a halo smaller than this is a sliver, not a plate
@@ -181,23 +182,29 @@ def _pin_holes(plates, d=PIN_D) -> list:
     Every plate but the top gets the same two holes of diameter `d`, at the same place
     in all of them: a toothpick or a dowel through them lines the plates up while the
     glue sets. They are placed inside plate 1 - the smallest plate that gets them, the
-    bigger plates contain it - as far apart as possible: the largest loop of plate 1
-    shrunk by `d`, and its leftmost and rightmost points. When plate 1 is too thin to
-    hold a hole the shrunk loop is empty and there are no holes at all.
+    bigger plates contain it - with `PIN_WALL` of material round them, and clear of the
+    letters of the top plate by the same: the top plate lies on plate 1, so a pin under a
+    letter would stand in its way. Of the places left the leftmost and the rightmost are
+    taken, as far apart as possible. When there is no such place there are no holes.
     """
     d = float(d)
     if d <= 0.0 or len(plates) < 2:
         return []
-    loops = [q for q in plates[1]["loops"] if polygon_area(q) > 0.0]
+    loops = [q for q in plates[1]["loops"] if len(q) >= 3]
     if not loops:
         return []
-    big = max(loops, key=lambda q: abs(polygon_area(q)))
-    shrunk = cam.offset_loop(big, -d)
-    if not shrunk:
+    keep = 0.5 * d + PIN_WALL
+    try:
+        room = (_section(loops).offset(-keep, mf.JoinType.Round, 2.0)
+                - _section(plates[0]["loops"]).offset(keep, mf.JoinType.Round, 2.0))
+    except Exception:                            # manifold3d refused the offset
         return []
-    region = max(shrunk, key=lambda q: abs(polygon_area(q)))
+    pts = [np.asarray(q, dtype=float) for q in room.to_polygons() if len(q) >= 3]
+    if not pts or room.area() < 1e-6:
+        return []
+    every = np.vstack(pts)
     holes = []
-    for centre in (region[int(np.argmin(region[:, 0]))], region[int(np.argmax(region[:, 0]))]):
+    for centre in (every[int(np.argmin(every[:, 0]))], every[int(np.argmax(every[:, 0]))]):
         t = np.linspace(0.0, 2.0 * math.pi, 64, endpoint=False)
         holes.append(np.ascontiguousarray(
             centre + np.column_stack([0.5 * d * np.cos(t), 0.5 * d * np.sin(t)]),
