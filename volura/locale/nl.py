@@ -7413,7 +7413,7 @@ TRANSLATIONS = {
     'There is no maze of that shape.': 'Er is geen doolhof van die vorm.',
     'There is no way of working a maze like that.': 'Er is geen manier om zo een doolhof te maken.',
     'A cell of {c} mm is too small for walls of {w} mm: a cell must be at least twice as wide as a wall.': 'Een cel van {c} mm is te klein voor muren van {w} mm: een cel moet minstens twee keer zo breed zijn als een muur.',
-    'A frame of {f} mm is too wide for cells of {c} mm: it would cover the middle of the edge cells, where the maze is walked.': 'Een lijst van {f} mm is te breed voor cellen van {c} mm: die zou het midden van de randcellen dekken, waar het doolhof wordt gelopen.',
+    'A frame of {f} mm is too wide for a maze of {s} mm: keep it under a quarter of the size.': 'Een lijst van {f} mm is te breed voor een doolhof van {s} mm: houd hem onder een kwart van de maat.',
     'The folding box or card failed: {error}': 'De vouwdoos of kaart mislukte: {error}',
     # a topographic map for the laser: height data as a stack of relief layers
     'Topographic Map…': 'Hoogtekaart…',
