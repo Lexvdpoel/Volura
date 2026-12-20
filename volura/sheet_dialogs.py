@@ -3121,6 +3121,12 @@ class EdgeLitPreview(QWidget):
             p.drawPath(curve)
 
 
+def _mm1(value) -> str:
+    """A length with at most one decimal in the numbers of the locale: 129,5 in Dutch."""
+    v = round(float(value), 1)
+    return QLocale().toString(v, "f", 0 if v == int(v) else 1)
+
+
 class EdgeLitDialog(QDialog):
     """The "Edge-Lit Sign…" dialog: the acrylic panel and the base of a sign.
 
@@ -3228,9 +3234,8 @@ class EdgeLitDialog(QDialog):
         self.info.setStyleSheet("")
         size = made["size"]
         self.info.setText(tr("Panel {w} x {h} mm, base {l} x {d} x {s} mm").format(
-            w=f"{round(size['panel_w'], 1):g}", h=f"{round(size['panel_h'], 1):g}",
-            l=f"{round(size['base_l'], 1):g}", d=f"{round(size['base_d'], 1):g}",
-            s=f"{round(size['base_h'], 1):g}"))
+            w=_mm1(size['panel_w']), h=_mm1(size['panel_h']), l=_mm1(size['base_l']),
+            d=_mm1(size['base_d']), s=_mm1(size['base_h'])))
         self.ok.setEnabled(bool(self.loops))
 
     def options(self) -> dict:

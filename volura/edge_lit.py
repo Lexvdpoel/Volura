@@ -111,12 +111,19 @@ def _box(loops):
     return pts.min(axis=0), pts.max(axis=0)
 
 
-def tab_depth(sheet=3.0, led_h=LED_H) -> float:
+def frames(sheet=3.0, led_h=LED_H, cable_d=CABLE_D) -> int:
+    """How many frame layers the base needs: the stack of frames is as high as the LED
+    strip and as the cable, which lies on the bottom plate and leaves through the back."""
+    sheet = float(sheet)
+    return max(1, int(math.ceil(max(float(led_h), float(cable_d)) / sheet - 1e-9)))
+
+
+def tab_depth(sheet=3.0, led_h=LED_H, cable_d=CABLE_D) -> float:
     """How deep the tab of the panel is: the stack of the base is as high as the LED strip
     plus the top, so the tab reaches from the bottom edge of the panel down to just above
     the strip. Never less than the thickness of one sheet of the base."""
     sheet, led_h = float(sheet), float(led_h)
-    layers = max(1, int(math.ceil(led_h / sheet)))
+    layers = frames(sheet, led_h, cable_d)
     return max(sheet, sheet + layers * sheet - led_h)
 
 
@@ -238,7 +245,7 @@ def base(panel_w, thickness_acrylic=3.0, sheet=3.0, led_w=LED_W, led_h=LED_H, de
     if slot_w > led_w:
         raise ValueError(tr("The slot of {s} mm is wider than the channel of the LED strip, "
                             "which is {l} mm wide.").format(s=f"{slot_w:g}", l=f"{led_w:g}"))
-    layers = max(1, int(math.ceil(led_h / sheet)))
+    layers = frames(sheet, led_h, cable_d)
     plate = _rect((0.0, 0.0), (length, reach))
     # the channel of the strip: centred in the depth, the wall on either side of it
     strip = _rect((wall, 0.5 * (reach - led_w)), (length - wall, 0.5 * (reach + led_w)))
@@ -249,19 +256,19 @@ def base(panel_w, thickness_acrylic=3.0, sheet=3.0, led_w=LED_W, led_h=LED_H, de
     slot = _rect((0.5 * length - 0.5 * slot_l, 0.5 * reach - 0.5 * slot_w),
                  (0.5 * length + 0.5 * slot_l, 0.5 * reach + 0.5 * slot_w))
     out = [{"name": "Bottom", "cut": _polys(_section([plate]))}]
-    for i in range(layers):
-        cs = _section([plate]) - _section([strip])
-        if i == layers - 1:
-            cs = cs - _section([cable])
+    for _i in range(layers):
+        # the cable lies on the bottom plate next to the strip, so its channel runs
+        # through every frame: the stack of frames is as high as the cable is thick
+        cs = _section([plate]) - _section([strip]) - _section([cable])
         out.append({"name": "Frame", "cut": _polys(cs)})
     out.append({"name": "Top", "cut": _polys(_section([plate]) - _section([slot]))})
     return out
 
 
-def stack_height(sheet=3.0, led_h=LED_H) -> float:
+def stack_height(sheet=3.0, led_h=LED_H, cable_d=CABLE_D) -> float:
     """How high the stack of the base is: the frames that hold the strip plus top and bottom."""
     sheet, led_h = float(sheet), float(led_h)
-    layers = max(1, int(math.ceil(led_h / sheet)))
+    layers = frames(sheet, led_h, cable_d)
     return (layers + 2) * sheet
 
 
@@ -286,7 +293,7 @@ def edge_lit(loops, margin=MARGIN, shape="rect", radius=RADIUS, mirror=True,
     lo, hi = _box(art)
     length = float(hi[0] - lo[0]) + 2.0 * float(margin)
     made = panel(art, margin=margin, shape=shape, radius=radius,
-                 tab_h=tab_depth(sheet, led_h), base_len=length, mirror=mirror)
+                 tab_h=tab_depth(sheet, led_h, cable_d), base_len=length, mirror=mirror)
     layers = base(length, thickness_acrylic=acrylic, sheet=sheet, led_w=led_w, led_h=led_h,
                   depth=depth, slot_clear=slot_clear, cable_d=cable_d)
     gap = float(gap)
@@ -307,7 +314,7 @@ def edge_lit(loops, margin=MARGIN, shape="rect", radius=RADIUS, mirror=True,
     return {"panel": made, "base": layers,
             "size": {"panel_w": made["body_w"], "panel_h": made["body_h"],
                      "base_l": length, "base_d": size_d,
-                     "base_h": stack_height(sheet, led_h), "tab_h": made["tab_h"]}}
+                     "base_h": stack_height(sheet, led_h, cable_d), "tab_h": made["tab_h"]}}
 
 
 def _reach_x(loops) -> float:
