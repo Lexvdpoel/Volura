@@ -982,7 +982,8 @@ gets for free.
   drill and V-carve, with kerf and tool compensation and dogbones or T-bones
 - **Sheet size and automatic arrange** (nesting) over one or more sheets
 - **Boxes with finger joints**, on the worksheet or as a 3D preview, open, with a fixed lid or
-  with a sliding lid that runs on glued rails
+  with a sliding lid that runs on glued rails, or a hinged lid on a pin hinge cut from the
+  same sheet
 - **Polygon boxes** for the laser: five to twelve sides, an N-gon bottom and lid and the walls
   as one strip that bends at every corner on a living hinge, with a tab into every slot of the
   bottom plate and a lid with a centring lip

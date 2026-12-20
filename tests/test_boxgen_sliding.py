@@ -246,13 +246,14 @@ def test_a_box_too_narrow_for_a_lid_between_two_covers(t):
         boxgen.box_panels(2.0 * lip, 60.0, 40.0, t, lid="sliding")
 
 
-def test_the_error_for_an_unknown_lid_names_the_three_kinds():
+def test_the_error_for_an_unknown_lid_names_the_kinds():
     with pytest.raises(ValueError) as err:
-        boxgen.box_panels(100.0, 60.0, 40.0, T, lid="hinged")
+        boxgen.box_panels(100.0, 60.0, 40.0, T, lid="lifting")
     text = str(err.value)
     for kind in boxgen.LID_KINDS:
         assert kind in text, text
-    assert boxgen.LID_LABELS["sliding"] == "Sliding lid" and len(boxgen.LID_LABELS) == 3
+    assert boxgen.LID_LABELS["sliding"] == "Sliding lid" and len(boxgen.LID_LABELS) == 4
+    assert boxgen.LID_LABELS["hinged"] == "Hinged lid"
 
 
 # ---------------------------------------------------------------------- in the window
