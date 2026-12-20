@@ -74,15 +74,17 @@ FINGER_FACTOR = 2.5
 #: thickness to assume when the sheet settings know no material thickness (mm)
 DEFAULT_THICKNESS = 3.0
 MIN_FINGERS = 3          # a joint without fingers does not hold
-LID_KINDS = ("none", "closed", "sliding")
-LID_LABELS = {"none": tr("No lid"), "closed": tr("Fixed lid"), "sliding": tr("Sliding lid")}
+LID_KINDS = ("none", "closed", "sliding", "hinged")
+LID_LABELS = {"none": tr("No lid"), "closed": tr("Fixed lid"), "sliding": tr("Sliding lid"),
+              "hinged": tr("Hinged lid")}
 
 #: the names of the panels, as the 3D model shows them and as they are engraved
 PANEL_LABELS = {"bottom": tr("base"), "front": tr("front"), "back": tr("back"),
                 "left": tr("left"), "right": tr("right"), "lid": tr("lid"),
                 "left spacer": tr("left spacer"), "right spacer": tr("right spacer"),
                 "back spacer": tr("back spacer"), "left cover": tr("left cover"),
-                "right cover": tr("right cover")}
+                "right cover": tr("right cover"),
+                "cheek left": tr("cheek left"), "cheek right": tr("cheek right")}
 
 #: the play between a sliding lid and its rails, in total (0.2 a side), mm
 SLIDE_FIT = 0.4
@@ -96,6 +98,14 @@ SLIDE_HOLE = 16.0
 SLIDE_HOLE_IN = 14.0
 #: the material the finger hole of the sliding lid keeps to the edge of the lid, mm
 SLIDE_HOLE_ROOM = 3.0
+#: the pin of a hinged lid: the default diameter, a piece of filament, mm
+HINGE_PIN_D = 1.75
+#: the play between a hinged lid and the walls and between a cheek and its slot, mm
+HINGE_GAP = 0.5
+#: the extra diameter of the pin hole in the ears of the side walls, so the pin turns, mm
+HINGE_EAR_FIT = 0.2
+#: the least depth in front of the back wall the ears of a hinge need, mm
+HINGE_ROOM = 10.0
 
 #: the default layers for the contours and the panel names (in the current language)
 _LAYER_BY_OP = {op: name for name, _color, op in DEFAULT_LAYERS}
@@ -334,13 +344,18 @@ def _toothed(p0, p1, inward, q0, q1, gender, line, depth) -> list[np.ndarray]:
     return out
 
 
-def _rect_outline(a, b, edges, depth, finger_w, kerf) -> tuple[np.ndarray, dict]:
+def _rect_outline(a, b, edges, depth, finger_w, kerf, ear=None) -> tuple[np.ndarray, dict]:
     """The closed outline of a rectangle `a` × `b` with a joint per edge.
 
     `edges` is a list of four times `None` or `(gender, length, q0, q1[, ends])`,
     counter-clockwise around the rectangle: bottom, right, top, left. `q0` and `q1` are
     the ends of the joint in the coordinates of the panel; `q0` is where the toothed
     edge of `finger_edge` starts. `ends` is the phase at the ends of that edge.
+
+    `ear` is the ear of a hinged lid on the top edge: `(u, r)`, the centre of the half
+    disc on the nominal top edge and its radius. The top edge then rises above the
+    rectangle as a half disc around the hinge axis instead of running straight, which
+    is what the side wall of a hinged box carries at its top back corner.
     """
     corners = [np.array([0.0, 0.0]), np.array([a, 0.0]), np.array([a, b]), np.array([0.0, b])]
     pts: list[np.ndarray] = []
@@ -360,8 +375,51 @@ def _rect_outline(a, b, edges, depth, finger_w, kerf) -> tuple[np.ndarray, dict]
             line = finger_edge(length, depth, finger_w, gender == MALE, kerf, ends)
             pts += _toothed(p0, p1, inward, q0, q1, gender, line, depth)
             kinds[RANDEN[i]] = gender
+        elif i == 2 and ear is not None:
+            u_a, r = float(ear[0]), float(ear[1])
+            arc = arc_points(np.array([u_a, b]), r, 0.0, math.pi, TOL / 4.0)
+            pts += [np.asarray(q, dtype=float) for q in arc]
         pts.append(p1)
     return _clean(pts), kinds
+
+
+def _cheek_outline(u_a, v_a, r, tab, t, flip=False) -> np.ndarray:
+    """The outline of a hinge cheek: a disc of radius `r` around the axis, with the tab.
+
+    The disc is centred on the hinge axis `(u_a, v_a)` and the tab runs `tab` long from
+    the axis at the height of the lid (`t` high), towards the front of the box: the
+    pin hole goes in the middle of the disc and the tab is glued into the slot of the
+    lid. With `flip` the cheek is mirrored, for the cheek on the right side of the box
+    where the front of the box lies at larger `u`.
+    """
+    beta = math.asin(min(1.0, float(t) / float(r)))
+    arc = arc_points(np.array([u_a, v_a]), r, -math.pi, math.pi - beta, TOL / 4.0)
+    front = u_a - tab
+    pts = np.concatenate([np.array([[front, v_a]]), arc, np.array([[front, v_a + t]])])
+    if flip:
+        pts = np.column_stack([2.0 * u_a - pts[:, 0], pts[:, 1]])[::-1]
+    return _clean(pts)
+
+
+def _lid_outline(w, d, slot_w, slot_l, off) -> np.ndarray:
+    """The outline of the hinged lid: a plate with a slot at each back corner.
+
+    The slots run from the back edge (`d`) into the plate, `slot_w` wide and `slot_l`
+    long, with their outer side `off` from the side edge of the lid; the tab of a cheek
+    fills the slot when the lid is glued on. The slot is open at the back edge, so the
+    lid can be lowered onto the cheeks before it is glued.
+    """
+    pts = [(0.0, 0.0), (w, 0.0), (w, d),
+           (w - off, d), (w - off, d - slot_l), (w - off - slot_w, d - slot_l),
+           (w - off - slot_w, d), (off + slot_w, d), (off + slot_w, d - slot_l),
+           (off, d - slot_l), (off, d), (0.0, d)]
+    return _clean(np.asarray(pts, dtype=float))
+
+
+def _hole_circle(u_c, v_c, dia) -> list[np.ndarray]:
+    """One round hole of `dia` centred on `(u_c, v_c)`, as a closed loop."""
+    return [np.ascontiguousarray(
+        arc_points(np.array([u_c, v_c]), 0.5 * float(dia), 0.0, 2.0 * math.pi, TOL / 4.0)[:-1])]
 
 
 RANDEN = ("onder", "rechts", "boven", "links")     # keys of Panel.edges (data, not shown)
@@ -381,16 +439,20 @@ Y = np.array([0.0, 1.0, 0.0])
 Z = np.array([0.0, 0.0, 1.0])
 
 
-def box_panels(w, d, h, t, finger_w=None, inner=True, lid="none", kerf=0.0) -> list[Panel]:
+def box_panels(w, d, h, t, finger_w=None, inner=True, lid="none", kerf=0.0,
+               pin_d=HINGE_PIN_D, gap=HINGE_GAP) -> list[Panel]:
     """The panels of a box with finger joints, in the order of the box.
 
     `w`, `d` and `h` are the inner dimensions (`inner=True`) or the outer dimensions of
     the box in millimetres, `t` is the material thickness and `finger_w` the desired
     finger width (default `2.5 × t`). `lid` is "none" (open box, the walls run up to the
     top edge), "closed" (fixed lid, a sixth panel that drops into the top edge of the
-    walls) or "sliding" (a lid that slides in from the front, see below). `kerf`
-    compensates the cut gap of the laser, only in the finger joints. The drawn panels
-    then overlap each other by exactly that kerf, because the cut removes it.
+    walls), "sliding" (a lid that slides in from the front, see below) or "hinged" (a
+    lid that swings open on a pin hinge, see below). `kerf` compensates the cut gap of
+    the laser, only in the finger joints. The drawn panels then overlap each other by
+    exactly that kerf, because the cut removes it. `pin_d` is the diameter of the pin of
+    a hinged lid (a piece of filament, a nail or a dowel) and `gap` the play between the
+    lid and the walls.
 
     Every panel carries `position3d`: the matrix that puts its plane in its place in the
     box, so `panels_to_manifolds` can make an extruded volume of it directly.
@@ -411,12 +473,28 @@ def box_panels(w, d, h, t, finger_w=None, inner=True, lid="none", kerf=0.0) -> l
     its front edge flush with the front of the box, and has a finger hole to pull it out.
     The covers hold it down from above: they overlap it by `lip - SLIDE_FIT / 2` on each
     side, and it still slides, because the fit leaves it that room.
+
+    **The hinged lid.** The box is an open box - the walls run up to the top edge - plus
+    a loose lid that swings open on a knuckle hinge cut from the same sheet, so no
+    hardware is needed. The hinge axis runs parallel to X at the height of the top edge,
+    `r = max(2t, pin_d)` in front of the inner face of the back wall. Each side wall
+    carries an **ear** at its top back corner: its outline rises above the top edge by a
+    half disc of radius r around the axis, with a hole of `pin_d + 0.2` for the pin. The
+    **lid** is a plain plate that lies on top of the walls between the side walls and
+    stops `r + gap` in front of the back wall, so it clears the wall when it swings;
+    near its back corners it has two slots, t wide and 3r long, open at the back edge.
+    Two **cheeks** stand vertical just inside the side walls, glued into the slots: each
+    is a disc of radius r around the axis with a hole of exactly `pin_d` - tight, so the
+    pin stays - joined to a tab that goes up into the slot. The pin (a piece of
+    filament, a nail or a dowel of `pin_d`) goes through ear, cheek, cheek and ear.
     """
     w, d, h, t = float(w), float(d), float(h), float(t)
+    pin_d = HINGE_PIN_D if pin_d is None else float(pin_d)
+    gap = HINGE_GAP if gap is None else float(gap)
     lid = str(lid or "none").strip().lower()
     if lid not in LID_KINDS:
-        raise ValueError(tr('Lid is "none" (no lid), "closed" (fixed lid) or "sliding" '
-                            '(sliding lid).'))
+        raise ValueError(tr('Lid is "none" (no lid), "closed" (fixed lid), "sliding" '
+                            '(sliding lid) or "hinged" (pin hinge).'))
     if min(w, d, h) <= 0.0:
         raise ValueError(tr("Width, depth and height must be greater than zero."))
     if t <= 0.0:
@@ -439,6 +517,27 @@ def box_panels(w, d, h, t, finger_w=None, inner=True, lid="none", kerf=0.0) -> l
     if lid == "sliding" and H - 3.0 * t <= t:
         # the walls would be no taller than the bottom and the lid layer together
         raise ValueError(tr("The box is too low for bottom, walls and a sliding lid."))
+    # -- the hinge of a hinged lid: ears and cheeks stand on an axis r in front of the
+    #    inner face of the back wall, at the height of the top edge
+    r = max(2.0 * t, pin_d) if lid == "hinged" else 0.0
+    lid_w = lid_d = 0.0
+    if lid == "hinged":
+        lid_w = W - 2.0 * t - 2.0 * gap
+        lid_d = D - t - r - gap
+        if D - t - 2.0 * r < HINGE_ROOM:
+            # the ears would run into the back wall: there is no room for the hinge
+            raise ValueError(tr("The box is too shallow for a hinged lid: the ears need at "
+                                "least 10 mm in front of the back wall."))
+        if H < 2.0 * r:
+            # the ears stand a radius above the top edge and the cheeks as far below it
+            raise ValueError(tr("The box is too low for a hinged lid: the hinge needs twice "
+                                "its radius in height."))
+        if lid_w <= 2.0 * (gap + t):
+            raise ValueError(tr("The box is too narrow for a hinged lid: the slots of the "
+                                "lid would meet in the middle."))
+        if lid_d <= 3.0 * r:
+            raise ValueError(tr("The box is too shallow for a hinged lid: the slots run "
+                                "three radii into the lid."))
     # the height of a wall: with a sliding lid the lid layer and the cover layer stand on top
     wall = H - 3.0 * t if lid == "sliding" else H - t
     lip = max(LIP_MIN, LIP_FACTOR * t)          # how far a cover reaches over the lid
@@ -482,8 +581,8 @@ def box_panels(w, d, h, t, finger_w=None, inner=True, lid="none", kerf=0.0) -> l
         spec(MALE, id_, (0.0, 0.0), (0.0, id_)),
     ]
 
-    def panel(name, a, b, edges, M, holes=()):
-        pts, kinds = _rect_outline(a, b, edges, t, fw, k)
+    def panel(name, a, b, edges, M, holes=(), ear=None):
+        pts, kinds = _rect_outline(a, b, edges, t, fw, k, ear=ear)
         out = VPath(pts, True, filled=True)
         if holes:
             return HoledPanel(name, out, M, t, kinds, list(holes))
@@ -493,12 +592,23 @@ def box_panels(w, d, h, t, finger_w=None, inner=True, lid="none", kerf=0.0) -> l
         """A strip that is glued on: a plain rectangle, without a joint on any edge."""
         return panel(name, a, b, [None] * 4, M)
 
+    # -- the ears of a hinged lid sit on the top back corner of the side walls, with a
+    #    hole for the pin; for the other lids the side walls stay as they have always been
+    ear_left = ear_right = None
+    hole_left = hole_right = ()
+    if lid == "hinged":
+        ear_left = (D - t - r, r)
+        ear_right = (t + r, r)
+        hole_left = _hole_circle(D - t - r, wall, pin_d + HINGE_EAR_FIT)
+        hole_right = _hole_circle(t + r, wall, pin_d + HINGE_EAR_FIT)
     panels = [
         panel(PANEL_LABELS["bottom"], W, D, bottom_edges, _matrix(X, Y, Z, (0.0, 0.0, 0.0))),
         panel(PANEL_LABELS["front"], iw, wall, side_edges, _matrix(X, Z, -Y, (t, t, t))),
         panel(PANEL_LABELS["back"], iw, wall, side_edges, _matrix(-X, Z, Y, (W - t, D - t, t))),
-        panel(PANEL_LABELS["left"], D, wall, left_edges, _matrix(Y, Z, X, (0.0, 0.0, t))),
-        panel(PANEL_LABELS["right"], D, wall, right_edges, _matrix(-Y, Z, -X, (W, D, t))),
+        panel(PANEL_LABELS["left"], D, wall, left_edges, _matrix(Y, Z, X, (0.0, 0.0, t)),
+              hole_left, ear_left),
+        panel(PANEL_LABELS["right"], D, wall, right_edges, _matrix(-Y, Z, -X, (W, D, t)),
+              hole_right, ear_right),
     ]
     if lid == "closed":
         panels.append(panel(PANEL_LABELS["lid"], iw, id_, lid_edges,
@@ -531,6 +641,25 @@ def box_panels(w, d, h, t, finger_w=None, inner=True, lid="none", kerf=0.0) -> l
                            TOL / 4.0)[:-1])]
         panels.append(panel(PANEL_LABELS["lid"], lid_w, lid_d, [None] * 4,
                             _matrix(X, Y, Z, (t + 0.5 * SLIDE_FIT, 0.0, z_lid)), holes))
+    if lid == "hinged":
+        # the lid lies on top of the walls, its back edge r + gap in front of the back
+        # wall; the cheeks stand just inside the side walls, in the slots of the lid,
+        # around the pin that goes through the ears of both side walls
+        y_a = D - t - r                          # the hinge axis, in front of the back wall
+        panels += [
+            Panel(PANEL_LABELS["lid"],
+                  VPath(_lid_outline(lid_w, lid_d, t, 3.0 * r, gap), True, filled=True),
+                  _matrix(X, Y, Z, (t + gap, 0.0, H)), t, {}),
+            HoledPanel(PANEL_LABELS["cheek left"],
+                       VPath(_cheek_outline(y_a, H, r, 3.0 * r, t), True, filled=True),
+                       _matrix(Y, Z, X, (t + 2.0 * gap, 0.0, 0.0)), t, {},
+                       _hole_circle(y_a, H, pin_d)),
+            HoledPanel(PANEL_LABELS["cheek right"],
+                       VPath(_cheek_outline(t + r, H, r, 3.0 * r, t, flip=True), True,
+                             filled=True),
+                       _matrix(-Y, Z, -X, (W - t - 2.0 * gap, D, 0.0)), t, {},
+                       _hole_circle(t + r, H, pin_d)),
+        ]
     return panels
 
 
@@ -637,15 +766,20 @@ def panels_to_manifolds(panels) -> list:
     return out
 
 
-def box_size(w, d, h, t, inner=True, lid="none"):
-    """(width, depth, height) of the finished box, for the message in the status bar."""
+def box_size(w, d, h, t, inner=True, lid="none", pin_d=HINGE_PIN_D):
+    """(width, depth, height) of the finished box, for the message in the status bar.
+
+    With a hinged lid the height includes the ears of the hinge, which stand a radius
+    above the top edge of the walls.
+    """
     w, d, h, t = float(w), float(d), float(h), float(t)
     kind = str(lid or "none").strip().lower()
     # the layers above the walls: none, a fixed lid or a sliding lid with its two strips
     top = {"closed": 2.0, "sliding": 3.0}.get(kind, 1.0)
+    ear = max(2.0 * t, float(pin_d)) if kind == "hinged" else 0.0
     if inner:
-        return (w + 2.0 * t, d + 2.0 * t, h + top * t)
-    return (w, d, h)
+        return (w + 2.0 * t, d + 2.0 * t, h + top * t + ear)
+    return (w, d, h + ear)
 
 
 # --------------------------------------------------------------------------

@@ -391,7 +391,8 @@ class SheetMixin:
         return boxgen.box_panels(float(o.get("w", 100.0)), float(o.get("d", 60.0)),
                                  float(o.get("h", 40.0)), t, o.get("finger_w"),
                                  bool(o.get("inner", True)), str(o.get("lid", "none")),
-                                 float(o.get("kerf", 0.0) or 0.0))
+                                 float(o.get("kerf", 0.0) or 0.0),
+                                 float(o.get("pin_d") or boxgen.HINGE_PIN_D))
 
     def _box_failure(self, error, note, message):
         """A failed box: a clear text in the status bar, never a crash.
@@ -449,7 +450,8 @@ class SheetMixin:
                                   float(options.get("t") or sheet.sheet_thickness
                                           or boxgen.DEFAULT_THICKNESS),
                                   bool(options.get("inner", True)),
-                                  str(options.get("lid", "none")))
+                                  str(options.get("lid", "none")),
+                                  float(options.get("pin_d") or boxgen.HINGE_PIN_D))
         if not used:
             message = tr("{n} panels of the box on the worksheet ({w:g} × {d:g} × {h:g} mm){note}")
         elif used == 1:
@@ -490,7 +492,8 @@ class SheetMixin:
         W, D, H = boxgen.box_size(float(options.get("w", 100.0)), float(options.get("d", 60.0)),
                                   float(options.get("h", 40.0)), t,
                                   bool(options.get("inner", True)),
-                                  str(options.get("lid", "none")))
+                                  str(options.get("lid", "none")),
+                                  float(options.get("pin_d") or boxgen.HINGE_PIN_D))
         bx, by, _bz = self.settings.bed_size
         shift = (bx / 2.0 - W / 2.0, by / 2.0 - D / 2.0, 0.0)
         self.doc.checkpoint()

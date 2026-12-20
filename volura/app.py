@@ -1704,6 +1704,11 @@ class Settings:
         self.hinge_face_offset = max(-hinge_place.OFFSET_MAX,
                                      min(hinge_place.OFFSET_MAX, self.hinge_face_offset))
         try:
+            self.box_pin_d = float(self.q.value("box_pin_d", boxgen.HINGE_PIN_D))
+        except (TypeError, ValueError):
+            self.box_pin_d = boxgen.HINGE_PIN_D
+        self.box_pin_d = max(0.5, min(10.0, self.box_pin_d))
+        try:
             self.hinge_face_count = int(float(self.q.value("hinge_face_count", 1)))
         except (TypeError, ValueError):
             self.hinge_face_count = 1
@@ -3378,6 +3383,7 @@ class Settings:
         self.q.setValue("hinge_clearance", self.hinge_clearance)
         self.q.setValue("hinge_pin_d", self.hinge_pin_d)
         self.q.setValue("hinge_face_offset", self.hinge_face_offset)
+        self.q.setValue("box_pin_d", self.box_pin_d)
         self.q.setValue("hinge_face_count", self.hinge_face_count)
         self.q.setValue("ball_joint_ball", self.ball_joint_ball)
         self.q.setValue("ball_joint_clearance", self.ball_joint_clearance)

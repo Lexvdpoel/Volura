@@ -889,7 +889,8 @@ class BoxJointDialog(QDialog):
     the cutting outlines on the 2D worksheet and arranges them on the sheet, "Preview in
     3D" puts the panels extruded into the model. The thickness comes from the sheet
     settings and the kerf from the "Cut" layer; the finger width follows the thickness
-    (2.5 ×) as long as it was not chosen by the user.
+    (2.5 ×) as long as it was not chosen by the user. The "Pin diameter" is only on with
+    the hinged lid, whose hinge turns on a pin of that size; it is remembered.
     """
 
     SHEET = "sheet"
@@ -932,12 +933,16 @@ class BoxJointDialog(QDialog):
                                 "slots narrower, so the joint fits tightly"))
         self.lid = QComboBox()
         for label, key in ((tr("no lid (open box)"), "none"), (tr("fixed lid"), "closed"),
-                           (tr("sliding lid (glued rails)"), "sliding")):
+                           (tr("sliding lid (glued rails)"), "sliding"),
+                           (tr("Hinged lid"), "hinged")):
             self.lid.addItem(label, key)
         self.lid.setToolTip(tr("A sliding lid slides in from the front between two glued "
                                "strips on each side: glue the spacer strips on top of the "
                                "walls and the cover strips on the spacers, then slide the "
                                "lid in between them"))
+        s = win.settings
+        self.pin = spin(0.5, 10.0, float(getattr(s, "box_pin_d", boxgen.HINGE_PIN_D)), 0.05)
+        self.pin.setToolTip(tr("a piece of filament, a nail or a dowel"))
         self.labels = QCheckBox(tr("engrave the panel name small in the middle"))
         self.labels.setChecked(True)
         self.info = QLabel()
@@ -950,6 +955,7 @@ class BoxJointDialog(QDialog):
         lay.addRow(tr("Finger width"), self.finger)
         lay.addRow(tr("Kerf"), self.kerf)
         lay.addRow(tr("Lid"), self.lid)
+        lay.addRow(tr("Pin diameter"), self.pin)
         lay.addRow("", self.labels)
         lay.addRow(self.info)
         bb = QDialogButtonBox(QDialogButtonBox.Cancel)
@@ -975,6 +981,9 @@ class BoxJointDialog(QDialog):
 
     def _choose(self, mode):
         self.mode = mode
+        s = self.win.settings
+        s.box_pin_d = float(self.pin.value())
+        s.save()
         self.accept()
 
     def _finger_chosen(self, _value):
@@ -990,6 +999,8 @@ class BoxJointDialog(QDialog):
         self._sync = False
 
     def _refresh(self, *_args):
+        # the pin diameter only matters with the hinged lid
+        self.pin.setEnabled(self.lid.currentData() == "hinged")
         o = self.options()
         try:
             W, D, H = boxgen.box_size(o["w"], o["d"], o["h"], o["t"], o["inner"], o["lid"])
@@ -1006,6 +1017,7 @@ class BoxJointDialog(QDialog):
                 "h": round(self.h.value(), 6), "inner": bool(self.kind.currentData()),
                 "t": round(self.t.value(), 6), "finger_w": round(self.finger.value(), 6),
                 "kerf": round(self.kerf.value(), 6), "lid": str(self.lid.currentData()),
+                "pin_d": round(self.pin.value(), 6),
                 "labels": self.labels.isChecked(), "mode": self.mode}
 
 
