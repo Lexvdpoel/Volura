@@ -41,7 +41,7 @@ from . import (__version__, background, bag_clip, ball_joint, battery_holder, be
                jigsaw,
                keyschemes, knob, kumiko, label_plate, lamp_shade, lattice, linking, lithophane,
                loft,
-               material_test, soap_dish, screw_jar, snap_fit,
+               material_test, maze, soap_dish, screw_jar, snap_fit,
                nesting, ops, part_favourites, pegboard, pen_cup, phone_stand, planetary,
                photo_trace, plant_label, plant_pot, polygon_box, pulley,
                qr,
@@ -940,6 +940,33 @@ class Settings:
             self.kumiko_frame = 10.0
         self.kumiko_frame = max(kumiko.FRAME_MIN, min(kumiko.FRAME_MAX, self.kumiko_frame))
         self.kumiko_engrave = self._bool("kumiko_engrave", False)
+        # Laser and Mill > Maze: the shape, the size and what was chosen for the last maze
+        self.maze_kind = str(self.q.value("maze_kind", "grid"))
+        if self.maze_kind not in maze.KINDS:
+            self.maze_kind = "grid"
+        for key, default, lo, hi in (
+                ("maze_w", 200.0, maze.MAZE_MIN, maze.MAZE_MAX),
+                ("maze_h", 150.0, maze.MAZE_MIN, maze.MAZE_MAX),
+                ("maze_d", 200.0, maze.MAZE_MIN, maze.MAZE_MAX),
+                ("maze_wall", 1.5, maze.WALL_MIN, maze.WALL_MAX),
+                ("maze_frame", 3.0, maze.FRAME_MIN, maze.FRAME_MAX),
+                ("maze_braid", 0.0, 0.0, 1.0)):
+            try:
+                setattr(self, key, max(lo, min(hi, float(self.q.value(key, default)))))
+            except (TypeError, ValueError):
+                setattr(self, key, default)
+        for key, default, lo, hi in (
+                ("maze_cols", 20, maze.CELLS_MIN, maze.CELLS_MAX),
+                ("maze_rows", 15, maze.CELLS_MIN, maze.CELLS_MAX),
+                ("maze_rings", 10, maze.RINGS_MIN, maze.RINGS_MAX),
+                ("maze_sectors", 6, maze.SECTORS_MIN, maze.SECTORS_MAX),
+                ("maze_seed", 1, 1, 999999)):
+            try:
+                setattr(self, key, max(lo, min(hi, int(float(self.q.value(key, default))))))
+            except (TypeError, ValueError):
+                setattr(self, key, default)
+        self.maze_engrave = self._bool("maze_engrave", False)
+        self.maze_solution = self._bool("maze_solution", True)
         try:
             self.topo_width = float(self.q.value("topo_width", 200.0))
         except (TypeError, ValueError):
@@ -2991,6 +3018,20 @@ class Settings:
         self.q.setValue("kumiko_lath", self.kumiko_lath)
         self.q.setValue("kumiko_frame", self.kumiko_frame)
         self.q.setValue("kumiko_engrave", self.kumiko_engrave)
+        self.q.setValue("maze_kind", self.maze_kind)
+        self.q.setValue("maze_w", self.maze_w)
+        self.q.setValue("maze_h", self.maze_h)
+        self.q.setValue("maze_d", self.maze_d)
+        self.q.setValue("maze_cols", self.maze_cols)
+        self.q.setValue("maze_rows", self.maze_rows)
+        self.q.setValue("maze_rings", self.maze_rings)
+        self.q.setValue("maze_sectors", self.maze_sectors)
+        self.q.setValue("maze_wall", self.maze_wall)
+        self.q.setValue("maze_frame", self.maze_frame)
+        self.q.setValue("maze_seed", self.maze_seed)
+        self.q.setValue("maze_braid", self.maze_braid)
+        self.q.setValue("maze_engrave", self.maze_engrave)
+        self.q.setValue("maze_solution", self.maze_solution)
         self.q.setValue("spiro_kind", self.spiro_kind)
         self.q.setValue("spiro_fixed", self.spiro_fixed)
         self.q.setValue("spiro_rolling", self.spiro_rolling)
@@ -4828,6 +4869,14 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                              "(sesame) or kikko (tortoise shell) laths in a frame, with the "
                              "openings between the laths cut out of one sheet - or only their "
                              "centre lines engraved"))
+        # ---- maze
+        self.a_maze = A(tr("Maze…"),
+                        lambda checked=False: self.maze_dialog(), None,
+                        "maze", False,
+                        tr("A maze on a grid of cells or on a disc of rings, with an entrance "
+                           "and an exit: the walls cut out of one sheet with the corridors open "
+                           "between them, or engraved - and the way out of it on a layer of its "
+                           "own"))
         # ---- material test
         self.a_material_test = A(tr("Material Test…"),
                                  lambda checked=False: self.material_test_dialog(), None,
@@ -5529,7 +5578,7 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                       self.a_fit_test, self.a_jigsaw, self.a_fold_box, self.a_topo_map,
                       self.a_slice_stack,
                       self.a_sliceform, self.a_name_list,
-                      self.a_clock_face, self.a_game_board, self.a_kumiko,
+                      self.a_clock_face, self.a_game_board, self.a_kumiko, self.a_maze,
                       self.a_material_test, self.a_spiro, self.a_polygon_box, None,
                       self.a_holding_tabs, self.a_flatpack, self.a_split_tiles, self.a_stencil,
                       printcut, self.a_stamp, self.a_edge_lit, self.a_dogbone_corners,

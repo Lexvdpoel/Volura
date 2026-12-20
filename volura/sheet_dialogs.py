@@ -25,8 +25,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
 
 from . import (boxgen, cabinet, clock_face, edge_lit, flatpack, fold_box, fonts, game_board,
                inlay, jigsaw,
-               kumiko, material_test, name_list, nesting, ops, pen_plot, polygon_box,
-               print_cut, rotary, slice_stack, sliceform, spiro, stamp,
+               kumiko, material_test, maze, name_list, nesting, ops, pen_plot,
+               polygon_box, print_cut, rotary, slice_stack, sliceform, spiro, stamp,
                stencil, theme, tiling, topo_map, vector_export)
 from .i18n import tr, trn
 from .panels import note, swatch
@@ -3575,6 +3575,255 @@ class KumikoDialog(QDialog):
                               .format(n=n, w=f"{w:g}", h=f"{h:g}"))
         else:
             self.info.setText(tr("{w} x {h} mm").format(w=f"{w:g}", h=f"{h:g}"))
+
+
+class MazePreview(QWidget):
+    """A maze as it comes out of the sheet, for the "Maze…" dialog.
+
+    The walls in the light brown of plywood with the corridors cut out of them in white, or -
+    when the lines are only engraved - the wall lines drawn on the sheet; over either the way
+    out of the maze in green, the colour of the layer it goes on.
+    """
+
+    MARGIN = 10
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.made = None
+        self.setMinimumSize(240, 240)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+    def set_maze(self, made):
+        """What to draw: the job of `maze.maze_job`, or None when there is no maze yet."""
+        self.made = None if made is None else made
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor("#ffffff"))
+        box = self.rect().adjusted(self.MARGIN, self.MARGIN, -self.MARGIN, -self.MARGIN)
+        p.setPen(QPen(QColor("#c8c8c8")))
+        p.drawRect(box)
+        if self.made is None or box.width() <= 0 or box.height() <= 0:
+            p.setPen(QColor("#808080"))
+            p.drawText(box, Qt.AlignCenter, tr("no maze"))
+            return
+        w, h = (float(self.made["size"][0]), float(self.made["size"][1]))
+        scale = min(box.width() / max(w, 1e-6), box.height() / max(h, 1e-6))
+        ox = box.x() + 0.5 * (box.width() - w * scale)
+        oy = box.bottom() - 0.5 * (box.height() - h * scale)
+
+        def point(xy):
+            return QPointF(ox + float(xy[0]) * scale, oy - float(xy[1]) * scale)
+
+        def poly(loop):
+            return QPolygonF([point(xy) for xy in np.asarray(loop, dtype=float)])
+
+        def stroke(lines, colour, width):
+            """One path over every polyline, so a maze of thousands of walls stays quick."""
+            path = QPainterPath()
+            for line in lines:
+                line = np.asarray(line, dtype=float)
+                if len(line) < 2:
+                    continue
+                path.moveTo(point(line[0]))
+                for xy in line[1:]:
+                    path.lineTo(point(xy))
+            pen = QPen(QColor(colour))
+            pen.setWidthF(width)
+            p.setPen(pen)
+            p.setBrush(Qt.NoBrush)
+            p.drawPath(path)
+
+        if self.made["cut"]:
+            p.setPen(Qt.NoPen)
+            p.setBrush(QBrush(QColor("#dcb98a")))               # the material of the maze
+            p.drawPolygon(poly(self.made["cut"][0]))
+            p.setBrush(QBrush(QColor("#ffffff")))               # the corridors cut out of it
+            for loop in self.made["cut"][1:]:
+                p.drawPolygon(poly(loop))
+        stroke(self.made["engrave"], "#6b4a22", 1.0)            # the walls that are engraved
+        stroke(self.made["solution"], "#00b000", 1.6)           # the way out of the maze
+
+
+class MazeDialog(QDialog):
+    """The "Maze…" dialog: a maze on a grid of cells or on a disc of rings.
+
+    A maze is a perfect maze - one way to any cell and one way out of every dead end - with
+    an entrance and an exit. The dialog draws it as it will come out on every change: the
+    walls cut as material with the corridors open between them, or engraved as their centre
+    lines, and the way out of it over the top in green. It says what the maze comes to and
+    refuses a cell that is too fine for its walls or a frame that covers them.
+    """
+
+    SHAPES = ((tr("Grid"), "grid"), (tr("Circular"), "theta"))
+
+    def __init__(self, win):
+        super().__init__(win)
+        s = win.settings
+        self.setWindowTitle(tr("Maze"))
+        lay = QFormLayout(self)
+        self.form = lay
+
+        def millimetres(lo, hi, value, step=1.0):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(1)
+            sp.setSingleStep(step)
+            sp.setSuffix(" mm")
+            sp.setValue(float(value))
+            return sp
+
+        def whole(lo, hi, value):
+            sp = QSpinBox()
+            sp.setRange(lo, hi)
+            sp.setValue(int(value))
+            return sp
+
+        self.shape = QComboBox()
+        for label, key in self.SHAPES:
+            self.shape.addItem(label, key)
+        self.shape.setCurrentIndex(max(0, self.shape.findData(str(s.maze_kind))))
+        self.shape.setToolTip(tr("A maze on a grid of cells, or on a disc of rings"))
+        self.width = millimetres(maze.MAZE_MIN, maze.MAZE_MAX, s.maze_w)
+        self.width.setToolTip(tr("The width of the maze"))
+        self.height = millimetres(maze.MAZE_MIN, maze.MAZE_MAX, s.maze_h)
+        self.height.setToolTip(tr("The height of the maze"))
+        self.diameter = millimetres(maze.MAZE_MIN, maze.MAZE_MAX, s.maze_d)
+        self.diameter.setToolTip(tr("The diameter of the maze"))
+        self.cols = whole(maze.CELLS_MIN, maze.CELLS_MAX, s.maze_cols)
+        self.cols.setToolTip(tr("The cells across the maze; more cells is a harder maze"))
+        self.rows = whole(maze.CELLS_MIN, maze.CELLS_MAX, s.maze_rows)
+        self.rows.setToolTip(tr("The cells down the maze; more cells is a harder maze"))
+        self.rings = whole(maze.RINGS_MIN, maze.RINGS_MAX, s.maze_rings)
+        self.rings.setToolTip(tr("The rings of the disc; more rings is a harder maze"))
+        self.sectors = whole(maze.SECTORS_MIN, maze.SECTORS_MAX, s.maze_sectors)
+        self.sectors.setToolTip(tr("The cells of the ring around the middle of the disc"))
+        self.wall = millimetres(maze.WALL_MIN, maze.WALL_MAX, s.maze_wall, 0.1)
+        self.wall.setToolTip(tr("The width of the walls: the material that stays"))
+        self.frame = millimetres(maze.FRAME_MIN, maze.FRAME_MAX, s.maze_frame, 0.5)
+        self.frame.setToolTip(tr("The width of the frame the maze hangs in when its walls are "
+                                 "cut"))
+        self.seed = whole(1, 999999, s.maze_seed)
+        self.seed.setToolTip(tr("The same seed gives the same maze every time"))
+        self.new_seed = QPushButton(tr("New Maze"))
+        self.new_seed.setToolTip(tr("Another maze"))
+        self.new_seed.clicked.connect(self._new_maze)
+        seed_row = QHBoxLayout()
+        seed_row.addWidget(self.seed)
+        seed_row.addWidget(self.new_seed)
+        seed_row.addStretch(1)
+        self.braid = QSpinBox()
+        self.braid.setRange(0, 100)
+        self.braid.setSuffix(" %")
+        self.braid.setValue(int(round(100.0 * float(s.maze_braid))))
+        self.braid.setToolTip(tr("How many of the dead ends are opened up: 0 % is a maze with "
+                                 "one way out of every dead end, 100 % leaves hardly any"))
+        row = QHBoxLayout()
+        self.cut = QRadioButton(tr("Cut the openings"))
+        self.cut.setToolTip(tr("Cut the corridors of the maze out of the sheet, so the walls "
+                               "stand in their frame"))
+        self.engrave = QRadioButton(tr("Engrave the lines"))
+        self.engrave.setToolTip(tr("Leave the sheet in one piece and engrave the walls of the "
+                                   "maze"))
+        self.engrave.setChecked(bool(s.maze_engrave))
+        self.cut.setChecked(not self.engrave.isChecked())
+        row.addWidget(self.cut)
+        row.addWidget(self.engrave)
+        self.solution = QCheckBox(tr("Put the way out on a layer of its own"))
+        self.solution.setToolTip(tr("Add the solution of the maze on a layer the laser burns "
+                                    "lightly, so it can be left out or seen only in the file"))
+        self.solution.setChecked(bool(s.maze_solution))
+        self.preview = MazePreview()
+        self.info = QLabel()
+        self.info.setToolTip(tr("How big the maze is and what is cut or engraved of it"))
+
+        for widget in (self.width, self.height, self.diameter, self.cols, self.rows,
+                       self.rings, self.sectors, self.wall, self.frame, self.seed, self.braid):
+            widget.valueChanged.connect(self.refresh)
+        self.shape.currentIndexChanged.connect(self.refresh)
+        self.cut.toggled.connect(self.refresh)
+        self.solution.toggled.connect(self.refresh)
+
+        lay.addRow(tr("Shape"), self.shape)
+        lay.addRow(tr("Width"), self.width)
+        lay.addRow(tr("Height"), self.height)
+        lay.addRow(tr("Diameter"), self.diameter)
+        lay.addRow(tr("Cells across"), self.cols)
+        lay.addRow(tr("Cells down"), self.rows)
+        lay.addRow(tr("Rings"), self.rings)
+        lay.addRow(tr("Cells in the first ring"), self.sectors)
+        lay.addRow(tr("Wall width"), self.wall)
+        lay.addRow(tr("Frame width"), self.frame)
+        lay.addRow(tr("Seed"), seed_row)
+        lay.addRow(tr("Open dead ends"), self.braid)
+        lay.addRow(tr("Work"), row)
+        lay.addRow(self.solution)
+        lay.addRow(tr("Preview"), self.preview)
+        lay.addRow(self.info)
+        self.bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        self.bb.accepted.connect(self.accept)
+        self.bb.rejected.connect(self.reject)
+        lay.addRow(self.bb)
+        self.refresh()
+
+    def _new_maze(self):
+        """Another maze: a new seed, and the preview with it."""
+        self.seed.setValue(random.randint(1, 999999))
+
+    def options(self) -> dict:
+        return {"kind": str(self.shape.currentData()),
+                "w": round(self.width.value(), 3), "h": round(self.height.value(), 3),
+                "d": round(self.diameter.value(), 3),
+                "cols": int(self.cols.value()), "rows": int(self.rows.value()),
+                "rings": int(self.rings.value()), "sectors": int(self.sectors.value()),
+                "wall": round(self.wall.value(), 3), "frame": round(self.frame.value(), 3),
+                "seed": int(self.seed.value()),
+                "braid": round(self.braid.value() / 100.0, 3),
+                "mode": "engrave" if self.engrave.isChecked() else "cut",
+                "solution": bool(self.solution.isChecked())}
+
+    def size_and_cells(self, o) -> tuple:
+        """The size and the cells of `maze.maze_job` from the settings as they are."""
+        if str(o["kind"]) == "grid":
+            return (o["w"], o["h"]), (o["cols"], o["rows"])
+        return (o["d"],), (o["rings"],)
+
+    def refresh(self, *_):
+        """The fields of the shape that is chosen, the preview and the line under it."""
+        grid = str(self.shape.currentData()) == "grid"
+        # the whole row - label and field - so no label of the other shape is left behind
+        for widget in (self.width, self.height, self.cols, self.rows):
+            self.form.setRowVisible(widget, grid)
+        for widget in (self.diameter, self.rings, self.sectors):
+            self.form.setRowVisible(widget, not grid)
+        o = self.options()
+        size, cells = self.size_and_cells(o)
+        try:
+            made = maze.maze_job(str(o["kind"]), size, cells, seed=o["seed"], braid=o["braid"],
+                                 mode=o["mode"], wall=o["wall"], frame=o["frame"],
+                                 sectors=o["sectors"], solution=o["solution"])
+        except ValueError as e:                 # cells too fine for their walls: say so
+            self.preview.set_maze(None)
+            self.info.setStyleSheet(f"color: {theme.color('invalid')};")
+            self.info.setText(str(e))
+            self.bb.button(QDialogButtonBox.Ok).setEnabled(False)
+            return
+        self.preview.set_maze(made)
+        self.info.setStyleSheet("")
+        self.bb.button(QDialogButtonBox.Ok).setEnabled(True)
+        w, h = made["size"]
+        if made["cut"]:
+            n = int(made["openings"])
+            self.info.setText(trn("{n} opening to cut, {w} x {h} mm",
+                                  "{n} openings to cut, {w} x {h} mm", n)
+                              .format(n=n, w=f"{w:g}", h=f"{h:g}"))
+        else:
+            n = len(made["engrave"])
+            self.info.setText(trn("{n} line to engrave, {w} x {h} mm",
+                                  "{n} lines to engrave, {w} x {h} mm", n)
+                              .format(n=n, w=f"{w:g}", h=f"{h:g}"))
 
 
 def spiro_pattern(options) -> list:

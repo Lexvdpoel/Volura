@@ -26,8 +26,8 @@ from PySide6.QtWidgets import QDialog
 from . import (background, bed_photo, boxgen, cam, cabinet, clock_face, collisions, dxf,
                edge_lit, errors, flatpack, fold_box, fonts, game_board, gcode, gcode_mill,
                gears, inlay,
-               jigsaw, kumiko, linking, material_test, name_list, nesting, ops, pen_plot,
-               photo_trace, polygon_box,
+               jigsaw, kumiko, linking, material_test, maze, name_list, nesting, ops,
+               pen_plot, photo_trace, polygon_box,
                print_cut, rotary, sheet3d,
                sheet_image, sheettools, slice_stack, sliceform, speaker_bandpass,
                speaker_bandpass_cab,
@@ -46,7 +46,7 @@ from .sheet_dialogs import (AlignMarksDialog, AutoArrangeDialog, BoxJointDialog,
                             FitTestDialog, FlatPackJointDialog, FoldBoxDialog, GameBoardDialog,
                             GCODE_S_MAX_DEFAULT,
                             HoldingTabsDialog, InlayDialog, JigsawDialog, KumikoDialog,
-                            LivingHingeDialog, MaterialTestDialog, NameListDialog,
+                            LivingHingeDialog, MaterialTestDialog, MazeDialog, NameListDialog,
                             PrintCutMarksDialog, PolygonBoxDialog,
                             RoundCornersDialog, RubberStampDialog, SheetExportDialog,
                             SheetSettingsDialog, SliceformDialog, SliceStackDialog, SpiroDialog,
@@ -2092,6 +2092,95 @@ class SheetMixin:
             n = int(made["openings"])
             self.hint.setText(trn("{n} opening cut out of the kumiko panel",
                                   "{n} openings cut out of the kumiko panel", n).format(n=n))
+        return added
+
+    # ------------------------------------------------------------ maze
+    def maze_dialog(self):
+        """Laser and Mill > Maze…: a maze on a grid or on a disc, cut or engraved."""
+        dlg = MazeDialog(self)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        self.settings.maze_kind = str(options["kind"])
+        self.settings.maze_w = float(options["w"])
+        self.settings.maze_h = float(options["h"])
+        self.settings.maze_d = float(options["d"])
+        self.settings.maze_cols = int(options["cols"])
+        self.settings.maze_rows = int(options["rows"])
+        self.settings.maze_rings = int(options["rings"])
+        self.settings.maze_sectors = int(options["sectors"])
+        self.settings.maze_wall = float(options["wall"])
+        self.settings.maze_frame = float(options["frame"])
+        self.settings.maze_seed = int(options["seed"])
+        self.settings.maze_braid = float(options["braid"])
+        self.settings.maze_engrave = options["mode"] == "engrave"
+        self.settings.maze_solution = bool(options["solution"])
+        self.settings.save()
+        made = self.make_maze(options)
+        self.setFocus()
+        return made
+
+    def make_maze(self, options):
+        """The maze on the cut and engrave layers, and its way out on a layer of its own.
+
+        The walls are cut as material of their width with the corridors open between them, or
+        engraved as their centre lines; the solution goes on a layer of its own so it can be
+        left out of the job or burned lightly. The maze takes the free place to the right of
+        the drawing, like the kumiko panel.
+        """
+        self.set_mode("2d")
+        sheet = self.doc.sheet
+        kind = str(options["kind"])
+        grid = kind == "grid"
+        size = (float(options["w"]), float(options["h"])) if grid \
+            else (float(options["d"]),)
+        cells = (int(options["cols"]), int(options["rows"])) if grid else (int(options["rings"]),)
+        try:
+            made = maze.maze_job(kind, size, cells, seed=int(options["seed"]),
+                                 braid=float(options["braid"]), mode=str(options["mode"]),
+                                 wall=float(options["wall"]), frame=float(options["frame"]),
+                                 sectors=int(options["sectors"]),
+                                 solution=bool(options["solution"]))
+        except Exception as e:                      # the generator must never crash
+            return self._box_failure(e, "the maze", tr("The maze failed: {error}"))
+        b = sheet.bounds()
+        dx = float(b[2]) + max(0.0, float(sheet.sheet_gap or 0.0)) if b is not None else 0.0
+        dy = float(b[1]) if b is not None else 0.0
+        off = np.array([dx, dy])
+        cut = sheet.default_layer("cut") or default_layer_names("cut")[0]
+        engrave = sheet.default_layer("engrave") or default_layer_names("engrave")[0]
+        solution = tr("Maze solution")
+        drawing = Drawing()
+        drawing.ensure_layer(cut, "#ff0000", "cut")
+        drawing.ensure_layer(engrave, "#0000ff", "engrave")
+        if made["solution"]:
+            drawing.ensure_layer(solution, "#00b000", "engrave")
+        for loop in made["cut"]:
+            drawing.add_path(np.asarray(loop, dtype=float) + off, closed=True, layer=cut,
+                             filled=True, src=1)
+        for line in made["engrave"]:
+            drawing.add_path(np.asarray(line, dtype=float) + off, closed=False, layer=engrave,
+                             filled=False, src=1)
+        for path in made["solution"]:
+            drawing.add_path(np.asarray(path, dtype=float) + off, closed=False, layer=solution,
+                             filled=False, src=1)
+        self.doc.checkpoint()
+        added = sheet.merge(drawing)
+        self.doc.notify()
+        self.sheet_view.set_selection(added)
+        self.sheet_view.zoom_extents()
+        self.sheet_view._refresh_outside(announce=False)
+        w, h = made["size"]
+        if str(options["mode"]) == "engrave":
+            line = tr("The maze engraved: {w} x {h} mm.").format(w=f"{w:g}", h=f"{h:g}")
+        else:
+            n = int(made["openings"])
+            line = trn("The maze cut: {n} opening of its corridors open.",
+                       "The maze cut: {n} openings of its corridors open.", n).format(n=n)
+        if made["solution"]:
+            line += " " + tr("The way out of the maze is on a layer of its own.")
+        self.hint.setText(line)
         return added
 
     # ------------------------------------------------------------ spirograph pattern

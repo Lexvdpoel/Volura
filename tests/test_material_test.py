@@ -367,9 +367,10 @@ def test_the_material_test_follows_the_clock_face_in_the_laser_menu(win):
     assert labels.index("Interlocking Slices") == labels.index("Slice Model into Layers") + 1
     assert labels.index("Names from a List") == labels.index("Interlocking Slices") + 1
     assert labels.index("Clock Face") == labels.index("Names from a List") + 1
-    # the game board and the kumiko pattern stand between the clock face and the test
+    # the game board, the kumiko pattern and the maze stand between the clock face and the test
     assert labels.index("Kumiko Pattern") == labels.index("Clock Face") + 2
-    assert labels.index("Material Test") == labels.index("Clock Face") + 3
+    assert labels.index("Maze") == labels.index("Kumiko Pattern") + 1
+    assert labels.index("Material Test") == labels.index("Clock Face") + 4
 
 
 if __name__ == "__main__":

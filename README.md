@@ -1166,6 +1166,11 @@ gets for free.
   openings between the laths cut out of one sheet, or only their centre lines engraved
   as text to engrave and an optional keyring hole, laid out in a grid over the sheet, for
   place cards, name tags, key rings and drawer labels
+- **Maze**: Laser and Mill > *Maze…* walks a perfect maze - every cell reachable from every
+  other, one way out of every dead end - on a grid of up to 200 x 200 cells or on a disc of
+  up to 60 rings, with an entrance and an exit: the walls cut out of one sheet with the
+  corridors open between them, or engraved as their centre lines, and the way out of it on a
+  layer of its own
 - **Clock face**: Laser and Mill > *Clock Face…* draws a face for a quartz clock movement -
   a round or rounded square outline, hour and minute marks as lines or dots, Arabic, Roman
   or no numerals, the centre hole for the spindle and an optional keyhole hanger - cut on

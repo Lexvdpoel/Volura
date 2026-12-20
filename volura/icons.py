@@ -375,6 +375,11 @@ SVG = {
               f'{S(w=1.2)}/>'
               f'<path d="M12 6.4 L12 3.6 M16 8.7 L19.2 6.9 M16 13.3 L19.2 15.1 M12 15.6 L12 18.4 '
               f'M8 13.3 L4.8 15.1 M8 8.7 L4.8 6.9" {N} stroke="#fff" stroke-width="1.2"/>',
+    # maze: a plywood plate with the corridors of a maze in white, open below and above
+    "maze": f'<rect x="3" y="3" width="18" height="18" rx="1.2" fill="#e8c897" '
+            f'{S(color="#8a6a3a", w=1.2)}/>'
+            f'<path d="M9 22.5 L9 17 L15 17 L15 11 L9 11 L9 6 L15 6 L15 1.5" {N} stroke="#fff" '
+            f'stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>',
     # bearing block: a pillow block seen from the front, a ring on a web over a base with two bolts
     "bearing_block": f'<rect x="8.5" y="10" width="7" height="8" fill="#cfe0f5" {S()}/>'
                      f'<circle cx="12" cy="10.5" r="6.4" fill="#cfe0f5" {S()}/>'
