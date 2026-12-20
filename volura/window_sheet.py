@@ -23,7 +23,7 @@ from PySide6.QtGui import (QBrush, QColor, QPainter, QPainterPath, QPageLayout, 
                            QPdfWriter, QPen, QPolygonF)
 from PySide6.QtWidgets import QDialog
 
-from . import (background, bed_photo, birdhouse, boxgen, calendar_discs, cam, cabinet,
+from . import (background, bed_photo, birdhouse, bookend, boxgen, calendar_discs, cam, cabinet,
                clock_face, collisions,
                dxf, edge_lit, errors, flatpack, fold_box, fonts, game_board, gcode, gcode_mill,
                gears, inlay,
@@ -42,8 +42,8 @@ from .icons import icon
 from .model import ROOT
 from .panels import swatch
 from .part_dialogs import SpurGearDialog
-from .sheet_dialogs import (AlignMarksDialog, AutoArrangeDialog, BirdhouseDialog, BoxJointDialog,
-                            CabinetDialog,
+from .sheet_dialogs import (AlignMarksDialog, AutoArrangeDialog, BirdhouseDialog, BookendDialog,
+                            BoxJointDialog, CabinetDialog,
                             ClockFaceDialog, DogboneCornersDialog, EdgeLitDialog,
                             FitTestDialog, FlatPackJointDialog, FoldBoxDialog, GameBoardDialog,
                             GCODE_S_MAX_DEFAULT,
@@ -57,7 +57,8 @@ from .sheet_dialogs import (AlignMarksDialog, AutoArrangeDialog, BirdhouseDialog
                             StencilDialog,
                             TilingDialog,
                             TopoMapDialog,
-                            VectorExportDialog, VentPatternDialog, sign_loops, spiro_pattern)
+                            VectorExportDialog, VentPatternDialog, bookend_loops, sign_loops,
+                            spiro_pattern)
 from .sheettools import joined_paths
 from .tools import format_length
 from .vector2d import (SHEET_SPACING, Drawing, LASER_OPS, MILL_OPS, OP_LABELS, VPath,
@@ -2147,6 +2148,75 @@ class SheetMixin:
         w, h = made["size"]
         self.hint.setText(tr("{n} plates, frame {w} x {h} mm on the worksheet")
                           .format(n=len(made["plates"]), w=f"{round(w, 1):g}",
+                                  h=f"{round(h, 1):g}"))
+        return added
+
+    # ------------------------------------------------------------ bookends
+    def bookend_dialog(self):
+        """Laser and Mill > Bookends…: a pair of bookends for the laser or the mill."""
+        shapes = [p for p in self.sheet_view.selected_paths() if p.closed and len(p.pts) >= 3]
+        dlg = BookendDialog(self, shapes)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        self.settings.bookend_kind = str(options["kind"])
+        self.settings.bookend_text = str(options["text"])[:200]
+        self.settings.bookend_family = str(options["family"])
+        self.settings.bookend_w = float(options["w"])
+        self.settings.bookend_h = float(options["h"])
+        self.settings.bookend_t = float(options["t"])
+        self.settings.bookend_foot = float(options["foot_d"])
+        self.settings.bookend_brace = bool(options["brace"])
+        self.settings.bookend_fit = float(options["fit"])
+        self.settings.save()
+        made = self.make_bookends(options)
+        self.setFocus()
+        return made
+
+    def make_bookends(self, options):
+        """The parts of a pair of bookends on the worksheet: one undo step.
+
+        Every part - both uprights, both feet and both braces, with the slots of their
+        joints - goes on the cut layer, side by side in the free place to the right of the
+        drawing, the way the layered sign lays its plates out; the drawing itself stays as
+        it is.
+        """
+        self.set_mode("2d")
+        sheet = self.doc.sheet
+        try:
+            o = options or {}
+            made = bookend.pair(kind=str(o.get("kind", "plain")),
+                                w=float(o.get("w", 120.0)), h=float(o.get("h", 160.0)),
+                                t=float(o.get("t", bookend.T_DEFAULT)),
+                                loops=bookend_loops(o),
+                                foot_d=None if float(o.get("foot_d", 0.0)) <= 0.0
+                                else float(o.get("foot_d")),
+                                brace=bool(o.get("brace", True)),
+                                fit=float(o.get("fit", bookend.FIT_DEFAULT)))
+            laid = bookend.layout(made)
+        except ValueError as e:                 # no artwork or a dial out of range: say so
+            self.hint.setText(str(e))
+            return None
+        b = sheet.bounds()
+        dx = float(b[2]) + max(0.0, float(sheet.sheet_gap or 0.0)) if b is not None else 0.0
+        dy = float(b[1]) if b is not None else 0.0
+        cut = sheet.default_layer("cut") or default_layer_names("cut")[0]
+        drawing = Drawing()
+        drawing.ensure_layer(cut, "#ff0000", "cut")
+        shift = np.array([dx, dy], dtype=float)
+        for loop in laid["cut"]:
+            drawing.add_path(np.asarray(loop, dtype=float) + shift, closed=True, layer=cut,
+                             filled=True, src=1)
+        self.doc.checkpoint()
+        added = sheet.merge(drawing)
+        self.doc.notify()
+        self.sheet_view.set_selection(added)
+        self.sheet_view.zoom_extents()
+        self.sheet_view._refresh_outside(announce=False)
+        w, h = laid["size"]
+        self.hint.setText(tr("2 bookends, {n} parts, {w} x {h} mm on the worksheet")
+                          .format(n=len(made["parts"]), w=f"{round(w, 1):g}",
                                   h=f"{round(h, 1):g}"))
         return added
 

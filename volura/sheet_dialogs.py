@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
                                QPushButton, QRadioButton, QSizePolicy, QSpinBox, QTableWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
-from . import (birdhouse, boxgen, calendar_discs, cabinet, clock_face, edge_lit, flatpack,
+from . import (birdhouse, bookend, boxgen, calendar_discs, cabinet, clock_face, edge_lit, flatpack,
                fold_box, fonts,
                game_board, inlay, jigsaw,
                kumiko, layered_sign, material_test, maze, name_list, nesting, ops,
@@ -3710,6 +3710,277 @@ class PictureFrameDialog(QDialog):
         n, (w, h) = len(made["plates"]), made["size"]
         self.info.setText(tr("{n} plates, frame {w} x {h} mm")
                           .format(n=n, w=_mm1(w), h=_mm1(h)))
+        self.ok.setEnabled(True)
+
+
+#: mm, the height the text of a bookend is drawn at before the upright scales it to its own
+#: height: the letters are only a shape until then, so the size of the text does not matter
+BOOKEND_TEXT_H = 50.0
+
+
+def bookend_loops(options) -> list:
+    """The artwork of an upright: the selected shapes, or the text in its font."""
+    kind = str(options.get("kind") or "plain")
+    if kind == "shape":
+        return [np.asarray(q, dtype=float) for q in (options.get("custom") or ())]
+    if kind != "text":
+        return []
+    return fonts.text_loops(str(options.get("text") or ""), options.get("family") or None,
+                            BOOKEND_TEXT_H, False)
+
+
+class BookendPreview(QWidget):
+    """One assembled bookend from the side and its flat parts, for the "Bookends…" dialog.
+
+    On the left the three panels of one bookend as they stand: the foot flat, the upright on
+    it and the brace at the back of the upright, seen from the side - the silhouette of
+    every panel on the YZ plane. On the right every part as it is cut, the slots of the
+    joints in the part they belong to, side by side in the row they are laid out in.
+    """
+
+    MARGIN = 10
+    SPLIT = 0.32                   # the part of the preview the side view takes
+    LIGHT = np.array([228.0, 208.0, 172.0])     # the upright: light plywood
+    MID = np.array([205.0, 178.0, 134.0])       # the foot: a shade darker
+    DARK = np.array([168.0, 136.0, 98.0])       # the brace: the darkest
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.made = None
+        self.setMinimumSize(320, 200)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+    def set_made(self, made):
+        """What to draw: the `pair` of `bookend.pair`, or None."""
+        self.made = made
+        self.update()
+
+    @staticmethod
+    def _silhouette(man) -> np.ndarray:
+        """The outline of a manifold from the side: its hull, on the YZ plane, in order."""
+        pts = np.asarray(man.hull().to_mesh().vert_properties, dtype=float)[:, 1:3]
+        if len(pts) < 3:
+            return np.zeros((0, 2), dtype=float)
+        centre = pts.mean(axis=0)
+        order = np.argsort(np.arctan2(pts[:, 1] - centre[1], pts[:, 0] - centre[0]))
+        return pts[order]
+
+    @staticmethod
+    def _colour(i) -> QColor:
+        """The wood of part `i` of a bookend: the upright, the foot and the brace."""
+        shade = (BookendPreview.LIGHT, BookendPreview.MID, BookendPreview.DARK)[i % 3]
+        return QColor(int(shade[0]), int(shade[1]), int(shade[2]))
+
+    @staticmethod
+    def _fit(box, lo, hi) -> tuple:
+        """The scale and the offset that put the box (lo, hi) of millimetres in `box`."""
+        w = max(float(hi[0] - lo[0]), 1e-6)
+        h = max(float(hi[1] - lo[1]), 1e-6)
+        scale = min(box.width() / w, box.height() / h)
+        ox = box.x() + 0.5 * (box.width() - w * scale)
+        oy = box.bottom() - 0.5 * (box.height() - h * scale)
+        return scale, ox, oy
+
+    @staticmethod
+    def _point(ox, oy, scale, lo, xy) -> QPointF:
+        """A point of millimetres to a point of the widget."""
+        return QPointF(ox + (float(xy[0]) - float(lo[0])) * scale,
+                       oy - (float(xy[1]) - float(lo[1])) * scale)
+
+    def _draw_side(self, p, box, made) -> None:
+        """The side view: every panel of one bookend on the YZ plane."""
+        shapes = [self._silhouette(m) for m in boxgen.panels_to_manifolds(made["assembled"])]
+        shapes = [q for q in shapes if len(q) >= 3]
+        if not shapes:
+            return
+        pts = np.vstack(shapes)
+        lo, hi = pts.min(axis=0), pts.max(axis=0)
+        scale, ox, oy = self._fit(box, lo, hi)
+        for i, q in enumerate(shapes):
+            colour = self._colour(i)
+            p.setPen(QPen(colour.darker(140)))
+            p.setBrush(colour)
+            path = QPainterPath()
+            path.moveTo(self._point(ox, oy, scale, lo, q[0]))
+            for xy in q[1:]:
+                path.lineTo(self._point(ox, oy, scale, lo, xy))
+            path.closeSubpath()
+            p.drawPath(path)
+
+    def _draw_flat(self, p, box, made) -> None:
+        """The parts as they are cut, side by side, their slots as holes of their part."""
+        cut = bookend.layout(made)["cut"]
+        if not cut:
+            return
+        pts = np.vstack([np.asarray(q, dtype=float) for q in cut])
+        lo, hi = pts.min(axis=0), pts.max(axis=0)
+        scale, ox, oy = self._fit(box, lo, hi)
+        i = 0
+        for k, part in enumerate(made["parts"]):
+            loops = cut[i:i + len(part["cut"])]
+            i += len(part["cut"])
+            if not loops:
+                continue
+            colour = self._colour(k // 2)       # two parts of a kind: uprights, feet, braces
+            p.setPen(QPen(colour.darker(140)))
+            p.setBrush(colour)
+            path = QPainterPath()
+            path.setFillRule(Qt.OddEvenFill)
+            for q in loops:
+                q = np.asarray(q, dtype=float)
+                if len(q) < 3:
+                    continue
+                path.moveTo(self._point(ox, oy, scale, lo, q[0]))
+                for xy in q[1:]:
+                    path.lineTo(self._point(ox, oy, scale, lo, xy))
+                path.closeSubpath()
+            p.drawPath(path)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor("#ffffff"))
+        box = self.rect().adjusted(self.MARGIN, self.MARGIN, -self.MARGIN, -self.MARGIN)
+        p.setPen(QPen(QColor("#c8c8c8")))
+        p.drawRect(box)
+        made = self.made
+        if not made or box.width() <= 40 or box.height() <= 40:
+            p.setPen(QColor("#808080"))
+            p.drawText(box, Qt.AlignCenter, tr("no cut lines"))
+            return
+        split = box.x() + int(self.SPLIT * box.width())
+        self._draw_side(p, QRectF(box.x(), box.y(), split - box.x(), box.height()), made)
+        flat = QRectF(split + 8, box.y(), box.right() - split - 8, box.height())
+        if flat.width() > 20:
+            self._draw_flat(p, flat, made)
+
+
+class BookendDialog(QDialog):
+    """The "Bookends…" dialog: a pair of bookends for the laser or the mill.
+
+    The upright of a bookend is a plain panel with its top corners rounded, a word in a
+    font or the shape you selected, made solid and standing on a bar that holds every
+    letter; the foot is the plate that slides under the books. The upright goes down into
+    the foot on two tabs and the brace, when you ask for one, holds the corner square. The
+    preview shows one bookend from the side and its flat parts, and the line under the
+    fields says how many parts come out and how much sheet they need, or why there are
+    none; the dialog starts where the user left the numbers (Settings) and remembers the
+    new ones. A plain pair is mirrored left to right, an "art" pair never is, because a
+    mirrored word reads backwards.
+    """
+
+    KINDS = ((tr("Plain"), "plain"), (tr("Text"), "text"), (tr("Selected shape"), "shape"))
+
+    def __init__(self, win, shapes=None):
+        super().__init__(win)
+        s = win.settings
+        self.shapes = [np.asarray(p.pts, dtype=float) for p in (shapes or ())
+                       if p.closed and len(p.pts) >= 3]
+        self.setWindowTitle(tr("Bookends"))
+        lay = QFormLayout(self)
+
+        def spin(lo, hi, value, step=1.0, decimals=1):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(decimals)
+            sp.setSingleStep(step)
+            sp.setSuffix(" mm")
+            sp.setValue(float(value))
+            sp.valueChanged.connect(self.refresh)
+            return sp
+
+        self.kind = QComboBox()
+        for label, key in self.KINDS:
+            self.kind.addItem(label, key)
+        self.kind.setCurrentIndex(max(0, self.kind.findData(str(s.bookend_kind))))
+        self.kind.model().item(2).setEnabled(bool(self.shapes))
+        self.kind.setToolTip(tr("The shape of the upright: a plain panel, a word or the shape "
+                                "you selected"))
+        self.kind.currentIndexChanged.connect(self.refresh)
+        self.text = QLineEdit(str(s.bookend_text or "Volura"))
+        self.text.setToolTip(tr("The word of the upright"))
+        self.text.textChanged.connect(self.refresh)
+        self.family = QFontComboBox()
+        self.family.setCurrentFont(QFont(s.bookend_family or fonts.default_family()))
+        self.family.setToolTip(tr("The font of the letters"))
+        self.family.currentFontChanged.connect(self.refresh)
+        self.width = spin(bookend.W_MIN, bookend.W_MAX, s.bookend_w)
+        self.width.setToolTip(tr("The width of a plain upright"))
+        self.height = spin(bookend.H_MIN, bookend.H_MAX, s.bookend_h)
+        self.height.setToolTip(tr("The height of the upright"))
+        self.thickness = spin(bookend.T_MIN, bookend.T_MAX, s.bookend_t, 0.5)
+        self.thickness.setToolTip(tr("The thickness of the sheet"))
+        self.foot = spin(0.0, bookend.FOOT_MAX, s.bookend_foot, 5.0)
+        self.foot.setToolTip(tr("How deep the foot is; 0 takes four fifths of the height"))
+        self.brace = QCheckBox(tr("Brace"))
+        self.brace.setChecked(bool(s.bookend_brace))
+        self.brace.setToolTip(tr("A triangular gusset at the back of the upright"))
+        self.brace.toggled.connect(self.refresh)
+        self.fit = spin(bookend.FIT_MIN, bookend.FIT_MAX, s.bookend_fit, 0.05, 2)
+        self.fit.setToolTip(tr("The clearance between a tab and its slot"))
+        self.preview = BookendPreview()
+        self.info = QLabel()
+        self.info.setWordWrap(True)
+        lay.addRow(tr("Shape"), self.kind)
+        lay.addRow(tr("Text"), self.text)
+        lay.addRow(tr("Font"), self.family)
+        lay.addRow(tr("Width"), self.width)
+        lay.addRow(tr("Height"), self.height)
+        lay.addRow(tr("Sheet thickness"), self.thickness)
+        lay.addRow(tr("Foot depth"), self.foot)
+        lay.addRow("", self.brace)
+        lay.addRow(tr("Fit"), self.fit)
+        lay.addRow(tr("Preview"), self.preview)
+        lay.addRow(self.info)
+        self.bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        self.bb.accepted.connect(self.accept)
+        self.bb.rejected.connect(self.reject)
+        lay.addRow(self.bb)
+        self.ok = self.bb.button(QDialogButtonBox.Ok)
+        self.refresh()
+
+    def options(self) -> dict:
+        return {"kind": str(self.kind.currentData()),
+                "text": self.text.text(),
+                "family": self.family.currentFont().family(),
+                "w": round(self.width.value(), 3),
+                "h": round(self.height.value(), 3),
+                "t": round(self.thickness.value(), 3),
+                "foot_d": round(self.foot.value(), 3),
+                "brace": bool(self.brace.isChecked()),
+                "fit": round(self.fit.value(), 3),
+                "custom": [np.asarray(q, dtype=float).copy() for q in self.shapes]}
+
+    def _made(self):
+        """The pair of the current settings, or the ValueError that says why there is none."""
+        o = self.options()
+        # the core knows a plain panel and an artwork; the dialog tells a word from a shape
+        kind = "plain" if o["kind"] == "plain" else "art"
+        return bookend.pair(kind=kind, w=o["w"], h=o["h"], t=o["t"],
+                            loops=bookend_loops(o),
+                            foot_d=None if o["foot_d"] <= 0.0 else o["foot_d"],
+                            brace=o["brace"], fit=o["fit"])
+
+    def refresh(self, *_):
+        """The preview and the line under the dials: what the pair comes out at."""
+        kind = str(self.kind.currentData())
+        for dial in (self.text, self.family):
+            dial.setEnabled(kind == "text")
+        self.width.setEnabled(kind == "plain")
+        try:
+            made = self._made()
+        except ValueError as e:                 # no artwork or a dial out of range: say so
+            self.preview.set_made(None)
+            self.info.setStyleSheet(f"color: {theme.color('invalid')};")
+            self.info.setText(str(e))
+            self.ok.setEnabled(False)
+            return
+        self.preview.set_made(made)
+        self.info.setStyleSheet("")
+        laid = bookend.layout(made)
+        w, h = laid["size"]
+        self.info.setText(tr("2 bookends, {n} parts, {w} x {h} mm")
+                          .format(n=len(made["parts"]), w=_mm1(w), h=_mm1(h)))
         self.ok.setEnabled(True)
 
 

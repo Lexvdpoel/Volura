@@ -27,7 +27,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QColorDialog, QComboBox,
 
 from . import (__version__, background, bag_clip, ball_joint, battery_holder, bed_photo,
                bearing_block, birdhouse,
-               bin_rack, bit_holder, boxgen, bracket, braille, calendar_discs,
+               bin_rack, bit_holder, bookend, boxgen, bracket, braille, calendar_discs,
                cable_chain, cable_clip, cable_comb, cable_gland, cable_winder, calibrations, cam,
                card_holder, cabinet,
                coaster, cookie_cutter,
@@ -1245,6 +1245,37 @@ class Settings:
             self.lsign_h = float(self.q.value("lsign_h", 50.0))
         except (TypeError, ValueError):
             self.lsign_h = 50.0
+        self.bookend_kind = str(self.q.value("bookend_kind", "plain") or "plain")
+        self.bookend_kind = self.bookend_kind if self.bookend_kind in ("plain", "text",
+                                                                       "shape") else "plain"
+        self.bookend_text = str(self.q.value("bookend_text", "Volura") or "")[:200]
+        self.bookend_family = str(self.q.value("bookend_family", "") or "")
+        try:
+            self.bookend_w = float(self.q.value("bookend_w", 120.0))
+        except (TypeError, ValueError):
+            self.bookend_w = 120.0
+        self.bookend_w = max(bookend.W_MIN, min(bookend.W_MAX, self.bookend_w))
+        try:
+            self.bookend_h = float(self.q.value("bookend_h", 160.0))
+        except (TypeError, ValueError):
+            self.bookend_h = 160.0
+        self.bookend_h = max(bookend.H_MIN, min(bookend.H_MAX, self.bookend_h))
+        try:
+            self.bookend_t = float(self.q.value("bookend_t", bookend.T_DEFAULT))
+        except (TypeError, ValueError):
+            self.bookend_t = bookend.T_DEFAULT
+        self.bookend_t = max(bookend.T_MIN, min(bookend.T_MAX, self.bookend_t))
+        try:
+            self.bookend_foot = float(self.q.value("bookend_foot", 0.0))
+        except (TypeError, ValueError):
+            self.bookend_foot = 0.0
+        self.bookend_foot = max(0.0, min(bookend.FOOT_MAX, self.bookend_foot))
+        self.bookend_brace = bool(self.q.value("bookend_brace", True))
+        try:
+            self.bookend_fit = float(self.q.value("bookend_fit", bookend.FIT_DEFAULT))
+        except (TypeError, ValueError):
+            self.bookend_fit = bookend.FIT_DEFAULT
+        self.bookend_fit = max(bookend.FIT_MIN, min(bookend.FIT_MAX, self.bookend_fit))
         self.lsign_h = max(10.0, min(300.0, self.lsign_h))
         try:
             self.lsign_count = int(float(self.q.value("lsign_count", 3)))
@@ -3305,6 +3336,15 @@ class Settings:
         self.q.setValue("foldbox_height", self.foldbox_height)
         self.q.setValue("foldbox_thick", self.foldbox_thick)
         self.q.setValue("foldbox_glue", self.foldbox_glue)
+        self.q.setValue("bookend_kind", self.bookend_kind)
+        self.q.setValue("bookend_text", self.bookend_text)
+        self.q.setValue("bookend_family", self.bookend_family)
+        self.q.setValue("bookend_w", self.bookend_w)
+        self.q.setValue("bookend_h", self.bookend_h)
+        self.q.setValue("bookend_t", self.bookend_t)
+        self.q.setValue("bookend_foot", self.bookend_foot)
+        self.q.setValue("bookend_brace", self.bookend_brace)
+        self.q.setValue("bookend_fit", self.bookend_fit)
         self.q.setValue("foldbox_dust", self.foldbox_dust)
         self.q.setValue("foldbox_card_w", self.foldbox_card_w)
         self.q.setValue("foldbox_card_h", self.foldbox_card_h)
@@ -5027,6 +5067,14 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                                "hole for the ribbon, a name or a year engraved in it and an "
                                "optional pattern of cut-outs, as one ornament or a sheet of "
                                "them"))
+        # ---- bookends
+        self.a_bookends = A(tr("Bookends…"),
+                            lambda checked=False: self.bookend_dialog(), None,
+                            "text", False,
+                            tr("A pair of bookends for the laser or the mill: an upright - a "
+                               "plain panel, a word or the shape you selected - that stands on "
+                               "a foot on two tabs, with a brace at the back of the upright, "
+                               "cut flat from one sheet"))
         # ---- jigsaw puzzle
         self.a_jigsaw = A(tr("Jigsaw Puzzle…"),
                           lambda checked=False: self.jigsaw_dialog(), None, "jigsaw", False,
@@ -5829,7 +5877,7 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
         self.fill(m, (self.a_sheet_plaat, self.a_sheet_nest, None,
                       self.a_fit_test, self.a_jigsaw, self.a_fold_box, self.a_topo_map,
                       self.a_slice_stack,
-                      self.a_sliceform, self.a_name_list, self.a_layered_sign,
+                      self.a_sliceform, self.a_name_list, self.a_layered_sign, self.a_bookends,
                       self.a_picture_frame,
                       self.a_ornament,
                       self.a_clock_face, self.a_perpetual_calendar, self.a_game_board,

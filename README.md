@@ -1170,6 +1170,10 @@ gets for free.
   it the outline of the plate above grown by a step - a halo in another colour of plywood or
   acrylic - and the bottom plate a backing (the last halo, a rounded rectangle or an ellipse
   around everything), with alignment holes so the plates glue up in register
+- **Bookends**: Laser and Mill > *Bookends…* draws a pair of bookends from one sheet: an
+  upright - a plain rounded panel, a word or the selected shape - standing on two tabs in a
+  foot plate, with an optional triangular brace at the back, all six parts side by side on
+  the cut layer
 - **Picture frame**: Laser and Mill > *Picture Frame…* draws a layered picture frame for a
   photo of a size you choose - the front with the window for it (rectangle, rounded or
   oval), a passe-partout, a spacer with a pocket the photo slides into from the top and a
