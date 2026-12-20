@@ -7393,7 +7393,7 @@ TRANSLATIONS = {
     'Cells down': 'Cellen over de hoogte',
     'Cells in the first ring': 'Cellen in de eerste ring',
     'Wall width': 'Breedte van de muren',
-    'Open dead ends': 'Dode hoeken open',
+    'Open dead ends': 'Doodlopende gangen open',
     'no maze': 'geen doolhof',
     '{n} line to engrave, {w} x {h} mm': '{n} lijn te graveren, {w} x {h} mm',
     '{n} lines to engrave, {w} x {h} mm': '{n} lijnen te graveren, {w} x {h} mm',

@@ -260,9 +260,11 @@ def test_the_way_out_walks_through_the_openings():
         assert made["solution"], "the job has a way out"
         way = made["solution"][0]
         assert len(way) > 2, "and it is more than a point"
-        for p in way[1:-1]:
+        # the line between the steps too: a chord across a curved wall is no way out
+        mids = [0.5 * (a + b) for a, b in zip(way[:-1], way[1:])]
+        for p in list(way[1:-1]) + mids[1:-1]:
             assert any(inside(loop, p) for loop in made["cut"][1:]), \
-                "a step of the way out stands in a wall"
+                "the way out runs through a wall"
 
 
 def test_engraving_leaves_the_maze_in_one_piece():
@@ -275,6 +277,34 @@ def test_engraving_leaves_the_maze_in_one_piece():
             assert pts[:, 0].min() >= -1e-6 and pts[:, 1].min() >= -1e-6
             assert pts[:, 0].max() <= (W if kind == "grid" else D) + 1e-6
             assert pts[:, 1].max() <= (H if kind == "grid" else D) + 1e-6
+
+
+def _pieces(made):
+    """The pieces of sheet a cut maze falls into (specks under 0.01 mm^2 left out)."""
+    import manifold3d as mf
+    out = mf.CrossSection([np.ascontiguousarray(made["cut"][0], dtype=float)])
+    holes = mf.CrossSection([np.ascontiguousarray(q, dtype=float) for q in made["cut"][1:]],
+                            mf.FillRule.NonZero)
+    return [p for p in (out - holes).decompose() if p.area() > 0.01]
+
+
+@pytest.mark.parametrize("kind", maze.KINDS)
+@pytest.mark.parametrize("braid", [0.0, 0.5, 1.0])
+@pytest.mark.parametrize("frame", [0.0, 3.0])
+def test_a_cut_maze_comes_out_of_the_sheet_in_one_piece(kind, braid, frame):
+    """The corridor from the entrance to the exit must not cut the sheet in two: only the
+    entrance goes through the frame."""
+    for seed in (1, 2, 3):
+        made = job(kind=kind, braid=braid, frame=frame, seed=seed)
+        assert len(_pieces(made)) == 1, "the maze falls apart"
+
+
+def test_the_corridors_along_the_frame_are_as_wide_as_the_others():
+    made = job(frame=FRAME)
+    pts = np.vstack(made["cut"][1:])
+    assert pts[:, 0].min() == pytest.approx(FRAME + 0.5 * WALL, abs=1e-6)
+    assert pts[:, 1].min() == pytest.approx(FRAME, abs=1e-6), "the entrance reaches the frame"
+    assert pts[:, 0].max() == pytest.approx(W - FRAME - 0.5 * WALL, abs=1e-6)
 
 
 def test_a_frame_of_nothing_still_hangs_the_walls_together():
@@ -295,7 +325,10 @@ def test_a_cell_too_fine_a_frame_too_wide_or_a_size_out_of_range_is_refused():
     with pytest.raises(ValueError, match="cell"):
         maze.maze_job("grid", (W, H), (COLS, ROWS), mode="cut", wall=8.0)
     with pytest.raises(ValueError, match="frame"):
-        maze.maze_job("grid", (W, H), (COLS, ROWS), mode="cut", frame=6.0)
+        maze.maze_job("grid", (W, H), (COLS, ROWS), mode="cut", frame=40.0)
+    with pytest.raises(ValueError, match="cell"):
+        # a frame that leaves cells too fine for the walls
+        maze.maze_job("grid", (W, H), (COLS, ROWS), mode="cut", frame=35.0, wall=3.0)
     with pytest.raises(ValueError, match="frame"):
         maze.maze_job("grid", (W, H), (COLS, ROWS), mode="cut", frame=-1.0)
     with pytest.raises(ValueError, match="cells on a side"):

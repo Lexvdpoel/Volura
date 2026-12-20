@@ -374,12 +374,45 @@ def theta_lines(maze, ring_w) -> list:
     return polys
 
 
-def _theta_centre(cell, ring_w, counts):
-    """The middle of a cell of the circular maze, in mm."""
-    k, i = cell
-    r = 0.5 * ring_w + (k + 0.5) * ring_w
-    a = (i + 0.5) * 2.0 * math.pi / counts[k]
-    return (r * math.cos(a), r * math.sin(a))
+def _theta_path(path, ring_w, counts) -> np.ndarray:
+    """The way out of a circular maze as a polyline that follows its corridors.
+
+    A step along a ring follows the arc of that ring the short way round; a step to the
+    next ring goes radially, at the middle of the smaller (outer) of the two cells, after
+    an arc to that angle - so the line never cuts through a curved wall the way a chord
+    between two cell centres does.
+    """
+    def rad(k):
+        return 0.5 * ring_w + (k + 0.5) * ring_w
+
+    def mid(k, i):
+        return (i + 0.5) * 2.0 * math.pi / counts[k]
+
+    def arc(r, a0, a1):
+        da = math.remainder(a1 - a0, 2.0 * math.pi)
+        n = max(1, int(abs(math.degrees(da)) / ARC_STEP))
+        return [(r * math.cos(a0 + da * s / n), r * math.sin(a0 + da * s / n))
+                for s in range(1, n + 1)]
+
+    if not path:
+        return np.zeros((0, 2))
+    k, i = path[0]
+    ang = mid(k, i)
+    pts = [(rad(k) * math.cos(ang), rad(k) * math.sin(ang))]
+    for k2, i2 in path[1:]:
+        if k2 == k:
+            pts += arc(rad(k), ang, mid(k2, i2))
+            ang = mid(k2, i2)
+        else:
+            outer = (k2, i2) if k2 > k else (k, i)
+            a = mid(*outer)
+            pts += arc(rad(k), ang, a)          # along the ring to the radial door
+            pts.append((rad(k2) * math.cos(a), rad(k2) * math.sin(a)))
+            ang = a
+            pts += arc(rad(k2), ang, mid(k2, i2))
+            ang = mid(k2, i2)
+        k, i = k2, i2
+    return np.array(pts, dtype=float)
 
 
 # --------------------------------------------------------------------------
@@ -412,8 +445,9 @@ def check_job(kind, size, cells, mode="engrave", wall=1.5, frame=3.0, sectors=6)
             raise ValueError(tr("A maze has between {a} and {b} cells on a side.")
                              .format(a=CELLS_MIN, b=CELLS_MAX))
         if mode == "cut":
-            cell = min(w / cols, h / rows)
-            _cut_room(cell, wall, frame)
+            _frame_room(frame, min(w, h))
+            cell = min((w - 2.0 * frame) / cols, (h - 2.0 * frame) / rows)
+            _cut_room(cell, wall)
     else:
         d = float(size[0])
         rings = int(cells[0])
@@ -427,24 +461,29 @@ def check_job(kind, size, cells, mode="engrave", wall=1.5, frame=3.0, sectors=6)
             raise ValueError(tr("A ring of the maze has between {a} and {b} cells.")
                              .format(a=SECTORS_MIN, b=SECTORS_MAX))
         if mode == "cut":
-            _cut_room(d / (2.0 * rings + 1.0), wall, frame)
+            _frame_room(frame, d)
+            _cut_room((d - 2.0 * frame) / (2.0 * rings + 1.0), wall)
 
 
-def _cut_room(cell, wall, frame) -> None:
-    """The refusals of cut mode: a cell too fine for its walls, a frame too wide for them.
+def _frame_room(frame, side) -> None:
+    """The refusal of a frame that takes more than a quarter of the shortest side away
+    from each edge: the maze would be lost in it."""
+    if frame >= 0.25 * float(side):
+        raise ValueError(tr("A frame of {f} mm is too wide for a maze of {s} mm: keep it under "
+                            "a quarter of the size.")
+                         .format(f=f"{frame:g}", s=f"{float(side):g}"))
 
-    The frame is a band inside the size of the maze, so it stands over the outer half of the
-    edge cells; a frame of half a cell or more would cover the middle of an edge cell, which
-    is where the maze is walked and where the entrance and the exit sit.
+
+def _cut_room(cell, wall) -> None:
+    """The refusal of cut mode: a cell too fine for its walls.
+
+    The frame stands outside the cells - the cells fill the size less the frame - so every
+    corridor, the ones along the edge too, is a cell less one wall wide.
     """
     if cell < 2.0 * wall:
         raise ValueError(tr("A cell of {c} mm is too small for walls of {w} mm: a cell must "
                             "be at least twice as wide as a wall.")
-                         .format(c=f"{cell:g}", w=f"{wall:g}"))
-    if frame >= 0.5 * cell:
-        raise ValueError(tr("A frame of {f} mm is too wide for cells of {c} mm: it would cover "
-                            "the middle of the edge cells, where the maze is walked.")
-                         .format(f=f"{frame:g}", c=f"{cell:g}"))
+                         .format(c=f"{cell:.3g}", w=f"{wall:g}"))
 
 
 def _loop(loop) -> np.ndarray:
@@ -502,10 +541,10 @@ def _openings(region, walls):
     return out
 
 
-def _notched_rect(w, h, frame, gap_b, gap_t):
-    """The outer rectangle with the entrance and the exit gaps cut through the frame."""
+def _notched_rect(w, h, frame, gap_b, gap_t=None):
+    """The outer rectangle with the entrance gap (and, given, the exit gap) cut through the
+    frame."""
     bx0, bx1 = gap_b
-    tx0, tx1 = gap_t
     pts = [(0.0, 0.0)]
     if bx0 > 0.0:
         pts.append((bx0, 0.0))
@@ -513,11 +552,12 @@ def _notched_rect(w, h, frame, gap_b, gap_t):
     if bx1 < w:
         pts += [(bx1, 0.0), (w, 0.0)]
     pts.append((w, h))
-    if tx1 < w:
-        pts += [(tx1, h), (tx1, h - frame)]
-    pts += [(tx0, h - frame), (tx0, h)]
-    if tx0 > 0.0:
-        pts.append((0.0, h))
+    if gap_t is not None:
+        tx0, tx1 = gap_t
+        if tx1 < w:
+            pts += [(tx1, h), (tx1, h - frame)]
+        pts += [(tx0, h - frame), (tx0, h)]
+    pts.append((0.0, h))
     out = []
     for p in pts:
         if not out or abs(p[0] - out[-1][0]) > EPS or abs(p[1] - out[-1][1]) > EPS:
@@ -538,65 +578,6 @@ def _notched_disc(r, frame, a0, a1):
         if not out or abs(p[0] - out[-1][0]) > EPS or abs(p[1] - out[-1][1]) > EPS:
             out.append(p)
     return np.array(out)
-
-
-def _clip_to_rect(a, b, x0, y0, x1, y1):
-    """An axis-aligned segment clipped to the rectangle, or None when it falls outside."""
-    if abs(a[0] - b[0]) < EPS:
-        lo, hi = max(min(a[1], b[1]), y0), min(max(a[1], b[1]), y1)
-        return None if hi - lo <= EPS else ((a[0], lo), (a[0], hi))
-    if abs(a[1] - b[1]) < EPS:
-        lo, hi = max(min(a[0], b[0]), x0), min(max(a[0], b[0]), x1)
-        return None if hi - lo <= EPS else ((lo, a[1]), (hi, a[1]))
-    return None
-
-
-def _grid_walls(lines, w, h, frame, wall):
-    """The interior walls of `lines` as the shapes of material of width `wall`.
-
-    The lines of the frame are the frame itself and drop out; the interior walls are
-    clipped to the inside of the frame, so they run into it and the whole maze hangs on
-    it, like the laths of the kumiko panel.
-    """
-    segs = []
-    for seg in lines:
-        a, b = tuple(seg[0]), tuple(seg[1])
-        on_frame = (abs(a[0]) < EPS and abs(b[0]) < EPS) or (abs(a[0] - w) < EPS
-                                                             and abs(b[0] - w) < EPS) \
-            or (abs(a[1]) < EPS and abs(b[1]) < EPS) or (abs(a[1] - h) < EPS
-                                                         and abs(b[1] - h) < EPS)
-        if on_frame:
-            continue
-        clipped = _clip_to_rect(a, b, frame, frame, w - frame, h - frame)
-        if clipped:
-            segs.append(clipped)
-    return _buffered(segs, wall)
-
-
-def _theta_walls(lines, inner_r, wall):
-    """The wall lines of the circular maze as the shapes of material of width `wall`.
-
-    The outermost circle is the frame and drops out; the spokes of the outer ring are
-    clipped to the inside of the frame, so they run into it and hang on it.
-    """
-    segs = []
-    for poly in lines:
-        pts = np.asarray(poly, dtype=float)
-        rad = np.hypot(pts[:, 0], pts[:, 1])
-        if rad.min() > inner_r - EPS:
-            continue                            # the outer circle: the frame is that wall
-        if len(pts) == 2:                       # a radial spoke: clip its outer end
-            a, b = pts
-            ra, rb = float(np.hypot(*a)), float(np.hypot(*b))
-            if rb > inner_r:
-                b = b * (inner_r / rb)
-            elif ra > inner_r:
-                a = a * (inner_r / ra)
-            segs.append((a, b))
-        else:
-            for i in range(len(pts) - 1):
-                segs.append((pts[i], pts[i + 1]))
-    return _buffered(segs, wall)
 
 
 def maze_job(kind, size, cells, seed=1, braid=0.0, mode="engrave", wall=1.5, frame=3.0,
@@ -631,34 +612,55 @@ def maze_job(kind, size, cells, seed=1, braid=0.0, mode="engrave", wall=1.5, fra
         if mode == "engrave":
             return {"cut": [], "engrave": lines, "solution": sol, "openings": 0,
                     "size": (w, h)}
-        shapes = _grid_walls(lines, w, h, frame, wall)
+        # the cells fill the size less the frame, so the corridors along the edge are as
+        # wide as the others; the outer wall lines stay and merge with the frame
+        cx, cy = (w - 2.0 * frame) / cols, (h - 2.0 * frame) / rows
+        # the way out of a grid maze ends at the top: cutting it through the frame as well
+        # would cut the sheet in two along the solution, so the exit stays a niche in the
+        # frame - open to the frame when the frame is at least a wall wide, else closed
+        top = rows * cy
+        segs = _merged(_grid_segments(mz, cx, cy))
+        if frame < wall:                        # no gap at the top: close the top line
+            segs = [s for s in segs if not (abs(s[0][1] - top) < EPS and abs(s[1][1] - top) < EPS)]
+            segs.append(((0.0, top), (cols * cx, top)))
+        segs = [((a[0] + frame, a[1] + frame), (b[0] + frame, b[1] + frame)) for a, b in segs]
+        shapes = _buffered(segs, wall)
         inner = _cross([[(frame, frame), (w - frame, frame),
                          (w - frame, h - frame), (frame, h - frame)]])
-        loops = _openings(inner, _cross(shapes) if shapes else None)
+        loops = _openings(inner, _cross(shapes))
+        half = 0.5 * wall
+        ex = mz["entrance"][0]
         outline = _notched_rect(w, h, frame,
-                                (mz["entrance"][0] * cx, (mz["entrance"][0] + 1) * cx),
-                                (mz["exit"][0] * cx, (mz["exit"][0] + 1) * cx))
+                                (frame + ex * cx + half, frame + (ex + 1) * cx - half), None)
+        sol = ([np.array([(frame + (x + 0.5) * cx, frame + (y + 0.5) * cy) for x, y in path])]
+               if solution and len(path) else [])
         return {"cut": [outline] + loops, "engrave": [], "solution": sol,
                 "openings": len(loops), "size": (w, h)}
     d = float(size[0])
     rings = int(cells[0])
-    ring_w = d / (2.0 * rings + 1.0)
+    # cut: the rings fill the disc less the frame, so the outer ring is as wide as the rest
+    ring_w = (d - (2.0 * frame if mode == "cut" else 0.0)) / (2.0 * rings + 1.0)
     mz = theta_maze(rings, sectors0=int(sectors), seed=int(seed), braid=braid)
     lines = theta_lines(mz, ring_w)
     path = solve(mz)
-    sol = ([np.array([_theta_centre(c, ring_w, mz["counts"]) for c in path])]) \
-        if solution and len(path) else []
+    sol = [_theta_path(path, ring_w, mz["counts"])] if solution and len(path) else []
     at = np.array([0.5 * d, 0.5 * d], dtype=float)   # a disc maze is drawn round the origin
     if mode == "engrave":
         return {"cut": [], "engrave": [q + at for q in lines], "solution": [q + at for q in sol],
                 "openings": 0, "size": (d, d)}
     r = d / 2.0
-    shapes = _theta_walls(lines, r - frame, wall)
-    t = np.linspace(0.0, 2.0 * math.pi, 121)[:-1]
-    inner = _cross([np.stack([(r - frame) * np.cos(t), (r - frame) * np.sin(t)], axis=1)])
-    loops = _openings(inner, _cross(shapes) if shapes else None)
+    ri = r - frame                              # the outer circle of the walls
+    segs = []
+    for poly in lines:
+        pts = np.asarray(poly, dtype=float)
+        segs += [(pts[i], pts[i + 1]) for i in range(len(pts) - 1)]
+    shapes = _buffered(segs, wall)
+    t = np.linspace(0.0, 2.0 * math.pi, 361)[:-1]
+    inner = _cross([np.stack([ri * np.cos(t), ri * np.sin(t)], axis=1)])
+    loops = _openings(inner, _cross(shapes))
     n = mz["counts"][rings - 1]
     a0 = mz["entrance"][1] * 2.0 * math.pi / n
-    cut = [_notched_disc(r, frame, a0, a0 + 2.0 * math.pi / n)] + loops
+    da = 0.5 * wall / max(ri, EPS)              # the gap less half a wall at each side
+    cut = [_notched_disc(r, frame, a0 + da, a0 + 2.0 * math.pi / n - da)] + loops
     return {"cut": [q + at for q in cut], "engrave": [], "solution": [q + at for q in sol],
             "openings": len(loops), "size": (d, d)}
