@@ -3,9 +3,9 @@
 The vector export of the 3D model and the export for laser and mill, the size of the
 sheet, the auto arrange, and the dialogs of the Laser and Mill menu: the box with finger
 joints, the living hinge, the vent pattern, the fit test, the material test, the jigsaw
-puzzle, the topographic map, names from a list, holding tabs, splitting into tiles, the
-stencil, the edge-lit sign, round and dogbone corners and the job estimate. `volura/app.py`
-builds the actions that open them.
+puzzle, the topographic map, names from a list, the kumiko pattern, holding tabs, splitting
+into tiles, the stencil, the edge-lit sign, round and dogbone corners and the job estimate.
+`volura/app.py` builds the actions that open them.
 """
 from __future__ import annotations
 
@@ -14,8 +14,8 @@ import random
 
 import numpy as np
 from PySide6.QtCore import QLocale, QPointF, QRectF, QSize, Qt
-from PySide6.QtGui import (QColor, QFont, QImage, QPainter, QPainterPath, QPen, QPolygonF,
-                           QStandardItem, QStandardItemModel)
+from PySide6.QtGui import (QBrush, QColor, QFont, QImage, QPainter, QPainterPath, QPen,
+                           QPolygonF, QStandardItem, QStandardItemModel)
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog,
                                QDialogButtonBox, QDoubleSpinBox, QFileDialog, QFontComboBox,
                                QFormLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel,
@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
 
 from . import (boxgen, cabinet, clock_face, edge_lit, flatpack, fold_box, fonts, game_board,
                inlay, jigsaw,
-               material_test, name_list, nesting, pen_plot, print_cut, rotary, stamp,
+               kumiko, material_test, name_list, nesting, pen_plot, print_cut, rotary, stamp,
                stencil, theme, tiling, topo_map, vector_export)
 from .i18n import tr, trn
 from .panels import note, swatch
@@ -2830,6 +2830,176 @@ class GameBoardDialog(QDialog):
             line += " " + trn("{n} piece", "{n} pieces", n).format(n=n)
         self.info.setText(line)
         self.bb.button(QDialogButtonBox.Ok).setEnabled(True)
+
+
+class KumikoPreview(QWidget):
+    """A kumiko panel as it comes out of the sheet, for the "Kumiko Pattern…" dialog.
+
+    The panel of laths in its frame, in the light brown of plywood, with the openings cut
+    out of it in white; when the lines are only engraved the panel stays in one piece and
+    the centre lines of the laths are drawn on it.
+    """
+
+    MARGIN = 10
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.made = None
+        self.setMinimumSize(240, 240)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+    def set_panel(self, made):
+        """What to draw: the panel of `kumiko.panel`, or None when there is no panel yet."""
+        self.made = None if made is None else made
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor("#ffffff"))
+        box = self.rect().adjusted(self.MARGIN, self.MARGIN, -self.MARGIN, -self.MARGIN)
+        p.setPen(QPen(QColor("#c8c8c8")))
+        p.drawRect(box)
+        if self.made is None or box.width() <= 0 or box.height() <= 0:
+            p.setPen(QColor("#808080"))
+            p.drawText(box, Qt.AlignCenter, tr("no panel"))
+            return
+        w, h = (float(self.made["size"][0]), float(self.made["size"][1]))
+        scale = min(box.width() / max(w, 1e-6), box.height() / max(h, 1e-6))
+        ox = box.x() + 0.5 * (box.width() - w * scale)
+        oy = box.bottom() - 0.5 * (box.height() - h * scale)
+
+        def point(xy):
+            return QPointF(ox + float(xy[0]) * scale, oy - float(xy[1]) * scale)
+
+        def poly(loop):
+            return QPolygonF([point(xy) for xy in np.asarray(loop, dtype=float)])
+
+        p.setPen(Qt.NoPen)
+        p.setBrush(QBrush(QColor("#dcb98a")))               # the material of the panel
+        p.drawPolygon(poly(self.made["cut"][0]))
+        if self.made["openings"]:
+            p.setBrush(QBrush(QColor("#ffffff")))           # the openings cut out of it
+            for loop in self.made["cut"][1:]:
+                p.drawPolygon(poly(loop))
+        if self.made["engrave"]:
+            pen = QPen(QColor("#6b4a22"))
+            pen.setWidthF(1.0)
+            p.setPen(pen)
+            for seg in self.made["engrave"]:
+                seg = np.asarray(seg, dtype=float)
+                line = QPainterPath(point(seg[0]))
+                line.lineTo(point(seg[1]))
+                p.drawPath(line)
+
+
+class KumikoDialog(QDialog):
+    """The "Kumiko Pattern…" dialog: a Japanese lattice panel, cut from one sheet.
+
+    Kumiko is the craft of fitting laths of wood together without glue: a panel of asanoha
+    (hemp leaf), goma (sesame) or kikko (tortoise shell) laths in a frame, with the
+    openings between the laths cut out, so the panel comes out of one sheet in one piece.
+    The dialog draws the panel as it will come out on every change, says how many openings
+    that is, and remembers the last settings.
+    """
+
+    PATTERNS = ((tr("Asanoha (hemp leaf)"), "asanoha"), (tr("Goma (sesame)"), "goma"),
+                (tr("Kikko (tortoise shell)"), "kikko"), (tr("Triangles"), "grid"))
+
+    def __init__(self, win):
+        super().__init__(win)
+        s = win.settings
+        self.setWindowTitle(tr("Kumiko Pattern"))
+        lay = QFormLayout(self)
+
+        def millimetres(lo, hi, value, step=1.0):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(1)
+            sp.setSingleStep(step)
+            sp.setSuffix(" mm")
+            sp.setValue(float(value))
+            return sp
+
+        self.pattern = QComboBox()
+        for label, key in self.PATTERNS:
+            self.pattern.addItem(label, key)
+        self.pattern.setCurrentIndex(max(0, self.pattern.findData(str(s.kumiko_kind))))
+        self.pattern.setToolTip(tr("The pattern of the laths"))
+        self.width = millimetres(kumiko.PANEL_MIN, kumiko.PANEL_MAX, s.kumiko_w)
+        self.width.setToolTip(tr("The width of the panel"))
+        self.height = millimetres(kumiko.PANEL_MIN, kumiko.PANEL_MAX, s.kumiko_h)
+        self.height.setToolTip(tr("The height of the panel"))
+        self.cell = millimetres(kumiko.CELL_MIN, kumiko.CELL_MAX, s.kumiko_cell)
+        self.cell.setToolTip(tr("The side of one cell of the pattern"))
+        self.lath = millimetres(kumiko.LATH_MIN, kumiko.LATH_MAX, s.kumiko_lath, 0.1)
+        self.lath.setToolTip(tr("The width of the laths: the material that stays"))
+        self.frame = millimetres(kumiko.FRAME_MIN, kumiko.FRAME_MAX, s.kumiko_frame, 0.5)
+        self.frame.setToolTip(tr("The width of the frame the lattice hangs in"))
+        row = QHBoxLayout()
+        self.cut = QRadioButton(tr("Cut the openings"))
+        self.cut.setToolTip(tr("Cut the openings between the laths out of the sheet"))
+        self.engrave = QRadioButton(tr("Engrave the lines"))
+        self.engrave.setToolTip(tr("Leave the panel in one piece and engrave the centre lines "
+                                   "of the laths"))
+        self.engrave.setChecked(bool(s.kumiko_engrave))
+        self.cut.setChecked(not self.engrave.isChecked())
+        row.addWidget(self.cut)
+        row.addWidget(self.engrave)
+        self.preview = KumikoPreview()
+        self.info = QLabel()
+        self.info.setToolTip(tr("How many openings the panel has, and how big it is"))
+
+        for widget in (self.width, self.height, self.cell, self.lath, self.frame):
+            widget.valueChanged.connect(self.refresh)
+        self.pattern.currentIndexChanged.connect(self.refresh)
+        self.cut.toggled.connect(self.refresh)
+
+        lay.addRow(tr("Pattern"), self.pattern)
+        lay.addRow(tr("Width"), self.width)
+        lay.addRow(tr("Height"), self.height)
+        lay.addRow(tr("Cell size"), self.cell)
+        lay.addRow(tr("Lath width"), self.lath)
+        lay.addRow(tr("Frame width"), self.frame)
+        lay.addRow(tr("Work"), row)
+        lay.addRow(tr("Preview"), self.preview)
+        lay.addRow(self.info)
+        self.bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        self.bb.accepted.connect(self.accept)
+        self.bb.rejected.connect(self.reject)
+        lay.addRow(self.bb)
+        self.refresh()
+
+    def options(self) -> dict:
+        return {"kind": str(self.pattern.currentData()),
+                "w": round(self.width.value(), 3), "h": round(self.height.value(), 3),
+                "cell": round(self.cell.value(), 3), "lath": round(self.lath.value(), 3),
+                "frame": round(self.frame.value(), 3),
+                "mode": "engrave" if self.engrave.isChecked() else "cut"}
+
+    def refresh(self, *_):
+        """The preview and the line under it: what the panel comes to, or why there is none."""
+        o = self.options()
+        try:
+            made = kumiko.pattern(o["kind"], o["w"], o["h"], o["cell"], lath=o["lath"],
+                                  frame=o["frame"], mode=o["mode"])
+        except ValueError as e:                 # a cell or a frame that leaves no panel: say so
+            self.preview.set_panel(None)
+            self.info.setStyleSheet(f"color: {theme.color('invalid')};")
+            self.info.setText(str(e))
+            self.bb.button(QDialogButtonBox.Ok).setEnabled(False)
+            return
+        self.preview.set_panel(made)
+        self.info.setStyleSheet("")
+        self.bb.button(QDialogButtonBox.Ok).setEnabled(True)
+        w, h = made["size"]
+        n = int(made["openings"])
+        if n:
+            self.info.setText(trn("{n} opening to cut, {w} x {h} mm",
+                                  "{n} openings to cut, {w} x {h} mm", n)
+                              .format(n=n, w=f"{w:g}", h=f"{h:g}"))
+        else:
+            self.info.setText(tr("{w} x {h} mm").format(w=f"{w:g}", h=f"{h:g}"))
 
 
 class HoldingTabsDialog(QDialog):

@@ -1143,6 +1143,9 @@ gets for free.
 - **Names from a list**: paste a list of names - one per line - and get one tag per name on
   the worksheet (Laser and Mill > *Names from a List…*): the same outline for each, a
   rounded rectangle, an ellipse or a selected closed shape, with the name fitted inside it
+- **Kumiko pattern**: Laser and Mill > *Kumiko Pattern…* draws a Japanese lattice panel -
+  asanoha (hemp leaf), goma (sesame) or kikko (tortoise shell) laths in a frame - with the
+  openings between the laths cut out of one sheet, or only their centre lines engraved
   as text to engrave and an optional keyring hole, laid out in a grid over the sheet, for
   place cards, name tags, key rings and drawer labels
 - **Clock face**: Laser and Mill > *Clock Face…* draws a face for a quartz clock movement -

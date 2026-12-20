@@ -26,7 +26,7 @@ from PySide6.QtWidgets import QDialog
 from . import (background, bed_photo, boxgen, cam, cabinet, clock_face, collisions, dxf,
                edge_lit, errors, flatpack, fold_box, fonts, game_board, gcode, gcode_mill,
                gears, inlay,
-               jigsaw, linking, material_test, name_list, nesting, ops, pen_plot, photo_trace,
+               jigsaw, kumiko, linking, material_test, name_list, nesting, ops, pen_plot, photo_trace,
                print_cut, rotary, sheet3d,
                sheet_image, sheettools, speaker_bandpass, speaker_bandpass_cab,
                speaker_box, speaker_dialogs, speaker_horn, speaker_hornload,
@@ -43,8 +43,9 @@ from .sheet_dialogs import (AlignMarksDialog, AutoArrangeDialog, BoxJointDialog,
                             ClockFaceDialog, DogboneCornersDialog, EdgeLitDialog,
                             FitTestDialog, FlatPackJointDialog, FoldBoxDialog, GameBoardDialog,
                             GCODE_S_MAX_DEFAULT,
-                            HoldingTabsDialog, InlayDialog, JigsawDialog, LivingHingeDialog,
-                            MaterialTestDialog, NameListDialog, PrintCutMarksDialog,
+                            HoldingTabsDialog, InlayDialog, JigsawDialog, KumikoDialog,
+                            LivingHingeDialog, MaterialTestDialog, NameListDialog,
+                            PrintCutMarksDialog,
                             RoundCornersDialog, RubberStampDialog, SheetExportDialog,
                             SheetSettingsDialog, StencilDialog, TilingDialog, TopoMapDialog,
                             VectorExportDialog, VentPatternDialog)
@@ -1812,6 +1813,71 @@ class SheetMixin:
         if n > 0:
             line += " " + trn("{n} piece beside it.", "{n} pieces beside it.", n).format(n=n)
         self.hint.setText(line)
+        return added
+
+    # ------------------------------------------------------------ kumiko pattern
+    def kumiko_dialog(self):
+        """Laser and Mill > Kumiko Pattern…: a Japanese lattice panel for the laser."""
+        dlg = KumikoDialog(self)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        self.settings.kumiko_kind = str(options["kind"])
+        self.settings.kumiko_w = float(options["w"])
+        self.settings.kumiko_h = float(options["h"])
+        self.settings.kumiko_cell = float(options["cell"])
+        self.settings.kumiko_lath = float(options["lath"])
+        self.settings.kumiko_frame = float(options["frame"])
+        self.settings.kumiko_engrave = options["mode"] == "engrave"
+        self.settings.save()
+        made = self.make_kumiko(options)
+        self.setFocus()
+        return made
+
+    def make_kumiko(self, options):
+        """The kumiko panel on the cut and engrave layers: one undo step.
+
+        The outer rectangle and the openings between the laths are cut; with the lines
+        engraved the panel stays in one piece and only its centre lines are engraved. The
+        panel takes the free place to the right of the drawing, like the jigsaw puzzle.
+        """
+        self.set_mode("2d")
+        sheet = self.doc.sheet
+        w, h = float(options["w"]), float(options["h"])
+        try:
+            made = kumiko.pattern(kind=str(options["kind"]), w=w, h=h,
+                                  cell=float(options["cell"]), lath=float(options["lath"]),
+                                  frame=float(options["frame"]), mode=str(options["mode"]))
+        except Exception as e:                      # the generator must never crash
+            return self._box_failure(e, "the kumiko panel",
+                                     tr("The kumiko panel failed: {error}"))
+        b = sheet.bounds()
+        dx = float(b[2]) + max(0.0, float(sheet.sheet_gap or 0.0)) if b is not None else 0.0
+        dy = float(b[1]) if b is not None else 0.0
+        cut = sheet.default_layer("cut") or default_layer_names("cut")[0]
+        engrave = sheet.default_layer("engrave") or default_layer_names("engrave")[0]
+        drawing = Drawing()
+        drawing.ensure_layer(cut, "#ff0000", "cut")
+        drawing.ensure_layer(engrave, "#0000ff", "engrave")
+        off = np.array([dx, dy])
+        for loop in made["cut"]:
+            drawing.add_path(np.asarray(loop) + off, closed=True, layer=cut, filled=True, src=1)
+        for seg in made["engrave"]:
+            drawing.add_path(np.asarray(seg) + off, closed=False, layer=engrave, filled=False,
+                             src=1)
+        self.doc.checkpoint()
+        added = sheet.merge(drawing)
+        self.doc.notify()
+        self.sheet_view.set_selection(added)
+        self.sheet_view.zoom_extents()
+        self.sheet_view._refresh_outside(announce=False)
+        if str(options["mode"]) == "engrave":
+            self.hint.setText(tr("The lines of the kumiko panel engraved."))
+        else:
+            n = int(made["openings"])
+            self.hint.setText(trn("{n} opening cut out of the kumiko panel",
+                                  "{n} openings cut out of the kumiko panel", n).format(n=n))
         return added
 
     # ------------------------------------------------------------ holding tabs

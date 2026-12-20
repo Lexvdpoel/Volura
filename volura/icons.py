@@ -362,6 +362,12 @@ SVG = {
                      f'<rect x="15" y="14.9" width="4.5" height="4.5" fill="#b98c52" {S(w=0.9)}/>'
                      f'<rect x="9.8" y="14.9" width="4.5" height="4.5" fill="#d9b98a" {S(w=0.9)}/>'
                      f'<rect x="4.6" y="14.9" width="4.5" height="4.5" fill="#f0dfc0" {S(w=0.9)}/>',
+    # kumiko pattern: a panel of laths in a frame, the openings between them cut out
+    "kumiko": f'<rect x="2.5" y="3.5" width="19" height="17" rx="1.2" fill="#e8c897" {S(w=1.3)}/>'
+              f'<path d="M12 6.4 L16 8.7 L16 13.3 L12 15.6 L8 13.3 L8 8.7 Z" fill="#fff" '
+              f'{S(w=1.2)}/>'
+              f'<path d="M12 6.4 L12 3.6 M16 8.7 L19.2 6.9 M16 13.3 L19.2 15.1 M12 15.6 L12 18.4 '
+              f'M8 13.3 L4.8 15.1 M8 8.7 L4.8 6.9" {N} stroke="#fff" stroke-width="1.2"/>',
     # bearing block: a pillow block seen from the front, a ring on a web over a base with two bolts
     "bearing_block": f'<rect x="8.5" y="10" width="7" height="8" fill="#cfe0f5" {S()}/>'
                      f'<circle cx="12" cy="10.5" r="6.4" fill="#cfe0f5" {S()}/>'

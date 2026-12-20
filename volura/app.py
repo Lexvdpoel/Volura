@@ -39,7 +39,8 @@ from . import (__version__, background, bag_clip, ball_joint, battery_holder, be
                gridfinity, grommet,
                hex_key_holder, hinge, hinge_place, hose_adapter, hose_clamp, i18n, joints,
                jigsaw,
-               keyschemes, knob, label_plate, lamp_shade, lattice, linking, lithophane, loft,
+               keyschemes, knob, kumiko, label_plate, lamp_shade, lattice, linking, lithophane,
+               loft,
                material_test, soap_dish, screw_jar, snap_fit,
                nesting, ops, part_favourites, pegboard, pen_cup, phone_stand, planetary,
                photo_trace, plant_label, plant_pot, pulley,
@@ -807,6 +808,34 @@ class Settings:
         except (TypeError, ValueError):
             self.topo_layers = 8
         self.topo_layers = max(topo_map.MIN_LAYERS, min(topo_map.MAX_LAYERS, self.topo_layers))
+        self.kumiko_kind = str(self.q.value("kumiko_kind", "asanoha"))
+        self.kumiko_kind = self.kumiko_kind if self.kumiko_kind in kumiko.KINDS else "asanoha"
+        try:
+            self.kumiko_w = float(self.q.value("kumiko_w", 200.0))
+        except (TypeError, ValueError):
+            self.kumiko_w = 200.0
+        self.kumiko_w = max(kumiko.PANEL_MIN, min(kumiko.PANEL_MAX, self.kumiko_w))
+        try:
+            self.kumiko_h = float(self.q.value("kumiko_h", 150.0))
+        except (TypeError, ValueError):
+            self.kumiko_h = 150.0
+        self.kumiko_h = max(kumiko.PANEL_MIN, min(kumiko.PANEL_MAX, self.kumiko_h))
+        try:
+            self.kumiko_cell = float(self.q.value("kumiko_cell", 25.0))
+        except (TypeError, ValueError):
+            self.kumiko_cell = 25.0
+        self.kumiko_cell = max(kumiko.CELL_MIN, min(kumiko.CELL_MAX, self.kumiko_cell))
+        try:
+            self.kumiko_lath = float(self.q.value("kumiko_lath", 2.0))
+        except (TypeError, ValueError):
+            self.kumiko_lath = 2.0
+        self.kumiko_lath = max(kumiko.LATH_MIN, min(kumiko.LATH_MAX, self.kumiko_lath))
+        try:
+            self.kumiko_frame = float(self.q.value("kumiko_frame", 10.0))
+        except (TypeError, ValueError):
+            self.kumiko_frame = 10.0
+        self.kumiko_frame = max(kumiko.FRAME_MIN, min(kumiko.FRAME_MAX, self.kumiko_frame))
+        self.kumiko_engrave = self._bool("kumiko_engrave", False)
         try:
             self.topo_width = float(self.q.value("topo_width", 200.0))
         except (TypeError, ValueError):
@@ -2823,6 +2852,13 @@ class Settings:
         self.q.setValue("clearance_test_pin", self.clearance_test_pin)
         self.q.setValue("clearance_test_first", self.clearance_test_first)
         self.q.setValue("clearance_test_step", self.clearance_test_step)
+        self.q.setValue("kumiko_kind", self.kumiko_kind)
+        self.q.setValue("kumiko_w", self.kumiko_w)
+        self.q.setValue("kumiko_h", self.kumiko_h)
+        self.q.setValue("kumiko_cell", self.kumiko_cell)
+        self.q.setValue("kumiko_lath", self.kumiko_lath)
+        self.q.setValue("kumiko_frame", self.kumiko_frame)
+        self.q.setValue("kumiko_engrave", self.kumiko_engrave)
         self.q.setValue("clearance_test_count", self.clearance_test_count)
         self.q.setValue("overhang_test_first", self.overhang_test_first)
         self.q.setValue("overhang_test_step", self.overhang_test_step)
@@ -4608,6 +4644,14 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                                  "hour and minute marks, the numerals, the centre hole for the "
                                  "spindle and a keyhole hanger, cut and engraved on the "
                                  "worksheet"))
+        # ---- kumiko pattern
+        self.a_kumiko = A(tr("Kumiko Pattern…"),
+                          lambda checked=False: self.kumiko_dialog(), None,
+                          "kumiko", False,
+                          tr("A Japanese lattice panel for the laser: asanoha (hemp leaf), goma "
+                             "(sesame) or kikko (tortoise shell) laths in a frame, with the "
+                             "openings between the laths cut out of one sheet - or only their "
+                             "centre lines engraved"))
         # ---- material test
         self.a_material_test = A(tr("Material Test…"),
                                  lambda checked=False: self.material_test_dialog(), None,
@@ -5302,7 +5346,7 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
         self.fill(m, (self.a_sheet_plaat, self.a_sheet_nest, None,
                       self.a_fit_test, self.a_jigsaw, self.a_fold_box, self.a_topo_map,
                       self.a_name_list,
-                      self.a_clock_face, self.a_game_board,
+                      self.a_clock_face, self.a_game_board, self.a_kumiko,
                       self.a_material_test, None,
                       self.a_holding_tabs, self.a_flatpack, self.a_split_tiles, self.a_stencil,
                       printcut, self.a_stamp, self.a_edge_lit, self.a_dogbone_corners,
