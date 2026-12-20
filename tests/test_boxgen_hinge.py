@@ -200,6 +200,21 @@ def test_the_lid_swing_open_on_the_pin():
                     f"at {angle:g} degrees the {name} lies in the {other} by {shared} mm³"
 
 
+@pytest.mark.parametrize("t", [3.0, 6.0])
+def test_the_slots_of_the_lid_keep_a_sheet_of_wood_to_its_edge(t):
+    """The slots are open at the back edge of the lid: with only the play beside them
+    (half a millimetre) the strip of wood next to a slot breaks off."""
+    lid = named(panels(t=t))["lid"]
+    pts = np.asarray(lid.outline.pts, dtype=float)
+    lo, hi = pts.min(axis=0), pts.max(axis=0)
+    back = pts[np.abs(pts[:, 1] - hi[1]) < 1e-6]        # the corners on the back edge
+    xs = np.sort(back[:, 0])
+    # the back edge runs: corner, slot, ..., slot, corner - the first and the last step
+    # in from each side are the wood beside the slots
+    assert xs[1] - xs[0] >= t - 1e-6, "the wood beside the left slot is too thin"
+    assert xs[-1] - xs[-2] >= t - 1e-6, "the wood beside the right slot is too thin"
+
+
 def test_the_tabs_of_the_cheeks_fill_the_slots_of_the_lid():
     """The tab of a cheek is the sheet in the slot of the lid: as wide, as long, in its place."""
     ps = named()

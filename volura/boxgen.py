@@ -416,6 +416,12 @@ def _lid_outline(w, d, slot_w, slot_l, off) -> np.ndarray:
     return _clean(np.asarray(pts, dtype=float))
 
 
+def _slot_wall(t, gap) -> float:
+    """The wood between a slot of the hinged lid and the side edge of the lid: a sheet
+    thickness at least - a sliver of half a millimetre beside an open slot breaks off."""
+    return max(float(gap), float(t))
+
+
 def _hole_circle(u_c, v_c, dia) -> list[np.ndarray]:
     """One round hole of `dia` centred on `(u_c, v_c)`, as a closed loop."""
     return [np.ascontiguousarray(
@@ -532,7 +538,7 @@ def box_panels(w, d, h, t, finger_w=None, inner=True, lid="none", kerf=0.0,
             # the ears stand a radius above the top edge and the cheeks as far below it
             raise ValueError(tr("The box is too low for a hinged lid: the hinge needs twice "
                                 "its radius in height."))
-        if lid_w <= 2.0 * (gap + t):
+        if lid_w <= 2.0 * (_slot_wall(t, gap) + t) + 10.0:
             raise ValueError(tr("The box is too narrow for a hinged lid: the slots of the "
                                 "lid would meet in the middle."))
         if lid_d <= 3.0 * r:
@@ -646,18 +652,19 @@ def box_panels(w, d, h, t, finger_w=None, inner=True, lid="none", kerf=0.0,
         # wall; the cheeks stand just inside the side walls, in the slots of the lid,
         # around the pin that goes through the ears of both side walls
         y_a = D - t - r                          # the hinge axis, in front of the back wall
+        off = _slot_wall(t, gap)                 # the wood beside a slot of the lid
         panels += [
             Panel(PANEL_LABELS["lid"],
-                  VPath(_lid_outline(lid_w, lid_d, t, 3.0 * r, gap), True, filled=True),
+                  VPath(_lid_outline(lid_w, lid_d, t, 3.0 * r, off), True, filled=True),
                   _matrix(X, Y, Z, (t + gap, 0.0, H)), t, {}),
             HoledPanel(PANEL_LABELS["cheek left"],
                        VPath(_cheek_outline(y_a, H, r, 3.0 * r, t), True, filled=True),
-                       _matrix(Y, Z, X, (t + 2.0 * gap, 0.0, 0.0)), t, {},
+                       _matrix(Y, Z, X, (t + gap + off, 0.0, 0.0)), t, {},
                        _hole_circle(y_a, H, pin_d)),
             HoledPanel(PANEL_LABELS["cheek right"],
                        VPath(_cheek_outline(t + r, H, r, 3.0 * r, t, flip=True), True,
                              filled=True),
-                       _matrix(-Y, Z, -X, (W - t - 2.0 * gap, D, 0.0)), t, {},
+                       _matrix(-Y, Z, -X, (W - t - gap - off, D, 0.0)), t, {},
                        _hole_circle(t + r, H, pin_d)),
         ]
     return panels
