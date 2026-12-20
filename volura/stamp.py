@@ -235,12 +235,12 @@ def ring_powers(power, steps) -> list:
 
     The ring nearest the letters burns with the least - `SHOULDER_LOW` of the power of the
     background - and the power rises evenly towards the background, so the shoulder is a
-    slope and not a step: the middle of a ring burns with the power of its middle.
+    slope and not a step: ring 1 at exactly that low, every next ring one step higher.
     """
     power = float(power)
     steps = max(1, int(steps))
     rise = 1.0 - SHOULDER_LOW
-    return [round(power * (SHOULDER_LOW + rise * (k + 0.5) / steps), 3) for k in range(steps)]
+    return [round(power * (SHOULDER_LOW + rise * k / steps), 3) for k in range(steps)]
 
 
 def stamp(loops, margin=3.0, shoulder_w=0.8, steps=4, mirror_it=True, shape="rect",
@@ -287,7 +287,9 @@ def stamp(loops, margin=3.0, shoulder_w=0.8, steps=4, mirror_it=True, shape="rec
         outline = [_rounded_rect(lo - margin, hi + margin, radius)]
     else:
         cs = _grow(letters, margin).simplify(SIMPLIFY)
-        outline = [] if cs.is_empty() else _faces(cs)
+        # only the outer boundaries: the inside of an O wider than the margin is plate to
+        # burn away, not a hole to cut through the stamp
+        outline = [] if cs.is_empty() else [q for q in _faces(cs) if polygon_area(q) > 0.0]
     # the background: the outline with the letters grown by the whole shoulder taken out of
     # it, so a hole of the letters that is wider than the shoulder stays background too, and
     # nothing is left outside the outline when the shoulder is wider than the margin

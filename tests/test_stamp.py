@@ -184,7 +184,7 @@ def test_a_shoulder_wider_than_the_margin_stays_inside_the_outline():
 def test_the_contour_follows_the_letters():
     made = stamp.stamp(O, shape="contour", margin=3.0)
     pts = np.vstack(made["outline"])
-    assert len(made["outline"]) == 2, "the outline of an O has its hole too"
+    assert len(made["outline"]) == 1, "only the outer edge is cut: the inside of the O is burnt away"
     assert pts.max() == pytest.approx(13.0, abs=0.05), "3 mm from the letters"
     assert pts.min() == pytest.approx(-13.0, abs=0.05)
 
@@ -441,3 +441,17 @@ def test_a_stamp_of_text_stands_beside_the_text(win, monkeypatch):
     assert np.vstack([q.pts for q in made])[:, 0].min() > here[:, 0].max(), "beside the text"
     win.doc.undo()
     assert win.doc.sheet.paths == before
+
+def test_a_contour_stamp_does_not_cut_through_the_inside_of_an_o():
+    t = np.linspace(0.0, 2.0 * np.pi, 120, endpoint=False)
+    outer = np.column_stack([20 * np.cos(t), 20 * np.sin(t)])
+    inner = np.column_stack([12 * np.cos(t), 12 * np.sin(t)])[::-1]
+    made = stamp.stamp([outer, inner], margin=3.0, shape="contour")
+    assert len(made["outline"]) == 1, "only the outer edge of the stamp is cut"
+    assert stamp.polygon_area(made["outline"][0]) > 0.0
+
+
+def test_the_ring_nearest_the_letters_burns_at_thirty_per_cent():
+    powers = stamp.ring_powers(100, 4)
+    assert powers[0] == pytest.approx(30.0)
+    assert powers == sorted(powers) and powers[-1] < 100.0
