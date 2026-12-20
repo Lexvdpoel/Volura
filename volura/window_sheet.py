@@ -23,7 +23,8 @@ from PySide6.QtGui import (QBrush, QColor, QPainter, QPainterPath, QPageLayout, 
                            QPdfWriter, QPen, QPolygonF)
 from PySide6.QtWidgets import QDialog
 
-from . import (background, bed_photo, birdhouse, boxgen, cam, cabinet, clock_face, collisions,
+from . import (background, bed_photo, birdhouse, boxgen, calendar_discs, cam, cabinet,
+               clock_face, collisions,
                dxf, edge_lit, errors, flatpack, fold_box, fonts, game_board, gcode, gcode_mill,
                gears, inlay,
                jigsaw, kumiko, layered_sign, linking, material_test, maze, name_list,
@@ -50,7 +51,7 @@ from .sheet_dialogs import (AlignMarksDialog, AutoArrangeDialog, BirdhouseDialog
                             LayeredSignDialog,
                             LivingHingeDialog, MaterialTestDialog, MazeDialog, NameListDialog,
                             OrnamentDialog,
-                            PrintCutMarksDialog, PolygonBoxDialog,
+                            PrintCutMarksDialog, PerpetualCalendarDialog, PolygonBoxDialog,
                             RoundCornersDialog, RubberStampDialog, SheetExportDialog,
                             SheetSettingsDialog, SliceformDialog, SliceStackDialog, SpiroDialog,
                             StencilDialog,
@@ -2206,6 +2207,77 @@ class SheetMixin:
         self.sheet_view._refresh_outside(announce=False)
         self.hint.setText(tr("Clock face of {size} mm added: cut the outline and the holes, "
                              "engrave the marks and the numerals.").format(size=f"{size:g}"))
+        return added
+
+    # ------------------------------------------------------------ perpetual calendar
+    def perpetual_calendar_dialog(self):
+        """Laser and Mill > Perpetual Calendar…: a calendar of turning discs."""
+        dlg = PerpetualCalendarDialog(self)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        self.settings.pcal_w = float(options["w"])
+        self.settings.pcal_h = float(options["h"])
+        self.settings.pcal_t = float(options["t"])
+        self.settings.pcal_pin = float(options["pin_d"])
+        self.settings.pcal_grip = float(options["grip"])
+        self.settings.pcal_short = bool(options["short"])
+        self.settings.pcal_ridges = bool(options["ridges"])
+        self.settings.pcal_family = str(options["family"])
+        self.settings.pcal_bold = bool(options["bold"])
+        self.settings.save()
+        made = self.make_perpetual_calendar(options)
+        self.setFocus()
+        return made
+
+    def make_perpetual_calendar(self, options):
+        """The perpetual calendar on the cut and engrave layers: one undo step.
+
+        The outline of every part, the three windows, the pin holes, the pockets of the
+        spacer and the keyhole hanger are cut; the labels of the three discs are
+        engraved. The six parts stand side by side in the free place to the right of the
+        drawing, like the plates of a layered sign.
+        """
+        self.set_mode("2d")
+        sheet = self.doc.sheet
+        try:
+            made = calendar_discs.calendar(
+                w=float(options.get("w", 120.0)), h=float(options.get("h", 160.0)),
+                t=float(options.get("t", 3.0)), pin_d=float(options.get("pin_d", 4.0)),
+                grip=float(options.get("grip", 8.0)), short=bool(options.get("short", True)),
+                letters=calendar_discs.font_letters(family=str(options.get("family") or ""),
+                                                    bold=bool(options.get("bold", False))),
+                ridges=bool(options.get("ridges", True)))
+            parts = calendar_discs.layout(made, gap=calendar_discs.GAP)
+        except Exception as e:                      # the generator must never crash
+            return self._box_failure(e, "the perpetual calendar",
+                                     tr("The perpetual calendar failed: {error}"))
+        cut = sheet.default_layer("cut") or default_layer_names("cut")[0]
+        engrave = sheet.default_layer("engrave") or default_layer_names("engrave")[0]
+        drawing = Drawing()
+        drawing.ensure_layer(cut, "#ff0000", "cut")
+        drawing.ensure_layer(engrave, "#0000ff", "engrave")
+        b = sheet.bounds()
+        dx = float(b[2]) + max(0.0, float(sheet.sheet_gap or 0.0)) if b is not None else 0.0
+        dy = float(b[1]) if b is not None else 0.0
+        shift = np.array([dx, dy], dtype=float)
+        for part in parts:
+            for loop in part["cut"]:
+                drawing.add_path(np.asarray(loop, dtype=float) + shift, closed=True, layer=cut,
+                                 filled=True, src=1)
+            for loop in part["engrave"]:
+                drawing.add_path(np.asarray(loop, dtype=float) + shift, closed=True,
+                                 layer=engrave, filled=True, src=1)
+        self.doc.checkpoint()
+        added = sheet.merge(drawing)
+        self.doc.notify()
+        self.sheet_view.set_selection(added)
+        self.sheet_view.zoom_extents()
+        self.sheet_view._refresh_outside(announce=False)
+        w, h = made["size"]
+        self.hint.setText(tr("{n} parts, {w} x {h} mm").format(
+            n=len(parts), w=f"{round(w, 1):g}", h=f"{round(h, 1):g}"))
         return added
 
     # ------------------------------------------------------------ game board

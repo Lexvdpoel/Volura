@@ -23,7 +23,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
                                QPushButton, QRadioButton, QSizePolicy, QSpinBox, QTableWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
-from . import (birdhouse, boxgen, cabinet, clock_face, edge_lit, flatpack, fold_box, fonts,
+from . import (birdhouse, boxgen, calendar_discs, cabinet, clock_face, edge_lit, flatpack,
+               fold_box, fonts,
                game_board, inlay, jigsaw,
                kumiko, layered_sign, material_test, maze, name_list, nesting, ops,
                ornament, pen_plot, polygon_box, print_cut, rotary, slice_stack, sliceform, spiro,
@@ -3837,6 +3838,184 @@ class ClockFaceDialog(QDialog):
             return
         self.preview.set_face(made)
         self.error.setText("")
+
+
+class CalendarPreview(QWidget):
+    """The perpetual calendar as it will be cut, for the "Perpetual Calendar…" dialog.
+
+    The same small painter as the clock face preview, over every part of the calendar as
+    it is assembled: the front plate with the three discs behind it and their grips out
+    of the plate, the cut loops in red and the labels of the discs in blue, as they stand
+    on their layers.
+    """
+
+    MARGIN = 10
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.parts = []
+        self.setMinimumSize(240, 220)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+    def set_calendar(self, made):
+        """What to draw: the parts of `calendar_discs.calendar`, or None."""
+        self.parts = [] if made is None else [
+            (list(part["cut"]), list(part["engrave"])) for part in made["parts"]]
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor("#ffffff"))
+        box = self.rect().adjusted(self.MARGIN, self.MARGIN, -self.MARGIN, -self.MARGIN)
+        p.setPen(QPen(QColor("#c8c8c8")))
+        p.drawRect(box)
+        loops = [q for cut, engrave in self.parts for q in list(cut) + list(engrave)]
+        if not loops or box.width() <= 0 or box.height() <= 0:
+            p.setPen(QColor("#808080"))
+            p.drawText(box, Qt.AlignCenter, tr("no cut lines"))
+            return
+        pts = np.vstack([np.asarray(q, dtype=float) for q in loops])
+        lo, hi = pts.min(axis=0), pts.max(axis=0)
+        w = max(float(hi[0] - lo[0]), 1e-6)
+        h = max(float(hi[1] - lo[1]), 1e-6)
+        scale = min(box.width() / w, box.height() / h)
+        ox = box.x() + 0.5 * (box.width() - w * scale)
+        oy = box.bottom() - 0.5 * (box.height() - h * scale)
+
+        def point(xy):
+            return QPointF(ox + (float(xy[0]) - float(lo[0])) * scale,
+                           oy - (float(xy[1]) - float(lo[1])) * scale)
+
+        for cut, engrave in self.parts:
+            for kind, loops, colour in (("cut", cut, "#d23b3b"), ("engrave", engrave, "#2f6fd6")):
+                for q in loops:
+                    q = np.asarray(q, dtype=float)
+                    if len(q) < 2:
+                        continue
+                    pen = QPen(QColor(colour))
+                    pen.setWidthF(1.2)
+                    p.setPen(pen)
+                    path = QPainterPath(point(q[0]))
+                    for xy in q[1:]:
+                        path.lineTo(point(xy))
+                    path.closeSubpath()          # the loops are closed: draw the last edge
+                    p.drawPath(path)
+
+
+class PerpetualCalendarDialog(QDialog):
+    """The "Perpetual Calendar…" dialog: a calendar of turning discs for the laser.
+
+    A plate with three windows - the day of the week, the date and the month - and three
+    discs behind it that turn on pins and carry their names engraved round their rim, a
+    spacer that holds the discs and a back plate to hang it on. The dialog draws a small
+    preview of the assembled calendar on every change, says how many parts it is or why
+    there are none, and remembers the last settings.
+    """
+
+    def __init__(self, win):
+        super().__init__(win)
+        from .fonts import PREFERRED
+        s = win.settings
+        self.setWindowTitle(tr("Perpetual Calendar"))
+        lay = QFormLayout(self)
+
+        def millimetres(lo, hi, value, step=1.0):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(1)
+            sp.setSingleStep(step)
+            sp.setSuffix(" mm")
+            sp.setValue(float(value))
+            return sp
+
+        self.width = millimetres(calendar_discs.W_MIN, calendar_discs.W_MAX, s.pcal_w)
+        self.width.setToolTip(tr("The width of the plate"))
+        self.height = millimetres(calendar_discs.H_MIN, calendar_discs.H_MAX, s.pcal_h)
+        self.height.setToolTip(tr("The height of the plate"))
+        self.thickness = millimetres(calendar_discs.T_MIN, calendar_discs.T_MAX, s.pcal_t)
+        self.thickness.setToolTip(tr("The sheet every part of the calendar is cut from"))
+        self.pin = millimetres(calendar_discs.PIN_MIN, calendar_discs.PIN_MAX, s.pcal_pin, 0.5)
+        self.pin.setToolTip(tr("The pin the discs turn on"))
+        self.grip = millimetres(calendar_discs.GRIP_MIN, calendar_discs.GRIP_MAX, s.pcal_grip)
+        self.grip.setToolTip(tr("How far a disc sticks out of the plate, to turn it with a "
+                                "finger"))
+        self.short = QCheckBox(tr("Short names"))
+        self.short.setToolTip(tr("MON and JAN instead of Monday and January"))
+        self.short.setChecked(bool(s.pcal_short))
+        self.ridges = QCheckBox(tr("Grip ridges on the discs"))
+        self.ridges.setToolTip(tr("A small V in the rim of every disc between two labels, to "
+                                  "grip it"))
+        self.ridges.setChecked(bool(s.pcal_ridges))
+        self.family = QComboBox()
+        self.family.addItems(PREFERRED)
+        if str(s.pcal_family) in PREFERRED:
+            self.family.setCurrentText(str(s.pcal_family))
+        self.family.setToolTip(tr("The font of the labels"))
+        self.bold = QCheckBox(tr("Bold"))
+        self.bold.setToolTip(tr("The labels in a bold font"))
+        self.bold.setChecked(bool(s.pcal_bold))
+        self.preview = CalendarPreview()
+        self.info = QLabel()
+        self.info.setStyleSheet(f"color: {theme.color('invalid')};")
+
+        for widget in (self.width, self.height, self.thickness, self.pin, self.grip):
+            widget.valueChanged.connect(self.refresh)
+        for check in (self.short, self.ridges, self.bold):
+            check.toggled.connect(self.refresh)
+        self.family.currentTextChanged.connect(self.refresh)
+
+        lay.addRow(tr("Width"), self.width)
+        lay.addRow(tr("Height"), self.height)
+        lay.addRow(tr("Sheet thickness"), self.thickness)
+        lay.addRow(tr("Pin diameter"), self.pin)
+        lay.addRow(tr("Grip"), self.grip)
+        lay.addRow("", self.short)
+        lay.addRow("", self.ridges)
+        lay.addRow(tr("Font"), self.family)
+        lay.addRow("", self.bold)
+        lay.addRow(tr("Preview"), self.preview)
+        lay.addRow(self.info)
+        self.bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        self.bb.accepted.connect(self.accept)
+        self.bb.rejected.connect(self.reject)
+        lay.addRow(self.bb)
+        self.refresh()
+
+    def options(self) -> dict:
+        return {"w": round(self.width.value(), 3), "h": round(self.height.value(), 3),
+                "t": round(self.thickness.value(), 3), "pin_d": round(self.pin.value(), 3),
+                "grip": round(self.grip.value(), 3), "short": bool(self.short.isChecked()),
+                "ridges": bool(self.ridges.isChecked()),
+                "family": self.family.currentText(), "bold": bool(self.bold.isChecked())}
+
+    def letters(self):
+        """The `letters` callable of the font and the weight chosen here."""
+        return calendar_discs.font_letters(family=self.family.currentText(),
+                                           bold=self.bold.isChecked())
+
+    def refresh(self, *_):
+        """The preview and the line under the fields: how many parts of what size, or why
+        there are none."""
+        o = self.options()
+        try:
+            made = calendar_discs.calendar(w=o["w"], h=o["h"], t=o["t"], pin_d=o["pin_d"],
+                                           grip=o["grip"], short=o["short"],
+                                           letters=self.letters(), ridges=o["ridges"])
+        except ValueError as e:                 # the labels do not fit: say so
+            self.preview.set_calendar(None)
+            self.info.setStyleSheet(f"color: {theme.color('invalid')};")
+            self.info.setText(str(e))
+            self.bb.button(QDialogButtonBox.Ok).setEnabled(False)
+            return
+        self.preview.set_calendar(made)
+        self.info.setStyleSheet("")
+        loc = QLocale()                         # 120,0 in Dutch, like the spin boxes
+        w, h = made["size"]
+        self.info.setText(tr("{n} parts, {w} x {h} mm").format(
+            n=len(made["parts"]), w=loc.toString(float(w), "f", 0),
+            h=loc.toString(float(h), "f", 0)))
+        self.bb.button(QDialogButtonBox.Ok).setEnabled(True)
 
 
 class GameBoardPreview(QWidget):

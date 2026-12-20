@@ -27,7 +27,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QColorDialog, QComboBox,
 
 from . import (__version__, background, bag_clip, ball_joint, battery_holder, bed_photo,
                bearing_block, birdhouse,
-               bin_rack, bit_holder, boxgen, bracket, braille,
+               bin_rack, bit_holder, boxgen, bracket, braille, calendar_discs,
                cable_chain, cable_clip, cable_comb, cable_gland, cable_winder, calibrations, cam,
                card_holder, cabinet,
                coaster, cookie_cutter,
@@ -1067,6 +1067,36 @@ class Settings:
             self.clock_face_hole = 7.5
         self.clock_face_hole = max(3.0, min(12.0, self.clock_face_hole))
         self.clock_face_keyhole = self._bool("clock_face_keyhole", False)
+        try:
+            self.pcal_w = float(self.q.value("pcal_w", 120.0))
+        except (TypeError, ValueError):
+            self.pcal_w = 120.0
+        self.pcal_w = max(calendar_discs.W_MIN, min(calendar_discs.W_MAX, self.pcal_w))
+        try:
+            self.pcal_h = float(self.q.value("pcal_h", 160.0))
+        except (TypeError, ValueError):
+            self.pcal_h = 160.0
+        self.pcal_h = max(calendar_discs.H_MIN, min(calendar_discs.H_MAX, self.pcal_h))
+        try:
+            self.pcal_t = float(self.q.value("pcal_t", 3.0))
+        except (TypeError, ValueError):
+            self.pcal_t = 3.0
+        self.pcal_t = max(calendar_discs.T_MIN, min(calendar_discs.T_MAX, self.pcal_t))
+        try:
+            self.pcal_pin = float(self.q.value("pcal_pin", 4.0))
+        except (TypeError, ValueError):
+            self.pcal_pin = 4.0
+        self.pcal_pin = max(calendar_discs.PIN_MIN, min(calendar_discs.PIN_MAX, self.pcal_pin))
+        try:
+            self.pcal_grip = float(self.q.value("pcal_grip", 8.0))
+        except (TypeError, ValueError):
+            self.pcal_grip = 8.0
+        self.pcal_grip = max(calendar_discs.GRIP_MIN,
+                             min(calendar_discs.GRIP_MAX, self.pcal_grip))
+        self.pcal_short = self._bool("pcal_short", True)
+        self.pcal_ridges = self._bool("pcal_ridges", True)
+        self.pcal_family = str(self.q.value("pcal_family", ""))
+        self.pcal_bold = self._bool("pcal_bold", False)
         self.board_kind = str(self.q.value("board_kind", "chess"))
         self.board_kind = (self.board_kind if self.board_kind in ("chess", "draughts",
                                                                   "backgammon") else "chess")
@@ -3265,6 +3295,15 @@ class Settings:
         self.q.setValue("clock_face_bold", self.clock_face_bold)
         self.q.setValue("clock_face_hole", self.clock_face_hole)
         self.q.setValue("clock_face_keyhole", self.clock_face_keyhole)
+        self.q.setValue("pcal_w", self.pcal_w)
+        self.q.setValue("pcal_h", self.pcal_h)
+        self.q.setValue("pcal_t", self.pcal_t)
+        self.q.setValue("pcal_pin", self.pcal_pin)
+        self.q.setValue("pcal_grip", self.pcal_grip)
+        self.q.setValue("pcal_short", self.pcal_short)
+        self.q.setValue("pcal_ridges", self.pcal_ridges)
+        self.q.setValue("pcal_family", self.pcal_family)
+        self.q.setValue("pcal_bold", self.pcal_bold)
         self.q.setValue("board_kind", self.board_kind)
         self.q.setValue("board_square", self.board_square)
         self.q.setValue("board_width", self.board_width)
@@ -4987,6 +5026,14 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                                  "hour and minute marks, the numerals, the centre hole for the "
                                  "spindle and a keyhole hanger, cut and engraved on the "
                                  "worksheet"))
+        # ---- perpetual calendar
+        self.a_perpetual_calendar = A(tr("Perpetual Calendar…"),
+                                      lambda checked=False: self.perpetual_calendar_dialog(),
+                                      None, "clock_face", False,
+                                      tr("A perpetual calendar of turning discs for the laser: a "
+                                         "plate with three windows for the day, the date and the "
+                                         "month, three discs that turn on pins behind it, a "
+                                         "spacer that holds them and a back plate to hang it on"))
         # ---- kumiko pattern
         self.a_kumiko = A(tr("Kumiko Pattern…"),
                           lambda checked=False: self.kumiko_dialog(), None,
@@ -5714,7 +5761,8 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                       self.a_slice_stack,
                       self.a_sliceform, self.a_name_list, self.a_layered_sign,
                       self.a_ornament,
-                      self.a_clock_face, self.a_game_board, self.a_kumiko, self.a_maze,
+                      self.a_clock_face, self.a_perpetual_calendar, self.a_game_board,
+                      self.a_kumiko, self.a_maze,
                       self.a_material_test, self.a_spiro, self.a_polygon_box, self.a_birdhouse,
                       None,
                       self.a_holding_tabs, self.a_flatpack, self.a_split_tiles, self.a_stencil,

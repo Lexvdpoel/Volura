@@ -1189,6 +1189,11 @@ gets for free.
   a round or rounded square outline, hour and minute marks as lines or dots, Arabic, Roman
   or no numerals, the centre hole for the spindle and an optional keyhole hanger - cut on
   the cut layer and engraved on the engrave layer, with a live preview
+- **Perpetual calendar**: Laser and Mill > *Perpetual Calendar…* draws a calendar of
+  turning discs for the laser - a plate with three windows for the day of the week, the
+  date and the month, three discs that carry their names engraved round their rim and turn
+  on pins behind it, a spacer that holds the discs and a back plate with a keyhole hanger -
+  cut and engraved side by side on the worksheet, with a preview of the assembled calendar
 - **Game board**: Laser and Mill > *Game Board…* draws a chess, draughts (10 x 10) or
   backgammon board for the laser: the outline to cut, the dark squares and the points as
   fills to engrave, a border with the coordinates of a chess board, and the pieces - discs
