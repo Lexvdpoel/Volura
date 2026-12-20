@@ -10,6 +10,8 @@ piece of material. numpy only, no Qt.
 
 import numpy as np
 
+from .i18n import tr
+
 # Largest straightened image, in pixels on either side.
 MAX_SIZE = 4000
 
@@ -71,29 +73,20 @@ def homography(src, dst):
     src = np.asarray(src, dtype=float)
     dst = np.asarray(dst, dtype=float)
     if src.shape != (4, 2) or dst.shape != (4, 2):
-        raise ValueError("Four points are needed for a homography.")
+        raise ValueError(tr("Four points are needed for a homography."))
     for i in range(4):
         for j in range(i + 1, 4):
             if np.hypot(*(src[i] - src[j])) < 1e-9:
-                raise ValueError("Two corner points coincide.")
+                raise ValueError(tr("Two corner points coincide."))
     for i in range(4):
         a, b, c = src[i], src[(i + 1) % 4], src[(i + 2) % 4]
         if abs(_cross(a, b, c)) < 1e-6 * max(1.0, np.hypot(*(b - a)) * np.hypot(*(c - b))):
-            raise ValueError("Three corner points lie on one line.")
-    rows = []
-    for (x, y), (u, v) in zip(src, dst):
-        # h33 = 1, so the eight unknowns stand on one side and h31, h32 come along
-        rows.append([x, y, 1, 0, 0, 0, -u * x, -u * y])
-        rows.append([0, 0, 0, x, y, 1, -v * x, -v * y])
-    a = np.array(rows, dtype=float)
-    b = np.empty(8)
-    b[0::2] = dst[:, 0]
-    b[1::2] = dst[:, 1]
-    try:
-        h = np.linalg.solve(a, b)
-    except np.linalg.LinAlgError:
-        raise ValueError("The corner points do not define a transform.")
-    return np.append(h, 1.0).reshape(3, 3)
+            raise ValueError(tr("Three corner points lie on one line."))
+    from .photo_trace import homography as _dlt   # the same transform as the paper trace
+    H = np.asarray(_dlt(src, dst), dtype=float)
+    if not np.all(np.isfinite(H)) or abs(H[2, 2]) < 1e-12:
+        raise ValueError(tr("The corner points do not define a transform."))
+    return H / H[2, 2]
 
 
 def apply(H, pts):
@@ -118,12 +111,12 @@ def straighten(img, corners, bed_w, bed_h, px_per_mm=2.0):
     4000 x 4000 pixels: px_per_mm is lowered automatically to fit."""
     img = np.asarray(img)
     if img.ndim != 3 or img.shape[2] != 3 or img.dtype != np.uint8:
-        raise ValueError("The photo must be an (h, w, 3) uint8 RGB array.")
+        raise ValueError(tr("The photo must be an (h, w, 3) uint8 RGB array."))
     ph, pw = img.shape[:2]
     bed_w = float(bed_w)
     bed_h = float(bed_h)
     if bed_w <= 0 or bed_h <= 0:
-        raise ValueError("The bed size must be positive.")
+        raise ValueError(tr("The bed size must be positive."))
     px_per_mm = float(px_per_mm)
     out_w = max(1, int(round(bed_w * px_per_mm)))
     out_h = max(1, int(round(bed_h * px_per_mm)))

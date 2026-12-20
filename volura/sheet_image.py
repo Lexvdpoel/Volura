@@ -97,18 +97,17 @@ def image_rgb(path) -> np.ndarray:
     height, line = image.height(), image.bytesPerLine()
     data = np.frombuffer(image.constBits(), dtype=np.uint8,
                          count=line * height).reshape(height, line)
-    return np.ascontiguousarray(data[:, :image.width() * 3].reshape(height, image.width(), 3))
+    # a copy: without padding at the end of a row the slice is the buffer of the QImage
+    # itself, and that memory is gone the moment `image` is
+    return data[:, :image.width() * 3].reshape(height, image.width(), 3).copy()
 
 
 def qimage_of(rgb) -> QImage:
     """An (h, w, 3) uint8 RGB array as a QImage, to paint on the worksheet."""
     data = np.ascontiguousarray(np.asarray(rgb, dtype=np.uint8))
     rows, cols = data.shape[:2]
-    line = cols * 4                    # QImage wants every row on four bytes
-    padded = np.empty((rows, line), dtype=np.uint8)
-    padded[:, :cols * 3] = data.reshape(rows, cols * 3)
-    padded[:, cols * 3:] = 255         # the fourth byte is the alpha
-    return QImage(padded, cols, rows, line, QImage.Format_RGBA8888).copy()
+    # three bytes a pixel, no padding asked: bytesPerLine says how long a row is
+    return QImage(data.data, cols, rows, cols * 3, QImage.Format_RGB888).copy()
 
 
 def picture_image(text) -> QImage:

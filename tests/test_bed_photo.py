@@ -291,3 +291,28 @@ def test_the_bed_photo_actions_live_in_the_view_menu(win):
             "Remove Bed Photo"} <= texts
     assert win.a_bed_photo_show.isCheckable()
     assert win._menu_modes[id(menu.menuAction())][1] == "2d"
+
+def test_a_photo_read_from_disk_owns_its_pixels(tmp_path):
+    # 1200 px wide: three bytes a pixel fill the rows without padding, and a view on the
+    # buffer of the QImage would point at freed memory once the QImage is gone
+    from PySide6.QtGui import QColor, QImage
+    from volura import sheet_image
+    img = QImage(1200, 10, QImage.Format_RGB32)
+    img.fill(QColor(10, 200, 30))
+    path = str(tmp_path / "wide.png")
+    img.save(path)
+    rgb = sheet_image.image_rgb(path)
+    assert rgb.shape == (10, 1200, 3)
+    assert rgb.flags.owndata or (rgb.base is not None and rgb.base.flags.owndata)
+    assert tuple(rgb[5, 600]) == (10, 200, 30)
+
+
+def test_an_rgb_array_becomes_a_qimage_with_the_same_colours():
+    from PySide6.QtGui import QColor
+    from volura import sheet_image
+    a = np.zeros((5, 7, 3), np.uint8)
+    a[2, 3] = (10, 200, 30)
+    a[0, 6] = (250, 5, 5)
+    q = sheet_image.qimage_of(a)
+    assert QColor(q.pixel(3, 2)).getRgb()[:3] == (10, 200, 30)
+    assert QColor(q.pixel(6, 0)).getRgb()[:3] == (250, 5, 5)
