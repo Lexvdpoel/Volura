@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import math
 
+import manifold3d as mf
 import numpy as np
 
 from .i18n import tr
@@ -118,6 +119,11 @@ def disc_labels(kind, short=True) -> list[str]:
     return date_labels()
 
 
+#: the least air between two labels next to each other on a disc, as a part of the
+#: text height
+LABEL_GAP = 0.2
+
+
 def _rot(theta) -> np.ndarray:
     """The matrix that turns a point `theta` radians counter-clockwise."""
     c, s = math.cos(float(theta)), math.sin(float(theta))
@@ -192,7 +198,10 @@ def _room(k, kb, height, r_out, hole_r, tan_step) -> bool:
         return False
     r_corner = math.sqrt(r_out * r_out - half_w * half_w)   # the outer corners on the rim
     r_in = r_corner - box_h                                 # the inner corners
-    return r_in >= hole_r + MARGIN and half_w <= r_in * tan_step
+    # the inner corners of two neighbours may not touch: a fifth of the text height of
+    # air between them, or "28 29 30 31" reads as one long number
+    gap = LABEL_GAP * float(height)
+    return r_in >= hole_r + MARGIN and half_w + 0.5 * gap <= r_in * tan_step
 
 
 def _labels_of(name, radius, texts, letters, hole_r) -> tuple:
@@ -365,7 +374,14 @@ def calendar(w=120.0, h=160.0, t=3.0, pin_d=4.0, grip=8.0, short=True, letters=N
         front_cut.append(_circle(pin_r, at))
     parts.insert(0, {"name": tr(PART_NAMES["front"]), "cut": front_cut, "engrave": []})
     pockets = [_circle(one["radius"] + POCKET_FIT, one["at"]) for one in made]
-    parts.append({"name": tr(PART_NAMES["spacer"]), "cut": [plate] + pockets, "engrave": []})
+    # the pockets run past the edge of the plate where the grips stick out: cut the plate
+    # less the pockets, so the laser follows the edge of what is left instead of cutting
+    # circles through the air beside the plate
+    rest = (mf.CrossSection([np.ascontiguousarray(plate)])
+            - mf.CrossSection([np.ascontiguousarray(q) for q in pockets], mf.FillRule.NonZero))
+    spacer = [np.ascontiguousarray(np.asarray(q, dtype=float)) for q in rest.to_polygons()
+              if len(q) >= 3]
+    parts.append({"name": tr(PART_NAMES["spacer"]), "cut": spacer, "engrave": []})
     back_cut = [plate] + [_circle(pin_r, one["at"]) for one in made]
     back_cut.append(_keyhole((0.5 * float(w), 0.0), float(h) - KEYHOLE_BELOW))
     parts.append({"name": tr(PART_NAMES["back"]), "cut": back_cut, "engrave": []})

@@ -262,6 +262,23 @@ def test_the_pin_holes_of_the_front_the_discs_and_the_back_are_concentric():
 
 # ------------------------------------------------------------------ the spacer
 
+@pytest.mark.parametrize("kind", ["day", "date", "month"])
+def test_neighbouring_labels_keep_air_between_them(kind):
+    """The labels used to touch at their inner corners - "28293031" read as one number."""
+    import manifold3d as mf
+    texts = calendar_discs.disc_labels(kind)
+    placed, (_w, height), _r = calendar_discs._labels_of(kind, 42.0 if kind == "date" else 26.4,
+                                                          texts, boxes, 2.1)
+    gap = calendar_discs.LABEL_GAP * height
+    hulls = [mf.CrossSection([np.ascontiguousarray(q) for q in lab], mf.FillRule.NonZero).hull()
+             for lab in placed]
+    half = 0.5 * gap - 0.02
+    for i, a in enumerate(hulls):
+        b = hulls[(i + 1) % len(hulls)]
+        grown = (a.offset(half, mf.JoinType.Round) ^ b.offset(half, mf.JoinType.Round)).area()
+        assert grown < 1e-6, f"labels {texts[i]} and {texts[(i + 1) % len(texts)]} nearly touch"
+
+
 def test_the_pockets_of_the_spacer_hold_the_discs_and_open_at_the_grip():
     made = calendar()
     spacer = part(made, "Spacer")["cut"]
@@ -270,21 +287,32 @@ def test_the_pockets_of_the_spacer_hold_the_discs_and_open_at_the_grip():
     lo, hi = bounds([plate])
     assert np.allclose(lo, [0.0, 0.0]) and np.allclose(hi, [OPTIONS["w"], OPTIONS["h"]]), \
         "the spacer is the outline of the plate"
+    # the spacer is the plate less the pockets: no loop of it runs outside the plate (the
+    # laser cuts no circles through the air beside it)
+    for q in spacer:
+        q = np.asarray(q, dtype=float)
+        assert q[:, 0].min() >= -1e-6 and q[:, 1].min() >= -1e-6
+        assert q[:, 0].max() <= OPTIONS["w"] + 1e-6 and q[:, 1].max() <= OPTIONS["h"] + 1e-6
+    import manifold3d as mf
+    region = mf.CrossSection([np.ascontiguousarray(q) for q in spacer], mf.FillRule.EvenOdd)
+    edge = {"day": (0.0, None), "month": (OPTIONS["w"], None), "date": (None, 0.0)}
     for kind, centre, radius, _n in made["discs"]:
         at = np.array(centre, dtype=float)
-        found = [(q, c, r) for q, c, r in circles(spacer)
-                 if np.allclose(c, at, atol=1e-6) and r > radius]
-        assert len(found) == 1, f"one pocket for the {kind} disc"
-        q, _c, r = found[0]
-        assert r == pytest.approx(radius + calendar_discs.POCKET_FIT, abs=1e-6), \
-            "the pocket is a millimetre wider than the disc, all round"
-        if kind == "day":
-            assert q[:, 0].min() < 0.0, "the pocket of the day disc is open at the left edge"
-        elif kind == "month":
-            assert q[:, 0].max() > OPTIONS["w"], \
-                "the pocket of the month disc is open at the right edge"
-        else:
-            assert q[:, 1].min() < 0.0, "the pocket of the date disc is open at the bottom edge"
+        t = np.linspace(0.0, 2.0 * np.pi, 180, endpoint=False)
+        # a disc a millimetre wider than the disc itself, less a hair, stays clear of the
+        # spacer: the pocket is a millimetre wider than the disc all round
+        room = calendar_discs.POCKET_FIT - 0.05
+        disc = mf.CrossSection([np.ascontiguousarray(
+            at + (radius + room) * np.column_stack([np.cos(t), np.sin(t)]))])
+        assert (disc ^ region).area() < 1e-3, f"the {kind} disc rubs on the spacer"
+        # and the pocket is open at the edge where the grip sticks out: the point of the
+        # edge nearest to the disc's centre is not in the spacer
+        ex, ey = edge[kind]
+        probe = np.array([ex if ex is not None else at[0], ey if ey is not None else at[1]])
+        dot = mf.CrossSection([np.ascontiguousarray(
+            probe + 0.3 * np.column_stack([np.cos(t), np.sin(t)]))])
+        assert (dot ^ region).area() < 0.5 * dot.area(), \
+            f"the pocket of the {kind} disc is not open at its edge"
 
 
 def test_the_back_plate_hangs_on_a_keyhole_below_the_top():

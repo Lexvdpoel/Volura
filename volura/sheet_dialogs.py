@@ -3956,8 +3956,9 @@ class PerpetualCalendarDialog(QDialog):
         self.bold.setToolTip(tr("The labels in a bold font"))
         self.bold.setChecked(bool(s.pcal_bold))
         self.preview = CalendarPreview()
+        # no colour up front: a label that starts in the invalid colour kept it on screen
+        # after refresh cleared its style sheet - refresh sets the colour when it is needed
         self.info = QLabel()
-        self.info.setStyleSheet(f"color: {theme.color('invalid')};")
 
         for widget in (self.width, self.height, self.thickness, self.pin, self.grip):
             widget.valueChanged.connect(self.refresh)
