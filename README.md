@@ -1140,6 +1140,11 @@ gets for free.
   engraved inside them and two registration holes so the layers glue up in order - a hole is
   only cut on a layer that has material at that place, and the base layer is the full
   rectangle, so the holes are there at least
+- **Slice Model into Layers**: Laser and Mill > *Slice Model into Layers…* cuts the 3D model
+  into flat layers of the thickness of your sheet - the whole model or the selected parts, at
+  any scale - and lays them out on the worksheet in rows, the bottom layer first: every layer
+  a closed outline to cut, its number engraved inside it and two alignment holes through the
+  layers that have material there, so the stack glues up into the shape again
 - **Names from a list**: paste a list of names - one per line - and get one tag per name on
   the worksheet (Laser and Mill > *Names from a List…*): the same outline for each, a
   rounded rectangle, an ellipse or a selected closed shape, with the name fitted inside it

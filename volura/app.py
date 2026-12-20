@@ -913,6 +913,28 @@ class Settings:
             self.topo_hole = 3.0
         self.topo_hole = max(0.0, min(8.0, self.topo_hole))
         self.topo_numbers = self._bool("topo_numbers", True)
+        self.slicestack_selected = self._bool("slicestack_selected", False)
+        try:
+            self.slicestack_sheet = float(self.q.value("slicestack_sheet", 3.0))
+        except (TypeError, ValueError):
+            self.slicestack_sheet = 3.0
+        self.slicestack_sheet = max(0.5, min(30.0, self.slicestack_sheet))
+        try:
+            self.slicestack_scale = float(self.q.value("slicestack_scale", 1.0))
+        except (TypeError, ValueError):
+            self.slicestack_scale = 1.0
+        self.slicestack_scale = max(0.01, min(10.0, self.slicestack_scale))
+        try:
+            self.slicestack_row = int(float(self.q.value("slicestack_row", 0)))
+        except (TypeError, ValueError):
+            self.slicestack_row = 0
+        self.slicestack_row = max(0, min(50, self.slicestack_row))
+        self.slicestack_numbers = self._bool("slicestack_numbers", True)
+        try:
+            self.slicestack_hole = float(self.q.value("slicestack_hole", 3.0))
+        except (TypeError, ValueError):
+            self.slicestack_hole = 3.0
+        self.slicestack_hole = max(0.0, min(10.0, self.slicestack_hole))
         self.clock_face_shape = str(self.q.value("clock_face_shape", "round"))
         self.clock_face_shape = self.clock_face_shape if self.clock_face_shape in ("round",
                                                                                     "square") \
@@ -3026,6 +3048,12 @@ class Settings:
         self.q.setValue("topo_min_area", self.topo_min_area)
         self.q.setValue("topo_hole", self.topo_hole)
         self.q.setValue("topo_numbers", self.topo_numbers)
+        self.q.setValue("slicestack_selected", self.slicestack_selected)
+        self.q.setValue("slicestack_sheet", self.slicestack_sheet)
+        self.q.setValue("slicestack_scale", self.slicestack_scale)
+        self.q.setValue("slicestack_row", self.slicestack_row)
+        self.q.setValue("slicestack_numbers", self.slicestack_numbers)
+        self.q.setValue("slicestack_hole", self.slicestack_hole)
         self.q.setValue("clock_face_shape", self.clock_face_shape)
         self.q.setValue("clock_face_size", self.clock_face_size)
         self.q.setValue("clock_face_radius", self.clock_face_radius)
@@ -4687,6 +4715,13 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                                "card: the outline on the cut layer and the folds on a layer "
                                "of their own that the laser burns lightly, or as a "
                                "perforation of dashes for thick card"))
+        # ---- slice the model into layers of one sheet
+        self.a_slice_stack = A(tr("Slice Model into Layers…"),
+                               lambda checked=False: self.slice_stack_dialog(), None, "layers",
+                               False,
+                               tr("The 3D model cut into flat layers of one sheet thickness: "
+                                  "every layer an outline to cut, numbered, with alignment "
+                                  "holes, so the layers glue up into the shape again"))
         # ---- topographic map
         self.a_topo_map = A(tr("Topographic Map…"),
                             lambda checked=False: self.topo_map_dialog(), None, "topo_map",
@@ -5418,6 +5453,7 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                                                 self.a_printcut_align))
         self.fill(m, (self.a_sheet_plaat, self.a_sheet_nest, None,
                       self.a_fit_test, self.a_jigsaw, self.a_fold_box, self.a_topo_map,
+                      self.a_slice_stack,
                       self.a_name_list,
                       self.a_clock_face, self.a_game_board, self.a_kumiko,
                       self.a_material_test, self.a_spiro, None,

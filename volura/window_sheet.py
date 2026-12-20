@@ -26,9 +26,10 @@ from PySide6.QtWidgets import QDialog
 from . import (background, bed_photo, boxgen, cam, cabinet, clock_face, collisions, dxf,
                edge_lit, errors, flatpack, fold_box, fonts, game_board, gcode, gcode_mill,
                gears, inlay,
-               jigsaw, kumiko, linking, material_test, name_list, nesting, ops, pen_plot, photo_trace,
+               jigsaw, kumiko, linking, material_test, name_list, nesting, ops, pen_plot,
+               photo_trace,
                print_cut, rotary, sheet3d,
-               sheet_image, sheettools, speaker_bandpass, speaker_bandpass_cab,
+               sheet_image, sheettools, slice_stack, speaker_bandpass, speaker_bandpass_cab,
                speaker_box, speaker_dialogs, speaker_horn, speaker_hornload,
                speaker_schematic, speaker_top, spiro, stamp, stencil, svg, tiling, topo_map,
                vector_export,
@@ -47,7 +48,8 @@ from .sheet_dialogs import (AlignMarksDialog, AutoArrangeDialog, BoxJointDialog,
                             LivingHingeDialog, MaterialTestDialog, NameListDialog,
                             PrintCutMarksDialog,
                             RoundCornersDialog, RubberStampDialog, SheetExportDialog,
-                            SheetSettingsDialog, SpiroDialog, StencilDialog, TilingDialog,
+                            SheetSettingsDialog, SliceStackDialog, SpiroDialog, StencilDialog,
+                            TilingDialog,
                             TopoMapDialog,
                             VectorExportDialog, VentPatternDialog, spiro_pattern)
 from .sheettools import joined_paths
@@ -1579,6 +1581,80 @@ class SheetMixin:
         w, h = made["size"]
         self.hint.setText(trn("{n} layer of {w} x {h} mm", "{n} layers of {w} x {h} mm", n)
                           .format(n=n, w=f"{w:g}", h=f"{h:g}"))
+        return added
+
+    # ------------------------------------------------------------ stacked slice sculptures
+    def slice_stack_dialog(self):
+        """Laser and Mill > Slice Model into Layers…: the 3D model as flat layers."""
+        dlg = SliceStackDialog(self)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        self.settings.slicestack_selected = bool(options["selected"])
+        self.settings.slicestack_sheet = float(options["sheet"])
+        self.settings.slicestack_scale = float(options["scale"])
+        self.settings.slicestack_row = int(options["per_row"])
+        self.settings.slicestack_numbers = bool(options["numbers"])
+        self.settings.slicestack_hole = float(options["hole"])
+        self.settings.save()
+        made = self.make_slice_stack_sheet(options)
+        self.setFocus()
+        return made
+
+    def make_slice_stack_sheet(self, options):
+        """The layers of the stack in the free place on the worksheet: one undo step.
+
+        The outline of every layer, with the alignment holes that fit in it, goes on the cut
+        layer and its number on the engrave layer; the layers stand in rows, the bottom one
+        first, in the free place to the right of the drawing, like the topographic map. The
+        model is read from the document, so this works while the 2D worksheet is shown.
+        """
+        self.set_mode("2d")
+        sheet = self.doc.sheet
+        manifolds = [p.manifold for p in ops.parts(self.doc, only_selected=bool(
+            options.get("selected"))) if p.manifold is not None]
+        if not manifolds:
+            self.hint.setText(tr("There is no 3D model to slice."))
+            return None
+        try:
+            made = slice_stack.stack(manifolds, sheet=float(options["sheet"]),
+                                     scale=float(options["scale"]),
+                                     numbers=bool(options["numbers"]),
+                                     hole_d=float(options["hole"]),
+                                     gap=SliceStackDialog.GAP,
+                                     per_row=int(options["per_row"]))
+        except Exception as e:                      # the generator must never crash
+            return self._box_failure(e, "the stack of layers",
+                                     tr("The stack of layers failed: {error}"))
+        b = sheet.bounds()
+        dx = float(b[2]) + max(0.0, float(sheet.sheet_gap or 0.0)) if b is not None else 0.0
+        dy = float(b[1]) if b is not None else 0.0
+        cut = sheet.default_layer("cut") or default_layer_names("cut")[0]
+        engrave = sheet.default_layer("engrave") or sheet.free_layer_name()
+        drawing = Drawing()
+        drawing.ensure_layer(cut, "#ff0000", "cut")
+        drawing.ensure_layer(engrave, "#0000ff", "engrave")
+        shift = np.array([dx, dy], dtype=float)
+        for layer in made["layers"]:
+            for loop in layer["cut"]:
+                drawing.add_path(np.asarray(loop, dtype=float) + shift, closed=True, layer=cut,
+                                 filled=True, src=1)
+            for loop in layer["engrave"]:
+                drawing.add_path(np.asarray(loop, dtype=float) + shift, closed=True,
+                                 layer=engrave, filled=True, src=1)
+        self.doc.checkpoint()
+        added = sheet.merge(drawing)
+        self.doc.notify()
+        self.sheet_view.set_selection(added)
+        self.sheet_view.zoom_extents()
+        self.sheet_view._refresh_outside(announce=False)
+        n = made["count"]
+        w, d = made["size"]
+        self.hint.setText(trn("{n} layer of {t} mm, {h} mm high, {w} x {d} mm",
+                              "{n} layers of {t} mm, {h} mm high, {w} x {d} mm", n)
+                          .format(n=n, t=f"{float(options['sheet']):g}",
+                                  h=f"{made['height']:g}", w=f"{w:g}", d=f"{d:g}"))
         return added
 
     # ------------------------------------------------------------ names from a list

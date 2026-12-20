@@ -25,8 +25,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
 
 from . import (boxgen, cabinet, clock_face, edge_lit, flatpack, fold_box, fonts, game_board,
                inlay, jigsaw,
-               kumiko, material_test, name_list, nesting, pen_plot, print_cut, rotary,
-               spiro, stamp,
+               kumiko, material_test, name_list, nesting, ops, pen_plot, print_cut, rotary,
+               slice_stack, spiro, stamp,
                stencil, theme, tiling, topo_map, vector_export)
 from .i18n import tr, trn
 from .panels import note, swatch
@@ -2303,6 +2303,210 @@ class TopoMapDialog(QDialog):
 
     def accept(self):
         if self.heights is not None:
+            super().accept()
+
+
+class SlicePreview(QWidget):
+    """The layers of a stack over each other, as a contour map, for the
+    "Slice Model into Layers…" dialog."""
+
+    MARGIN = 10
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.made = None
+        self.setMinimumSize(260, 190)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+    def set_model(self, made):
+        """What to draw: the stack of layers (None when there is none)."""
+        self.made = made
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor("#ffffff"))
+        box = self.rect().adjusted(self.MARGIN, self.MARGIN, -self.MARGIN, -self.MARGIN)
+        p.setPen(QPen(QColor("#c8c8c8")))
+        p.drawRect(box)
+        layers = (self.made or {}).get("model") or []
+        loops = [np.asarray(loop, dtype=float) for layer in layers for loop in layer["cut"]]
+        if not loops or box.width() <= 0 or box.height() <= 0:
+            p.setPen(QColor("#808080"))
+            p.drawText(box, Qt.AlignCenter, tr("no 3D model"))
+            return
+        pts = np.vstack(loops)
+        x0, y0 = pts.min(axis=0)
+        x1, y1 = pts.max(axis=0)
+        w, h = max(float(x1 - x0), 1e-6), max(float(y1 - y0), 1e-6)
+        scale = min(box.width() / w, box.height() / h)
+        ox = box.x() + 0.5 * (box.width() - w * scale)
+        oy = box.bottom() - 0.5 * (box.height() - h * scale)
+        n = len(layers)
+        for k, layer in enumerate(layers):
+            t = k / float(n - 1) if n > 1 else 1.0     # 0 at the bottom, 1 at the top
+            shade = int(200 - 170 * t)                 # lighter is lower, like a contour map
+            path = QPainterPath()
+            for loop in layer["cut"]:
+                q = np.asarray(loop, dtype=float)
+                path.addPolygon(QPolygonF([QPointF(ox + (float(pt[0]) - float(x0)) * scale,
+                                                   oy - (float(pt[1]) - float(y0)) * scale)
+                                           for pt in q]))
+                path.closeSubpath()
+            p.setPen(QPen(QColor(shade, shade, shade), 1.0))
+            p.drawPath(path)
+
+
+class SliceStackDialog(QDialog):
+    """The "Slice Model into Layers…" dialog: the 3D model as flat layers of one sheet.
+
+    The model is cut at the middle of every sheet of the thickness you pick: every layer is
+    a board of its own, with the alignment holes where the layer has material there and its
+    number engraved inside it, so the layers glue up into the shape again. The preview lays
+    the outlines over each other like a contour map while the fields are turned, the line
+    under them says how many layers of what sheet come out or what is wrong, and the
+    settings are remembered in the window.
+    """
+
+    #: mm between two layers on the worksheet
+    GAP = 5.0
+
+    def __init__(self, win):
+        super().__init__(win)
+        self.win = win
+        s = win.settings
+        self.setWindowTitle(tr("Slice Model into Layers"))
+        lay = QFormLayout(self)
+
+        self.selected = QCheckBox(tr("Only the selected parts"))
+        self.selected.setToolTip(tr("The parts you selected in 3D; otherwise the whole model"))
+        self.selected.setChecked(bool(s.slicestack_selected))
+        self.selected.toggled.connect(self.refresh)
+
+        self.sheet = QDoubleSpinBox()
+        self.sheet.setRange(0.5, 30.0)
+        self.sheet.setDecimals(1)
+        self.sheet.setSingleStep(0.5)
+        self.sheet.setSuffix(" mm")
+        self.sheet.setValue(float(s.slicestack_sheet))
+        self.sheet.setToolTip(tr("The thickness of the board every layer is cut from"))
+        self.sheet.valueChanged.connect(self.refresh)
+
+        self.scale = QSpinBox()
+        self.scale.setRange(1, 1000)
+        self.scale.setSingleStep(10)
+        self.scale.setSuffix(" %")
+        self.scale.setValue(int(round(100.0 * float(s.slicestack_scale))))
+        self.scale.setToolTip(tr("How big the layers are cut: the same model bigger or smaller"))
+        self.scale.valueChanged.connect(self.refresh)
+
+        self.row = QSpinBox()
+        self.row.setRange(0, 50)
+        self.row.setValue(int(s.slicestack_row))
+        self.row.setToolTip(tr("How many layers stand in one row; 0 lays them out in a "
+                               "square-ish grid"))
+        self.row.valueChanged.connect(self.refresh)
+
+        self.numbers = QCheckBox(tr("Engrave the layer numbers"))
+        self.numbers.setChecked(bool(s.slicestack_numbers))
+        self.numbers.setToolTip(tr("The number of every layer inside it, at the place of the "
+                                   "layer farthest from its edge"))
+        self.numbers.toggled.connect(self.refresh)
+
+        self.hole = QDoubleSpinBox()
+        self.hole.setRange(0.0, 10.0)
+        self.hole.setDecimals(1)
+        self.hole.setSingleStep(0.5)
+        self.hole.setSuffix(" mm")
+        self.hole.setValue(float(s.slicestack_hole))
+        self.hole.setToolTip(tr("The diameter of the two alignment holes through the whole "
+                                "stack, for a skewer or a dowel; 0 leaves them out"))
+        self.hole.valueChanged.connect(self.refresh)
+
+        self.preview = SlicePreview()
+        self.note = QLabel()
+        self.note.setWordWrap(True)
+        self.note.setTextFormat(Qt.PlainText)
+
+        lay.addRow("", self.selected)
+        lay.addRow(tr("Sheet thickness"), self.sheet)
+        lay.addRow(tr("Scale"), self.scale)
+        lay.addRow(tr("Layers per row"), self.row)
+        lay.addRow("", self.numbers)
+        lay.addRow(tr("Alignment holes"), self.hole)
+        lay.addRow(tr("Preview"), self.preview)
+        lay.addRow("", self.note)
+        self.buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        self.buttons.accepted.connect(self.accept)
+        self.buttons.rejected.connect(self.reject)
+        lay.addRow(self.buttons)
+        self.refresh()
+
+    def manifolds(self):
+        """The solids of the model as they are sliced: the selected parts or all of them."""
+        parts = ops.parts(self.win.doc, only_selected=bool(self.selected.isChecked()))
+        return [p.manifold for p in parts if p.manifold is not None]
+
+    def options(self) -> dict:
+        """What the dialog gives back: the choices the stack is cut with."""
+        return {"selected": bool(self.selected.isChecked()),
+                "sheet": round(float(self.sheet.value()), 3),
+                "scale": round(float(self.scale.value()) / 100.0, 4),
+                "per_row": int(self.row.value()),
+                "numbers": bool(self.numbers.isChecked()),
+                "hole": round(float(self.hole.value()), 3)}
+
+    def made(self):
+        """The stack of layers of the choices as they are, or None when there is no model."""
+        manifolds = self.manifolds()
+        if not manifolds:
+            return None
+        o = self.options()
+        return slice_stack.stack(manifolds, sheet=o["sheet"], scale=o["scale"],
+                                 numbers=o["numbers"], hole_d=o["hole"], gap=self.GAP,
+                                 per_row=o["per_row"])
+
+    def refresh(self, *_):
+        """The preview and the line under it: how many layers come out, or what is wrong."""
+        has = bool(self.win.doc.selected_groups())
+        if not has and self.selected.isChecked():
+            self.selected.blockSignals(True)     # no selection: nothing to select parts of
+            self.selected.setChecked(False)
+            self.selected.blockSignals(False)
+        self.selected.setEnabled(has)
+        try:
+            made = self.made()
+        except ValueError as e:
+            self.note.setStyleSheet(f"color: {theme.color('invalid')};")
+            self.note.setText(str(e))
+            self.preview.set_model(None)
+            self.buttons.button(QDialogButtonBox.Ok).setEnabled(False)
+            return
+        if made is None:
+            self.note.setStyleSheet(f"color: {theme.color('invalid')};")
+            self.note.setText(tr("There is no 3D model to slice."))
+            self.preview.set_model(None)
+            self.buttons.button(QDialogButtonBox.Ok).setEnabled(False)
+            return
+        self.note.setStyleSheet("")
+        n = made["count"]
+        w, d = made["size"]
+        loc = QLocale()                         # 49,5 in Dutch, like the spin boxes
+        self.note.setText(trn("{n} layer of {t} mm, {h} mm high, {w} x {d} mm",
+                              "{n} layers of {t} mm, {h} mm high, {w} x {d} mm", n)
+                          .format(n=n, t=loc.toString(self.sheet.value(), "f", 1),
+                                  h=loc.toString(made["height"], "f", 0),
+                                  w=loc.toString(w, "f", 0), d=loc.toString(d, "f", 0)))
+        self.preview.set_model(made)
+        self.buttons.button(QDialogButtonBox.Ok).setEnabled(True)
+
+    def accept(self):
+        try:
+            enough = self.made() is not None
+        except ValueError:
+            enough = False
+        if enough:
             super().accept()
 
 
