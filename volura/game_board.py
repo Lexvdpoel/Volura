@@ -223,7 +223,10 @@ def backgammon(width=500.0, height=400.0, border=15.0, bar=30.0, radius=3.0) -> 
             tip = base + point_h if up else base - point_h
             tri = ([[x0, base], [x0 + point_w, base], [x0 + 0.5 * point_w, tip]] if up
                    else [[x0, base], [x0 + 0.5 * point_w, tip], [x0 + point_w, base]])
-            (fill if i % 2 == 0 else line).append(np.ascontiguousarray(np.array(tri), float))
+            # every other point is dark, and a point and the one facing it across the
+            # board differ, as on a real board
+            dark = (i + (0 if up else 1)) % 2 == 0
+            (fill if dark else line).append(np.ascontiguousarray(np.array(tri), float))
     line.append(rect(width * 0.5 - bar * 0.5, border, width * 0.5 + bar * 0.5,
                      height - border))
     return {"cut": [rect(0.0, 0.0, width, height, radius)], "engrave_fill": fill,

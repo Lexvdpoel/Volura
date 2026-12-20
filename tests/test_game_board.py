@@ -434,3 +434,12 @@ def test_the_preview_draws_the_board(win):
     dlg.preview.set_board(None)
     QCoreApplication.processEvents()      # an empty board says "no cut lines", no crash
     dlg.close()
+
+def test_a_point_and_the_point_facing_it_differ_in_colour():
+    made = game_board.backgammon()
+    dark_x = sorted(round(float(np.asarray(q)[:, 0].min()), 6) for q in made["engrave_fill"]
+                    if float(np.asarray(q)[:, 1].min()) < 200.0)
+    top_x = sorted(round(float(np.asarray(q)[:, 0].min()), 6) for q in made["engrave_fill"]
+                   if float(np.asarray(q)[:, 1].min()) >= 200.0)
+    assert len(dark_x) == 6 and len(top_x) == 6
+    assert not set(dark_x) & set(top_x), "a dark point faces a light one"
