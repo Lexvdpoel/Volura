@@ -3,9 +3,9 @@
 The vector export of the 3D model and the export for laser and mill, the size of the
 sheet, the auto arrange, and the dialogs of the Laser and Mill menu: the box with finger
 joints, the living hinge, the vent pattern, the fit test, the material test, the jigsaw
-puzzle, the topographic map, names from a list, the kumiko pattern, holding tabs, splitting
-into tiles, the stencil, the edge-lit sign, round and dogbone corners and the job estimate.
-`volura/app.py` builds the actions that open them.
+puzzle, the topographic map, names from a list, the Christmas ornament, the kumiko pattern,
+holding tabs, splitting into tiles, the stencil, the edge-lit sign, round and dogbone
+corners and the job estimate. `volura/app.py` builds the actions that open them.
 """
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
 from . import (boxgen, cabinet, clock_face, edge_lit, flatpack, fold_box, fonts, game_board,
                inlay, jigsaw,
                kumiko, layered_sign, material_test, maze, name_list, nesting, ops,
-               pen_plot, polygon_box, print_cut, rotary, slice_stack, sliceform, spiro,
+               ornament, pen_plot, polygon_box, print_cut, rotary, slice_stack, sliceform, spiro,
                stamp,
                stencil, theme, tiling, topo_map, vector_export)
 from .i18n import tr, trn
@@ -3250,6 +3250,167 @@ class LayeredSignDialog(QDialog):
                                      "bigger.").format(k=k + 1, n=plate["pieces"]))
                 break
         self.ok.setEnabled(True)
+
+
+class OrnamentDialog(QDialog):
+    """The "Christmas Ornament…" dialog: flat ornaments for the tree, for the laser.
+
+    Paste a list of names - one per line, and {year} stands for the current year - and
+    every name becomes one ornament of the shape you choose: a star, a bauble, a
+    snowflake, a tree, a bell or a heart, with a hole for the ribbon at the top, the name
+    engraved inside it and an optional pattern of cut-outs. The ornaments are laid out in
+    a grid over the sheet in use, like the tags of the name list; an empty list makes one
+    blank ornament. The preview shows the first ornament as it will be cut - the cutting
+    in red, the engraving in blue - and the line under the fields says how many ornaments
+    of what size come out while you turn them, or why there are none. The values come
+    from Settings and are remembered, the list text too.
+    """
+
+    KINDS = ((tr("Star"), "star"), (tr("Bauble"), "bauble"),
+             (tr("Snowflake"), "snowflake"), (tr("Tree"), "tree"),
+             (tr("Bell"), "bell"), (tr("Heart"), "heart"))
+    STYLES = ((tr("None"), "none"), (tr("Dots"), "dots"), (tr("Stars"), "stars"),
+              (tr("Snowflake"), "snowflake"))
+
+    def __init__(self, win):
+        super().__init__(win)
+        s = win.settings
+        self.sheet = win.doc.sheet
+        self.setWindowTitle(tr("Christmas Ornament"))
+        lay = QFormLayout(self)
+
+        def spin(lo, hi, value, step=1.0):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(1)
+            sp.setSingleStep(step)
+            sp.setSuffix(" mm")
+            sp.setValue(float(value))
+            sp.valueChanged.connect(self.refresh)
+            return sp
+
+        self.names = QPlainTextEdit()
+        self.names.setPlaceholderText(tr("One name per line"))
+        self.names.setPlainText(str(s.ornament_names or ""))
+        self.names.setTabChangesFocus(True)
+        self.names.setToolTip(tr("The names, one per line; {year} stands for the current "
+                                 "year; an empty list makes one blank ornament"))
+
+        self.kind = QComboBox()
+        for label, key in self.KINDS:
+            self.kind.addItem(label, key)
+        self.kind.setCurrentIndex(max(0, self.kind.findData(str(s.ornament_kind))))
+        self.kind.setToolTip(tr("The shape of the ornament"))
+        self.kind.currentIndexChanged.connect(self._kind_changed)
+
+        self.size = spin(ornament.SIZE_MIN, ornament.SIZE_MAX, s.ornament_size)
+        self.size.setToolTip(tr("The overall height of the ornament"))
+        self.hole = spin(ornament.HOLE_MIN, ornament.HOLE_MAX, s.ornament_hole, 0.5)
+        self.hole.setToolTip(tr("The hole at the top for the ribbon"))
+
+        self.style = QComboBox()
+        model = QStandardItemModel()
+        for label, key in self.STYLES:
+            item = QStandardItem(label)
+            item.setEditable(False)
+            model.appendRow(item)
+            item.setData(key, Qt.ItemDataRole.UserRole)
+        self.style.setModel(model)
+        self.style.setCurrentIndex(max(0, self.style.findData(str(s.ornament_style))))
+        self.style.setToolTip(tr("The pattern of cut-outs inside the ornament"))
+        self.style.currentIndexChanged.connect(self.refresh)
+
+        self.family = QFontComboBox()
+        self.family.setCurrentFont(QFont(s.ornament_family or fonts.default_family()))
+        self.family.setToolTip(tr("The font of the letters"))
+        self.family.currentFontChanged.connect(self.refresh)
+        self.bold = QCheckBox(tr("Bold"))
+        self.bold.setChecked(bool(s.ornament_bold))
+        self.bold.setToolTip(tr("Thicker strokes, which read from further away"))
+        self.bold.toggled.connect(self.refresh)
+
+        self.preview = ClockFacePreview()
+        self.info = QLabel()
+        self.info.setWordWrap(True)
+        self.info.setToolTip(tr("How many ornaments of what size come out"))
+
+        lay.addRow(tr("Names"), self.names)
+        lay.addRow(tr("Shape"), self.kind)
+        lay.addRow(tr("Size"), self.size)
+        lay.addRow(tr("Hole diameter"), self.hole)
+        lay.addRow(tr("Cut-outs"), self.style)
+        lay.addRow(tr("Font"), self.family)
+        lay.addRow("", self.bold)
+        lay.addRow(tr("Preview"), self.preview)
+        lay.addRow("", self.info)
+        self.bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        self.bb.accepted.connect(self.accept)
+        self.bb.rejected.connect(self.reject)
+        lay.addRow(self.bb)
+        self.names.textChanged.connect(self.refresh)
+        self._kind_changed()
+        self.refresh()
+
+    @staticmethod
+    def names_of(text, year=None) -> list[str]:
+        """The names of the text box: one per line, blank lines out and {year} standing
+        for the year - the current one, or `year` - so "{year}" engraves next year's too.
+        An empty list makes one blank ornament."""
+        names = [line.strip() for line in ornament.expand_year(text, year).splitlines()
+                 if line.strip()]
+        return names or [""]
+
+    def _kind_changed(self, *_):
+        """The snowflake cut-out only makes sense on the bauble."""
+        bauble = str(self.kind.currentData()) == "bauble"
+        self.style.model().item(3).setEnabled(bauble)
+        if not bauble and str(self.style.currentData()) == "snowflake":
+            self.style.setCurrentIndex(0)
+
+    def _area(self):
+        """The sheet the ornaments are laid out on, when the worksheet knows one."""
+        sheet = self.sheet
+        if sheet.sheet_w and sheet.sheet_h:
+            return float(sheet.sheet_w), float(sheet.sheet_h)
+        return None
+
+    def options(self) -> dict:
+        return {"kind": str(self.kind.currentData()),
+                "size": round(self.size.value(), 3),
+                "names": self.names.toPlainText(),
+                "hole_d": round(self.hole.value(), 3),
+                "style": str(self.style.currentData()),
+                "family": self.family.currentFont().family(),
+                "bold": bool(self.bold.isChecked())}
+
+    def refresh(self, *_):
+        """The preview of the first ornament and the line under the fields: how many
+        ornaments of what size, or why there are none."""
+        try:
+            made = self._made()
+        except ValueError as e:                 # a name too long or no room: say so
+            self.preview.set_face(None)
+            self.info.setStyleSheet(f"color: {theme.color('invalid')};")
+            self.info.setText(str(e))
+            self.bb.button(QDialogButtonBox.Ok).setEnabled(False)
+            return
+        self.info.setStyleSheet("")
+        pts = np.vstack([np.asarray(L, dtype=float) for one in made for L in one["cut"]])
+        lo, hi = pts.min(axis=0), pts.max(axis=0)
+        loc = QLocale()                         # 49,5 in Dutch, like the spin boxes
+        self.info.setText(tr("{n} ornaments of {w} x {h} mm").format(
+            n=len(made), w=loc.toString(float(hi[0] - lo[0]), "f", 0),
+            h=loc.toString(float(hi[1] - lo[1]), "f", 0)))
+        self.preview.set_face(made[0])
+        self.bb.button(QDialogButtonBox.Ok).setEnabled(True)
+
+    def _made(self):
+        """The ornaments of the current settings, or the ValueError that says why there
+        are none."""
+        o = self.options()
+        return ornament.sheet(o["kind"], self.names_of(o["names"]), o["size"], gap=4.0,
+                              area=self._area(), hole_d=o["hole_d"], style=o["style"],
+                              family=o["family"] or None, bold=o["bold"])
 
 
 class ClockFacePreview(QWidget):

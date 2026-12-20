@@ -375,6 +375,10 @@ SVG = {
               f'{S(w=1.2)}/>'
               f'<path d="M12 6.4 L12 3.6 M16 8.7 L19.2 6.9 M16 13.3 L19.2 15.1 M12 15.6 L12 18.4 '
               f'M8 13.3 L4.8 15.1 M8 8.7 L4.8 6.9" {N} stroke="#fff" stroke-width="1.2"/>',
+    # christmas ornament: a star with a hole for the ribbon
+    "ornament": f'<path d="M12 2.5 L14.9 9.2 L22.2 9.9 L16.7 14.7 L18.4 21.8 L12 18 L5.6 21.8 '
+                f'L7.3 14.7 L1.8 9.9 L9.1 9.2 Z" fill="#d23b3b" {S(w=1.2)}/>'
+                f'<circle cx="12" cy="8.8" r="1.5" fill="#fff" {S(w=1)}/>',
     # maze: a plywood plate with the corridors of a maze in white, open below and above
     "maze": f'<rect x="3" y="3" width="18" height="18" rx="1.2" fill="#e8c897" '
             f'{S(color="#8a6a3a", w=1.2)}/>'

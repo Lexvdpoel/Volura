@@ -273,7 +273,8 @@ def test_at_moves_the_whole_face():
 
 def test_the_clock_face_follows_the_layered_sign_in_the_laser_menu(win):
     labels = menu_labels(win, "Laser and Mill")
-    assert labels.index("Clock Face") == labels.index("Layered Sign") + 1
+    assert labels.index("Christmas Ornament") == labels.index("Layered Sign") + 1
+    assert labels.index("Clock Face") == labels.index("Christmas Ornament") + 1
 
 
 def test_the_command_puts_the_face_on_the_layers_in_one_undo_step(win):

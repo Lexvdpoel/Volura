@@ -27,7 +27,7 @@ from . import (background, bed_photo, boxgen, cam, cabinet, clock_face, collisio
                edge_lit, errors, flatpack, fold_box, fonts, game_board, gcode, gcode_mill,
                gears, inlay,
                jigsaw, kumiko, layered_sign, linking, material_test, maze, name_list,
-               nesting, ops, pen_plot, photo_trace, polygon_box,
+               nesting, ops, ornament, pen_plot, photo_trace, polygon_box,
                print_cut, rotary, sheet3d,
                sheet_image, sheettools, slice_stack, sliceform, speaker_bandpass,
                speaker_bandpass_cab,
@@ -48,6 +48,7 @@ from .sheet_dialogs import (AlignMarksDialog, AutoArrangeDialog, BoxJointDialog,
                             HoldingTabsDialog, InlayDialog, JigsawDialog, KumikoDialog,
                             LayeredSignDialog,
                             LivingHingeDialog, MaterialTestDialog, MazeDialog, NameListDialog,
+                            OrnamentDialog,
                             PrintCutMarksDialog, PolygonBoxDialog,
                             RoundCornersDialog, RubberStampDialog, SheetExportDialog,
                             SheetSettingsDialog, SliceformDialog, SliceStackDialog, SpiroDialog,
@@ -1947,6 +1948,81 @@ class SheetMixin:
         self.hint.setText(tr("{n} plates, {w} x {h} mm on the worksheet")
                           .format(n=len(made["plates"]), w=f"{round(w, 1):g}",
                                   h=f"{round(h, 1):g}"))
+        return added
+
+    # ------------------------------------------------------------ christmas ornaments
+    def ornament_dialog(self):
+        """Laser and Mill > Christmas Ornament…: one ornament per name, in a grid over
+        the sheet, with a hole for the ribbon and an optional name and pattern."""
+        dlg = OrnamentDialog(self)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        self.settings.ornament_kind = str(options["kind"])
+        self.settings.ornament_size = float(options["size"])
+        self.settings.ornament_names = str(options["names"])[:20000]
+        self.settings.ornament_hole = float(options["hole_d"])
+        self.settings.ornament_style = str(options["style"])
+        self.settings.ornament_family = str(options["family"])
+        self.settings.ornament_bold = bool(options["bold"])
+        self.settings.save()
+        made = self.make_ornaments(options)
+        self.setFocus()
+        return made
+
+    def make_ornaments(self, options):
+        """The Christmas ornaments on the worksheet: one undo step.
+
+        The outlines, the holes and the cut-outs go on the cut layer and the names on
+        the engrave layer. The grid is laid out over the sheet in use when the worksheet
+        knows one, the next sheet one sheet width plus the sheet spacing further on, like
+        the name tags; the whole block takes the free place to the right of the drawing.
+        """
+        self.set_mode("2d")
+        sheet = self.doc.sheet
+        area = (float(sheet.sheet_w), float(sheet.sheet_h)) \
+            if sheet.sheet_w and sheet.sheet_h else None
+        try:
+            made = ornament.sheet(str(options.get("kind") or "star"),
+                                  OrnamentDialog.names_of(str(options.get("names") or "")),
+                                  size=float(options.get("size", 80.0)),
+                                  gap=4.0, area=area,
+                                  hole_d=float(options.get("hole_d", 4.0)),
+                                  style=str(options.get("style") or "none"),
+                                  family=options.get("family") or None,
+                                  bold=bool(options.get("bold", False)))
+        except Exception as e:                      # the generator must never crash
+            return self._box_failure(e, "the Christmas ornaments",
+                                     tr("The Christmas ornaments failed: {error}"))
+        if not made:
+            self.hint.setText(tr("The list of names is empty."))
+            return None
+        b = sheet.bounds()
+        dx = float(b[2]) + max(0.0, float(sheet.sheet_gap or 0.0)) if b is not None else 0.0
+        dy = float(b[1]) if b is not None else 0.0
+        cut = sheet.default_layer("cut") or default_layer_names("cut")[0]
+        engrave = sheet.default_layer("engrave") or sheet.free_layer_name()
+        drawing = Drawing()
+        drawing.ensure_layer(cut, "#ff0000", "cut")
+        drawing.ensure_layer(engrave, "#0000ff", "engrave")
+        shift = np.array([dx, dy], dtype=float)
+        for one in made:
+            for loop in one["cut"]:
+                drawing.add_path(np.asarray(loop, dtype=float) + shift, closed=True,
+                                 layer=cut, filled=True, src=1)
+            for loop in one["engrave"]:
+                drawing.add_path(np.asarray(loop, dtype=float) + shift, closed=True,
+                                 layer=engrave, filled=True, src=1)
+        self.doc.checkpoint()
+        added = sheet.merge(drawing)
+        self.doc.notify()
+        self.sheet_view.set_selection(added)
+        self.sheet_view.zoom_extents()
+        self.sheet_view._refresh_outside(announce=False)
+        n = len(made)
+        self.hint.setText(trn("{n} Christmas ornament on the worksheet.",
+                              "{n} Christmas ornaments on the worksheet.", n).format(n=n))
         return added
 
     # ------------------------------------------------------------ clock face

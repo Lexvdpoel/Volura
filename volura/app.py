@@ -42,7 +42,7 @@ from . import (__version__, background, bag_clip, ball_joint, battery_holder, be
                keyschemes, knob, kumiko, label_plate, lamp_shade, lattice, linking, lithophane,
                loft,
                material_test, maze, soap_dish, screw_jar, snap_fit,
-               nesting, ops, part_favourites, pegboard, pen_cup, phone_stand, planetary,
+               nesting, ops, ornament, part_favourites, pegboard, pen_cup, phone_stand, planetary,
                photo_trace, plant_label, plant_pot, polygon_box, pulley,
                qr,
                plates, printer_link, print_cut, print_history, print_queue, print_watch, rotary,
@@ -1140,6 +1140,27 @@ class Settings:
         self.name_list_kind = str(self.q.value("name_list_kind", "rounded"))
         self.name_list_kind = self.name_list_kind if self.name_list_kind in ("rounded", "ellipse",
                                                                              "shape") else "rounded"
+        self.ornament_kind = str(self.q.value("ornament_kind", "star"))
+        self.ornament_kind = self.ornament_kind if self.ornament_kind in ornament.KINDS \
+            else "star"
+        try:
+            self.ornament_size = float(self.q.value("ornament_size", 80.0))
+        except (TypeError, ValueError):
+            self.ornament_size = 80.0
+        self.ornament_size = max(30.0, min(400.0, self.ornament_size))
+        self.ornament_names = str(self.q.value("ornament_names", "") or "")[:20000]
+        try:
+            self.ornament_hole = float(self.q.value("ornament_hole", 4.0))
+        except (TypeError, ValueError):
+            self.ornament_hole = 4.0
+        self.ornament_hole = max(2.0, min(10.0, self.ornament_hole))
+        self.ornament_style = str(self.q.value("ornament_style", "none"))
+        self.ornament_style = self.ornament_style if self.ornament_style in ("none", "dots",
+                                                                             "stars",
+                                                                             "snowflake") \
+            else "none"
+        self.ornament_family = str(self.q.value("ornament_family", "") or "")
+        self.ornament_bold = self._bool("ornament_bold", False)
         try:
             self.name_list_w = float(self.q.value("name_list_w", 60.0))
         except (TypeError, ValueError):
@@ -3154,6 +3175,13 @@ class Settings:
         self.q.setValue("jigsaw_over", self.jigsaw_over)
         self.q.setValue("jigsaw_width", self.jigsaw_width)
         self.q.setValue("jigsaw_height", self.jigsaw_height)
+        self.q.setValue("ornament_kind", self.ornament_kind)
+        self.q.setValue("ornament_size", self.ornament_size)
+        self.q.setValue("ornament_names", self.ornament_names)
+        self.q.setValue("ornament_hole", self.ornament_hole)
+        self.q.setValue("ornament_style", self.ornament_style)
+        self.q.setValue("ornament_family", self.ornament_family)
+        self.q.setValue("ornament_bold", self.ornament_bold)
         self.q.setValue("jigsaw_rows", self.jigsaw_rows)
         self.q.setValue("jigsaw_cols", self.jigsaw_cols)
         self.q.setValue("jigsaw_knob", self.jigsaw_knob)
@@ -4849,6 +4877,15 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                             lambda checked=False: self.fit_test_dialog(), None, "fit_test", False,
                              tr("A comb of slots that shows which offset gives a good press "
                                 "fit for the sheet you are cutting"))
+        # ---- christmas ornaments
+        self.a_ornament = A(tr("Christmas Ornament…"),
+                            lambda checked=False: self.ornament_dialog(), None, "ornament",
+                            False,
+                            tr("Flat ornaments for the tree, cut from plywood or acrylic: a "
+                               "star, a bauble, a snowflake, a tree, a bell or a heart with a "
+                               "hole for the ribbon, a name or a year engraved in it and an "
+                               "optional pattern of cut-outs, as one ornament or a sheet of "
+                               "them"))
         # ---- jigsaw puzzle
         self.a_jigsaw = A(tr("Jigsaw Puzzle…"),
                           lambda checked=False: self.jigsaw_dialog(), None, "jigsaw", False,
@@ -5635,6 +5672,7 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                       self.a_fit_test, self.a_jigsaw, self.a_fold_box, self.a_topo_map,
                       self.a_slice_stack,
                       self.a_sliceform, self.a_name_list, self.a_layered_sign,
+                      self.a_ornament,
                       self.a_clock_face, self.a_game_board, self.a_kumiko, self.a_maze,
                       self.a_material_test, self.a_spiro, self.a_polygon_box, None,
                       self.a_holding_tabs, self.a_flatpack, self.a_split_tiles, self.a_stencil,

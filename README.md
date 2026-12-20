@@ -1156,6 +1156,10 @@ gets for free.
 - **Names from a list**: paste a list of names - one per line - and get one tag per name on
   the worksheet (Laser and Mill > *Names from a List…*): the same outline for each, a
   rounded rectangle, an ellipse or a selected closed shape, with the name fitted inside it
+- **Christmas ornaments**: Laser and Mill > *Christmas Ornament…* draws flat ornaments for
+  the tree - a star, a bauble, a snowflake, a tree, a bell or a heart - with a hole for the
+  ribbon, a name or a year engraved in it and an optional pattern of cut-outs, as one
+  ornament or a sheet of them laid out in a grid
 - **Layered sign**: Laser and Mill > *Layered Sign…* turns a line of text (or a selected
   shape) into a sign of 2 to 5 stacked plates: the top plate the letters, every plate under
   it the outline of the plate above grown by a step - a halo in another colour of plywood or
