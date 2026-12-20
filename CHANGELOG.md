@@ -3,6 +3,23 @@
 What changed in each version of Volura. Downloads are on the
 [releases page](https://github.com/Lexvdpoel/Volura/releases).
 
+## 0.2.106 — 2026-12-20
+
+### New
+- **Clock faces.** *Laser and Mill > Clock Face…* draws a face for a quartz clock movement: a round or
+  rounded square outline, hour and minute marks, numerals (Arabic or Roman, all twelve or only the quarters),
+  the hole for the movement's shaft and a keyhole hanger at the back that moves out of the way of
+  the numerals.
+- **Pen plotters.** *File > Export* can write the worksheet for a pen plotter: HPGL with a pen per
+  layer, or G-code with a servo pen lift and a pause to change the pen between layers; closed
+  shapes are drawn all round and filled shapes are hatched.
+- **Rubber stamps.** *Laser and Mill > Rubber Stamp…* turns selected text or a logo into a stamp:
+  the letters mirrored, the background engraved away, a sloped shoulder of rings that burn with
+  less power towards the letters so they do not break off, and the outline to cut.
+- **Topographic maps.** *Laser and Mill > Topographic Map…* turns a greyscale heightmap or an ESRI
+  ASCII grid into stacked layers, one contour level per sheet, numbered and with registration
+  holes for a dowel so they glue up in order.
+
 ## 0.2.105 — 2026-12-19
 
 ### New
