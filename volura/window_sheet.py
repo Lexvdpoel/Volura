@@ -24,7 +24,7 @@ from PySide6.QtGui import (QBrush, QColor, QPainter, QPainterPath, QPageLayout, 
 from PySide6.QtWidgets import QDialog
 
 from . import (advent, background, bed_photo, birdhouse, bookend, boxgen, calendar_discs,
-               cam, cabinet,
+               cam, cabinet, celtic,
                clock_face, collisions,
                dxf, edge_lit, errors, flatpack, fold_box, fonts, game_board, gcode, gcode_mill,
                gears, inlay,
@@ -45,7 +45,7 @@ from .panels import swatch
 from .part_dialogs import SpurGearDialog
 from .sheet_dialogs import (AlignMarksDialog, AdventCalendarDialog, AutoArrangeDialog,
                             BirdhouseDialog, BookendDialog, BoxJointDialog, CabinetDialog,
-                            ClockFaceDialog, DogboneCornersDialog, EdgeLitDialog,
+                            CelticKnotDialog, ClockFaceDialog, DogboneCornersDialog, EdgeLitDialog,
                             FitTestDialog, FlatPackJointDialog, FoldBoxDialog, GameBoardDialog,
                             GCODE_S_MAX_DEFAULT,
                             HoldingTabsDialog, InlayDialog, JigsawDialog, KumikoDialog,
@@ -2659,6 +2659,84 @@ class SheetMixin:
             n = int(made["openings"])
             self.hint.setText(trn("{n} opening cut out of the kumiko panel",
                                   "{n} openings cut out of the kumiko panel", n).format(n=n))
+        return added
+
+    # ------------------------------------------------------------ celtic knot
+    def celtic_dialog(self):
+        """Laser and Mill > Celtic Knot…: a plaited knot panel, border or ring."""
+        dlg = CelticKnotDialog(self)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        self.settings.celtic_shape = str(options["shape"])
+        self.settings.celtic_kind = str(options["kind"])
+        self.settings.celtic_w = float(options["w"])
+        self.settings.celtic_h = float(options["h"])
+        self.settings.celtic_cols = int(options["cols"])
+        self.settings.celtic_rows = int(options["rows"])
+        self.settings.celtic_band = float(options["band"])
+        self.settings.celtic_crossings = int(options["crossings"])
+        self.settings.celtic_frame = float(options["frame"])
+        self.settings.celtic_cut = options["mode"] == "cut"
+        self.settings.celtic_slots = bool(options["slots"])
+        self.settings.save()
+        made = self.make_celtic(options)
+        self.setFocus()
+        return made
+
+    def make_celtic(self, options):
+        """The celtic knot on the cut and engrave layers: one undo step.
+
+        In cut mode the background between the cords is cut away and the knot hangs on its
+        frame, so it comes out in one piece; with the bands engraved the sheet stays in one
+        piece and only the outlines of the bands are engraved. The knot takes the free place
+        to the right of the drawing, like the kumiko panel.
+        """
+        self.set_mode("2d")
+        sheet = self.doc.sheet
+        options = dict(options)
+        if str(options.get("shape")) == "ring":
+            size, cells = options["d"], options["crossings"]
+        else:
+            size, cells = (float(options["w"]), float(options["h"])), \
+                          (int(options["cols"]), int(options["rows"]))
+        try:
+            made = celtic.knot_job(shape=str(options.get("shape", "rect")), size=size,
+                                   cells=cells, kind=str(options.get("kind", "plait")),
+                                   mode=str(options["mode"]), band=float(options["band"]),
+                                   frame=float(options["frame"]), slots=bool(options["slots"]))
+        except Exception as e:                      # the generator must never crash
+            return self._box_failure(e, "the celtic knot",
+                                     tr("The celtic knot failed: {error}"))
+        b = sheet.bounds()
+        dx = float(b[2]) + max(0.0, float(sheet.sheet_gap or 0.0)) if b is not None else 0.0
+        dy = float(b[1]) if b is not None else 0.0
+        cut = sheet.default_layer("cut") or default_layer_names("cut")[0]
+        engrave = sheet.default_layer("engrave") or default_layer_names("engrave")[0]
+        drawing = Drawing()
+        drawing.ensure_layer(cut, "#ff0000", "cut")
+        drawing.ensure_layer(engrave, "#0000ff", "engrave")
+        off = np.array([dx, dy])
+        for loop in made["cut"]:
+            drawing.add_path(np.asarray(loop) + off, closed=True, layer=cut, filled=True, src=1)
+        for band in made["engrave"]:
+            for loop in band:
+                drawing.add_path(np.asarray(loop) + off, closed=True, layer=engrave,
+                                 filled=False, src=1)
+        self.doc.checkpoint()
+        added = sheet.merge(drawing)
+        self.doc.notify()
+        self.sheet_view.set_selection(added)
+        self.sheet_view.zoom_extents()
+        self.sheet_view._refresh_outside(announce=False)
+        n, c = len(made["cords"]), int(made.get("crossings", 0))
+        if str(options["mode"]) == "engrave":
+            self.hint.setText(tr("The bands of the celtic knot engraved: {n} cords, {c} "
+                                 "crossings.").format(n=n, c=c))
+        else:
+            self.hint.setText(tr("The celtic knot cut from one sheet: {n} cords, {c} "
+                                 "crossings.").format(n=n, c=c))
         return added
 
     # ------------------------------------------------------------ maze

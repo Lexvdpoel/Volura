@@ -353,7 +353,9 @@ def test_the_frame_is_only_checked_when_the_walls_are_cut():
 
 def test_the_maze_follows_the_kumiko_pattern_in_the_laser_menu(win):
     labels = menu_labels(win, "Laser and Mill")
-    assert labels.index("Maze") == labels.index("Kumiko Pattern") + 1
+    # the celtic knot stands between the kumiko pattern and the maze
+    assert labels.index("Celtic Knot") == labels.index("Kumiko Pattern") + 1
+    assert labels.index("Maze") == labels.index("Celtic Knot") + 1
 
 
 def test_the_command_puts_the_maze_on_the_layers_in_one_undo_step(win):

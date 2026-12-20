@@ -29,7 +29,7 @@ from . import (__version__, advent, background, bag_clip, ball_joint, battery_ho
                bed_photo, bearing_block, birdhouse,
                bin_rack, bit_holder, bookend, boxgen, bracket, braille, calendar_discs,
                cable_chain, cable_clip, cable_comb, cable_gland, cable_winder, calibrations, cam,
-               card_holder, cabinet,
+               card_holder, cabinet, celtic,
                coaster, cookie_cutter,
                desk_hook, door_wedge, drawer_organizer,
                dxf, edge_lit, enclosure, errors, face_text, face_texture, fan_guard,
@@ -940,6 +940,45 @@ class Settings:
             self.kumiko_frame = 10.0
         self.kumiko_frame = max(kumiko.FRAME_MIN, min(kumiko.FRAME_MAX, self.kumiko_frame))
         self.kumiko_engrave = self._bool("kumiko_engrave", False)
+        # Laser and Mill > Celtic Knot: the shape, the plait and what was chosen for the last knot
+        self.celtic_shape = str(self.q.value("celtic_shape", "rect"))
+        self.celtic_shape = self.celtic_shape if self.celtic_shape in ("rect", "ring") else "rect"
+        self.celtic_kind = str(self.q.value("celtic_kind", "plait"))
+        self.celtic_kind = self.celtic_kind if self.celtic_kind in celtic.KINDS else "plait"
+        try:
+            self.celtic_w = float(self.q.value("celtic_w", 120.0))
+        except (TypeError, ValueError):
+            self.celtic_w = 120.0
+        self.celtic_w = max(celtic.KNOT_MIN, min(celtic.KNOT_MAX, self.celtic_w))
+        try:
+            self.celtic_h = float(self.q.value("celtic_h", 120.0))
+        except (TypeError, ValueError):
+            self.celtic_h = 120.0
+        self.celtic_h = max(celtic.KNOT_MIN, min(celtic.KNOT_MAX, self.celtic_h))
+        try:
+            self.celtic_cols = int(self.q.value("celtic_cols", 6))
+        except (TypeError, ValueError):
+            self.celtic_cols = 6
+        self.celtic_cols = max(celtic.COLS_MIN, min(celtic.COLS_MAX, self.celtic_cols))
+        try:
+            self.celtic_rows = int(self.q.value("celtic_rows", 6))
+        except (TypeError, ValueError):
+            self.celtic_rows = 6
+        self.celtic_rows = max(celtic.COLS_MIN, min(celtic.COLS_MAX, self.celtic_rows))
+        try:
+            self.celtic_band = float(self.q.value("celtic_band", 0.0))
+        except (TypeError, ValueError):
+            self.celtic_band = 0.0
+        self.celtic_crossings = int(self.q.value("celtic_crossings", 12))
+        self.celtic_crossings = max(celtic.RING_MIN, min(celtic.RING_MAX,
+                                                         self.celtic_crossings // 2 * 2))
+        try:
+            self.celtic_frame = float(self.q.value("celtic_frame", 6.0))
+        except (TypeError, ValueError):
+            self.celtic_frame = 6.0
+        self.celtic_frame = max(celtic.FRAME_MIN, min(celtic.FRAME_MAX, self.celtic_frame))
+        self.celtic_cut = self._bool("celtic_cut", False)
+        self.celtic_slots = self._bool("celtic_slots", False)
         # Laser and Mill > Maze: the shape, the size and what was chosen for the last maze
         self.maze_kind = str(self.q.value("maze_kind", "grid"))
         if self.maze_kind not in maze.KINDS:
@@ -3251,6 +3290,17 @@ class Settings:
         self.q.setValue("kumiko_lath", self.kumiko_lath)
         self.q.setValue("kumiko_frame", self.kumiko_frame)
         self.q.setValue("kumiko_engrave", self.kumiko_engrave)
+        self.q.setValue("celtic_shape", self.celtic_shape)
+        self.q.setValue("celtic_kind", self.celtic_kind)
+        self.q.setValue("celtic_w", self.celtic_w)
+        self.q.setValue("celtic_h", self.celtic_h)
+        self.q.setValue("celtic_cols", self.celtic_cols)
+        self.q.setValue("celtic_rows", self.celtic_rows)
+        self.q.setValue("celtic_band", self.celtic_band)
+        self.q.setValue("celtic_crossings", self.celtic_crossings)
+        self.q.setValue("celtic_frame", self.celtic_frame)
+        self.q.setValue("celtic_cut", self.celtic_cut)
+        self.q.setValue("celtic_slots", self.celtic_slots)
         self.q.setValue("maze_kind", self.maze_kind)
         self.q.setValue("maze_w", self.maze_w)
         self.q.setValue("maze_h", self.maze_h)
@@ -5211,6 +5261,12 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                              "(sesame) or kikko (tortoise shell) laths in a frame, with the "
                              "openings between the laths cut out of one sheet - or only their "
                              "centre lines engraved"))
+        # ---- celtic knot
+        self.a_celtic = A(tr("Celtic Knot…"),
+                          lambda checked=False: self.celtic_dialog(), None,
+                          "celtic", False,
+                          tr("Interlaced knot borders and panels with over-under crossings, for "
+                             "engraving or cutting"))
         # ---- maze
         self.a_maze = A(tr("Maze…"),
                         lambda checked=False: self.maze_dialog(), None,
@@ -5942,7 +5998,7 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                       self.a_ornament,
                       self.a_clock_face, self.a_perpetual_calendar, self.a_advent_calendar,
                       self.a_game_board,
-                      self.a_kumiko, self.a_maze,
+                      self.a_kumiko, self.a_celtic, self.a_maze,
                       self.a_material_test, self.a_spiro, self.a_polygon_box, self.a_birdhouse,
                       None,
                       self.a_holding_tabs, self.a_flatpack, self.a_split_tiles, self.a_stencil,

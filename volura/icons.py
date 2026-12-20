@@ -379,6 +379,12 @@ SVG = {
     "ornament": f'<path d="M12 2.5 L14.9 9.2 L22.2 9.9 L16.7 14.7 L18.4 21.8 L12 18 L5.6 21.8 '
                 f'L7.3 14.7 L1.8 9.9 L9.1 9.2 Z" fill="#d23b3b" {S(w=1.2)}/>'
                 f'<circle cx="12" cy="8.8" r="1.5" fill="#fff" {S(w=1)}/>',
+    # celtic knot: a plait of two bands crossing over and under on a plywood plate
+    "celtic": f'<rect x="2.5" y="3.5" width="19" height="17" rx="1.2" fill="#e8c897" {S(w=1.3)}/>'
+              f'<path d="M5 8.5 H19 M5 15.5 H19 M8.5 5.5 V18.5 M15.5 5.5 V18.5" {N} '
+              f'stroke="#fff" stroke-width="2.6" stroke-linecap="round"/>'
+              f'<path d="M8.5 8.5 H6.9 M15.5 8.5 H17.1 M8.5 15.5 H6.9 M15.5 15.5 H17.1" {N} '
+              f'stroke="#e8c897" stroke-width="2.8" stroke-linecap="round"/>',
     # maze: a plywood plate with the corridors of a maze in white, open below and above
     "maze": f'<rect x="3" y="3" width="18" height="18" rx="1.2" fill="#e8c897" '
             f'{S(color="#8a6a3a", w=1.2)}/>'

@@ -1188,6 +1188,10 @@ gets for free.
   openings between the laths cut out of one sheet, or only their centre lines engraved
   as text to engrave and an optional keyring hole, laid out in a grid over the sheet, for
   place cards, name tags, key rings and drawer labels
+- **Celtic knot**: Laser and Mill > *Celtic Knot…* plaits a knot of cords that run over and
+  under each other - a panel or a border on a grid of up to 40 x 40 cells, or a round knot of
+  6 to 64 crossings - with the background cut away so the knot hangs in one piece in its frame,
+  or the bands engraved on the sheet, and a preview of what comes out
 - **Maze**: Laser and Mill > *Maze…* walks a perfect maze - every cell reachable from every
   other, one way out of every dead end - on a grid of up to 200 x 200 cells or on a disc of
   up to 60 rings, with an entrance and an exit: the walls cut out of one sheet with the

@@ -23,7 +23,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
                                QPushButton, QRadioButton, QSizePolicy, QSpinBox, QTableWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
-from . import (advent, birdhouse, bookend, boxgen, calendar_discs, cabinet, clock_face,
+from . import (advent, birdhouse, bookend, boxgen, calendar_discs, cabinet, celtic,
+               clock_face,
                edge_lit, flatpack, fold_box, fonts,
                game_board, inlay, jigsaw,
                kumiko, layered_sign, material_test, maze, name_list, nesting, ops,
@@ -5087,6 +5088,245 @@ class KumikoDialog(QDialog):
                               .format(n=n, w=f"{w:g}", h=f"{h:g}"))
         else:
             self.info.setText(tr("{w} x {h} mm").format(w=f"{w:g}", h=f"{h:g}"))
+
+
+class CelticKnotPreview(QWidget):
+    """A Celtic knot as it comes out of the sheet, for the "Celtic Knot…" dialog.
+
+    The plait in the light brown of plywood: in cut mode the band of the knot and the frame
+    with the openings between the cords cut out of them in white, in engrave mode the sheet
+    left in one piece with the outlines of the bands drawn on it.
+    """
+
+    MARGIN = 10
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.made = None
+        self.setMinimumSize(240, 240)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+    def set_knot(self, made):
+        """What to draw: the job of `celtic.knot_job`, or None when there is no knot yet."""
+        self.made = None if made is None else made
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor("#ffffff"))
+        box = self.rect().adjusted(self.MARGIN, self.MARGIN, -self.MARGIN, -self.MARGIN)
+        p.setPen(QPen(QColor("#c8c8c8")))
+        p.drawRect(box)
+        if self.made is None or box.width() <= 0 or box.height() <= 0:
+            p.setPen(QColor("#808080"))
+            p.drawText(box, Qt.AlignCenter, tr("no knot"))
+            return
+        w, h = (float(self.made["size"][0]), float(self.made["size"][1]))
+        scale = min(box.width() / max(w, 1e-6), box.height() / max(h, 1e-6))
+        ox = box.x() + 0.5 * (box.width() - w * scale)
+        oy = box.bottom() - 0.5 * (box.height() - h * scale)
+
+        def point(xy):
+            return QPointF(ox + float(xy[0]) * scale, oy - float(xy[1]) * scale)
+
+        def poly(loop):
+            return QPolygonF([point(xy) for xy in np.asarray(loop, dtype=float)])
+
+        cut = self.made["cut"]
+        if cut:
+            p.setPen(Qt.NoPen)
+            p.setBrush(QBrush(QColor("#dcb98a")))               # the material of the sheet
+            p.drawPolygon(poly(cut[0]))
+            p.setBrush(QBrush(QColor("#ffffff")))               # the openings cut out of it
+            for loop in cut[1:]:
+                p.drawPolygon(poly(loop))
+        if self.made["engrave"]:
+            pen = QPen(QColor("#6b4a22"))                       # the bands engraved on it
+            pen.setWidthF(1.0)
+            p.setPen(pen)
+            p.setBrush(Qt.NoBrush)
+            for band in self.made["engrave"]:
+                for loop in band:
+                    p.drawPolygon(poly(loop))
+
+
+class CelticKnotDialog(QDialog):
+    """The "Celtic Knot…" dialog: a plaited knot panel, border or ring, cut or engraved.
+
+    Celtic knotwork is a plait of cords that pass over and under each other. The dialog draws
+    a panel or a border on a grid of cells, or a round knot, as it will come out on every
+    change - the background cut away so the knot stays in one piece, or only the bands
+    engraved - says how many cords and crossings that is, and remembers the last settings.
+    """
+
+    SHAPES = ((tr("Panel or border"), "rect"), (tr("Ring"), "ring"))
+    KINDS = ((tr("Plait"), "plait"), (tr("Border"), "border"), (tr("Panel"), "panel"))
+
+    def __init__(self, win):
+        super().__init__(win)
+        s = win.settings
+        self.setWindowTitle(tr("Celtic Knot"))
+        self._busy = False
+        lay = QFormLayout(self)
+
+        def millimetres(lo, hi, value, step=1.0):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(1)
+            sp.setSingleStep(step)
+            sp.setSuffix(" mm")
+            sp.setValue(float(value))
+            return sp
+
+        self.shape = QComboBox()
+        for label, key in self.SHAPES:
+            self.shape.addItem(label, key)
+        self.shape.setCurrentIndex(max(0, self.shape.findData(str(s.celtic_shape))))
+        self.shape.setToolTip(tr("A knot panel or border on a grid, or a round knot"))
+        self.kind = QComboBox()
+        for label, key in self.KINDS:
+            self.kind.addItem(label, key)
+        self.kind.setCurrentIndex(max(0, self.kind.findData(str(s.celtic_kind))))
+        self.kind.setToolTip(tr("The kind of plait: a plain plait, a plait in a border, or a panel"))
+        self.width = millimetres(celtic.KNOT_MIN, celtic.KNOT_MAX, s.celtic_w)
+        self.width.setToolTip(tr("The width of the knot"))
+        self.height = millimetres(celtic.KNOT_MIN, celtic.KNOT_MAX, s.celtic_h)
+        self.height.setToolTip(tr("The height of the knot"))
+        self.diameter = millimetres(celtic.KNOT_MIN, celtic.KNOT_MAX, s.celtic_w)
+        self.diameter.setToolTip(tr("The outer diameter of the ring knot"))
+        self.cols = QSpinBox()
+        self.cols.setRange(celtic.COLS_MIN, celtic.COLS_MAX)
+        self.cols.setValue(int(s.celtic_cols))
+        self.cols.setToolTip(tr("The cells across the knot; more cells is a finer plait"))
+        self.rows = QSpinBox()
+        self.rows.setRange(celtic.COLS_MIN, celtic.COLS_MAX)
+        self.rows.setValue(int(s.celtic_rows))
+        self.rows.setToolTip(tr("The cells down the knot; more cells is a finer plait"))
+        self.crossings = QSpinBox()
+        self.crossings.setRange(celtic.RING_MIN, celtic.RING_MAX)
+        self.crossings.setSingleStep(2)
+        self.crossings.setValue(int(s.celtic_crossings))
+        self.crossings.setToolTip(tr("The crossings of the ring knot; an even number"))
+        self.band = millimetres(celtic.BAND_MIN, 0.6 * celtic.CELL_MAX,
+                                max(celtic.BAND_MIN, min(0.6 * celtic.CELL_MAX,
+                                                         float(s.celtic_band) or
+                                                         celtic.CELL_MIN * celtic.BAND_FRACTION)),
+                                0.1)
+        self.band.setToolTip(tr("The width of the cords: the material that stays"))
+        self.frame = millimetres(celtic.FRAME_MIN, celtic.FRAME_MAX, s.celtic_frame, 0.5)
+        self.frame.setToolTip(tr("The width of the frame the knot hangs in when it is cut"))
+        row = QHBoxLayout()
+        self.cut = QRadioButton(tr("Cut out the background"))
+        self.cut.setToolTip(tr("Cut the background away so the knot stays in one piece in its "
+                               "frame"))
+        self.engrave = QRadioButton(tr("Engrave the bands"))
+        self.engrave.setToolTip(tr("Leave the sheet in one piece and engrave the outlines of "
+                                   "the bands"))
+        self.engrave.setChecked(not bool(s.celtic_cut))
+        self.cut.setChecked(bool(s.celtic_cut))
+        row.addWidget(self.cut)
+        row.addWidget(self.engrave)
+        self.slots = QCheckBox(tr("Engrave the crossings"))
+        self.slots.setToolTip(tr("When the background is cut, engrave the gap at every crossing "
+                                 "as well, so the plait still shows"))
+        self.slots.setChecked(bool(s.celtic_slots))
+        self.preview = CelticKnotPreview()
+        self.info = QLabel()
+        self.info.setToolTip(tr("How many cords and crossings the knot has, and how big it is"))
+
+        for widget in (self.width, self.height, self.diameter, self.cols, self.rows,
+                       self.crossings, self.band, self.frame):
+            widget.valueChanged.connect(self.refresh)
+        self.shape.currentIndexChanged.connect(self._shape_changed)
+        self.kind.currentIndexChanged.connect(self.refresh)
+        self.cut.toggled.connect(self.refresh)
+        self.slots.toggled.connect(self.refresh)
+
+        lay.addRow(tr("Shape"), self.shape)
+        lay.addRow(tr("Plait"), self.kind)
+        lay.addRow(tr("Width"), self.width)
+        lay.addRow(tr("Height"), self.height)
+        lay.addRow(tr("Diameter"), self.diameter)
+        lay.addRow(tr("Cells across"), self.cols)
+        lay.addRow(tr("Cells down"), self.rows)
+        lay.addRow(tr("Crossings"), self.crossings)
+        lay.addRow(tr("Band width"), self.band)
+        lay.addRow(tr("Frame width"), self.frame)
+        lay.addRow(tr("Work"), row)
+        lay.addRow(self.slots)
+        lay.addRow(tr("Preview"), self.preview)
+        lay.addRow(self.info)
+        self.bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        self.bb.accepted.connect(self.accept)
+        self.bb.rejected.connect(self.reject)
+        lay.addRow(self.bb)
+        self._shape_changed()
+        self.refresh()
+
+    def _kind(self) -> str:
+        return str(self.kind.currentData())
+
+    def _shape_changed(self, *_):
+        """Which fields the shape uses: the grid for a panel or border, the crossings for a ring."""
+        ring = self.shape.currentData() == "ring"
+        for widget in (self.kind, self.width, self.height, self.cols, self.rows, self.frame,
+                       self.slots):
+            widget.setEnabled(not ring)
+        self.diameter.setEnabled(ring)
+        self.crossings.setEnabled(ring)
+        self.refresh()
+
+    def options(self) -> dict:
+        return {"shape": str(self.shape.currentData()), "kind": self._kind(),
+                "w": round(self.width.value(), 3), "h": round(self.height.value(), 3),
+                "d": round(self.diameter.value(), 3),
+                "cols": int(self.cols.value()), "rows": int(self.rows.value()),
+                "crossings": int(self.crossings.value()),
+                "band": round(self.band.value(), 3), "frame": round(self.frame.value(), 3),
+                "mode": "engrave" if self.engrave.isChecked() else "cut",
+                "slots": bool(self.slots.isChecked())}
+
+    def _cell(self, o) -> float:
+        """The size of one cell the band is measured against: the grid cell or the ring's."""
+        if o["shape"] == "ring":
+            return 0.5 * (0.5 * o["d"] - 0.25 * o["d"])
+        return min(o["w"] / max(o["cols"], 1), o["h"] / max(o["rows"], 1))
+
+    def refresh(self, *_):
+        """The preview and the line under it: what the knot comes to, or why there is none."""
+        if self._busy:
+            return
+        self._busy = True
+        try:
+            o = self.options()
+            cell = self._cell(o)
+            hi = max(celtic.BAND_MIN, celtic.BAND_MAX_FRACTION * cell)
+            self.band.setRange(celtic.BAND_MIN, hi)
+            self.band.setValue(max(celtic.BAND_MIN, min(hi, self.band.value())))
+            try:
+                if o["shape"] == "ring":
+                    made = celtic.knot_job("ring", o["d"], o["crossings"], mode=o["mode"],
+                                           band=o["band"], frame=o["frame"], slots=o["slots"])
+                else:
+                    made = celtic.knot_job("rect", (o["w"], o["h"]), (o["cols"], o["rows"]),
+                                           kind=o["kind"], mode=o["mode"], band=o["band"],
+                                           frame=o["frame"], slots=o["slots"])
+            except ValueError as e:             # a knot that cannot be made: say so
+                self.preview.set_knot(None)
+                self.info.setStyleSheet(f"color: {theme.color('invalid')};")
+                self.info.setText(str(e))
+                self.bb.button(QDialogButtonBox.Ok).setEnabled(False)
+                return
+            self.preview.set_knot(made)
+            self.info.setStyleSheet("")
+            self.bb.button(QDialogButtonBox.Ok).setEnabled(True)
+            w, h = made["size"]
+            n, c = len(made["cords"]), int(made.get("crossings", 0))
+            self.info.setText(tr("{n} cords, {c} crossings, {w} x {h} mm").format(
+                n=n, c=c, w=f"{w:g}", h=f"{h:g}"))
+        finally:
+            self._busy = False
 
 
 class MazePreview(QWidget):
