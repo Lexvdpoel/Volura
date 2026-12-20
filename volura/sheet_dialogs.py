@@ -23,7 +23,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
                                QPushButton, QRadioButton, QSizePolicy, QSpinBox, QTableWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
-from . import (boxgen, cabinet, clock_face, edge_lit, flatpack, fold_box, fonts, inlay, jigsaw,
+from . import (boxgen, cabinet, clock_face, edge_lit, flatpack, fold_box, fonts, game_board,
+               inlay, jigsaw,
                material_test, name_list, nesting, pen_plot, print_cut, rotary, stamp,
                stencil, theme, tiling, topo_map, vector_export)
 from .i18n import tr, trn
@@ -2640,6 +2641,195 @@ class ClockFaceDialog(QDialog):
             return
         self.preview.set_face(made)
         self.error.setText("")
+
+
+class GameBoardPreview(QWidget):
+    """The game board as it will be cut, for the "Game Board…" dialog.
+
+    The same small painter as the clock face preview with one colour more: the board
+    fitted in the box, the fills of the dark squares and the pieces in dark grey, the
+    lines in blue and the cut in red, as they stand on their layers.
+    """
+
+    MARGIN = 10
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.made = None
+        self.setMinimumSize(240, 220)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+    def set_board(self, made):
+        """What to draw: the loops of `game_board.board`, or None."""
+        self.made = None if made is None else dict(made)
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor("#ffffff"))
+        box = self.rect().adjusted(self.MARGIN, self.MARGIN, -self.MARGIN, -self.MARGIN)
+        p.setPen(QPen(QColor("#c8c8c8")))
+        p.drawRect(box)
+        made = self.made or {}
+        loops = [q for kind in ("cut", "engrave_fill", "engrave_line") for q in made.get(kind, [])]
+        if not loops or box.width() <= 0 or box.height() <= 0:
+            p.setPen(QColor("#808080"))
+            p.drawText(box, Qt.AlignCenter, tr("no cut lines"))
+            return
+        pts = np.vstack([np.asarray(q, dtype=float) for q in loops])
+        lo, hi = pts.min(axis=0), pts.max(axis=0)
+        w = max(float(hi[0] - lo[0]), 1e-6)
+        h = max(float(hi[1] - lo[1]), 1e-6)
+        scale = min(box.width() / w, box.height() / h)
+        ox = box.x() + 0.5 * (box.width() - w * scale)
+        oy = box.bottom() - 0.5 * (box.height() - h * scale)
+
+        def point(xy):
+            return QPointF(ox + (float(xy[0]) - float(lo[0])) * scale,
+                           oy - (float(xy[1]) - float(lo[1])) * scale)
+
+        for kind, colour in (("engrave_fill", "#5a5a5a"), ("engrave_line", "#2f6fd6"),
+                             ("cut", "#d23b3b")):
+            for q in made.get(kind, []):
+                q = np.asarray(q, dtype=float)
+                if len(q) < 2:
+                    continue
+                path = QPainterPath(point(q[0]))
+                for xy in q[1:]:
+                    path.lineTo(point(xy))
+                path.closeSubpath()
+                p.setPen(QPen(QColor(colour)))
+                if kind == "engrave_fill":
+                    p.setBrush(QColor(colour))
+                else:
+                    p.setBrush(Qt.NoBrush)
+                p.drawPath(path)
+
+
+class GameBoardDialog(QDialog):
+    """The "Game Board…" dialog: a chess, draughts or backgammon board for the laser.
+
+    The board of the game you choose - the squares of a chess or a draughts board, the
+    field, the bar and the points of a backgammon one - with its border, its rounded
+    corners, the coordinates of a chess board and, if you like, the pieces of both sides
+    to cut from the same sheet. The dialog draws a small preview on every change, says
+    how big the board is or why it cannot be made, and remembers the last settings.
+    """
+
+    GAMES = ((tr("Chess"), "chess"), (tr("Draughts"), "draughts"),
+             (tr("Backgammon"), "backgammon"))
+
+    def __init__(self, win):
+        super().__init__(win)
+        s = win.settings
+        self.setWindowTitle(tr("Game Board"))
+        lay = QFormLayout(self)
+
+        def millimetres(lo, hi, value, step=1.0):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(1)
+            sp.setSingleStep(step)
+            sp.setSuffix(" mm")
+            sp.setValue(float(value))
+            return sp
+
+        self.game = QComboBox()
+        for label, key in self.GAMES:
+            self.game.addItem(label, key)
+        self.game.setCurrentIndex(max(0, self.game.findData(str(s.board_kind))))
+        self.game.setToolTip(tr("The game the board is for"))
+        self.square = millimetres(game_board.SQUARE_MIN, game_board.SQUARE_MAX, s.board_square)
+        self.square.setToolTip(tr("The side of one square of a chess or a draughts board"))
+        self.width = millimetres(50.0, 2000.0, s.board_width)
+        self.width.setToolTip(tr("The width of the whole board"))
+        self.height = millimetres(50.0, 2000.0, s.board_height)
+        self.height.setToolTip(tr("The height of the whole board"))
+        self.bar = millimetres(0.0, 200.0, s.board_bar)
+        self.bar.setToolTip(tr("The width of the bar in the middle of a backgammon board"))
+        self.border = millimetres(0.0, 200.0, s.board_border)
+        self.border.setToolTip(tr("The plain border around the playing area"))
+        self.radius = millimetres(0.0, 50.0, s.board_radius)
+        self.radius.setToolTip(tr("The radius of the rounded corners of the board"))
+        self.coords = QCheckBox(tr("Coordinates"))
+        self.coords.setToolTip(tr("The letters a to h and the numbers 1 to 8 in the border"))
+        self.coords.setChecked(bool(s.board_coords))
+        self.pieces = QCheckBox(tr("Also cut the pieces"))
+        self.pieces.setToolTip(tr("The discs of both sides, beside the board"))
+        self.pieces.setChecked(bool(s.board_pieces))
+        self.diameter = millimetres(0.0, 200.0, s.board_diameter)
+        self.diameter.setSpecialValueText(tr("Automatic"))
+        self.diameter.setToolTip(tr("The diameter of a piece; Automatic takes the usual one"))
+        self.preview = GameBoardPreview()
+        self.info = QLabel()
+
+        for widget in (self.square, self.width, self.height, self.bar, self.border, self.radius,
+                       self.diameter):
+            widget.valueChanged.connect(self.refresh)
+        self.game.currentIndexChanged.connect(self.refresh)
+        for check in (self.coords, self.pieces):
+            check.toggled.connect(self.refresh)
+
+        lay.addRow(tr("Game"), self.game)
+        lay.addRow(tr("Square size"), self.square)
+        lay.addRow(tr("Width"), self.width)
+        lay.addRow(tr("Height"), self.height)
+        lay.addRow(tr("Middle bar"), self.bar)
+        lay.addRow(tr("Border"), self.border)
+        lay.addRow(tr("Corner radius"), self.radius)
+        lay.addRow("", self.coords)
+        lay.addRow("", self.pieces)
+        lay.addRow(tr("Piece diameter"), self.diameter)
+        lay.addRow(tr("Preview"), self.preview)
+        lay.addRow(self.info)
+        self.bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        self.bb.accepted.connect(self.accept)
+        self.bb.rejected.connect(self.reject)
+        lay.addRow(self.bb)
+        self.refresh()
+
+    def _kind(self) -> str:
+        return str(self.game.currentData())
+
+    def options(self) -> dict:
+        return {"kind": self._kind(), "square": round(self.square.value(), 3),
+                "width": round(self.width.value(), 3), "height": round(self.height.value(), 3),
+                "bar": round(self.bar.value(), 3), "border": round(self.border.value(), 3),
+                "radius": round(self.radius.value(), 3), "coords": bool(self.coords.isChecked()),
+                "pieces": bool(self.pieces.isChecked()),
+                "diameter": round(self.diameter.value(), 3)}
+
+    def refresh(self, *_):
+        """The preview and the line under the dials: the size of the board, or why not."""
+        kind = self._kind()
+        for widget, on in ((self.square, kind != "backgammon"), (self.coords, kind == "chess"),
+                           (self.width, kind == "backgammon"),
+                           (self.height, kind == "backgammon"),
+                           (self.bar, kind == "backgammon"),
+                           (self.diameter, self.pieces.isChecked())):
+            widget.setEnabled(on)
+        o = self.options()
+        try:
+            made = game_board.board(
+                o["kind"], square=o["square"], width=o["width"], height=o["height"],
+                bar=o["bar"], border=o["border"], radius=o["radius"], coords=o["coords"],
+                pieces=o["pieces"], diameter=o["diameter"])
+        except ValueError as e:                 # a board that cannot be made: say so
+            self.preview.set_board(None)
+            self.info.setStyleSheet(f"color: {theme.color('invalid')};")
+            self.info.setText(str(e))
+            self.bb.button(QDialogButtonBox.Ok).setEnabled(False)
+            return
+        self.preview.set_board(made)
+        self.info.setStyleSheet("")
+        w, h = made["size"]
+        line = tr("{w} x {h} mm").format(w=f"{w:g}", h=f"{h:g}")
+        if o["pieces"]:
+            n = len(made["cut"]) - 1              # the outline is the first cut loop
+            line += " " + trn("{n} piece", "{n} pieces", n).format(n=n)
+        self.info.setText(line)
+        self.bb.button(QDialogButtonBox.Ok).setEnabled(True)
 
 
 class HoldingTabsDialog(QDialog):

@@ -24,8 +24,10 @@ from PySide6.QtGui import (QBrush, QColor, QPainter, QPainterPath, QPageLayout, 
 from PySide6.QtWidgets import QDialog
 
 from . import (background, bed_photo, boxgen, cam, cabinet, clock_face, collisions, dxf,
-               edge_lit, errors, flatpack, fold_box, fonts, gcode, gcode_mill, gears, inlay,
-               jigsaw, linking, material_test, name_list, nesting, ops, pen_plot, photo_trace, print_cut, rotary, sheet3d,
+               edge_lit, errors, flatpack, fold_box, fonts, game_board, gcode, gcode_mill,
+               gears, inlay,
+               jigsaw, linking, material_test, name_list, nesting, ops, pen_plot, photo_trace,
+               print_cut, rotary, sheet3d,
                sheet_image, sheettools, speaker_bandpass, speaker_bandpass_cab,
                speaker_box, speaker_dialogs, speaker_horn, speaker_hornload,
                speaker_schematic, speaker_top, stamp, stencil, svg, tiling, topo_map,
@@ -39,7 +41,8 @@ from .panels import swatch
 from .part_dialogs import SpurGearDialog
 from .sheet_dialogs import (AlignMarksDialog, AutoArrangeDialog, BoxJointDialog, CabinetDialog,
                             ClockFaceDialog, DogboneCornersDialog, EdgeLitDialog,
-                            FitTestDialog, FlatPackJointDialog, FoldBoxDialog, GCODE_S_MAX_DEFAULT,
+                            FitTestDialog, FlatPackJointDialog, FoldBoxDialog, GameBoardDialog,
+                            GCODE_S_MAX_DEFAULT,
                             HoldingTabsDialog, InlayDialog, JigsawDialog, LivingHingeDialog,
                             MaterialTestDialog, NameListDialog, PrintCutMarksDialog,
                             RoundCornersDialog, RubberStampDialog, SheetExportDialog,
@@ -1726,6 +1729,89 @@ class SheetMixin:
         self.sheet_view._refresh_outside(announce=False)
         self.hint.setText(tr("Clock face of {size} mm added: cut the outline and the holes, "
                              "engrave the marks and the numerals.").format(size=f"{size:g}"))
+        return added
+
+    # ------------------------------------------------------------ game board
+    def game_board_dialog(self):
+        """Laser and Mill > Game Board…: a chess, draughts or backgammon board for the laser."""
+        dlg = GameBoardDialog(self)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        self.settings.board_kind = str(options["kind"])
+        self.settings.board_square = float(options["square"])
+        self.settings.board_width = float(options["width"])
+        self.settings.board_height = float(options["height"])
+        self.settings.board_bar = float(options["bar"])
+        self.settings.board_border = float(options["border"])
+        self.settings.board_radius = float(options["radius"])
+        self.settings.board_coords = bool(options["coords"])
+        self.settings.board_pieces = bool(options["pieces"])
+        self.settings.board_diameter = float(options["diameter"])
+        self.settings.save()
+        made = self.make_game_board(options)
+        self.setFocus()
+        return made
+
+    def make_game_board(self, options):
+        """The game board on the cut, raster and engrave layers: one undo step.
+
+        The outline and the discs are cut, the dark squares, the dark points, the
+        coordinates and the letters of the pieces are raster fills on a raster layer -
+        the layer that rasterises here, or "Board fill" when the worksheet has none -
+        and the frame, the light points and the rings are engraved. The board takes the
+        free place to the right of the drawing, like the jigsaw puzzle.
+        """
+        self.set_mode("2d")
+        sheet = self.doc.sheet
+        kind = str(options.get("kind") or "chess")
+        try:
+            made = game_board.board(
+                kind, square=float(options.get("square", 40.0)),
+                width=float(options.get("width", 500.0)),
+                height=float(options.get("height", 400.0)),
+                bar=float(options.get("bar", 30.0)),
+                border=float(options.get("border", 15.0)),
+                radius=float(options.get("radius", 3.0)),
+                coords=bool(options.get("coords", True)),
+                pieces=bool(options.get("pieces", False)),
+                diameter=float(options.get("diameter", 0.0) or 0.0))
+        except Exception as e:                      # the generator must never crash
+            return self._box_failure(e, "the game board", tr("The game board failed: {error}"))
+        cut = sheet.default_layer("cut") or default_layer_names("cut")[0]
+        engrave = sheet.default_layer("engrave") or default_layer_names("engrave")[0]
+        fill = sheet.default_layer("raster") or tr("Board fill")
+        drawing = Drawing()
+        drawing.ensure_layer(cut, "#ff0000", "cut")
+        drawing.ensure_layer(engrave, "#0000ff", "engrave")
+        drawing.ensure_layer(fill, "#000000", "raster")
+        b = sheet.bounds()
+        dx = float(b[2]) + max(0.0, float(sheet.sheet_gap or 0.0)) if b is not None else 0.0
+        dy = float(b[1]) if b is not None else 0.0
+        off = np.array([dx, dy], dtype=float)
+        for loop in made["cut"]:
+            drawing.add_path(np.asarray(loop, dtype=float) + off, closed=True, layer=cut,
+                             filled=True, src=1)
+        for loop in made["engrave_fill"]:
+            drawing.add_path(np.asarray(loop, dtype=float) + off, closed=True, layer=fill,
+                             filled=True, src=1)
+        for loop in made["engrave_line"]:
+            drawing.add_path(np.asarray(loop, dtype=float) + off, closed=True, layer=engrave,
+                             filled=True, src=1)
+        self.doc.checkpoint()
+        added = sheet.merge(drawing)
+        self.doc.notify()
+        self.sheet_view.set_selection(added)
+        self.sheet_view.zoom_extents()
+        self.sheet_view._refresh_outside(announce=False)
+        w, h = made["size"]
+        line = tr("{w} x {h} mm game board added: cut the outline, engrave the fills and the "
+                  "lines.").format(w=f"{w:g}", h=f"{h:g}")
+        n = len(made["cut"]) - 1 if bool(options.get("pieces", False)) else 0
+        if n > 0:
+            line += " " + trn("{n} piece beside it.", "{n} pieces beside it.", n).format(n=n)
+        self.hint.setText(line)
         return added
 
     # ------------------------------------------------------------ holding tabs

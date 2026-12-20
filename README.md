@@ -1149,6 +1149,10 @@ gets for free.
   a round or rounded square outline, hour and minute marks as lines or dots, Arabic, Roman
   or no numerals, the centre hole for the spindle and an optional keyhole hanger - cut on
   the cut layer and engraved on the engrave layer, with a live preview
+- **Game board**: Laser and Mill > *Game Board…* draws a chess, draughts (10 x 10) or
+  backgammon board for the laser: the outline to cut, the dark squares and the points as
+  fills to engrave, a border with the coordinates of a chess board, and the pieces - discs
+  with the letter of their piece and a ring for the second side - to cut from the same sheet
 - **Holding tabs**: leave a few small uncut bridges in the selected closed contours, so a
   part stays in the sheet until the job is done; by default only the outer contours, since
   the scrap of a hole falls out on its own

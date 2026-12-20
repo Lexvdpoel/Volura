@@ -34,7 +34,8 @@ from . import (__version__, background, bag_clip, ball_joint, battery_holder, be
                desk_hook, door_wedge, drawer_organizer,
                dxf, edge_lit, enclosure, errors, face_text, face_texture, fan_guard,
                filament_clip,
-               fileio, french_cleat, flatpack, fold_box, gcode, gcode_mill, gcode_thumbnail, gears,
+               fileio, french_cleat, flatpack, fold_box, game_board, gcode, gcode_mill,
+               gcode_thumbnail, gears,
                gridfinity, grommet,
                hex_key_holder, hinge, hinge_place, hose_adapter, hose_clamp, i18n, joints,
                jigsaw,
@@ -864,6 +865,47 @@ class Settings:
             self.clock_face_hole = 7.5
         self.clock_face_hole = max(3.0, min(12.0, self.clock_face_hole))
         self.clock_face_keyhole = self._bool("clock_face_keyhole", False)
+        self.board_kind = str(self.q.value("board_kind", "chess"))
+        self.board_kind = (self.board_kind if self.board_kind in ("chess", "draughts",
+                                                                  "backgammon") else "chess")
+        try:
+            self.board_square = float(self.q.value("board_square", 40.0))
+        except (TypeError, ValueError):
+            self.board_square = 40.0
+        self.board_square = max(game_board.SQUARE_MIN, min(game_board.SQUARE_MAX,
+                                                           self.board_square))
+        try:
+            self.board_width = float(self.q.value("board_width", 500.0))
+        except (TypeError, ValueError):
+            self.board_width = 500.0
+        self.board_width = max(50.0, min(2000.0, self.board_width))
+        try:
+            self.board_height = float(self.q.value("board_height", 400.0))
+        except (TypeError, ValueError):
+            self.board_height = 400.0
+        self.board_height = max(50.0, min(2000.0, self.board_height))
+        try:
+            self.board_bar = float(self.q.value("board_bar", 30.0))
+        except (TypeError, ValueError):
+            self.board_bar = 30.0
+        self.board_bar = max(0.0, min(200.0, self.board_bar))
+        try:
+            self.board_border = float(self.q.value("board_border", 15.0))
+        except (TypeError, ValueError):
+            self.board_border = 15.0
+        self.board_border = max(0.0, min(200.0, self.board_border))
+        try:
+            self.board_radius = float(self.q.value("board_radius", 3.0))
+        except (TypeError, ValueError):
+            self.board_radius = 3.0
+        self.board_radius = max(0.0, min(50.0, self.board_radius))
+        self.board_coords = self._bool("board_coords", True)
+        self.board_pieces = self._bool("board_pieces", False)
+        try:
+            self.board_diameter = float(self.q.value("board_diameter", 0.0))
+        except (TypeError, ValueError):
+            self.board_diameter = 0.0
+        self.board_diameter = max(0.0, min(200.0, self.board_diameter))
         self.material_test_kind = str(self.q.value("material_test_kind", "engrave"))
         self.material_test_kind = (self.material_test_kind
                                    if self.material_test_kind in ("engrave", "cut") else "engrave")
@@ -2893,6 +2935,16 @@ class Settings:
         self.q.setValue("clock_face_bold", self.clock_face_bold)
         self.q.setValue("clock_face_hole", self.clock_face_hole)
         self.q.setValue("clock_face_keyhole", self.clock_face_keyhole)
+        self.q.setValue("board_kind", self.board_kind)
+        self.q.setValue("board_square", self.board_square)
+        self.q.setValue("board_width", self.board_width)
+        self.q.setValue("board_height", self.board_height)
+        self.q.setValue("board_bar", self.board_bar)
+        self.q.setValue("board_border", self.board_border)
+        self.q.setValue("board_radius", self.board_radius)
+        self.q.setValue("board_coords", self.board_coords)
+        self.q.setValue("board_pieces", self.board_pieces)
+        self.q.setValue("board_diameter", self.board_diameter)
         self.q.setValue("material_test_kind", self.material_test_kind)
         self.q.setValue("material_test_power_from", self.material_test_power_from)
         self.q.setValue("material_test_power_to", self.material_test_power_to)
@@ -4540,6 +4592,14 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                                "contour layers for the laser: one sheet per height level, "
                                "numbered, with registration holes so the layers glue up in "
                                "order"))
+        # ---- game board
+        self.a_game_board = A(tr("Game Board…"),
+                              lambda checked=False: self.game_board_dialog(), None,
+                              "game_board", False,
+                              tr("A chess, draughts or backgammon board for the laser: the "
+                                 "outline to cut, the dark squares and the points to engrave, "
+                                 "the coordinates in the border and the pieces to cut from the "
+                                 "same sheet"))
         # ---- clock face
         self.a_clock_face = A(tr("Clock Face…"),
                               lambda checked=False: self.clock_face_dialog(), None,
@@ -5242,7 +5302,7 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
         self.fill(m, (self.a_sheet_plaat, self.a_sheet_nest, None,
                       self.a_fit_test, self.a_jigsaw, self.a_fold_box, self.a_topo_map,
                       self.a_name_list,
-                      self.a_clock_face,
+                      self.a_clock_face, self.a_game_board,
                       self.a_material_test, None,
                       self.a_holding_tabs, self.a_flatpack, self.a_split_tiles, self.a_stencil,
                       printcut, self.a_stamp, self.a_edge_lit, self.a_dogbone_corners,

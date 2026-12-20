@@ -365,7 +365,8 @@ def test_the_material_test_follows_the_clock_face_in_the_laser_menu(win):
     assert labels.index("Topographic Map") == labels.index("Folding Box or Card") + 1
     assert labels.index("Names from a List") == labels.index("Topographic Map") + 1
     assert labels.index("Clock Face") == labels.index("Names from a List") + 1
-    assert labels.index("Material Test") == labels.index("Clock Face") + 1
+    # the game board stands between the clock face and the test
+    assert labels.index("Material Test") == labels.index("Clock Face") + 2
 
 
 if __name__ == "__main__":
