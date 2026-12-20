@@ -3757,8 +3757,10 @@ class BookendPreview(QWidget):
 
     @staticmethod
     def _silhouette(man) -> np.ndarray:
-        """The outline of a manifold from the side: its hull, on the YZ plane, in order."""
-        pts = np.asarray(man.hull().to_mesh().vert_properties, dtype=float)[:, 1:3]
+        """The outline of a manifold from the side: its hull, on the YZ plane, in order -
+        the depth (z, towards the books) across and the height (y) up, so the upright stands
+        up in the preview instead of lying on its side."""
+        pts = np.asarray(man.hull().to_mesh().vert_properties, dtype=float)[:, [2, 1]]
         if len(pts) < 3:
             return np.zeros((0, 2), dtype=float)
         centre = pts.mean(axis=0)

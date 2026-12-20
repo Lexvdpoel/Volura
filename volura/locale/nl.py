@@ -7852,7 +7852,7 @@ TRANSLATIONS = {
     'The width of a plain upright': 'De breedte van een eenvoudige staander',
     'The height of the upright': 'De hoogte van de staander',
     'The thickness of the sheet': 'De dikte van het blad',
-    'Sheet thickness': 'Bladdikte',
+    'Sheet thickness': 'Plaatdikte',
     'How deep the foot is; 0 takes four fifths of the height': 'Hoe diep de voet is; 0 neemt vier vijfde van de hoogte',
     'Foot depth': 'Diepte van de voet',
     'Brace': 'Schoor',

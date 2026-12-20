@@ -49,6 +49,8 @@ FIT_DEFAULT = 0.1
 GROW = 3.0
 #: mm, the bar along the bottom of an "art" upright that holds every letter
 BAR_H = 25.0
+#: mm, the wood a slot of the brace keeps under the top of the bar of an artwork
+BAR_EDGE = 2.0
 #: the foot is this deep by default, a part of the height of the upright, and never
 #: outside the range below: a shallow foot does not hold and a deep one eats the sheet
 FOOT_PART = 0.8
@@ -413,6 +415,13 @@ def _brace_matrix(w, t, z_back) -> np.ndarray:
                      [0.0, 0.0, 0.0, 1.0]], dtype=float)
 
 
+def _bar_brace_height(fit) -> float:
+    """The height of upright the brace of an artwork is made for: so that its slot in the
+    upright ends `BAR_EDGE` under the top of the bar the artwork stands on."""
+    top = BAR_H - BAR_EDGE - 0.5 * float(fit)          # the highest the slot may reach
+    return top / (0.5 * (1.0 + BRACE_TAB_FRAC)) / BRACE_PART
+
+
 def pair(kind="plain", w=120.0, h=160.0, t=T_DEFAULT, loops=None, foot_d=None,
          brace=True, fit=FIT_DEFAULT, mirror=True) -> dict:
     """A pair of bookends that face each other: the parts to cut and one bookend in 3D.
@@ -438,10 +447,13 @@ def pair(kind="plain", w=120.0, h=160.0, t=T_DEFAULT, loops=None, foot_d=None,
     depth = _foot_depth(h, foot_d)
     up = upright(kind=kind, w=w, h=h, loops=loops, t=t, radius=RADIUS)
     width = float(_bbox(up)[1][0])
-    plan = _brace_plan(width, h, depth, t, fit)
+    # the brace of an artwork stays within the bar along its bottom: the middle of a word
+    # is often a gap between two letters, and a slot there breaks out into the air
+    brace_h = h if kind == "plain" else min(h, _bar_brace_height(fit))
+    plan = _brace_plan(width, brace_h, depth, t, fit)
     holes = [] if not brace else [plan["upright_slot"]]
     slots = foot(width, depth, t, fit=fit, brace=bool(brace))
-    br = [] if not brace else brace_part(width, h, depth, t, fit)
+    br = [] if not brace else brace_part(width, brace_h, depth, t, fit)
     plain = kind == "plain"
     parts = []
     for i in range(2):
@@ -467,7 +479,7 @@ def pair(kind="plain", w=120.0, h=160.0, t=T_DEFAULT, loops=None, foot_d=None,
     size = (float(hi[0] - lo[0]), float(hi[1] - lo[1]))
     assembled = [_panel(parts[0]["name"], parts[0]["cut"][0], _upright_matrix(t, plan["z_back"]),
                         t, holes),
-                 _panel(parts[1]["name"], slots[0], _foot_matrix(t), t, slots[1:])]
+                 _panel(parts[2]["name"], slots[0], _foot_matrix(t), t, slots[1:])]
     if br:
         assembled.append(_panel(parts[4]["name"], br[0],
                                 _brace_matrix(width, t, plan["z_back"]), t))

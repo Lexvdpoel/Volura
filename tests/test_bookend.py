@@ -417,3 +417,30 @@ def test_the_dialog_starts_at_the_last_values_and_remembers_the_new_ones(win, mo
     assert dlg.text.text() == "Hi", "the text comes back on the next dialog"
     assert dlg.thickness.value() == pytest.approx(9.0)
     assert not dlg.brace.isChecked()
+
+def test_the_brace_slot_of_a_word_lies_in_the_bar_with_wood_round_it():
+    """The middle of a word is often the gap between two letters: the slot of the brace
+    broke out into the air there. It stays in the bar now, with wood all round it."""
+    import manifold3d as mf
+    # two letters far apart: the middle of the width is the gap between them
+    art = [np.array([[0.0, 0.0], [30.0, 0.0], [30.0, 80.0], [0.0, 80.0]]),
+           np.array([[90.0, 0.0], [120.0, 0.0], [120.0, 80.0], [90.0, 80.0]])]
+    made = bookend.pair("art", loops=art, h=120.0, brace=True)
+    up = made["parts"][0]["cut"]
+    outer = max(up, key=lambda q: np.ptp(np.asarray(q)[:, 0]) * np.ptp(np.asarray(q)[:, 1]))
+    solid = mf.CrossSection([np.ascontiguousarray(outer)])
+    slots = [q for q in up if q is not outer]
+    assert slots, "the brace has its slot in the upright"
+    for q in slots:
+        hole = mf.CrossSection([np.ascontiguousarray(q)])
+        ring = hole.offset(1.5, mf.JoinType.Miter) - hole
+        assert (ring ^ solid).area() == pytest.approx(ring.area(), rel=1e-3), \
+            "the slot of the brace breaks out of the upright"
+        assert np.asarray(q)[:, 1].max() <= bookend.BAR_H - bookend.BAR_EDGE + 1e-6
+
+
+def test_the_parts_in_3d_carry_their_own_names():
+    made = bookend.pair("plain")
+    names = [p.name for p in made["assembled"]]
+    assert names[0] == made["parts"][0]["name"]
+    assert names[1] == made["parts"][2]["name"], "the foot is named after the foot"
