@@ -3,6 +3,29 @@
 What changed in each version of Volura. Downloads are on the
 [releases page](https://github.com/Lexvdpoel/Volura/releases).
 
+## 0.2.109 — 2026-12-20
+
+### New
+- **Hinged lids.** *Laser and Mill > Box with Finger Joints…* has a fourth lid: a lid that
+  swings open on a pin hinge between the side walls - ears on the walls, cheeks under the lid
+  and a piece of filament, a nail or a dowel as the pin - cut from the same sheet, without
+  hardware.
+- **Interlocking slices.** *Laser and Mill > Interlocking Slices…* turns the 3D model into two
+  sets of slotted slices that slide into each other (a sliceform), numbered, cut from flat
+  sheet.
+- **Polygon boxes.** *Laser and Mill > Polygon Box…* draws a box of five to twelve sides whose
+  walls are one strip that bends on a living hinge at every corner, with tabs into slots in
+  the bottom plate and a lid with a centring lip.
+- **Mazes.** *Laser and Mill > Maze…* draws a rectangular or a round maze of the size and the
+  number of cells you choose, with the walls to cut (the maze comes out in one piece) or to
+  engrave, and the way out on a layer of its own.
+- **Layered signs.** *Laser and Mill > Layered Sign…* turns a line of text or a selected shape
+  into two to five stacked plates - the letters, halos a step bigger each and a backing - with
+  alignment holes so they glue up in register.
+- **Christmas ornaments.** *Laser and Mill > Christmas Ornament…* draws stars, baubles,
+  snowflakes, trees, bells and hearts with a hole for the ribbon, a name or a year engraved
+  and an optional pattern of cut-outs, one per name on a sheet.
+
 ## 0.2.108 — 2026-12-20
 
 ### New
