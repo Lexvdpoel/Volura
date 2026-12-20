@@ -67,12 +67,24 @@ def tabs(outline):
 
 
 def on_neutral(N_, D_, t_, s):
-    """The point of the neutral line of the walls at arc length `s` along the strip."""
+    """The point of the neutral line of the bent wall at arc length `s` along the strip,
+    for a point in the flat part of a panel.
+
+    The wall is built independently of the module here: every corner is an arc of the
+    flex zone's length through the exterior angle, tangent to both sides, so the flat part
+    of side k starts `R * tan(pi / N)` after corner k.
+    """
     pts = polygon_box.polygon_points(N_, polygon_box.neutral_radius(N_, D_, t_))
-    side = polygon_box.wall_side(N_, D_, t_)
-    k = int(s // side)
+    side = float(np.hypot(*(pts[1] - pts[0])))
+    bend = max(3.0 * t_, 6.0)
+    cut = bend / (2.0 * math.pi / N_) * math.tan(math.pi / N_)
+    flat = side - 2.0 * cut
+    pitch = flat + bend
+    k = int(s // pitch)
+    u = s - k * pitch
+    assert u <= flat + 1e-9, "the point is in a bend"
     a, b = pts[k % N_], pts[(k + 1) % N_]
-    return a + (b - a) * ((s - k * side) / side)
+    return a + (b - a) * ((cut + u) / side)
 
 
 # ------------------------------------------------------------------ the strip
@@ -88,17 +100,17 @@ def test_the_strip_is_one_closed_loop_with_a_tab_and_a_hinge_per_side():
 
 def test_the_strip_is_as_long_as_its_panels_and_its_glue_overlap():
     made = strip()
-    side = polygon_box.wall_side(N, D, T)
-    assert made["length"] == pytest.approx(N * side + polygon_box.GLUE_OVERLAP, abs=1e-9)
+    pitch = polygon_box.panel_pitch(N, D, T)
+    assert made["length"] == pytest.approx(N * pitch + polygon_box.GLUE_OVERLAP, abs=1e-9)
     assert made["outline"][:, 0].max() == pytest.approx(made["length"], abs=1e-9)
     assert made["outline"][:, 1].max() == pytest.approx(H, abs=1e-9)
 
 
 def test_every_tab_stands_in_the_flat_part_of_its_panel():
     made = strip()
-    flat = polygon_box.wall_side(N, D, T) - polygon_box.bend_length(T)
+    flat = polygon_box.wall_side(N, D, T) - 2.0 * polygon_box.corner_cut(N, D, T)
     for k, (centre, width) in enumerate(tabs(made["outline"])):
-        assert centre == pytest.approx(k * polygon_box.wall_side(N, D, T) + 0.5 * flat,
+        assert centre == pytest.approx(k * polygon_box.panel_pitch(N, D, T) + 0.5 * flat,
                                        abs=1e-9), "the tab is not in the middle of the panel"
         assert width == pytest.approx(min(0.5 * flat, polygon_box.TAB_MAX), abs=1e-9)
         assert width < flat, "the tab runs into a hinge"
@@ -147,16 +159,15 @@ def test_the_bottom_plate_is_a_convex_N_gon_with_a_rim():
 def test_every_slot_of_the_bottom_is_inside_the_plate_and_on_a_side():
     loops = polygon_box.bottom(N, D, T, tab_w=20.0)
     outer = np.asarray(loops[0], dtype=float)
-    side = polygon_box.wall_side(N, D, T)
-    flat = side - polygon_box.bend_length(T)
+    corners = polygon_box.polygon_points(N, polygon_box.neutral_radius(N, D, T))
     for k, slot in enumerate(loops[1:]):
         pts = np.asarray(slot, dtype=float)
         assert len(pts) == 4
         for pt in pts:
             assert inside(outer, pt), f"the slot of side {k} lies outside the plate"
-        # the slot stands on the neutral line of the walls, under the middle of the flat
-        # part of the panel that leads to its corner
-        want = on_neutral(N, D, T, k * side + 0.5 * flat)
+        # the slot stands on the neutral line of the walls in the middle of its side: the
+        # bends at both ends of a side are alike, so that is where the flat part is
+        want = 0.5 * (corners[k] + corners[(k + 1) % N])
         assert np.hypot(*(pts.mean(axis=0) - want)) < 1e-6, "the slot is not on its side"
         assert float(np.hypot(*(pts[1] - pts[0]))) == pytest.approx(
             20.0 + polygon_box.TAB_CLEARANCE, abs=1e-9), "the slot is not as long as a tab"
@@ -167,7 +178,7 @@ def test_every_slot_of_the_bottom_is_inside_the_plate_and_on_a_side():
 def test_the_tabs_drop_into_the_slots():
     made = strip()
     slots = np.asarray(polygon_box.bottom(N, D, T, tab_w=made["tab_w"])[1:], dtype=float)
-    run = N * polygon_box.wall_side(N, D, T)
+    run = N * polygon_box.panel_pitch(N, D, T)
     for k, (centre, width) in enumerate(tabs(made["outline"])):
         point = on_neutral(N, D, T, centre % run)
         want = slots[k].mean(axis=0)
@@ -189,12 +200,32 @@ def test_the_lid_has_the_outline_of_the_bottom_and_a_lip_that_fits_inside():
     lip = np.asarray(lip_loops[0], dtype=float)
     inner = polygon_box.polygon_points(N, 0.5 * D)
     apothem = 0.5 * D * math.cos(math.pi / N)
-    radius = 0.5 * D - polygon_box.LIP_CLEARANCE / math.cos(math.pi / N)
-    assert np.hypot(lip[:, 0], lip[:, 1]) == pytest.approx([radius] * N, abs=1e-9)
-    assert float(np.hypot(*lip[0])) * math.cos(math.pi / N) == pytest.approx(
-        apothem - polygon_box.LIP_CLEARANCE, abs=1e-9), "the lip is not that much smaller"
+    normals = [(math.cos(a), math.sin(a)) for a in (np.arange(N) + 0.5) * 2 * math.pi / N]
+    reach = max(max(float(p[0] * nx + p[1] * ny) for p in lip) for nx, ny in normals)
+    assert reach == pytest.approx(apothem - polygon_box.LIP_CLEARANCE, abs=1e-6), \
+        "the lip is not that much smaller than the walls"
     for pt in lip:
         assert inside(inner, pt), "the lip does not fit inside the walls"
+
+
+@pytest.mark.parametrize("n, t", [(5, 3.0), (6, 3.0), (8, 1.5), (12, 6.0)])
+def test_the_lip_stays_clear_of_the_bends_in_the_corners(n, t):
+    """The wall bends round a corner on an arc, so the inside of the corner is rounded;
+    a lip with sharp corners would stick into the bend."""
+    lip = np.asarray(polygon_box.lid(n, 150.0, t)[1][0], dtype=float)
+    half = math.pi / n
+    bend = max(3.0 * t, 6.0)
+    r_in = bend / (2.0 * half) - 0.5 * t          # the inner face of the bend
+    apothem = 75.0 * math.cos(half)
+    for k in range(n):
+        a = 2.0 * half * k
+        c = (apothem - r_in) / math.cos(half)
+        centre = np.array([c * math.cos(a), c * math.sin(a)])
+        for pt in lip:
+            v = pt - centre
+            if abs(math.remainder(math.atan2(v[1], v[0]) - a, 2 * math.pi)) <= half:
+                assert np.hypot(*v) <= r_in - polygon_box.LIP_CLEARANCE + 1e-6, \
+                    f"the lip runs into the bend of corner {k}"
 
 
 def test_the_lid_can_come_without_its_lip():
@@ -225,9 +256,9 @@ def test_the_parts_are_laid_out_side_by_side_and_do_not_overlap():
     assert h == pytest.approx(float(pts[:, 1].max()), abs=1e-9)
 
 
-def test_a_box_without_a_lid_has_three_parts_fewer():
+def test_a_box_without_a_lid_is_an_open_box():
     made = polygon_box.polygon_box(N, D, H, T, lid=False)
-    assert len(made["cut"]) == 1 + (N + 1) + 1
+    assert len(made["cut"]) == 1 + (N + 1), "only the strip and the bottom plate"
 
 
 def test_a_thin_sheet_and_a_few_sides_still_bend():
