@@ -4580,6 +4580,51 @@ TRANSLATIONS = {
         'zegt dat',
     'Bed clear': 'Bed leeg',
     'Bed is not clear': 'Bed niet leeg',
+    'Bed Photo': 'Foto van het bed',
+    'Bed Corners': 'Hoeken van het bed',
+    'Load Bed Photo…': 'Foto van het bed laden…',
+    'Load Bed Photo': 'Foto van het bed laden',
+    'Set Bed Corners…': 'Hoeken van het bed aanwijzen…',
+    'Show Bed Photo': 'Foto van het bed tonen',
+    'Remove Bed Photo': 'Foto van het bed verwijderen',
+    'Click the front-left corner of the bed': 'Klik op de linkervoorhoek van het bed',
+    'Click the front-right corner of the bed': 'Klik op de rechtervoorhoek van het bed',
+    'Click the back-right corner of the bed': 'Klik op de rechterachterhoek van het bed',
+    'Click the back-left corner of the bed': 'Klik op de linkerachterhoek van het bed',
+    'Click the four corners of the bed, in order': 'Klik de vier hoeken van het bed aan, in de '
+                                                   'goede volgorde',
+    'Point out the bed in the photo: its four corners and its size':
+        'Wijs het bed aan op de foto: de vier hoeken en de maat',
+    'How wide the bed is, from left to right': 'Hoe breed het bed is, van links naar rechts',
+    'How deep the bed is, from front to back': 'Hoe diep het bed is, van voren naar achteren',
+    'All four corners are set; press OK to use the photo.':
+        'Alle vier hoeken zijn gezet; druk op OK om de foto te gebruiken.',
+    'Start over with the four corners': 'Opnieuw beginnen met de vier hoeken',
+    'Straightening the bed photo…': 'De foto van het bed rightzetten…',
+    'The bed photo is removed.': 'De foto van het bed is weggehaald.',
+    'The photo of the bed is under the worksheet.': 'De foto van het bed ligt onder het werkblad.',
+    'Load a photo of the bed first (View > Bed Photo > Load Bed Photo…).':
+        'Laad eerst een foto van het bed (Beeld > Foto van het bed > Foto van het bed laden…).',
+    'Photograph the laser bed from above and show the photo straightened under the worksheet, '
+    'to place a job on a leftover piece of material':
+        'Maak een foto van het bed van bovenaf en toon de rechte foto onder het werkblad, zodat '
+        'je een job op een reststuk materiaal kunt plaatsen',
+    'Point out the four corners of the bed in the photo, once; the next photo from the same '
+    'camera is straightened right away':
+        'Wijs een keer de vier hoeken van het bed op de foto aan; de volgende foto van dezelfde '
+        'camera wordt meteen rightgezet',
+    'Draw the photo of the bed under the grid and the paths of the worksheet':
+        'Teken de foto van het bed onder het raster en de contouren van het werkblad',
+    'Take the photo of the bed off the worksheet': 'Haal de foto van het bed van het werkblad',
+    'Four points are needed for a homography.': 'Vier punten zijn nodig voor een '
+                                                'projectieve transformatie.',
+    'Two corner points coincide.': 'Twee hoekpunten liggen op elkaar.',
+    'Three corner points lie on one line.': 'Drie hoekpunten liggen op één lijn.',
+    'The corner points do not define a transform.': 'De hoekpunten beschrijven geen '
+                                                    'transformatie.',
+    'The photo must be an (h, w, 3) uint8 RGB array.':
+        'De foto moet een RGB-afbeelding zijn met uint8-waarden (h, w, 3).',
+    'The bed size must be positive.': 'De maat van het bed moet positief zijn.',
     'Move Up': 'Omhoog',
     'Let this print wait no longer than the one before it':
         'Deze print niet langer laten wachten dan de print ervoor',

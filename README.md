@@ -1193,6 +1193,12 @@ gets for free.
   threshold, halftone or dithering - and the line interval between two rows of the raster.
   Pictures are engraved before the contours are cut, so a loose part never floats under
   the beam
+- **A photo of the laser bed**: View > Bed Photo > *Load Bed Photo…* shows a photograph of
+  the bed - taken from a fixed camera above it or with a phone - straightened once with four
+  corner points to the real bed size, under the grid and the paths of the worksheet, so a job
+  can be placed on a leftover piece of material. The four corners and the bed size are
+  remembered as fractions of the photo, so the next photo from the same camera is straightened
+  automatically; *Show Bed Photo* draws it at 60% opacity and *Remove Bed Photo* takes it off
 - **Job estimate**: how many metres of contour each layer cuts, how often the laser pierces
   and how long the whole job takes, with the rapid moves between the paths along
 - **G-code for a GRBL laser**: File > Export > *G-code for a GRBL Laser* writes the laser

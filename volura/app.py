@@ -25,7 +25,8 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QColorDialog, QComboBox,
                                QTextBrowser, QWidget,
                                QToolBar, QToolButton, QVBoxLayout)
 
-from . import (__version__, background, bag_clip, ball_joint, battery_holder, bearing_block,
+from . import (__version__, background, bag_clip, ball_joint, battery_holder, bed_photo,
+               bearing_block,
                bin_rack, bit_holder, boxgen, bracket, braille,
                cable_chain, cable_clip, cable_comb, cable_gland, cable_winder, calibrations, cam,
                card_holder, cabinet,
@@ -42,7 +43,8 @@ from . import (__version__, background, bag_clip, ball_joint, battery_holder, be
                photo_trace, plant_label, plant_pot, pulley,
                qr,
                plates, printer_link, print_cut, print_history, print_queue, print_watch, rotary,
-               sheet3d, sheettools, slice_presets, stamp, stencil, svg, tiling, topo_map,
+               sheet3d, sheet_image, sheettools, slice_presets, stamp, stencil, svg, tiling,
+               topo_map,
                spacemouse, spool_adapter, spools, spring, standoff, storage_bin, text3d, theme, threads, tie_mount,
                tool_insert,
                vector_export, vector_import, wall_hook, workers, workspaces, wrap_text)
@@ -56,6 +58,7 @@ from .icons import icon
 from .model import ROOT, LOCKED_MSG, Document
 from .app_dialogs import (FILAMENT_MATERIALS, FavouritesDialog, ModelInfoDialog, PageDialog,
                           PreferencesDialog, PRINTERS, ShortcutsPanel, SimplifyDialog)
+from .bed_photo_dialog import BedCornersDialog
 from .panels import (ColorsPanel, EntityInfoPanel, LayerParamsDialog, LayersPanel, MaterialsPanel,
                      OutlinerPanel, PrintCheckPanel, SectionPanel, note, swatch)
 from .part_dialogs import (BrailleLabelDialog, CableClipDialog, HingeDialog, KnobDialog,
@@ -2296,6 +2299,18 @@ class Settings:
             except (TypeError, ValueError):
                 value = default
             setattr(self, key, max(lo, min(hi, value)))
+        # View > Bed Photo: the corners of the bed in the photo of the laser bed, as
+        # fractions of the photo - so a photo of another resolution from the same fixed
+        # camera still fits - the bed size they straighten it to, and whether the photo
+        # is shown under the worksheet (volura/bed_photo.py)
+        self.bed_photo_corners = str(self.q.value("bed_photo_corners", "") or "")
+        for key, default in (("bed_photo_w", 400.0), ("bed_photo_h", 300.0)):
+            try:
+                value = float(self.q.value(key, default))
+            except (TypeError, ValueError):
+                value = default
+            setattr(self, key, max(50.0, min(2000.0, value)))
+        self.bed_photo_show = self._bool("bed_photo_show", False)
         self.filament_clip_filament = str(
             self.q.value("filament_clip_filament", filament_clip.FILAMENTS[0]))
         if self.filament_clip_filament not in filament_clip.FILAMENTS:
@@ -3067,6 +3082,8 @@ class Settings:
         for key in ("photo_trace_paper", "photo_trace_auto", "photo_trace_level",
                     "photo_trace_clearance", "photo_trace_simplify", "photo_trace_min_area"):
             self.q.setValue(key, getattr(self, key))
+        for key in ("bed_photo_corners", "bed_photo_w", "bed_photo_h", "bed_photo_show"):
+            self.q.setValue(key, getattr(self, key))
         for key in ("filament_clip_flange", "filament_clip_filament", "filament_clip_count",
                     "filament_clip_thickness"):
             self.q.setValue(key, getattr(self, key))
@@ -3317,6 +3334,7 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
         self._printer_status = None   # what the printers on the network are doing
         self._bed_mesh = None         # how flat the bed of a Klipper printer is
         self._print_queue = None      # the prints that wait for a free printer
+        self._bed_photo_src = None    # the photo of the laser bed as loaded, an (h, w, 3) array
         self.tool_actions = {}
         self.sheet_tool_actions = {}
         self.resize(1400, 900)
@@ -4322,6 +4340,25 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                                      "another one"))
         self.a_sheet_layers = A(tr("&Worksheet Layers"), self.open_layers_panel, None, None, False,
                                 tr("Open the Layers panel: color, operation and settings per layer"))
+        # ---- the photo of the laser bed under the worksheet (volura/bed_photo.py)
+        self.a_bed_photo_load = A(tr("Load Bed Photo…"), lambda checked=False: self.load_bed_photo(),
+                                  None, None, False,
+                                  tr("Photograph the laser bed from above and show the photo "
+                                     "straightened under the worksheet, to place a job on a "
+                                     "leftover piece of material"))
+        self.a_bed_photo_corners = A(tr("Set Bed Corners…"),
+                                     lambda checked=False: self.bed_corners_dialog(), None, None,
+                                     False,
+                                     tr("Point out the four corners of the bed in the photo, "
+                                        "once; the next photo from the same camera is "
+                                        "straightened right away"))
+        self.a_bed_photo_show = A(tr("Show Bed Photo"), self.toggle_bed_photo, None, None,
+                                  checkable=True,
+                                  tip=tr("Draw the photo of the bed under the grid and the paths "
+                                         "of the worksheet"))
+        self.a_bed_photo_show.setChecked(self.settings.bed_photo_show)
+        self.a_bed_photo_remove = A(tr("Remove Bed Photo"), self.remove_bed_photo, None, None,
+                                    False, tr("Take the photo of the bed off the worksheet"))
         # ---- sheet size and automatic nesting
         self.a_sheet_plaat = A(tr("&Sheet…"), lambda checked=False: self.open_sheet_settings(), None,
                                "sheet", False,
@@ -4966,11 +5003,13 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                           self.a_wireframe, self.a_hidden_lines, self.a_shaded,
                           self.a_monochrome))
         comp_edit = sub(tr("Co&mponent Edit"), m, (self.a_hide_rest,))
+        bed_photo = sub(tr("Bed Photo"), m, (self.a_bed_photo_load, self.a_bed_photo_corners,
+                                             self.a_bed_photo_show, self.a_bed_photo_remove))
         self.fill(m, (self.a_toolbars, self.a_sheet, None)
                   + only("3d", self.a_hidden_geometry, self.a_axes, self.a_guides, self.a_grid,
                          self.a_view_cube, self.a_section,
                          None, edge_style, face_style, comp_edit)
-                  + only("2d", self.a_sheet_grid, self.a_sheet_layers))
+                  + only("2d", self.a_sheet_grid, self.a_sheet_layers, None, bed_photo))
 
         # ---- Camera
         m = mb.addMenu(tr("&Camera"))
@@ -6403,6 +6442,74 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
         added = self.add_traced_tools_to_sheet(options["loops"], name=name)
         self.setFocus()
         return added
+
+    def load_bed_photo(self, path=None):
+        """View > Bed Photo > Load Bed Photo…: a photo of the laser bed under the worksheet.
+
+        The photo is read with QImage and turned into RGB pixels; with corners
+        remembered the photo is straightened to the bed size at once, without the
+        corners dialog, because the same fixed camera takes the next photo from the
+        same place. The image stays in memory on the window: it is no part of the
+        document and is not saved with the file."""
+        if path is None:
+            path, _ = QFileDialog.getOpenFileName(
+                self, tr("Load Bed Photo"), self.last_dir(),
+                tr("Pictures") + " (*.png *.jpg *.jpeg *.bmp)")
+            if not path:
+                return None
+        try:
+            img = sheet_image.image_rgb(path)
+        except ValueError as e:
+            QMessageBox.critical(self, tr("Import Failed"), str(e))
+            return None
+        self._bed_photo_src = img
+        corners = bed_photo.parse_corners(self.settings.bed_photo_corners)
+        if corners is not None:
+            pts = corners * np.array([img.shape[1], img.shape[0]])
+            if (bed_photo.corners_ok(pts, img.shape[1], img.shape[0])
+                    and self.apply_bed_photo(pts, self.settings.bed_photo_w,
+                                             self.settings.bed_photo_h) is not None):
+                self.a_bed_photo_show.setChecked(True)
+                self.toggle_bed_photo(True)
+                self.hint.setText(tr("The photo of the bed is under the worksheet."))
+                self.setFocus()
+                return True
+        self.bed_corners_dialog()
+        return self.sheet_view.bed_photo is not None
+
+    def bed_corners_dialog(self):
+        """View > Bed Photo > Set Bed Corners…: where the bed is in the loaded photo.
+
+        The four corners are clicked in order and remembered as fractions of the
+        photo, with the bed size, so the next photo from the same camera is
+        straightened without this dialog."""
+        if self._bed_photo_src is None:
+            self.hint.setText(tr("Load a photo of the bed first (View > Bed Photo > Load Bed "
+                                 "Photo…)."))
+            self.setFocus()
+            return None
+        img = self._bed_photo_src
+        ph, pw = img.shape[:2]
+        corners = bed_photo.parse_corners(self.settings.bed_photo_corners)
+        if corners is not None:
+            corners = corners * np.array([pw, ph])
+        # with corners remembered the bed size that goes with them is the default,
+        # else the dialog falls back to the sheet size of the worksheet, then 400 × 300
+        dlg = BedCornersDialog(self, img, corners=corners,
+                               bed_w=self.settings.bed_photo_w if corners is not None else None,
+                               bed_h=self.settings.bed_photo_h if corners is not None else None)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        pts, bed_w, bed_h = dlg.values()
+        self.remember_bed_corners(pts, bed_w, bed_h)
+        made = self.apply_bed_photo(pts, bed_w, bed_h)
+        if made is not None:
+            self.a_bed_photo_show.setChecked(True)
+            self.toggle_bed_photo(True)
+            self.hint.setText(tr("The photo of the bed is under the worksheet."))
+        self.setFocus()
+        return made
 
     def copy_to_sheet(self, options=None):
         """Edit > Copy to 2D Worksheet: the same choices as the 2D export."""

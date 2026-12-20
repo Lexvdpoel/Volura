@@ -18,6 +18,7 @@ reads every format a user can drop on the window without another package in the 
 from __future__ import annotations
 
 import base64
+import os
 
 import numpy as np
 from PySide6.QtCore import QBuffer, QIODevice
@@ -80,6 +81,34 @@ def fit(gray):
     if cols >= rows:
         return resample(gray, float(cols), cols / float(MAX_SIDE))
     return resample(gray.T, float(rows), rows / float(MAX_SIDE)).T
+
+
+def image_rgb(path) -> np.ndarray:
+    """A picture on disk as an (h, w, 3) uint8 RGB array.
+
+    QImage reads the file - PNG, JPEG, BMP and the rest - and the pixels go to
+    numpy from there; a photo with transparency is laid over its own colour,
+    because a photo of the bed has no pixels that must stay transparent."""
+    image = QImage(str(path))
+    if image.isNull():
+        raise ValueError(tr("{file} is not a picture Volura can read.").format(
+            file=os.path.basename(str(path))))
+    image = image.convertToFormat(QImage.Format_RGB888)
+    height, line = image.height(), image.bytesPerLine()
+    data = np.frombuffer(image.constBits(), dtype=np.uint8,
+                         count=line * height).reshape(height, line)
+    return np.ascontiguousarray(data[:, :image.width() * 3].reshape(height, image.width(), 3))
+
+
+def qimage_of(rgb) -> QImage:
+    """An (h, w, 3) uint8 RGB array as a QImage, to paint on the worksheet."""
+    data = np.ascontiguousarray(np.asarray(rgb, dtype=np.uint8))
+    rows, cols = data.shape[:2]
+    line = cols * 4                    # QImage wants every row on four bytes
+    padded = np.empty((rows, line), dtype=np.uint8)
+    padded[:, :cols * 3] = data.reshape(rows, cols * 3)
+    padded[:, cols * 3:] = 255         # the fourth byte is the alpha
+    return QImage(padded, cols, rows, line, QImage.Format_RGBA8888).copy()
 
 
 def picture_image(text) -> QImage:

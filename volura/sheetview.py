@@ -38,6 +38,7 @@ HOVER_COLOR = "#f08a24"      # the path under the cursor
 AXIS_X = "#d23b3b"
 AXIS_Y = "#3fa34d"
 OUTSIDE_COLOR = "#e02020"     # paths outside the sheet or in the margin: red outline
+BED_PHOTO_OPACITY = 0.6       # the photo of the bed under the drawing: 60% opaque
 LINK_BADGE = 14.0            # px: the chain that marks an outline linked to a part
 LINK_BADGE_GAP = 4.0         # px: between that badge and the corner of the outline
 PICTURE_CACHE = 20           # how many decoded pictures the worksheet keeps for a repaint
@@ -96,6 +97,9 @@ class SheetView(QWidget):
         self._placed_origin = False
         self._outside_ids: set = set()     # ids of paths outside the sheet or in the margin
         self._pictures: dict = {}          # decoded pictures, by hash of their PNG
+        self.bed_photo = None              # the straightened photo of the bed, as a QImage
+        self.bed_photo_size = (0.0, 0.0)   # the bed size in mm that photo covers
+        self.bed_photo_shown = False       # View > Bed Photo > Show Bed Photo
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.StrongFocus)
         self.setAccessibleName(tr("2D worksheet"))
@@ -114,6 +118,24 @@ class SheetView(QWidget):
     def set_grid_snap(self, on: bool):
         """Snap to grid: pull the cursor to grid crossings or not."""
         self.snap_to_grid = bool(on)
+        self.update()
+
+    def set_bed_photo(self, image, bed_w, bed_h):
+        """The straightened photo of the bed under the drawing, from (0, 0) to
+        (bed_w, bed_h) mm; it is kept here and never goes into the document."""
+        self.bed_photo = image
+        self.bed_photo_size = (float(bed_w), float(bed_h))
+        self.update()
+
+    def clear_bed_photo(self):
+        """Take the photo of the bed off the worksheet."""
+        self.bed_photo = None
+        self.bed_photo_size = (0.0, 0.0)
+        self.update()
+
+    def set_bed_photo_shown(self, on: bool):
+        """View > Bed Photo > Show Bed Photo: draw the photo or not."""
+        self.bed_photo_shown = bool(on)
         self.update()
 
     def _follow_cut_layer(self):
@@ -836,6 +858,7 @@ class SheetView(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         self._draw_background(p)
+        self._draw_bed_photo(p)
         self._draw_grid(p)
         self._draw_sheet_rect(p)
         self._draw_margin(p)
@@ -851,6 +874,22 @@ class SheetView(QWidget):
     def _width(self, width):
         """A pen width times the line width of the preferences (Window > Preferences > Display)."""
         return width * getattr(self.settings, "line_scale", 1.0)
+
+    def _draw_bed_photo(self, p):
+        """The photo of the bed under the grid and the paths, at 60% opacity, only when
+        "Show Bed Photo" is on. Row 0 of the photo is the back of the bed, so the top of
+        the screen rectangle is Y = bed_h and the photo lies with Y up, like the drawing."""
+        if self.bed_photo is None or not self.bed_photo_shown:
+            return
+        bed_w, bed_h = self.bed_photo_size
+        if bed_w <= 0 or bed_h <= 0 or self.bed_photo.isNull():
+            return
+        a = self.to_screen((0.0, bed_h))
+        b = self.to_screen((bed_w, 0.0))
+        p.save()
+        p.setOpacity(BED_PHOTO_OPACITY)
+        p.drawImage(QRectF(a, b).normalized(), self.bed_photo)
+        p.restore()
 
     def _draw_grid(self, p):
         step = grid_step(self.scale)

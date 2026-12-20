@@ -23,9 +23,9 @@ from PySide6.QtGui import (QBrush, QColor, QPainter, QPainterPath, QPageLayout, 
                            QPdfWriter, QPen, QPolygonF)
 from PySide6.QtWidgets import QDialog
 
-from . import (background, boxgen, cam, cabinet, clock_face, collisions, dxf, errors, flatpack,
-               fonts, gcode, gcode_mill, gears, inlay, jigsaw, linking, material_test, name_list,
-               nesting, ops, pen_plot, photo_trace, print_cut, rotary, sheet3d,
+from . import (background, bed_photo, boxgen, cam, cabinet, clock_face, collisions, dxf, errors,
+               flatpack, fonts, gcode, gcode_mill, gears, inlay, jigsaw, linking, material_test,
+               name_list, nesting, ops, pen_plot, photo_trace, print_cut, rotary, sheet3d,
                sheet_image, sheettools, speaker_bandpass, speaker_bandpass_cab,
                speaker_box, speaker_dialogs, speaker_horn, speaker_hornload,
                speaker_schematic, speaker_top, stamp, stencil, svg, tiling, topo_map,
@@ -288,6 +288,70 @@ class SheetMixin:
             options = dlg.options()
         self.sheet_view.auto_arrange(options)
         self.setFocus()
+
+    # ------------------------------------------------------------ bed photo
+    #: pixels per millimetre of the straightened photo of the bed
+    BED_PHOTO_PPM = 2.0
+
+    #: photo pixels above which the straightening runs in the background, so the
+    #: window does not freeze on a photo from a modern phone
+    BED_PHOTO_BIG_PIXELS = 1_000_000
+
+    def straighten_bed_photo(self, img, corners, bed_w, bed_h):
+        """The photo of the bed straightened to the bed size in millimetres; a big
+        photo runs through the background runner. None when it failed."""
+        if img.shape[0] * img.shape[1] > self.BED_PHOTO_BIG_PIXELS:
+            text = tr("Straightening the bed photo…")
+
+            def work(report):
+                report(None, text)
+                return bed_photo.straighten(img, corners, bed_w, bed_h, self.BED_PHOTO_PPM)
+            job = background.run(self, work, text=text, wait=True)
+            if job.error is not None:
+                self.hint.setText(str(job.error))
+                return None
+            return job.result
+        try:
+            return bed_photo.straighten(img, corners, bed_w, bed_h, self.BED_PHOTO_PPM)
+        except ValueError as e:
+            self.hint.setText(str(e))
+            return None
+
+    def show_bed_photo(self, img, bed_w, bed_h):
+        """The straightened photo under the grid and the paths of the worksheet."""
+        self.sheet_view.set_bed_photo(sheet_image.qimage_of(img), bed_w, bed_h)
+
+    def apply_bed_photo(self, corners, bed_w, bed_h):
+        """Straighten the loaded photo with these corners and show it under the drawing."""
+        if self._bed_photo_src is None:
+            return None
+        img = self.straighten_bed_photo(self._bed_photo_src, corners, bed_w, bed_h)
+        if img is None:
+            return None
+        self.show_bed_photo(img, bed_w, bed_h)
+        return img
+
+    def remember_bed_corners(self, corners, bed_w, bed_h):
+        """The corners as fractions of the photo - so a photo of another resolution
+        from the same fixed camera still fits - and the bed size in the settings."""
+        ph, pw = self._bed_photo_src.shape[:2]
+        self.settings.bed_photo_corners = bed_photo.format_corners(
+            np.asarray(corners, dtype=float) / [pw, ph])
+        self.settings.bed_photo_w = float(bed_w)
+        self.settings.bed_photo_h = float(bed_h)
+        self.settings.save()
+
+    def toggle_bed_photo(self, checked):
+        """View > Bed Photo > Show Bed Photo: the photo under the drawing or not."""
+        self.settings.bed_photo_show = bool(checked)
+        self.settings.save()
+        self.sheet_view.set_bed_photo_shown(bool(checked))
+
+    def remove_bed_photo(self):
+        """View > Bed Photo > Remove Bed Photo: the photo off the worksheet."""
+        self._bed_photo_src = None
+        self.sheet_view.clear_bed_photo()
+        self.hint.setText(tr("The bed photo is removed."))
 
     # ------------------------------------------------------------ box with finger joints
     def box_joint_dialog(self):
