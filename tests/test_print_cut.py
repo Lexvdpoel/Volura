@@ -34,6 +34,12 @@ from volura.vector2d import Drawing, default_layers, next_src  # noqa: E402
 _app = QApplication.instance() or QApplication(sys.argv[:1])
 
 
+def dots(text):
+    """A line of numbers with decimal points, whatever the locale writes (100,0 in Dutch)."""
+    import re
+    return re.sub(r"(\d),(\d)", r"\1.\2", text)
+
+
 def square(x=0.0, y=0.0, w=40.0, h=20.0):
     """A closed rectangle as points, counter clockwise."""
     return np.array([[x, y], [x + w, y], [x + w, y + h], [x, y + h]], dtype=float)
@@ -346,13 +352,14 @@ def test_aligning_without_marks_or_selection_says_so(win, monkeypatch):
 def test_the_align_dialog_shows_the_result_and_the_warnings(win):
     design = print_cut.marks((0.0, 0.0, 40.0, 20.0))
     dlg = AlignMarksDialog(win, design)
-    assert dlg.result.text() == "Scale 100.0 % x 100.0 %, turned 0.0°"
+    # the numbers follow the locale, like the spin boxes: 100,0 in Dutch
+    assert dots(dlg.result.text()) == "Scale 100.0 % x 100.0 %, turned 0.0°"
     assert dlg.warn.text() == ""
     assert dlg.ok.isEnabled()
     for (x, y), (cx, cy) in zip(dlg.spins, design):
         x.setValue(cx * 1.03)
         y.setValue(cy * 1.03)
-    assert dlg.result.text() == "Scale 103.0 % x 103.0 %, turned 0.0°"
+    assert dots(dlg.result.text()) == "Scale 103.0 % x 103.0 %, turned 0.0°"
     assert dlg.warn.text().startswith("The print is 3.0 % larger than the drawing:")
     assert dlg.ok.isEnabled(), "a strange sheet is still worth aligning to"
 
@@ -483,6 +490,28 @@ def test_the_pdf_is_written_on_the_chosen_page(win, tmp_path, page, want):
     box = mediabox(out)
     assert box[2] == pytest.approx(want[0], abs=0.6)
     assert box[3] == pytest.approx(want[1], abs=0.6)
+
+
+def test_the_hole_of_a_ring_stays_paper_in_the_pdf(win, tmp_path):
+    QPdfDocument = pytest.importorskip("PySide6.QtPdf").QPdfDocument
+    from PySide6.QtCore import QSize
+    sheet = win.doc.sheet
+    src = next_src(sheet.paths)
+    outer = square(0.0, 0.0, 40.0, 40.0)
+    inner = square(10.0, 10.0, 20.0, 20.0)[::-1]
+    for pts in (outer, inner):
+        sheet.add_path(pts, closed=True, layer=sheet.default_layer("cut"), filled=True, src=src)
+    out = str(tmp_path / "ring.pdf")
+    win.write_print_cut_pdf(out, print_cut.FIT_PAGE)
+    doc = QPdfDocument()
+    doc.load(out)
+    img = doc.render(0, QSize(300, 300))
+    middle = img.pixelColor(150, 150)
+    band = img.pixelColor(150, int(300 * (print_cut.FIT_MARGIN + 5.0)
+                                    / (40.0 + 2 * print_cut.FIT_MARGIN)))
+    paper = lambda c: c.alpha() < 50 or c.lightness() > 200   # noqa: E731
+    assert paper(middle), "the hole of the ring is printed over"
+    assert not paper(band), "the ring itself is printed"
 
 
 def test_the_fit_page_is_the_drawing_with_ten_mm_around_it(win, tmp_path):

@@ -2948,9 +2948,9 @@ class AlignMarksDialog(QDialog):
         turn = 0.0 if abs(turn) < 0.05 else turn     # no "-0.0°" on a straight sheet
         self.result.setText(
             tr("Scale {x} % x {y} %, turned {r}°")
-            .format(x=f"{info['scale_x'] * 100.0:.1f}",
-                    y=f"{info['scale_y'] * 100.0:.1f}",
-                    r=f"{turn:.1f}"))
+            .format(x=QLocale().toString(info['scale_x'] * 100.0, "f", 1),
+                    y=QLocale().toString(info['scale_y'] * 100.0, "f", 1),
+                    r=QLocale().toString(turn, "f", 1)))
         self.warn.setText(" ".join(print_cut.warnings(info)))
 
 

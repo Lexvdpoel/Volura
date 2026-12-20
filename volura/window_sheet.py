@@ -19,8 +19,8 @@ from dataclasses import replace
 import manifold3d as mf
 import numpy as np
 from PySide6.QtCore import QMarginsF, QPointF, QSizeF, Qt
-from PySide6.QtGui import (QBrush, QColor, QPainter, QPageLayout, QPageSize, QPdfWriter,
-                           QPen, QPolygonF)
+from PySide6.QtGui import (QBrush, QColor, QPainter, QPainterPath, QPageLayout, QPageSize,
+                           QPdfWriter, QPen, QPolygonF)
 from PySide6.QtWidgets import QDialog
 
 from . import (background, boxgen, cam, cabinet, clock_face, collisions, dxf, errors, flatpack,
@@ -2135,19 +2135,28 @@ class SheetMixin:
             lo_x, lo_y = bounds[0], bounds[1]
             left = 0.5 * (pw - (bounds[2] - lo_x))
             bottom = 0.5 * (ph - (bounds[3] - lo_y))
+            # the loops of one shape (same layer, same source) are filled together, so
+            # the inside of an O or the hole of a ring stays paper
+            groups: dict = {}
             for p in print_cut.printable(sheet):
-                on_marks = p.layer in print_cut.marks_layer_names()
+                groups.setdefault((p.layer, int(p.src)), []).append(p)
+            for (layer, _src), group in groups.items():
                 color = QColor("#000000")
-                if not on_marks:
-                    color = QColor(sheet.layers[p.layer].color if p.layer
+                if layer not in print_cut.marks_layer_names():
+                    color = QColor(sheet.layers[layer].color if layer
                                    in sheet.layers else "#000000")
                     if not color.isValid():
                         color = QColor("#000000")
-                poly = QPolygonF([QPointF(left + float(x) - lo_x,
-                                          ph - bottom - (float(y) - lo_y))
-                                  for x, y in p.pts])
+                shape = QPainterPath()
+                shape.setFillRule(Qt.FillRule.OddEvenFill if group[0].rule == "evenodd"
+                                  else Qt.FillRule.WindingFill)
+                for q in group:
+                    shape.addPolygon(QPolygonF([QPointF(left + float(x) - lo_x,
+                                                        ph - bottom - (float(y) - lo_y))
+                                                for x, y in q.pts]))
+                    shape.closeSubpath()
                 painter.setBrush(QBrush(color))
-                painter.drawPolygon(poly)
+                painter.drawPath(shape)
         finally:
             painter.end()
         return len(print_cut.printable(sheet))
