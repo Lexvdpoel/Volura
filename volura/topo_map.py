@@ -285,7 +285,10 @@ def _place(region) -> np.ndarray | None:
     ys = np.arange(y0, y1 + 1e-9, step)
     grid = np.stack(np.meshgrid(xs, ys, indexing="ij"), axis=-1).reshape(-1, 2)
     owner = _in_material(grid, outers, holes)
-    for dx, dy in ((-1, -1), (1, -1), (1, 1), (-1, 1), (0, -1), (0, 1), (-1, 0), (1, 0)):
+    # a grid of probes over the spot, no more than 2 mm apart, so a narrow slot or gap
+    # in the material cannot slip between them
+    probes = [(dx, dy) for dx in np.linspace(-1.0, 1.0, 5) for dy in np.linspace(-1.0, 1.0, 4)]
+    for dx, dy in probes:
         keep = owner >= 0
         probe = _in_material(grid[keep] + np.array([dx, dy]) * half, outers, holes)
         sub = owner[keep]

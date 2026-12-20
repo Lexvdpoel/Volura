@@ -140,6 +140,11 @@ def _spans(loops, value) -> list:
     return [(float(a), float(b)) for a, b in spans]
 
 
+#: mm, the shortest stretch two slices must share to get a slot: less than that is a graze
+#: at the edge of the model, where a slot would only leave a thin hook of sheet
+MIN_SHARED = 6.0
+
+
 def _crossings(x_sections, y_sections, x_pos, y_pos) -> list:
     """The crossings of the two sets: `(i, j, z0, z1)` per pair of slices that meet.
 
@@ -166,6 +171,8 @@ def _crossings(x_sections, y_sections, x_pos, y_pos) -> list:
             if not shared:
                 continue
             z0, z1 = max(shared, key=lambda s: s[1] - s[0])
+            if z1 - z0 < MIN_SHARED:
+                continue                  # a graze at the edge: a slot there leaves a thin hook
             out.append((i, j, z0, z1))
     return out
 

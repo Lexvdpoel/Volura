@@ -376,3 +376,18 @@ def test_only_the_selected_parts_slices_what_is_selected(win):
 
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-q"]))
+
+def test_the_numbers_stay_on_the_material_and_off_the_slots(qapp_for_numbers):
+    from volura.photo_trace import _inside
+    made = sliceform.sliceform([mf.Manifold.sphere(40, 96)], nx=5, ny=5, t=3.0)
+    for piece in made["x"] + made["y"]:
+        for loop in piece["engrave"]:
+            for p in np.asarray(loop)[::3]:
+                hits = sum(_inside(p, q) for q in piece["cut"])
+                assert hits % 2 == 1, "a number hangs over a slot or the edge"
+
+
+@pytest.fixture()
+def qapp_for_numbers():
+    """The numbers are text, and text needs a Qt application."""
+    return QApplication.instance() or QApplication([])
