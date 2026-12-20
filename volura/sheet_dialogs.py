@@ -25,7 +25,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
 
 from . import (boxgen, cabinet, clock_face, edge_lit, flatpack, fold_box, fonts, game_board,
                inlay, jigsaw,
-               kumiko, material_test, name_list, nesting, pen_plot, print_cut, rotary, stamp,
+               kumiko, material_test, name_list, nesting, pen_plot, print_cut, rotary,
+               spiro, stamp,
                stencil, theme, tiling, topo_map, vector_export)
 from .i18n import tr, trn
 from .panels import note, swatch
@@ -3000,6 +3001,216 @@ class KumikoDialog(QDialog):
                               .format(n=n, w=f"{w:g}", h=f"{h:g}"))
         else:
             self.info.setText(tr("{w} x {h} mm").format(w=f"{w:g}", h=f"{h:g}"))
+
+
+def spiro_pattern(options) -> list:
+    """The polylines of the settings of the "Spirograph Pattern…" dialog.
+
+    The dial asks how far the pen stands from the centre of the rolling wheel as a
+    percentage of that wheel, which is what stays the same when the teeth change: here
+    it becomes the millimetres `spiro.pattern` works with.
+    """
+    o = dict(options)
+    kind = str(o.pop("kind", "hypo"))
+    r = int(o.get("r", 1) or 1)
+    o["d"] = float(o.pop("pen_pct", 0.0)) / 100.0 * r
+    return spiro.pattern(kind, **o)
+
+
+class SpiroPreview(QWidget):
+    """The spirograph pattern as it will be engraved, for the "Spirograph Pattern…" dialog.
+
+    A square box with the lines of the pattern in it, thin and dark: the pattern is
+    centred on the origin, so the box is fitted around what is there and the whole
+    rosette or the whole stack of guilloché rings stays in it.
+    """
+
+    MARGIN = 12
+    SIDE = 250
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.lines = []
+        self.setFixedSize(self.SIDE, self.SIDE)
+
+    def set_pattern(self, lines):
+        """What to draw: the closed polylines of `spiro_pattern`, or None."""
+        self.lines = [] if lines is None else list(lines)
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor("#ffffff"))
+        box = self.rect().adjusted(self.MARGIN, self.MARGIN, -self.MARGIN, -self.MARGIN)
+        p.setPen(QPen(QColor("#c8c8c8")))
+        p.drawRect(box)
+        if not self.lines or box.width() <= 0 or box.height() <= 0:
+            p.setPen(QColor("#808080"))
+            p.drawText(box, Qt.AlignCenter, tr("no lines to engrave"))
+            return
+        pts = np.vstack([np.asarray(q, dtype=float) for q in self.lines])
+        lo, hi = pts.min(axis=0), pts.max(axis=0)
+        w = max(float(hi[0] - lo[0]), 1e-6)
+        h = max(float(hi[1] - lo[1]), 1e-6)
+        scale = min(box.width() / w, box.height() / h)
+        ox = box.x() + 0.5 * (box.width() - w * scale)
+        oy = box.bottom() - 0.5 * (box.height() - h * scale)
+        pen = QPen(QColor("#303030"))
+        pen.setWidthF(0.8)
+        p.setPen(pen)
+        for q in self.lines:
+            q = np.asarray(q, dtype=float)
+            if len(q) < 2:
+                continue
+            path = QPainterPath(self._point(q[0], lo, scale, ox, oy))
+            for xy in q[1:]:
+                path.lineTo(self._point(xy, lo, scale, ox, oy))
+            path.closeSubpath()
+            p.drawPath(path)
+
+    @staticmethod
+    def _point(xy, lo, scale, ox, oy) -> QPointF:
+        return QPointF(ox + (float(xy[0]) - float(lo[0])) * scale,
+                       oy - (float(xy[1]) - float(lo[1])) * scale)
+
+
+class SpiroDialog(QDialog):
+    """The "Spirograph Pattern…" dialog: a rosette or guilloché rings to engrave.
+
+    A spirograph is a pen in a wheel that rolls inside a ring or around it: the ring and
+    the wheel have whole numbers of teeth and the pen stands a distance from the centre
+    of the wheel, so every combination of teeth and pen distance is another rosette, and
+    a few rosettes turned into each other fill the disc. Guilloché rings are the waves of
+    a banknote, each ring a little out of step with the one before it.
+
+    The dialog draws the pattern in a square preview on every change and says how many
+    lines and how many metres of line it is - or why it cannot be made, in red - and
+    remembers the last settings.
+    """
+
+    KINDS = ((tr("Inside a ring (hypotrochoid)"), "hypo"),
+             (tr("Around a wheel (epitrochoid)"), "epi"),
+             (tr("Guilloché rings"), "guilloche"))
+
+    def __init__(self, win):
+        super().__init__(win)
+        s = win.settings
+        self.setWindowTitle(tr("Spirograph Pattern"))
+        lay = QFormLayout(self)
+
+        def teeth(lo, hi, value):
+            sp = QSpinBox()
+            sp.setRange(lo, hi)
+            sp.setValue(int(value))
+            return sp
+
+        def millimetres(lo, hi, value, step=1.0):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(2)
+            sp.setSingleStep(step)
+            sp.setSuffix(" mm")
+            sp.setValue(float(value))
+            return sp
+
+        self.kind = QComboBox()
+        for label, key in self.KINDS:
+            self.kind.addItem(label, key)
+        self.kind.setCurrentIndex(max(0, self.kind.findData(str(s.spiro_kind))))
+        self.kind.setToolTip(tr("A rosette inside a ring, a rosette around a wheel, or the "
+                                "waves of a guilloché"))
+        self.R = teeth(spiro.FIXED_TEETH_MIN, spiro.FIXED_TEETH_MAX, s.spiro_fixed)
+        self.R.setToolTip(tr("The teeth of the ring the wheel rolls in or around"))
+        self.r = teeth(spiro.ROLL_TEETH_MIN, spiro.ROLL_TEETH_MAX, s.spiro_rolling)
+        self.r.setToolTip(tr("The teeth of the rolling wheel"))
+        self.pen = QDoubleSpinBox()
+        self.pen.setRange(0.0, 200.0)
+        self.pen.setDecimals(1)
+        self.pen.setSingleStep(5.0)
+        self.pen.setSuffix(" %")
+        self.pen.setValue(float(s.spiro_pen))
+        self.pen.setToolTip(tr("How far the pen stands from the centre of the wheel, as a "
+                               "part of that wheel"))
+        self.copies = teeth(1, spiro.COPIES_MAX, s.spiro_copies)
+        self.copies.setToolTip(tr("How many rosettes, every one turned a little further so "
+                                  "they lie between each other"))
+        self.waves = teeth(3, spiro.WAVES_MAX, s.spiro_waves)
+        self.waves.setToolTip(tr("The waves of one guilloché ring over a full turn"))
+        self.amplitude = millimetres(0.2, 20.0, s.spiro_amplitude, 0.5)
+        self.amplitude.setToolTip(tr("How far a ring waves in and out of its base circle"))
+        self.rings = teeth(1, spiro.RINGS_MAX, s.spiro_rings)
+        self.rings.setToolTip(tr("How many rings the guilloché has"))
+        self.spacing = millimetres(0.2, 10.0, s.spiro_spacing, 0.5)
+        self.spacing.setToolTip(tr("The space between two rings, from base circle to base "
+                                   "circle"))
+        self.phase = QDoubleSpinBox()
+        self.phase.setRange(0.0, 1.0)
+        self.phase.setDecimals(2)
+        self.phase.setSingleStep(0.05)
+        self.phase.setValue(float(s.spiro_phase))
+        self.phase.setToolTip(tr("How much of a wave the next ring is out of step with the one "
+                                 "before it"))
+        self.diameter = millimetres(spiro.DIAMETER_MIN, spiro.DIAMETER_MAX, s.spiro_diameter,
+                                    10.0)
+        self.diameter.setToolTip(tr("The diameter of the whole pattern"))
+        self.preview = SpiroPreview()
+        self.note = QLabel()
+
+        for widget in (self.kind, self.R, self.r, self.pen, self.copies, self.waves,
+                       self.amplitude, self.rings, self.spacing, self.phase, self.diameter):
+            if isinstance(widget, QComboBox):
+                widget.currentIndexChanged.connect(self.refresh)
+            else:
+                widget.valueChanged.connect(self.refresh)
+
+        lay.addRow(tr("Pattern"), self.kind)
+        lay.addRow(tr("Fixed teeth"), self.R)
+        lay.addRow(tr("Rolling teeth"), self.r)
+        lay.addRow(tr("Pen distance"), self.pen)
+        lay.addRow(tr("Copies"), self.copies)
+        lay.addRow(tr("Waves"), self.waves)
+        lay.addRow(tr("Amplitude"), self.amplitude)
+        lay.addRow(tr("Rings"), self.rings)
+        lay.addRow(tr("Ring spacing"), self.spacing)
+        lay.addRow(tr("Wave phase"), self.phase)
+        lay.addRow(tr("Diameter"), self.diameter)
+        lay.addRow(tr("Preview"), self.preview)
+        lay.addRow(self.note)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        lay.addRow(bb)
+        self.refresh()
+
+    def options(self) -> dict:
+        return {"kind": str(self.kind.currentData()), "R": int(self.R.value()),
+                "r": int(self.r.value()), "pen_pct": round(self.pen.value(), 3),
+                "copies": int(self.copies.value()), "waves": int(self.waves.value()),
+                "amplitude": round(self.amplitude.value(), 3), "rings": int(self.rings.value()),
+                "spacing": round(self.spacing.value(), 3), "phase": round(self.phase.value(), 3),
+                "diameter": round(self.diameter.value(), 3)}
+
+    def refresh(self, *_):
+        """The preview and the line under it, as the settings are now."""
+        rosette = self.kind.currentData() in ("hypo", "epi")
+        for widget in (self.R, self.r, self.pen, self.copies):
+            widget.setEnabled(rosette)
+        for widget in (self.waves, self.amplitude, self.rings, self.spacing, self.phase):
+            widget.setEnabled(not rosette)
+        o = self.options()
+        try:
+            lines = spiro_pattern(o)
+        except ValueError as e:                 # teeth that do not close: say so
+            self.preview.set_pattern(None)
+            self.note.setText(str(e))
+            self.note.setStyleSheet(f"color: {theme.color('invalid')};")
+            return
+        self.preview.set_pattern(lines)
+        metres = sum(spiro.path_length(q) for q in lines) / 1000.0
+        self.note.setText(trn("{n} line, {l} m of line", "{n} lines, {l} m of line", len(lines))
+                          .format(n=len(lines), l=QLocale().toString(metres, "f", 1)))
+        self.note.setStyleSheet("")
 
 
 class HoldingTabsDialog(QDialog):

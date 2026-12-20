@@ -1143,6 +1143,11 @@ gets for free.
 - **Names from a list**: paste a list of names - one per line - and get one tag per name on
   the worksheet (Laser and Mill > *Names from a List…*): the same outline for each, a
   rounded rectangle, an ellipse or a selected closed shape, with the name fitted inside it
+- **Spirograph pattern**: Laser and Mill > *Spirograph Pattern…* engraves a rosette from a
+  wheel rolling inside a ring or around it (hypotrochoid or epitrochoid, with the teeth of
+  both, the distance of the pen and up to twelve turned copies that lie between each
+  other) or a guilloché of wavy rings like on a banknote, scaled to a diameter of your own
+  and drawn in a square preview before it goes on the worksheet
 - **Kumiko pattern**: Laser and Mill > *Kumiko Pattern…* draws a Japanese lattice panel -
   asanoha (hemp leaf), goma (sesame) or kikko (tortoise shell) laths in a frame - with the
   openings between the laths cut out of one sheet, or only their centre lines engraved

@@ -30,7 +30,7 @@ from . import (background, bed_photo, boxgen, cam, cabinet, clock_face, collisio
                print_cut, rotary, sheet3d,
                sheet_image, sheettools, speaker_bandpass, speaker_bandpass_cab,
                speaker_box, speaker_dialogs, speaker_horn, speaker_hornload,
-               speaker_schematic, speaker_top, stamp, stencil, svg, tiling, topo_map,
+               speaker_schematic, speaker_top, spiro, stamp, stencil, svg, tiling, topo_map,
                vector_export,
                vinyl)
 from .brep import Entities
@@ -47,8 +47,9 @@ from .sheet_dialogs import (AlignMarksDialog, AutoArrangeDialog, BoxJointDialog,
                             LivingHingeDialog, MaterialTestDialog, NameListDialog,
                             PrintCutMarksDialog,
                             RoundCornersDialog, RubberStampDialog, SheetExportDialog,
-                            SheetSettingsDialog, StencilDialog, TilingDialog, TopoMapDialog,
-                            VectorExportDialog, VentPatternDialog)
+                            SheetSettingsDialog, SpiroDialog, StencilDialog, TilingDialog,
+                            TopoMapDialog,
+                            VectorExportDialog, VentPatternDialog, spiro_pattern)
 from .sheettools import joined_paths
 from .tools import format_length
 from .vector2d import (SHEET_SPACING, Drawing, LASER_OPS, MILL_OPS, OP_LABELS, VPath,
@@ -1878,6 +1879,76 @@ class SheetMixin:
             n = int(made["openings"])
             self.hint.setText(trn("{n} opening cut out of the kumiko panel",
                                   "{n} openings cut out of the kumiko panel", n).format(n=n))
+        return added
+
+    # ------------------------------------------------------------ spirograph pattern
+    def spiro_dialog(self):
+        """Laser and Mill > Spirograph Pattern…: a rosette or guilloché rings to engrave."""
+        dlg = SpiroDialog(self)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        self.settings.spiro_kind = str(options["kind"])
+        self.settings.spiro_fixed = int(options["R"])
+        self.settings.spiro_rolling = int(options["r"])
+        self.settings.spiro_pen = float(options["pen_pct"])
+        self.settings.spiro_copies = int(options["copies"])
+        self.settings.spiro_waves = int(options["waves"])
+        self.settings.spiro_amplitude = float(options["amplitude"])
+        self.settings.spiro_rings = int(options["rings"])
+        self.settings.spiro_spacing = float(options["spacing"])
+        self.settings.spiro_phase = float(options["phase"])
+        self.settings.spiro_diameter = float(options["diameter"])
+        self.settings.save()
+        made = self.make_spiro(options)
+        self.setFocus()
+        return made
+
+    def make_spiro(self, options):
+        """The pattern on the engrave layer: one undo step.
+
+        Every line of the pattern is engraved, and the pattern takes the free place to
+        the right of the drawing, one sheet gap further on, so it stands clear of what is
+        already there; on an empty worksheet it sits in the middle of the sheet in use,
+        and in its own corner when there is no sheet.
+        """
+        self.set_mode("2d")
+        sheet = self.doc.sheet
+        try:
+            lines = spiro_pattern(options)
+        except Exception as e:                      # the generator must never crash
+            return self._box_failure(e, "the spirograph pattern",
+                                     tr("The spirograph pattern failed: {error}"))
+        if not lines:
+            self.hint.setText(tr("The spirograph pattern has no lines."))
+            return None
+        layer = sheet.default_layer("engrave") or default_layer_names("engrave")[0]
+        radius = float(options["diameter"]) / 2.0
+        b = sheet.bounds()
+        if b is not None:
+            at = (float(b[2]) + max(0.0, float(sheet.sheet_gap or 0.0)) + radius,
+                  float(b[1]) + radius)
+        elif sheet.sheet_w and sheet.sheet_h:
+            at = (float(sheet.sheet_w) / 2.0, float(sheet.sheet_h) / 2.0)
+        else:
+            at = (radius, radius)
+        off = np.array(at)
+        drawing = Drawing()
+        for loop in lines:
+            drawing.add_path(np.asarray(loop, dtype=float) + off, closed=True, layer=layer,
+                             filled=True, src=1)
+        self.doc.checkpoint()
+        added = sheet.merge(drawing)
+        self.doc.notify()
+        self.sheet_view.set_selection(added)
+        self.sheet_view.zoom_extents()
+        self.sheet_view._refresh_outside(announce=False)
+        metres = sum(spiro.path_length(np.asarray(q, dtype=float)) for q in lines) / 1000.0
+        self.hint.setText(trn("{n} line of {m} m of line added on the engrave layer.",
+                              "{n} lines of {m} m of line added on the engrave layer.",
+                              len(lines))
+                          .format(n=len(lines), m=f"{metres:.1f}"))
         return added
 
     # ------------------------------------------------------------ holding tabs

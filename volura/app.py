@@ -48,7 +48,7 @@ from . import (__version__, background, bag_clip, ball_joint, battery_holder, be
                plates, printer_link, print_cut, print_history, print_queue, print_watch, rotary,
                sheet3d, sheet_image, sheettools, slice_presets, stamp, stencil, svg, tiling,
                topo_map,
-               spacemouse, spool_adapter, spools, spring, standoff, storage_bin, text3d, theme, threads, tie_mount,
+               spacemouse, spiro, spool_adapter, spools, spring, standoff, storage_bin, text3d, theme, threads, tie_mount,
                tool_insert,
                vector_export, vector_import, wall_hook, workers, workspaces, wrap_text)
 from .brep import Entities
@@ -807,6 +807,62 @@ class Settings:
             self.topo_layers = int(float(self.q.value("topo_layers", 8)))
         except (TypeError, ValueError):
             self.topo_layers = 8
+        self.spiro_kind = str(self.q.value("spiro_kind", "hypo"))
+        self.spiro_kind = self.spiro_kind if self.spiro_kind in ("hypo", "epi", "guilloche") \
+            else "hypo"
+        try:
+            self.spiro_fixed = int(float(self.q.value("spiro_fixed", 96)))
+        except (TypeError, ValueError):
+            self.spiro_fixed = 96
+        self.spiro_fixed = max(spiro.FIXED_TEETH_MIN, min(spiro.FIXED_TEETH_MAX,
+                                                          self.spiro_fixed))
+        try:
+            self.spiro_rolling = int(float(self.q.value("spiro_rolling", 36)))
+        except (TypeError, ValueError):
+            self.spiro_rolling = 36
+        self.spiro_rolling = max(spiro.ROLL_TEETH_MIN, min(spiro.ROLL_TEETH_MAX,
+                                                           self.spiro_rolling))
+        try:
+            self.spiro_pen = float(self.q.value("spiro_pen", 60.0))
+        except (TypeError, ValueError):
+            self.spiro_pen = 60.0
+        self.spiro_pen = max(0.0, min(200.0, self.spiro_pen))
+        try:
+            self.spiro_copies = int(float(self.q.value("spiro_copies", 1)))
+        except (TypeError, ValueError):
+            self.spiro_copies = 1
+        self.spiro_copies = max(1, min(spiro.COPIES_MAX, self.spiro_copies))
+        try:
+            self.spiro_waves = int(float(self.q.value("spiro_waves", 24)))
+        except (TypeError, ValueError):
+            self.spiro_waves = 24
+        self.spiro_waves = max(3, min(spiro.WAVES_MAX, self.spiro_waves))
+        try:
+            self.spiro_amplitude = float(self.q.value("spiro_amplitude", 3.0))
+        except (TypeError, ValueError):
+            self.spiro_amplitude = 3.0
+        self.spiro_amplitude = max(0.2, min(20.0, self.spiro_amplitude))
+        try:
+            self.spiro_rings = int(float(self.q.value("spiro_rings", 8)))
+        except (TypeError, ValueError):
+            self.spiro_rings = 8
+        self.spiro_rings = max(1, min(spiro.RINGS_MAX, self.spiro_rings))
+        try:
+            self.spiro_spacing = float(self.q.value("spiro_spacing", 1.5))
+        except (TypeError, ValueError):
+            self.spiro_spacing = 1.5
+        self.spiro_spacing = max(0.2, min(10.0, self.spiro_spacing))
+        try:
+            self.spiro_phase = float(self.q.value("spiro_phase", 0.5))
+        except (TypeError, ValueError):
+            self.spiro_phase = 0.5
+        self.spiro_phase = max(0.0, min(1.0, self.spiro_phase))
+        try:
+            self.spiro_diameter = float(self.q.value("spiro_diameter", 120.0))
+        except (TypeError, ValueError):
+            self.spiro_diameter = 120.0
+        self.spiro_diameter = max(spiro.DIAMETER_MIN, min(spiro.DIAMETER_MAX,
+                                                          self.spiro_diameter))
         self.topo_layers = max(topo_map.MIN_LAYERS, min(topo_map.MAX_LAYERS, self.topo_layers))
         self.kumiko_kind = str(self.q.value("kumiko_kind", "asanoha"))
         self.kumiko_kind = self.kumiko_kind if self.kumiko_kind in kumiko.KINDS else "asanoha"
@@ -2859,6 +2915,17 @@ class Settings:
         self.q.setValue("kumiko_lath", self.kumiko_lath)
         self.q.setValue("kumiko_frame", self.kumiko_frame)
         self.q.setValue("kumiko_engrave", self.kumiko_engrave)
+        self.q.setValue("spiro_kind", self.spiro_kind)
+        self.q.setValue("spiro_fixed", self.spiro_fixed)
+        self.q.setValue("spiro_rolling", self.spiro_rolling)
+        self.q.setValue("spiro_pen", self.spiro_pen)
+        self.q.setValue("spiro_copies", self.spiro_copies)
+        self.q.setValue("spiro_waves", self.spiro_waves)
+        self.q.setValue("spiro_amplitude", self.spiro_amplitude)
+        self.q.setValue("spiro_rings", self.spiro_rings)
+        self.q.setValue("spiro_spacing", self.spiro_spacing)
+        self.q.setValue("spiro_phase", self.spiro_phase)
+        self.q.setValue("spiro_diameter", self.spiro_diameter)
         self.q.setValue("clearance_test_count", self.clearance_test_count)
         self.q.setValue("overhang_test_first", self.overhang_test_first)
         self.q.setValue("overhang_test_step", self.overhang_test_step)
@@ -4658,6 +4725,12 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                                  "material_test", False,
                                  tr("A grid of squares, every one burned with its own power and "
                                     "speed, to find out what a material takes"))
+        # ---- spirograph pattern
+        self.a_spiro = A(tr("Spirograph Pattern…"),
+                         lambda checked=False: self.spiro_dialog(), None,
+                         "spiro", False,
+                         tr("A rosette from a wheel rolling inside a ring or around it, or a "
+                            "guilloché of wavy rings, engraved on the worksheet"))
         # ---- names from a list
         self.a_name_list = A(tr("Names from a List…"),
                              lambda checked=False: self.name_list_dialog(), None, "text", False,
@@ -5347,7 +5420,7 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                       self.a_fit_test, self.a_jigsaw, self.a_fold_box, self.a_topo_map,
                       self.a_name_list,
                       self.a_clock_face, self.a_game_board, self.a_kumiko,
-                      self.a_material_test, None,
+                      self.a_material_test, self.a_spiro, None,
                       self.a_holding_tabs, self.a_flatpack, self.a_split_tiles, self.a_stencil,
                       printcut, self.a_stamp, self.a_edge_lit, self.a_dogbone_corners,
                       self.a_make_inlay, None,
