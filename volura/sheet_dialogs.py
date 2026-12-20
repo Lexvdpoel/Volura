@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
                                QPushButton, QRadioButton, QSizePolicy, QSpinBox, QTableWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
-from . import (boxgen, cabinet, clock_face, edge_lit, flatpack, fonts, inlay, jigsaw,
+from . import (boxgen, cabinet, clock_face, edge_lit, flatpack, fold_box, fonts, inlay, jigsaw,
                material_test, name_list, nesting, pen_plot, print_cut, rotary, stamp,
                stencil, theme, tiling, topo_map, vector_export)
 from .i18n import tr, trn
@@ -1790,6 +1790,246 @@ class JigsawDialog(QDialog):
             w=loc.toString(made['width'] / made['cols'], "f", 1),
             h=loc.toString(made['height'] / made['rows'], "f", 1))
         return made, note
+
+
+class FoldBoxPreview(QWidget):
+    """The flat layout of a folding box or card as it will be cut, for the dialog."""
+
+    MARGIN = 10
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.made = None
+        self.perforated = False
+        self.setMinimumSize(260, 190)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+    def set_layout(self, made, perforated=False):
+        """What to draw: the layout (None when the fields are not yet right) and whether the
+        folds go as a perforation, which is cut and not scored."""
+        self.made = made
+        self.perforated = bool(perforated)
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor("#ffffff"))
+        box = self.rect().adjusted(self.MARGIN, self.MARGIN, -self.MARGIN, -self.MARGIN)
+        p.setPen(QPen(QColor("#c8c8c8")))
+        p.drawRect(box)
+        made = self.made
+        if made is None or box.width() <= 0 or box.height() <= 0:
+            p.setPen(QColor("#808080"))
+            p.drawText(box, Qt.AlignCenter, tr("no cut lines"))
+            return
+        lines = list(made["cut"]) + list(made["score"])
+        pts = np.vstack([np.asarray(q, dtype=float) for q in lines if len(q)])
+        lo, hi = pts.min(axis=0), pts.max(axis=0)
+        w = max(float(hi[0] - lo[0]), 1e-6)
+        h = max(float(hi[1] - lo[1]), 1e-6)
+        scale = min(box.width() / w, box.height() / h)
+        ox = box.x() + 0.5 * (box.width() - w * scale)
+        oy = box.bottom() - 0.5 * (box.height() - h * scale)
+
+        def point(xy):
+            return QPointF(ox + (float(xy[0]) - float(lo[0])) * scale,
+                           oy - (float(xy[1]) - float(lo[1])) * scale)
+
+        def draw(q, pen, close=False):
+            q = np.asarray(q, dtype=float)
+            if len(q) < 2:
+                return
+            path = QPainterPath(point(q[0]))
+            for xy in q[1:]:
+                path.lineTo(point(xy))
+            if close:
+                path.closeSubpath()
+            p.drawPath(path)
+
+        pen = QPen(QColor("#303030"))          # what is cut through
+        pen.setWidthF(1.2)
+        p.setPen(pen)
+        for k, q in enumerate(made["cut"]):
+            draw(q, pen, close=(k == 0))       # the outline is the closed loop
+        pen = QPen(QColor("#1f4fd8"))          # what folds, or what perforates it
+        pen.setWidthF(1.0)
+        if not self.perforated:
+            pen.setDashPattern([4.0, 3.0])
+        p.setPen(pen)
+        for q in made["score"]:
+            draw(q, pen)
+
+
+class FoldBoxDialog(QDialog):
+    """The "Folding Box or Card…" dialog: the flat layout of a carton or of a card.
+
+    A carton is cut from one flat piece of board: the inner size, the thickness of the
+    board and the width of the glue flap decide where every fold lands, and the dust
+    flaps can stay out. A card is the same with fewer panels: in half, in three or as a
+    gatefold, lying or standing. The folds go on a layer of their own that the laser
+    burns lightly - or, for thick card, as a perforation of dashes - and the dialog
+    draws the layout on every change, says how big it comes out or what the board cannot
+    do, and remembers the last settings.
+    """
+
+    TYPES = ((tr("Tuck end box"), "box"), (tr("Folded card"), "card"))
+    FOLDS = ((tr("In half"), "half"), (tr("Tri-fold"), "tri"), (tr("Gatefold"), "gate"))
+    LINES = ((tr("Scored (burnt lightly)"), "score"), (tr("Perforated (dashed cut)"), "perf"))
+    ORIENTATIONS = ((tr("Landscape"), "landscape"), (tr("Portrait"), "portrait"))
+
+    def __init__(self, win):
+        super().__init__(win)
+        s = win.settings
+        self.setWindowTitle(tr("Folding Box or Card"))
+        lay = QFormLayout(self)
+
+        def mm(lo, hi, value, step=1.0):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(1)
+            sp.setSingleStep(step)
+            sp.setSuffix(" mm")
+            sp.setValue(float(value))
+            return sp
+
+        def choices(combo, items, want, tip):
+            for label, key in items:
+                combo.addItem(label, key)
+            combo.setCurrentIndex(max(0, combo.findData(str(want))))
+            combo.setToolTip(tip)
+            combo.currentIndexChanged.connect(self.refresh)
+            return combo
+
+        self.kind = choices(QComboBox(), self.TYPES, s.foldbox_kind,
+                            tr("A carton with a tuck flap on top and on the bottom, "
+                               "or a folded card"))
+        self.length = mm(10.0, 1000.0, s.foldbox_length)
+        self.length.setToolTip(tr("The inside length of the box, over the first panel"))
+        self.width = mm(10.0, 1000.0, s.foldbox_width)
+        self.width.setToolTip(tr("The inside width of the box, over the narrow panels"))
+        self.height = mm(10.0, 1000.0, s.foldbox_height)
+        self.height.setToolTip(tr("The inside height of the box, the body between the two "
+                                  "closures"))
+        self.thick = mm(0.0, 3.0, s.foldbox_thick, 0.1)
+        self.thick.setToolTip(tr("The thickness of the board; every panel is that much wider "
+                                 "than the box it folds around"))
+        self.glue = mm(5.0, 60.0, s.foldbox_glue)
+        self.glue.setToolTip(tr("The width of the glue flap that closes the tube"))
+        self.dust = QCheckBox(tr("Dust flaps"))
+        self.dust.setToolTip(tr("Flaps on the narrow panels at the top and the bottom, that "
+                                "fold over the contents"))
+        self.dust.setChecked(bool(s.foldbox_dust))
+        self.dust.toggled.connect(self.refresh)
+
+        self.card_w = mm(10.0, 1000.0, s.foldbox_card_w)
+        self.card_w.setToolTip(tr("The width of the card when it is folded"))
+        self.card_h = mm(10.0, 1000.0, s.foldbox_card_h)
+        self.card_h.setToolTip(tr("The height of the card"))
+        self.folds = choices(QComboBox(), self.FOLDS, s.foldbox_folds,
+                             tr("How the card folds"))
+        self.orient = choices(QComboBox(), self.ORIENTATIONS, s.foldbox_orientation,
+                              tr("Whether the folds run up and down or side to side"))
+
+        self.lines = choices(QComboBox(), self.LINES, s.foldbox_lines,
+                             tr("Scored: the laser burns the fold lightly. Perforated: the "
+                                "fold is a line of short dashes that cuts through, for thick "
+                                "card"))
+        self.dash = mm(0.5, 20.0, s.foldbox_dash, 0.5)
+        self.dash.setToolTip(tr("How long every dash of the perforation is"))
+        self.gap = mm(0.0, 10.0, s.foldbox_gap, 0.5)
+        self.gap.setToolTip(tr("How much board stays between two dashes"))
+
+        self.preview = FoldBoxPreview()
+        self.note = QLabel()
+        self.note.setWordWrap(True)
+        self.note.setTextFormat(Qt.PlainText)
+        self.buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        self.buttons.accepted.connect(self.accept)
+        self.buttons.rejected.connect(self.reject)
+
+        for sp in (self.length, self.width, self.height, self.thick, self.glue,
+                   self.card_w, self.card_h, self.dash, self.gap):
+            sp.valueChanged.connect(self.refresh)
+
+        self.box_fields = [self.length, self.width, self.height, self.thick, self.glue,
+                           self.dust]
+        self.card_fields = [self.card_w, self.card_h, self.folds, self.orient]
+
+        lay.addRow(tr("Type"), self.kind)
+        lay.addRow(tr("Inner length"), self.length)
+        lay.addRow(tr("Inner width"), self.width)
+        lay.addRow(tr("Inner height"), self.height)
+        lay.addRow(tr("Board thickness"), self.thick)
+        lay.addRow(tr("Glue flap"), self.glue)
+        lay.addRow("", self.dust)
+        lay.addRow(tr("Finished width"), self.card_w)
+        lay.addRow(tr("Finished height"), self.card_h)
+        lay.addRow(tr("Folds"), self.folds)
+        lay.addRow(tr("Orientation"), self.orient)
+        lay.addRow(tr("Fold lines"), self.lines)
+        lay.addRow(tr("Dash"), self.dash)
+        lay.addRow(tr("Gap"), self.gap)
+        lay.addRow(tr("Preview"), self.preview)
+        lay.addRow("", self.note)
+        lay.addRow(self.buttons)
+        self.refresh()
+
+    def options(self) -> dict:
+        """What the dialog gives back: the kind, its fields and how the folds go."""
+        return {"kind": str(self.kind.currentData()),
+                "length": round(self.length.value(), 3),
+                "width": round(self.width.value(), 3),
+                "height": round(self.height.value(), 3),
+                "thick": round(self.thick.value(), 3),
+                "glue": round(self.glue.value(), 3),
+                "dust": bool(self.dust.isChecked()),
+                "card_w": round(self.card_w.value(), 3),
+                "card_h": round(self.card_h.value(), 3),
+                "folds": str(self.folds.currentData()),
+                "orientation": str(self.orient.currentData()),
+                "lines": str(self.lines.currentData()),
+                "dash": round(self.dash.value(), 3),
+                "gap": round(self.gap.value(), 3)}
+
+    def made(self):
+        """The layout of the settings as they are, with the folds as the dialog says."""
+        o = self.options()
+        if o["kind"] == "card":
+            made = fold_box.card(o["card_w"], o["card_h"], folds=o["folds"],
+                                 orientation=o["orientation"])
+        else:
+            made = fold_box.tuck_end(o["length"], o["width"], o["height"], t=o["thick"],
+                                     glue=o["glue"], dust=o["dust"])
+        if o["lines"] == "perf":
+            made["score"] = fold_box.perforate(made["score"], cut=o["dash"], gap=o["gap"])
+        return made
+
+    def refresh(self, *_):
+        """The fields of the kind that is chosen, the preview and the line under it."""
+        box = str(self.kind.currentData()) == "box"
+        for w in self.box_fields:
+            w.setVisible(box)
+        for w in self.card_fields:
+            w.setVisible(not box)
+        perf = str(self.lines.currentData()) == "perf"
+        self.dash.setEnabled(perf)
+        self.gap.setEnabled(perf)
+        try:
+            made = self.made()
+        except ValueError as e:                 # the board cannot do it: say so
+            self.note.setStyleSheet(f"color: {theme.color('invalid')};")
+            self.note.setText(str(e))
+            self.preview.set_layout(None, perf)
+            self.buttons.button(QDialogButtonBox.Ok).setEnabled(False)
+            return
+        self.note.setStyleSheet("")
+        w, h = made["size"]
+        loc = QLocale()                         # 49,5 in Dutch, like the spin boxes
+        self.note.setText(tr("{w} x {h} mm flat").format(w=loc.toString(w, "f", 1),
+                                                         h=loc.toString(h, "f", 1)))
+        self.preview.set_layout(made, perf)
+        self.buttons.button(QDialogButtonBox.Ok).setEnabled(True)
 
 
 def height_data(path) -> np.ndarray:

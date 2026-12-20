@@ -1128,6 +1128,12 @@ gets for free.
   the laser never burns a shared line twice; you choose the rows and columns or the size of
   a piece, the size of the knobs, how much they vary and the seed, with a preview of the
   lines before they go on the worksheet
+- **Folding box or card**: Laser and Mill > *Folding Box or Card…* draws the flat layout of
+  a reverse tuck end carton from the inside size, the board thickness and the width of the
+  glue flap - four panels in a row, a closure with a tuck flap on two of them, dust flaps
+  on the narrow ones - or of a card in half, in three or as a gatefold; the outline goes on
+  the cut layer and the folds on a *Score* layer that the laser burns lightly, or, for thick
+  card, as a perforation of dashes
 - **Topographic map**: Laser and Mill > *Topographic Map…* turns a greyscale heightmap
   (white = high) or an ESRI ASCII grid (.asc) into a stack of contour layers for the laser:
   one closed region per height level, every level cut from its own sheet, the layer numbers

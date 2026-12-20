@@ -7153,6 +7153,80 @@ TRANSLATIONS = {
     'The jigsaw puzzle failed: {error}': 'De legpuzzel mislukte: {error}',
     '{n} pieces: cut the inner lines and the border of the puzzle.': '{n} stukken: snij de binnenlijnen en de rand van de puzzel.',
     '{n} pieces over the selected shape: cut the inner lines, its outline is already there.': '{n} stukken over de geselecteerde vorm: snij de binnenlijnen, zijn omtrek ligt er al.',
+    # a folding box or card for the laser: the flat layout with the folds on a layer of their own
+    'Folding Box or Card…': 'Vouwdoos of kaart…',
+    'Folding Box or Card': 'Vouwdoos of kaart',
+    'The flat layout of a folding cardboard box or of a folded card: the outline on the cut '
+    'layer and the folds on a layer of their own that the laser burns lightly, or as a '
+    'perforation of dashes for thick card': 'De platte uitslag van een gevouwen doos van '
+    'karton of van een kaart: de omtrek op de snijlaag en de vouwen op een eigen laag die '
+    'de laser licht inbrandt, of als een perforatie van strepen voor dik karton',
+    'Tuck end box': 'Doos met insteekklep',
+    'Folded card': 'Gevouwen kaart',
+    'A carton with a tuck flap on top and on the bottom, or a folded card': 'Een doos met '
+    'een insteekklep boven en onder, of een gevouwen kaart',
+    'Inner length': 'Binnenlengte',
+    'The inside length of the box, over the first panel': 'De binnenlengte van de doos, over '
+    'het eerste paneel',
+    'Inner width': 'Binnenbreedte',
+    'The inside width of the box, over the narrow panels': 'De binnenbreedte van de doos, over '
+    'de smalle panelen',
+    'Inner height': 'Binnenhoogte',
+    'The inside height of the box, the body between the two closures': 'De binnenhoogte van de '
+    'doos, het stuk tussen de twee sluitingen',
+    'Board thickness': 'Kartondikte',
+    'The thickness of the board; every panel is that much wider than the box it folds around':
+    'De dikte van het karton; elk paneel is zo veel wijder dan de doos om die hij vouwt',
+    'Glue flap': 'Lijmklep',
+    'The width of the glue flap that closes the tube': 'De breedte van de lijmklep die de doos '
+    'dichtmaakt',
+    'Dust flaps': 'Stofkleppen',
+    'Flaps on the narrow panels at the top and the bottom, that fold over the contents':
+    'Kleppen op de smalle panelen boven en onder, die over de inhoud vouwen',
+    'Finished width': 'Breedte dichtgeklapt',
+    'The width of the card when it is folded': 'De breedte van de kaart als hij dicht is',
+    'Finished height': 'Hoogte dichtgeklapt',
+    'The height of the card': 'De hoogte van de kaart',
+    'Orientation': 'Ligging',
+    'In half': 'Dubbel',
+    'Tri-fold': 'Drieluik',
+    'Gatefold': 'Poortvouw',
+    'How the card folds': 'Hoe de kaart vouwt',
+    'Landscape': 'Liggend',
+    'Portrait': 'Staand',
+    'Whether the folds run up and down or side to side': 'Of de vouwen van onder naar boven '
+    'lopen of van links naar rechts',
+    'Fold lines': 'Vouwlijnen',
+    'Scored (burnt lightly)': 'Gerild (licht ingebrand)',
+    'Perforated (dashed cut)': 'Geperforeerd (onderbroken snede)',
+    'Scored: the laser burns the fold lightly. Perforated: the fold is a line of short dashes '
+    'that cuts through, for thick card': 'Gerild: de laser brandt de vouw licht in. '
+    'Geperforeerd: de vouw is een lijn van korte strepen die erdoorheen snijdt, voor dik karton',
+    'Dash': 'Streep',
+    'How long every dash of the perforation is': 'Hoe lang elke streep van de perforatie is',
+    'How much board stays between two dashes': 'Hoeveel karton er tussen twee strepen blijft',
+    '{w} x {h} mm flat': '{w} x {h} mm plat',
+    'Score': 'Rillen',
+    'The length, the width and the height of the box must all be bigger than nothing.':
+    'De lengte, de breedte en de hoogte van de doos moeten alle drie groter zijn dan nul.',
+    'The board thickness must be between 0 and 3 mm.': 'De dikte van het karton moet tussen 0 '
+    'en 3 mm zijn.',
+    'The glue flap must be at least 5 mm wide.': 'De lijmklep moet minstens 5 mm breed zijn.',
+    'The tuck flap of {tuck:g} mm is deeper than the box is wide; {w:g} mm is the most that '
+    'fits.': 'De insteekklep van {tuck:g} mm is dieper dan de doos breed is; {w:g} mm is het '
+    'maximum.',
+    'The size of the card must be bigger than nothing.': 'De grootte van de kaart moet groter '
+    'zijn dan nul.',
+    'A card folds in half, in three or as a gatefold.': 'Een kaart vouwt dubbel, in drie of als '
+    'een poortvouw.',
+    'A card lies landscape or portrait.': 'Een kaart ligt liggend of staand.',
+    'The card is too narrow for a panel that folds inside it.': 'De kaart is te smal voor een '
+    'paneel dat erin vouwt.',
+    'The dash of a perforation must be bigger than nothing.': 'De streep van een perforatie '
+    'moet groter zijn dan nul.',
+    'The gap of a perforation cannot be smaller than nothing.': 'De ruimte tussen twee strepen '
+    'van een perforatie kan niet kleiner zijn dan nul.',
+    'The folding box or card failed: {error}': 'De vouwdoos of kaart mislukte: {error}',
     # a topographic map for the laser: height data as a stack of relief layers
     'Topographic Map…': 'Hoogtekaart…',
     'Topographic Map': 'Hoogtekaart',

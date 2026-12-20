@@ -306,9 +306,9 @@ def test_a_map_needs_a_width_and_room_for_its_layers():
 
 # ------------------------------------------------------------------ in the window
 
-def test_the_topographic_map_follows_the_jigsaw_in_the_laser_menu(win):
+def test_the_topographic_map_follows_the_folding_box_in_the_laser_menu(win):
     labels = menu_labels(win, "Laser and Mill")
-    assert labels.index("Topographic Map") == labels.index("Jigsaw Puzzle") + 1
+    assert labels.index("Topographic Map") == labels.index("Folding Box or Card") + 1
 
 
 def test_the_command_stacks_the_map_in_one_undo_step(win, monkeypatch, tmp_path):

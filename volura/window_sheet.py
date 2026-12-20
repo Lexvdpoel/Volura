@@ -24,9 +24,8 @@ from PySide6.QtGui import (QBrush, QColor, QPainter, QPainterPath, QPageLayout, 
 from PySide6.QtWidgets import QDialog
 
 from . import (background, bed_photo, boxgen, cam, cabinet, clock_face, collisions, dxf,
-               edge_lit, errors,
-               flatpack, fonts, gcode, gcode_mill, gears, inlay, jigsaw, linking, material_test,
-               name_list, nesting, ops, pen_plot, photo_trace, print_cut, rotary, sheet3d,
+               edge_lit, errors, flatpack, fold_box, fonts, gcode, gcode_mill, gears, inlay,
+               jigsaw, linking, material_test, name_list, nesting, ops, pen_plot, photo_trace, print_cut, rotary, sheet3d,
                sheet_image, sheettools, speaker_bandpass, speaker_bandpass_cab,
                speaker_box, speaker_dialogs, speaker_horn, speaker_hornload,
                speaker_schematic, speaker_top, stamp, stencil, svg, tiling, topo_map,
@@ -40,7 +39,7 @@ from .panels import swatch
 from .part_dialogs import SpurGearDialog
 from .sheet_dialogs import (AlignMarksDialog, AutoArrangeDialog, BoxJointDialog, CabinetDialog,
                             ClockFaceDialog, DogboneCornersDialog, EdgeLitDialog,
-                            FitTestDialog, FlatPackJointDialog, GCODE_S_MAX_DEFAULT,
+                            FitTestDialog, FlatPackJointDialog, FoldBoxDialog, GCODE_S_MAX_DEFAULT,
                             HoldingTabsDialog, InlayDialog, JigsawDialog, LivingHingeDialog,
                             MaterialTestDialog, NameListDialog, PrintCutMarksDialog,
                             RoundCornersDialog, RubberStampDialog, SheetExportDialog,
@@ -75,6 +74,10 @@ SPEAKER_CLASH_COLOR = "#c62828"
 #: mm, the maximum deviation of a dummy driver or mounted waveguide in the model: they are
 #: only there to look at, and a wide waveguide is tessellated far finer than that shows
 SPEAKER_DUMMY_TOL = 0.5
+
+#: %, the power the fold lines of a folding box or card burn on: light enough that the
+#: board takes a line in it and bends there instead of cutting through
+SCORE_POWER = 15.0
 
 #: the colour of the layers of a rubber stamp: the background burns deepest and is the
 #: darkest, the rings of the shoulder are lighter, as the slope they are reads
@@ -1393,6 +1396,110 @@ class SheetMixin:
                           .format(n=pieces) if over != "shape" else
                           tr("{n} pieces over the selected shape: cut the inner lines, its "
                              "outline is already there.").format(n=pieces))
+        return added
+
+    # ------------------------------------------------------------ folding box or card
+    def fold_box_dialog(self):
+        """Laser and Mill > Folding Box or Card…: the flat layout of a carton or of a card."""
+        dlg = FoldBoxDialog(self)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        self.settings.foldbox_kind = str(options["kind"])
+        self.settings.foldbox_length = float(options["length"])
+        self.settings.foldbox_width = float(options["width"])
+        self.settings.foldbox_height = float(options["height"])
+        self.settings.foldbox_thick = float(options["thick"])
+        self.settings.foldbox_glue = float(options["glue"])
+        self.settings.foldbox_dust = bool(options["dust"])
+        self.settings.foldbox_card_w = float(options["card_w"])
+        self.settings.foldbox_card_h = float(options["card_h"])
+        self.settings.foldbox_folds = str(options["folds"])
+        self.settings.foldbox_orientation = str(options["orientation"])
+        self.settings.foldbox_lines = str(options["lines"])
+        self.settings.foldbox_dash = float(options["dash"])
+        self.settings.foldbox_gap = float(options["gap"])
+        self.settings.save()
+        made = self.make_fold_box_sheet(options)
+        self.setFocus()
+        return made
+
+    def fold_box_layout(self, options):
+        """The cut and score lines of the settings as they are: a carton or a card, scored or
+        perforated."""
+        if str(options.get("kind", "box")) == "card":
+            made = fold_box.card(float(options["card_w"]), float(options["card_h"]),
+                                 folds=str(options.get("folds", "half")),
+                                 orientation=str(options.get("orientation", "landscape")))
+        else:
+            made = fold_box.tuck_end(float(options["length"]), float(options["width"]),
+                                     float(options["height"]), t=float(options["thick"]),
+                                     glue=float(options["glue"]),
+                                     dust=bool(options.get("dust", True)))
+        if str(options.get("lines", "score")) == "perf":
+            made["score"] = fold_box.perforate(made["score"], cut=float(options["dash"]),
+                                               gap=float(options["gap"]))
+        return made
+
+    def score_layer(self, sheet):
+        """The layer the fold lines burn on: "Score", made when it is not there yet.
+
+        An engrave at a low power and at twice the speed of the cut layer, so the laser
+        takes a line in the board and it bends there instead of cutting through.
+        """
+        name = tr("Score")
+        layer = sheet.layers.get(name)
+        if layer is None:
+            layer = sheet.ensure_layer(name, "#0000ff", "engrave")
+        layer.op = "engrave"
+        params = {"power": SCORE_POWER}
+        speed = layer_param(sheet.layers.get(sheet.default_layer("cut") or ""), "speed")
+        if speed:
+            params["speed"] = round(2.0 * float(speed), 3)
+        layer.params.update(params)
+        return name
+
+    def make_fold_box_sheet(self, options):
+        """The flat layout on the worksheet: one undo step, in the free place next to the
+        drawing.
+
+        The outline and the slits go on the cut layer; the folds go on the "Score" layer
+        that burns them lightly and - as a perforation, for thick card - as dashes on the
+        cut layer instead.
+        """
+        self.set_mode("2d")
+        sheet = self.doc.sheet
+        try:
+            made = self.fold_box_layout(options)
+        except Exception as e:                      # the generator must never crash
+            return self._box_failure(e, "the folding box or card",
+                                     tr("The folding box or card failed: {error}"))
+        b = sheet.bounds()
+        dx = float(b[2]) + max(0.0, float(sheet.sheet_gap or 0.0)) if b is not None else 0.0
+        dy = float(b[1]) if b is not None else 0.0
+        shift = np.array([dx, dy], dtype=float)
+        cut = sheet.default_layer("cut") or default_layer_names("cut")[0]
+        perf = str(options.get("lines", "score")) == "perf"
+        self.doc.checkpoint()
+        folds = cut if perf else self.score_layer(sheet)
+        drawing = Drawing()
+        drawing.ensure_layer(cut, "#ff0000", "cut")
+        if not perf:
+            drawing.ensure_layer(folds, "#0000ff", "engrave")
+        for k, loop in enumerate(made["cut"]):
+            drawing.add_path(np.asarray(loop, dtype=float) + shift, closed=(k == 0), layer=cut,
+                             src=1)
+        for loop in made["score"]:
+            drawing.add_path(np.asarray(loop, dtype=float) + shift, closed=False, layer=folds,
+                             src=1)
+        added = sheet.merge(drawing)
+        self.doc.notify()
+        self.sheet_view.set_selection(added)
+        self.sheet_view.zoom_extents()
+        self.sheet_view._refresh_outside(announce=False)
+        w, h = made["size"]
+        self.hint.setText(tr("{w} x {h} mm flat").format(w=f"{w:g}", h=f"{h:g}"))
         return added
 
     # ------------------------------------------------------------ topographic map

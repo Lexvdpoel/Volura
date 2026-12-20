@@ -34,7 +34,7 @@ from . import (__version__, background, bag_clip, ball_joint, battery_holder, be
                desk_hook, door_wedge, drawer_organizer,
                dxf, edge_lit, enclosure, errors, face_text, face_texture, fan_guard,
                filament_clip,
-               fileio, french_cleat, flatpack, gcode, gcode_mill, gcode_thumbnail, gears,
+               fileio, french_cleat, flatpack, fold_box, gcode, gcode_mill, gcode_thumbnail, gears,
                gridfinity, grommet,
                hex_key_holder, hinge, hinge_place, hose_adapter, hose_clamp, i18n, joints,
                jigsaw,
@@ -743,6 +743,63 @@ class Settings:
         except (TypeError, ValueError):
             self.jigsaw_seed = 1
         self.jigsaw_seed = max(1, min(999999, self.jigsaw_seed))
+        self.foldbox_kind = str(self.q.value("foldbox_kind", "box"))
+        self.foldbox_kind = self.foldbox_kind if self.foldbox_kind in ("box", "card") else "box"
+        try:
+            self.foldbox_length = float(self.q.value("foldbox_length", 100.0))
+        except (TypeError, ValueError):
+            self.foldbox_length = 100.0
+        self.foldbox_length = max(10.0, min(1000.0, self.foldbox_length))
+        try:
+            self.foldbox_width = float(self.q.value("foldbox_width", 50.0))
+        except (TypeError, ValueError):
+            self.foldbox_width = 50.0
+        self.foldbox_width = max(10.0, min(1000.0, self.foldbox_width))
+        try:
+            self.foldbox_height = float(self.q.value("foldbox_height", 150.0))
+        except (TypeError, ValueError):
+            self.foldbox_height = 150.0
+        self.foldbox_height = max(10.0, min(1000.0, self.foldbox_height))
+        try:
+            self.foldbox_thick = float(self.q.value("foldbox_thick", 0.4))
+        except (TypeError, ValueError):
+            self.foldbox_thick = 0.4
+        self.foldbox_thick = max(0.0, min(fold_box.THICKNESS_MAX, self.foldbox_thick))
+        try:
+            self.foldbox_glue = float(self.q.value("foldbox_glue", fold_box.GLUE_DEFAULT))
+        except (TypeError, ValueError):
+            self.foldbox_glue = fold_box.GLUE_DEFAULT
+        self.foldbox_glue = max(fold_box.GLUE_MIN, min(60.0, self.foldbox_glue))
+        self.foldbox_dust = self._bool("foldbox_dust", True)
+        try:
+            self.foldbox_card_w = float(self.q.value("foldbox_card_w", 150.0))
+        except (TypeError, ValueError):
+            self.foldbox_card_w = 150.0
+        self.foldbox_card_w = max(10.0, min(1000.0, self.foldbox_card_w))
+        try:
+            self.foldbox_card_h = float(self.q.value("foldbox_card_h", 100.0))
+        except (TypeError, ValueError):
+            self.foldbox_card_h = 100.0
+        self.foldbox_card_h = max(10.0, min(1000.0, self.foldbox_card_h))
+        self.foldbox_folds = str(self.q.value("foldbox_folds", "half"))
+        self.foldbox_folds = self.foldbox_folds if self.foldbox_folds in fold_box.FOLDS else "half"
+        self.foldbox_orientation = str(self.q.value("foldbox_orientation", "landscape"))
+        self.foldbox_orientation = (self.foldbox_orientation
+                                    if self.foldbox_orientation in fold_box.ORIENTATIONS
+                                    else "landscape")
+        self.foldbox_lines = str(self.q.value("foldbox_lines", "score"))
+        self.foldbox_lines = self.foldbox_lines if self.foldbox_lines in ("score", "perf") \
+            else "score"
+        try:
+            self.foldbox_dash = float(self.q.value("foldbox_dash", 3.0))
+        except (TypeError, ValueError):
+            self.foldbox_dash = 3.0
+        self.foldbox_dash = max(0.5, min(20.0, self.foldbox_dash))
+        try:
+            self.foldbox_gap = float(self.q.value("foldbox_gap", 1.0))
+        except (TypeError, ValueError):
+            self.foldbox_gap = 1.0
+        self.foldbox_gap = max(0.0, min(10.0, self.foldbox_gap))
         self.topo_file = str(self.q.value("topo_file", "") or "")
         try:
             self.topo_layers = int(float(self.q.value("topo_layers", 8)))
@@ -2803,6 +2860,20 @@ class Settings:
         self.q.setValue("jigsaw_knob", self.jigsaw_knob)
         self.q.setValue("jigsaw_jitter", self.jigsaw_jitter)
         self.q.setValue("jigsaw_seed", self.jigsaw_seed)
+        self.q.setValue("foldbox_kind", self.foldbox_kind)
+        self.q.setValue("foldbox_length", self.foldbox_length)
+        self.q.setValue("foldbox_width", self.foldbox_width)
+        self.q.setValue("foldbox_height", self.foldbox_height)
+        self.q.setValue("foldbox_thick", self.foldbox_thick)
+        self.q.setValue("foldbox_glue", self.foldbox_glue)
+        self.q.setValue("foldbox_dust", self.foldbox_dust)
+        self.q.setValue("foldbox_card_w", self.foldbox_card_w)
+        self.q.setValue("foldbox_card_h", self.foldbox_card_h)
+        self.q.setValue("foldbox_folds", self.foldbox_folds)
+        self.q.setValue("foldbox_orientation", self.foldbox_orientation)
+        self.q.setValue("foldbox_lines", self.foldbox_lines)
+        self.q.setValue("foldbox_dash", self.foldbox_dash)
+        self.q.setValue("foldbox_gap", self.foldbox_gap)
         self.q.setValue("topo_file", self.topo_file)
         self.q.setValue("topo_layers", self.topo_layers)
         self.q.setValue("topo_width", self.topo_width)
@@ -4453,6 +4524,14 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                           tr("The cut lines of a jigsaw puzzle with knob-and-socket edges, over "
                              "a rectangle or over a selected shape, for a photo engraved on "
                              "plywood"))
+        # ---- folding box or card
+        self.a_fold_box = A(tr("Folding Box or Card…"),
+                            lambda checked=False: self.fold_box_dialog(), None, "boxjoint",
+                            False,
+                            tr("The flat layout of a folding cardboard box or of a folded "
+                               "card: the outline on the cut layer and the folds on a layer "
+                               "of their own that the laser burns lightly, or as a "
+                               "perforation of dashes for thick card"))
         # ---- topographic map
         self.a_topo_map = A(tr("Topographic Map…"),
                             lambda checked=False: self.topo_map_dialog(), None, "topo_map",
@@ -5161,7 +5240,8 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
         printcut = sub(tr("Print and Cut"), m, (self.a_printcut_marks, self.a_printcut_export,
                                                 self.a_printcut_align))
         self.fill(m, (self.a_sheet_plaat, self.a_sheet_nest, None,
-                      self.a_fit_test, self.a_jigsaw, self.a_topo_map, self.a_name_list,
+                      self.a_fit_test, self.a_jigsaw, self.a_fold_box, self.a_topo_map,
+                      self.a_name_list,
                       self.a_clock_face,
                       self.a_material_test, None,
                       self.a_holding_tabs, self.a_flatpack, self.a_split_tiles, self.a_stencil,
