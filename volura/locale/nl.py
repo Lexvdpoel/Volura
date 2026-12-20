@@ -7263,6 +7263,28 @@ TRANSLATIONS = {
     'A card folds in half, in three or as a gatefold.': 'Een kaart vouwt dubbel, in drie of als '
     'een poortvouw.',
     'A card lies landscape or portrait.': 'Een kaart ligt liggend of staand.',
+    # interlocking slices: the 3D model as two sets of slices that slot into each other
+    'Interlocking Slices…': 'In elkaar stekende plakken…',
+    'Interlocking Slices': 'In elkaar stekende plakken',
+    'The selected 3D parts as two sets of flat slices that slot into each other at right angles - one set along X, one along Y - cut from sheet of a thickness you choose and laid out on the worksheet, so the shape can be rebuilt without glue': 'De geselecteerde 3D-onderdelen als twee sets vlakke plakken die in elkaar steken - één set langs X, één langs Y - gesneden uit blad van een dikte die je kiest en op het werkblad gelegd, zodat de vorm zonder lijm weer in elkaar te steken is',
+    'Only the selected parts': 'Alleen de geselecteerde onderdelen',
+    'Slice only the parts you selected in the 3D model; without it the whole model is sliced': 'Snijd alleen de onderdelen die je in het 3D-model hebt geselecteerd; anders wordt het hele model gesneden',
+    'Slices along X': 'Plakken langs X',
+    'How many slices the model is cut into along X': 'Hoeveel plakken het model langs X in wordt gesneden',
+    'Slices along Y': 'Plakken langs Y',
+    'How many slices the model is cut into along Y': 'Hoeveel plakken het model langs Y in wordt gesneden',
+    'The thickness of the sheet the slices are cut from': 'De dikte van het blad waar de plakken uit gesneden worden',
+    'The room on every slot, so the slices slide into each other without forcing': 'De speling op elke sleuf, zodat de plakken zonder forceren in elkaar schuiven',
+    'Engrave the numbers': 'De nummers graveren',
+    'The number of every slice inside it, at the place of the slice farthest from its edge': 'Het nummer van elke plak erna binnenin, op de plaats van de plak verst van de rand',
+    'no 3D model': 'geen 3D-model',
+    'There is no 3D model to slice.': 'Er is geen 3D-model om te snijden.',
+    'The slices don\'t cross anywhere: choose more slices.': 'De plakken snijden nergens in elkaar: kies meer plakken.',
+    'Slices along X and along Y need between {lo} and {hi} of them.': 'Plakken langs X en langs Y moeten er tussen de {lo} en de {hi} zijn.',
+    'The sheet thickness must be bigger than nothing.': 'De dikte van het blad moet groter zijn dan niets.',
+    'Slices can only run along X or along Y.': 'Plakken kunnen alleen langs X of langs Y lopen.',
+    '{n} slices, {w} x {h} mm on the sheet': '{n} plakken, {w} x {h} mm op de plaat',
+    'The interlocking slices failed: {error}': 'De in elkaar stekende plakken zijn mislukt: {error}',
     'The card is too narrow for a panel that folds inside it.': 'De kaart is te smal voor een '
     'paneel dat erin vouwt.',
     'The dash of a perforation must be bigger than nothing.': 'De streep van een perforatie '

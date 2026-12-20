@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
 from . import (boxgen, cabinet, clock_face, edge_lit, flatpack, fold_box, fonts, game_board,
                inlay, jigsaw,
                kumiko, material_test, name_list, nesting, ops, pen_plot, print_cut, rotary,
-               slice_stack, spiro, stamp,
+               slice_stack, sliceform, spiro, stamp,
                stencil, theme, tiling, topo_map, vector_export)
 from .i18n import tr, trn
 from .panels import note, swatch
@@ -2507,6 +2507,207 @@ class SliceStackDialog(QDialog):
         except ValueError:
             enough = False
         if enough:
+            super().accept()
+
+
+class SliceformPreview(QWidget):
+    """The slice lines over the top view of the model, for the "Interlocking Slices…"
+    dialog: the X positions as vertical lines and the Y positions as horizontal ones,
+    over the outline of the model seen from above."""
+
+    MARGIN = 10
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.top = None
+        self.x_pos = []
+        self.y_pos = []
+        self.setMinimumSize(260, 190)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+    def set_view(self, top, x_pos, y_pos):
+        """What to draw: the top-view outline (None when there is none) and the slice
+        positions along X and along Y."""
+        self.top = top or None
+        self.x_pos = list(x_pos)
+        self.y_pos = list(y_pos)
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor("#ffffff"))
+        box = self.rect().adjusted(self.MARGIN, self.MARGIN, -self.MARGIN, -self.MARGIN)
+        p.setPen(QPen(QColor("#c8c8c8")))
+        p.drawRect(box)
+        if not self.top or box.width() <= 0 or box.height() <= 0:
+            p.setPen(QColor("#808080"))
+            p.drawText(box, Qt.AlignCenter, tr("no 3D model"))
+            return
+        pts = np.vstack([np.asarray(loop, dtype=float) for loop in self.top])
+        lo, hi = pts.min(axis=0), pts.max(axis=0)
+        w = max(float(hi[0] - lo[0]), 1e-6)
+        h = max(float(hi[1] - lo[1]), 1e-6)
+        scale = min(box.width() / w, box.height() / h)
+        ox = box.x() + 0.5 * (box.width() - w * scale) - float(lo[0]) * scale
+        oy = box.y() + 0.5 * (box.height() - h * scale) + float(hi[1]) * scale
+
+        def point(x, y):
+            return QPointF(ox + x * scale, oy - y * scale)
+
+        path = QPainterPath()
+        for loop in self.top:
+            q = np.asarray(loop, dtype=float)
+            path.addPolygon(QPolygonF([point(float(pt[0]), float(pt[1])) for pt in q]))
+        p.setPen(QPen(QColor("#606060"), 1.4))
+        p.drawPath(path)
+        p.setPen(QPen(QColor("#2f6fd6"), 1.0, Qt.DashLine))
+        for x in self.x_pos:
+            p.drawLine(point(float(x), float(lo[1])), point(float(x), float(hi[1])))
+        p.setPen(QPen(QColor("#d23b3b"), 1.0, Qt.DashLine))
+        for y in self.y_pos:
+            p.drawLine(point(float(lo[0]), float(y)), point(float(hi[0]), float(y)))
+
+
+class SliceformDialog(QDialog):
+    """The "Interlocking Slices…" dialog: the 3D model as two sets of slices that slot
+    into each other.
+
+    The selected parts - or the whole model - are cut into two sets of flat slices, one
+    set along X and one along Y, that slide into each other at right angles so the shape
+    can be rebuilt without glue: the slices are cut from sheet of the thickness you
+    choose, with a little clearance on every slot, the number of every slice engraved
+    inside it, and the whole layout lands on the worksheet in one undo step. The preview
+    shows the slice lines over the top view of the model while the fields are turned,
+    the line under them says how many slices on how big a sheet come out or what is
+    wrong, and the settings are remembered in the window.
+    """
+
+    #: mm between two slices on the worksheet
+    GAP = 5.0
+
+    def __init__(self, win):
+        super().__init__(win)
+        s = win.settings
+        self.win = win
+        self.setWindowTitle(tr("Interlocking Slices"))
+        lay = QFormLayout(self)
+
+        self.selected = QCheckBox(tr("Only the selected parts"))
+        self.selected.setChecked(bool(s.sliceform_selected))
+        self.selected.setToolTip(tr("Slice only the parts you selected in the 3D model; "
+                                    "without it the whole model is sliced"))
+        self.selected.toggled.connect(self.refresh)
+
+        self.nx = QSpinBox()
+        self.nx.setRange(sliceform.MIN_SLICES, sliceform.MAX_SLICES)
+        self.nx.setValue(int(s.sliceform_nx))
+        self.nx.setToolTip(tr("How many slices the model is cut into along X"))
+        self.nx.valueChanged.connect(self.refresh)
+
+        self.ny = QSpinBox()
+        self.ny.setRange(sliceform.MIN_SLICES, sliceform.MAX_SLICES)
+        self.ny.setValue(int(s.sliceform_ny))
+        self.ny.setToolTip(tr("How many slices the model is cut into along Y"))
+        self.ny.valueChanged.connect(self.refresh)
+
+        self.thickness = QDoubleSpinBox()
+        self.thickness.setRange(0.5, 20.0)
+        self.thickness.setDecimals(1)
+        self.thickness.setSingleStep(0.5)
+        self.thickness.setSuffix(" mm")
+        self.thickness.setValue(float(s.sliceform_t))
+        self.thickness.setToolTip(tr("The thickness of the sheet the slices are cut from"))
+        self.thickness.valueChanged.connect(self.refresh)
+
+        self.clearance = QDoubleSpinBox()
+        self.clearance.setRange(0.0, 1.0)
+        self.clearance.setDecimals(2)
+        self.clearance.setSingleStep(0.05)
+        self.clearance.setSuffix(" mm")
+        self.clearance.setValue(float(s.sliceform_clearance))
+        self.clearance.setToolTip(tr("The room on every slot, so the slices slide into each "
+                                     "other without forcing"))
+        self.clearance.valueChanged.connect(self.refresh)
+
+        self.numbers = QCheckBox(tr("Engrave the numbers"))
+        self.numbers.setChecked(bool(s.sliceform_numbers))
+        self.numbers.setToolTip(tr("The number of every slice inside it, at the place of the "
+                                   "slice farthest from its edge"))
+        self.numbers.toggled.connect(self.refresh)
+
+        self.preview = SliceformPreview()
+        self.note = QLabel()
+        self.note.setWordWrap(True)
+        self.note.setTextFormat(Qt.PlainText)
+
+        lay.addRow("", self.selected)
+        lay.addRow(tr("Slices along X"), self.nx)
+        lay.addRow(tr("Slices along Y"), self.ny)
+        lay.addRow(tr("Sheet thickness"), self.thickness)
+        lay.addRow(tr("Clearance"), self.clearance)
+        lay.addRow("", self.numbers)
+        lay.addRow(tr("Preview"), self.preview)
+        lay.addRow("", self.note)
+        self.buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        self.buttons.accepted.connect(self.accept)
+        self.buttons.rejected.connect(self.reject)
+        lay.addRow(self.buttons)
+        self.refresh()
+
+    def manifolds(self):
+        """The solids to slice: the selected parts, or the whole model."""
+        return self.win.sliceform_manifolds(self.selected.isChecked())
+
+    def made(self):
+        """The sliceform of the solids as they are, or None when there is no model."""
+        manifolds = self.manifolds()
+        if not manifolds:
+            return None
+        return sliceform.sliceform(manifolds, nx=int(self.nx.value()), ny=int(self.ny.value()),
+                                   t=float(self.thickness.value()),
+                                   clearance=float(self.clearance.value()),
+                                   numbers=bool(self.numbers.isChecked()), gap=self.GAP)
+
+    def options(self) -> dict:
+        """What the dialog gives back: the choices the slices are cut with."""
+        return {"selected": bool(self.selected.isChecked()),
+                "nx": int(self.nx.value()),
+                "ny": int(self.ny.value()),
+                "t": round(float(self.thickness.value()), 3),
+                "clearance": round(float(self.clearance.value()), 3),
+                "numbers": bool(self.numbers.isChecked())}
+
+    def refresh(self, *_):
+        """The preview and the line under it: how many slices come out, or what is wrong."""
+        manifolds = self.manifolds()
+        made, error = None, ""
+        if not manifolds:
+            error = tr("There is no 3D model to slice.")
+        else:
+            try:
+                made = self.made()
+            except ValueError as e:
+                error = str(e)
+        if error:
+            self.note.setStyleSheet(f"color: {theme.color('invalid')};")
+            self.note.setText(error)
+            self.preview.set_view(None, [], [])
+            self.buttons.button(QDialogButtonBox.Ok).setEnabled(False)
+            return
+        self.note.setStyleSheet("")
+        loc = QLocale()                         # 49,5 in Dutch, like the spin boxes
+        w, h = made["size"]
+        self.note.setText(tr("{n} slices, {w} x {h} mm on the sheet")
+                          .format(n=made["count"], w=loc.toString(w, "f", 0),
+                                  h=loc.toString(h, "f", 0)))
+        top, x_pos, y_pos = sliceform.top_view(manifolds, int(self.nx.value()),
+                                               int(self.ny.value()))
+        self.preview.set_view(top, x_pos, y_pos)
+        self.buttons.button(QDialogButtonBox.Ok).setEnabled(True)
+
+    def accept(self):
+        if self.manifolds():
             super().accept()
 
 

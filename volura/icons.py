@@ -350,6 +350,13 @@ SVG = {
                 f'<ellipse cx="12" cy="12.5" rx="6.6" ry="5.5" fill="#b98c52" {S(w=1.0)}/>'
                 f'<ellipse cx="12" cy="12.5" rx="3.8" ry="3.1" fill="#d9b98a" {S(w=1.0)}/>'
                 f'<ellipse cx="12" cy="12.5" rx="1.3" ry="1.1" fill="#f0dfc0" {S(w=0.8)}/>',
+    # interlocking slices: two sets of slotted slices crossing at right angles, the
+    # vertical ones slotted where the horizontal ones pass through
+    "sliceform": f'<rect x="3" y="3" width="18" height="18" rx="1.2" fill="#eef2f7" {S(w=1.3)}/>'
+                 f'<path d="M8.5 3 L8.5 10.2 M8.5 13.8 L8.5 21 M15.5 3 L15.5 10.2 '
+                 f'M15.5 13.8 L15.5 21" {N} stroke="#2f6fd6" stroke-width="1.6"/>'
+                 f'<path d="M3 8.5 L21 8.5 M3 15.5 L21 15.5" {N} stroke="#d23b3b" '
+                 f'stroke-width="1.6"/>',
     # material test: a card of squares, the fill burning more the further right and up it lies
     "material_test": f'<rect x="2.5" y="2.5" width="19" height="19" rx="1.5" fill="#eef2f7" '
                      f'{S(w=1.3)}/>'

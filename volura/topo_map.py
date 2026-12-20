@@ -216,16 +216,17 @@ def _hole_fits(hole, region) -> bool:
 #  the number inside a layer
 # --------------------------------------------------------------------------
 
-def number_loops(region, label) -> list:
-    """The loops of the number of a layer, engraved 5 mm high inside its region.
+def number_loops(region, label, height=NUMBER_HEIGHT) -> list:
+    """The loops of the number of a layer, engraved inside its region.
 
     The number stands at the place of the region farthest from its edge - found on a grid
     over the bounding box of the region, the point with the most room around it where the
     whole spot of the number lies in the material - and only when that spot fits: a small
-    top layer gets no number rather than one that hangs over the edge.
+    top layer gets no number rather than one that hangs over the edge. `height` is the
+    height of the number in millimetres, 5 by default.
     """
     from . import fonts
-    glyphs = fonts.text_loops(str(label), height=NUMBER_HEIGHT)
+    glyphs = fonts.text_loops(str(label), height=height)
     if not glyphs:
         return []
     pts = np.vstack(glyphs)

@@ -29,7 +29,8 @@ from . import (background, bed_photo, boxgen, cam, cabinet, clock_face, collisio
                jigsaw, kumiko, linking, material_test, name_list, nesting, ops, pen_plot,
                photo_trace,
                print_cut, rotary, sheet3d,
-               sheet_image, sheettools, slice_stack, speaker_bandpass, speaker_bandpass_cab,
+               sheet_image, sheettools, slice_stack, sliceform, speaker_bandpass,
+               speaker_bandpass_cab,
                speaker_box, speaker_dialogs, speaker_horn, speaker_hornload,
                speaker_schematic, speaker_top, spiro, stamp, stencil, svg, tiling, topo_map,
                vector_export,
@@ -48,7 +49,8 @@ from .sheet_dialogs import (AlignMarksDialog, AutoArrangeDialog, BoxJointDialog,
                             LivingHingeDialog, MaterialTestDialog, NameListDialog,
                             PrintCutMarksDialog,
                             RoundCornersDialog, RubberStampDialog, SheetExportDialog,
-                            SheetSettingsDialog, SliceStackDialog, SpiroDialog, StencilDialog,
+                            SheetSettingsDialog, SliceformDialog, SliceStackDialog, SpiroDialog,
+                            StencilDialog,
                             TilingDialog,
                             TopoMapDialog,
                             VectorExportDialog, VentPatternDialog, spiro_pattern)
@@ -1655,6 +1657,83 @@ class SheetMixin:
                               "{n} layers of {t} mm, {h} mm high, {w} x {d} mm", n)
                           .format(n=n, t=f"{float(options['sheet']):g}",
                                   h=f"{made['height']:g}", w=f"{w:g}", d=f"{d:g}"))
+        return added
+
+    # ------------------------------------------------------------ interlocking slices
+    def sliceform_manifolds(self, only_selected=False):
+        """The solids to slice: every part of the model with a manifold, selected or all."""
+        out = []
+        for part in ops.parts(self.doc, only_selected=bool(only_selected)):
+            if part.manifold is not None:
+                out.append(part.manifold)
+        return out
+
+    def sliceform_dialog(self):
+        """Laser and Mill > Interlocking Slices…: the 3D model as two sets of slices
+        that slot into each other."""
+        dlg = SliceformDialog(self)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        self.settings.sliceform_selected = bool(options["selected"])
+        self.settings.sliceform_nx = int(options["nx"])
+        self.settings.sliceform_ny = int(options["ny"])
+        self.settings.sliceform_t = float(options["t"])
+        self.settings.sliceform_clearance = float(options["clearance"])
+        self.settings.sliceform_numbers = bool(options["numbers"])
+        self.settings.save()
+        made = self.make_sliceform_sheet(options)
+        self.setFocus()
+        return made
+
+    def make_sliceform_sheet(self, options):
+        """The two sets of slices on the worksheet: one undo step.
+
+        Every slice of both sets is a region on the cut layer and its number on the
+        engrave layer; the slices stand in rows in the free place to the right of the
+        drawing, the X-slices first, like the topographic map.
+        """
+        self.set_mode("2d")
+        sheet = self.doc.sheet
+        manifolds = self.sliceform_manifolds(options.get("selected", False))
+        if not manifolds:
+            self.hint.setText(tr("There is no 3D model to slice."))
+            return None
+        try:
+            made = sliceform.sliceform(manifolds, nx=int(options["nx"]),
+                                       ny=int(options["ny"]), t=float(options["t"]),
+                                       clearance=float(options["clearance"]),
+                                       numbers=bool(options["numbers"]),
+                                       gap=SliceformDialog.GAP)
+        except Exception as e:                      # the generator must never crash
+            return self._box_failure(e, "the interlocking slices",
+                                     tr("The interlocking slices failed: {error}"))
+        b = sheet.bounds()
+        dx = float(b[2]) + max(0.0, float(sheet.sheet_gap or 0.0)) if b is not None else 0.0
+        dy = float(b[1]) if b is not None else 0.0
+        cut = sheet.default_layer("cut") or default_layer_names("cut")[0]
+        engrave = sheet.default_layer("engrave") or sheet.free_layer_name()
+        drawing = Drawing()
+        drawing.ensure_layer(cut, "#ff0000", "cut")
+        drawing.ensure_layer(engrave, "#0000ff", "engrave")
+        shift = np.array([dx, dy], dtype=float)
+        for group in made["x"] + made["y"]:
+            for loop in group["cut"]:
+                drawing.add_path(np.asarray(loop, dtype=float) + shift, closed=True, layer=cut,
+                                 filled=True, src=1)
+            for loop in group["engrave"]:
+                drawing.add_path(np.asarray(loop, dtype=float) + shift, closed=True,
+                                 layer=engrave, filled=True, src=1)
+        self.doc.checkpoint()
+        added = sheet.merge(drawing)
+        self.doc.notify()
+        self.sheet_view.set_selection(added)
+        self.sheet_view.zoom_extents()
+        self.sheet_view._refresh_outside(announce=False)
+        w, h = made["size"]
+        self.hint.setText(tr("{n} slices, {w} x {h} mm on the sheet")
+                          .format(n=made["count"], w=f"{w:g}", h=f"{h:g}"))
         return added
 
     # ------------------------------------------------------------ names from a list

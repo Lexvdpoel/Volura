@@ -46,7 +46,8 @@ from . import (__version__, background, bag_clip, ball_joint, battery_holder, be
                photo_trace, plant_label, plant_pot, pulley,
                qr,
                plates, printer_link, print_cut, print_history, print_queue, print_watch, rotary,
-               sheet3d, sheet_image, sheettools, slice_presets, stamp, stencil, svg, tiling,
+               sheet3d, sheet_image, sheettools, slice_presets, sliceform, stamp, stencil, svg,
+               tiling,
                topo_map,
                spacemouse, spiro, spool_adapter, spools, spring, standoff, storage_bin, text3d, theme, threads, tie_mount,
                tool_insert,
@@ -827,6 +828,30 @@ class Settings:
         except (TypeError, ValueError):
             self.spiro_pen = 60.0
         self.spiro_pen = max(0.0, min(200.0, self.spiro_pen))
+        self.sliceform_selected = self._bool("sliceform_selected", False)
+        try:
+            self.sliceform_nx = int(float(self.q.value("sliceform_nx", 6)))
+        except (TypeError, ValueError):
+            self.sliceform_nx = 6
+        self.sliceform_nx = max(sliceform.MIN_SLICES,
+                                min(sliceform.MAX_SLICES, self.sliceform_nx))
+        try:
+            self.sliceform_ny = int(float(self.q.value("sliceform_ny", 6)))
+        except (TypeError, ValueError):
+            self.sliceform_ny = 6
+        self.sliceform_ny = max(sliceform.MIN_SLICES,
+                                min(sliceform.MAX_SLICES, self.sliceform_ny))
+        try:
+            self.sliceform_t = float(self.q.value("sliceform_t", 3.0))
+        except (TypeError, ValueError):
+            self.sliceform_t = 3.0
+        self.sliceform_t = max(0.5, min(20.0, self.sliceform_t))
+        try:
+            self.sliceform_clearance = float(self.q.value("sliceform_clearance", 0.1))
+        except (TypeError, ValueError):
+            self.sliceform_clearance = 0.1
+        self.sliceform_clearance = max(0.0, min(1.0, self.sliceform_clearance))
+        self.sliceform_numbers = self._bool("sliceform_numbers", True)
         try:
             self.spiro_copies = int(float(self.q.value("spiro_copies", 1)))
         except (TypeError, ValueError):
@@ -2924,6 +2949,12 @@ class Settings:
         self.q.setValue("lattice_shell", self.lattice_shell)
         self.q.setValue("lattice_open_bottom", self.lattice_open_bottom)
         self.q.setValue("screw_hole_size", self.screw_hole_size)
+        self.q.setValue("sliceform_selected", self.sliceform_selected)
+        self.q.setValue("sliceform_nx", self.sliceform_nx)
+        self.q.setValue("sliceform_ny", self.sliceform_ny)
+        self.q.setValue("sliceform_t", self.sliceform_t)
+        self.q.setValue("sliceform_clearance", self.sliceform_clearance)
+        self.q.setValue("sliceform_numbers", self.sliceform_numbers)
         self.q.setValue("screw_hole_kind", self.screw_hole_kind)
         self.q.setValue("screw_hole_clearance", self.screw_hole_clearance)
         self.q.setValue("screw_hole_teardrop", self.screw_hole_teardrop)
@@ -4730,6 +4761,14 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                                "contour layers for the laser: one sheet per height level, "
                                "numbered, with registration holes so the layers glue up in "
                                "order"))
+        # ---- interlocking slices
+        self.a_sliceform = A(tr("Interlocking Slices…"),
+                             lambda checked=False: self.sliceform_dialog(), None, "sliceform",
+                             False,
+                             tr("The selected 3D parts as two sets of flat slices that slot "
+                                "into each other at right angles - one set along X, one along "
+                                "Y - cut from sheet of a thickness you choose and laid out on "
+                                "the worksheet, so the shape can be rebuilt without glue"))
         # ---- game board
         self.a_game_board = A(tr("Game Board…"),
                               lambda checked=False: self.game_board_dialog(), None,
@@ -5454,7 +5493,7 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
         self.fill(m, (self.a_sheet_plaat, self.a_sheet_nest, None,
                       self.a_fit_test, self.a_jigsaw, self.a_fold_box, self.a_topo_map,
                       self.a_slice_stack,
-                      self.a_name_list,
+                      self.a_sliceform, self.a_name_list,
                       self.a_clock_face, self.a_game_board, self.a_kumiko,
                       self.a_material_test, self.a_spiro, None,
                       self.a_holding_tabs, self.a_flatpack, self.a_split_tiles, self.a_stencil,

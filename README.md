@@ -1140,6 +1140,11 @@ gets for free.
   engraved inside them and two registration holes so the layers glue up in order - a hole is
   only cut on a layer that has material at that place, and the base layer is the full
   rectangle, so the holes are there at least
+- **Interlocking slices**: Laser and Mill > *Interlocking Slices…* turns the selected 3D
+  parts (or the whole model) into two sets of flat slices that slot into each other at right
+  angles - one set along X, one along Y - cut from sheet of a thickness you choose, with a
+  little clearance on every slot and the number of every slice engraved inside it, laid out
+  on the worksheet so the shape can be rebuilt without glue
 - **Slice Model into Layers**: Laser and Mill > *Slice Model into Layers…* cuts the 3D model
   into flat layers of the thickness of your sheet - the whole model or the selected parts, at
   any scale - and lays them out on the worksheet in rows, the bottom layer first: every layer
