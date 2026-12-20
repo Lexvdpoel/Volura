@@ -88,6 +88,8 @@ NOTCH = 8.0
 #: the pivot pilot holes of the door stand this far below the top of their edge and
 #: this far in from it (mm)
 PIVOT_IN = 10.0
+#: mm, the screw that holds the cleaning door shut, above the top of the floor
+LOCK_UP = 15.0
 #: the pilot holes: this far from the edge they screw through (t / 2), this far apart
 #: along the joint, and at least this many per joint
 PILOT_PITCH = 60.0
@@ -274,9 +276,14 @@ def pilot_marks(panels, t=DEFAULT_THICKNESS, pilot_d=PILOT_D) -> list:
     per joint: through the front and the back into the edges of the sides, through the
     front and the back at the mid-height of the floor into its edges, through the roof
     onto the centre line of the top edge of a side, and through the tab of the back into
-    the end grain of the roof. The left side is the cleaning door: it gets no pilot
-    holes along its edges, only the two pivot holes near the top of its front and back
-    edge that a nail through the wall turns it on.
+    the end grain of the roof. The left side is the cleaning door, so nothing is screwed
+    into it: no run along it on the front or the back and none through the roof. It turns
+    on two nails through the front and the back into its edges near the top - the two
+    pivot holes - and one screw low in the front into its edge holds it shut and comes
+    out to open it.
+
+    The back stands mirrored in the house (its u runs against x), so on the back the
+    door's column is at u = W - t / 2 and the right side's at u = t / 2.
     """
     t = float(t)
     pilot_d = float(pilot_d)
@@ -298,11 +305,12 @@ def pilot_marks(panels, t=DEFAULT_THICKNESS, pilot_d=PILOT_D) -> list:
     roof_len = float(roof.points[:, 1].max())
     roof_w = float(roof.points[:, 0].max())
     out = []
-    # front and back ↔ sides: through the front or the back into the edge of a side
+    # front and back ↔ the right side: through the front or the back into its edge (the
+    # left side is the door and is not screwed)
     for v in _pilot_run(front_h, pilot_d):
-        out += [(0, (0.5 * t, v), pilot_d), (0, (W - 0.5 * t, v), pilot_d)]
-    for v in _pilot_run(back_h, pilot_d):
-        out += [(1, (0.5 * t, v), pilot_d), (1, (W - 0.5 * t, v), pilot_d)]
+        out.append((0, (W - 0.5 * t, v), pilot_d))
+    for v in _pilot_run(back_h - TAB, pilot_d):
+        out.append((1, (0.5 * t, v), pilot_d))
     # floor ↔ front and ↔ back: through the front and the back at the mid-height of the
     # floor into its edges
     for u in _pilot_run(W, pilot_d):
@@ -310,12 +318,14 @@ def pilot_marks(panels, t=DEFAULT_THICKNESS, pilot_d=PILOT_D) -> list:
     # roof ↔ back: through the tab into the end grain of the roof
     for u in _pilot_run(W, pilot_d):
         out.append((1, (u, tab_v), pilot_d))
-    # roof ↔ sides: through the roof onto the centre line of the top edge of a side
-    for u in (ROOF_SIDE_OVERHANG + 0.5 * t, roof_w - ROOF_SIDE_OVERHANG - 0.5 * t):
-        out += [(5, (u, v), pilot_d) for v in _pilot_run(roof_len, pilot_d)]
-    # the door: two pivot holes near the top, a nail through the front and the back
-    out += [(2, (PIVOT_IN, side_front - PIVOT_IN), pilot_d),
-            (2, (d - PIVOT_IN, side_back - PIVOT_IN), pilot_d)]
+    # roof ↔ the right side: through the roof onto the centre line of its top edge
+    u = roof_w - ROOF_SIDE_OVERHANG - 0.5 * t
+    out += [(5, (u, v), pilot_d) for v in _pilot_run(roof_len, pilot_d)]
+    # the door: a pivot nail through the front and one through the back into its edges,
+    # near the top, and the screw low in the front that holds it shut
+    out += [(0, (0.5 * t, front_h - PIVOT_IN), pilot_d),
+            (1, (W - 0.5 * t, side_back - PIVOT_IN), pilot_d),
+            (0, (0.5 * t, DRIP + t + LOCK_UP), pilot_d)]
     return out
 
 

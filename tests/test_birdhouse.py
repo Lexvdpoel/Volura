@@ -290,10 +290,19 @@ def test_the_pilot_holes_lie_at_half_the_thickness_from_the_edge_of_what_they_sc
                 pytest.fail(f"a pilot hole on the roof at {c} fits no joint")
         else:
             pytest.fail(f"a pilot hole on {panel.name}: the joints are screwed from the other side")
-    for name, group in groups.items():
-        if name == "door":
-            continue
-        assert len(group) >= 2, f"{name}: fewer than two pilot holes"
+    # the left side is the cleaning door: on the front its column (u = t/2) holds only
+    # the pivot and the lock, on the mirrored back (u = W - t/2) only the pivot, and the
+    # roof is not screwed onto it
+    assert len(groups["front-left"]) == 2, "the door column of the front: pivot and lock"
+    assert len(groups["back-right"]) == 1, "the door column of the back: the pivot"
+    assert groups["roof-left"] == [], "the roof is screwed onto the door"
+    assert groups["door"] == [], "pilot holes in the face of the door"
+    for name in ("front-right", "back-left", "floor-front", "floor-back", "roof-back",
+                 "roof-right"):
+        assert len(groups[name]) >= 2, f"{name}: fewer than two pilot holes"
+    # the back's run into the right side stays below the roof line, not in the tab
+    for c in groups["back-left"]:
+        assert c[1] <= roof_line_back, "a pilot hole in the tab, above the side"
     # every hole at t / 2 from the edge of the panel the screw lands in
     for c in groups["front-left"]:
         assert abs(c[0] - 0.5 * t) < 0.01
@@ -313,18 +322,25 @@ def test_the_pilot_holes_lie_at_half_the_thickness_from_the_edge_of_what_they_sc
         assert abs(c[0] - (roof_w - side_over - 0.5 * t)) < 0.01
 
 
-def test_the_cleaning_door_has_only_its_two_pivot_holes():
+def test_the_cleaning_door_turns_on_two_pivots_and_is_not_screwed_shut():
+    """The door is the left side: a nail through the front and one through the back
+    into its edges near the top let it swing, one screw low in the front holds it shut.
+    Nothing else may go into it - a run of screws along it fixes the door for good."""
     panels = birdhouse.birdhouse("great_tit", t=T)
-    left, right = panels[2], panels[3]
-    marks = [m for m in birdhouse.pilot_marks(panels, T) if m[0] == 2]
-    assert len(marks) == 2, "the door gets no pilot holes along its edges"
-    front, back = side_heights(left, right)
-    for (_pi, centre, _dia) in marks:
-        c = np.asarray(centre, dtype=float)
-        assert c[1] > 0.5 * min(front, back), "the pivot holes lie near the top"
-        assert inside(np.asarray(left.points, dtype=float), c)
-    assert not [m for m in birdhouse.pilot_marks(panels, T) if m[0] == 3], \
-        "and the right side carries none either: the joints are screwed from the other side"
+    front, back, left, right = panels[:4]
+    W = float(front.points[:, 0].max())
+    marks = birdhouse.pilot_marks(panels, T)
+    on_front = [np.asarray(c) for pi, c, _ in marks if pi == 0 and abs(c[0] - 0.5 * T) < 0.01]
+    on_back = [np.asarray(c) for pi, c, _ in marks if pi == 1 and abs(c[0] - (W - 0.5 * T)) < 0.01]
+    assert len(on_front) == 2 and len(on_back) == 1
+    f_side, b_side = side_heights(left, right)
+    pivot_front = max(on_front, key=lambda c: c[1])
+    lock = min(on_front, key=lambda c: c[1])
+    assert pivot_front[1] > 0.5 * f_side and on_back[0][1] > 0.5 * b_side, \
+        "the pivots lie near the top"
+    assert lock[1] < 0.25 * f_side, "the lock screw lies low"
+    assert not [m for m in marks if m[0] in (2, 3)], \
+        "no pilot holes in the faces of the sides: the joints are screwed from the other side"
 
 
 # ------------------------------------------------------------------ floor and tab
