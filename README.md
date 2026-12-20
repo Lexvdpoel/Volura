@@ -1170,6 +1170,10 @@ gets for free.
   it the outline of the plate above grown by a step - a halo in another colour of plywood or
   acrylic - and the bottom plate a backing (the last halo, a rounded rectangle or an ellipse
   around everything), with alignment holes so the plates glue up in register
+- **Picture frame**: Laser and Mill > *Picture Frame…* draws a layered picture frame for a
+  photo of a size you choose - the front with the window for it (rectangle, rounded or
+  oval), a passe-partout, a spacer with a pocket the photo slides into from the top and a
+  back with a keyhole and a fold-out stand, all from the same sheet and glued up as a stack
 - **Spirograph pattern**: Laser and Mill > *Spirograph Pattern…* engraves a rosette from a
   wheel rolling inside a ring or around it (hypotrochoid or epitrochoid, with the teeth of
   both, the distance of the pen and up to twelve turned copies that lie between each

@@ -324,7 +324,7 @@ def test_an_unknown_kind_a_small_size_or_a_big_hole_is_refused():
 
 def test_the_ornament_follows_the_name_list_in_the_laser_menu(win):
     labels = menu_labels(win, "Laser and Mill")
-    assert labels.index("Christmas Ornament") == labels.index("Layered Sign") + 1
+    assert labels.index("Christmas Ornament") == labels.index("Picture Frame") + 1
 
 
 def accept_with(names):

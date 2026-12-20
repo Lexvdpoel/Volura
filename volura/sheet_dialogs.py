@@ -27,7 +27,8 @@ from . import (birdhouse, boxgen, calendar_discs, cabinet, clock_face, edge_lit,
                fold_box, fonts,
                game_board, inlay, jigsaw,
                kumiko, layered_sign, material_test, maze, name_list, nesting, ops,
-               ornament, pen_plot, polygon_box, print_cut, rotary, slice_stack, sliceform, spiro,
+               ornament, pen_plot, picture_frame, polygon_box, print_cut, rotary, slice_stack,
+               sliceform, spiro,
                stamp,
                stencil, theme, tiling, topo_map, vector_export)
 from .i18n import tr, trn
@@ -3480,6 +3481,235 @@ class LayeredSignDialog(QDialog):
                 self.info.setText(tr("Plate {k} falls apart into {n} pieces: make the step "
                                      "bigger.").format(k=k + 1, n=plate["pieces"]))
                 break
+        self.ok.setEnabled(True)
+
+
+class PictureFramePreview(QWidget):
+    """The stacked frame as it will be, for the "Picture Frame…" dialog.
+
+    Every plate filled, the back the lightest and the front the darkest, so the plates
+    read as the edges around the window and as the border of the passe-partout; the grey
+    area behind them is the photo, which shows through the window of the front and, with
+    a passe-partout, through its smaller window.
+    """
+
+    MARGIN = 10
+    LIGHT = np.array([238.0, 226.0, 202.0])     # the back: light plywood
+    DARK = np.array([72.0, 52.0, 34.0])         # the front: dark plywood
+    PHOTO = QColor("#b0b0b0")                   # the photo in the frame
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.made = None
+        self.setMinimumSize(240, 200)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+    def set_made(self, made):
+        """What to draw: the frame of `picture_frame.frame`, or None."""
+        self.made = made
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor("#ffffff"))
+        box = self.rect().adjusted(self.MARGIN, self.MARGIN, -self.MARGIN, -self.MARGIN)
+        p.setPen(QPen(QColor("#c8c8c8")))
+        p.drawRect(box)
+        made = self.made
+        if not made or box.width() <= 0 or box.height() <= 0:
+            p.setPen(QColor("#808080"))
+            p.drawText(box, Qt.AlignCenter, tr("no cut lines"))
+            return
+        w, h = (float(v) for v in made["size"])
+        scale = min(box.width() / max(w, 1e-6), box.height() / max(h, 1e-6))
+        ox = box.x() + 0.5 * (box.width() - w * scale)
+        oy = box.bottom() - 0.5 * (box.height() - h * scale)
+
+        def point(xy):
+            return QPointF(ox + float(xy[0]) * scale, oy - float(xy[1]) * scale)
+
+        stack = made["stack"]
+        steps = max(1, len(stack) - 1)
+        for j in range(len(stack) - 1, -1, -1):
+            plate = stack[j]
+            shade = self.DARK + (self.LIGHT - self.DARK) * (j / steps)
+            colour = QColor(int(shade[0]), int(shade[1]), int(shade[2]))
+            p.setPen(QPen(colour.darker(130)))
+            p.setBrush(colour)
+            path = QPainterPath()
+            path.setFillRule(Qt.OddEvenFill)
+            for q in plate["cut"]:
+                q = np.asarray(q, dtype=float)
+                if len(q) < 3:
+                    continue
+                path.moveTo(point(q[0]))
+                for xy in q[1:]:
+                    path.lineTo(point(xy))
+                path.closeSubpath()
+            p.drawPath(path)
+            if j == len(stack) - 1:             # the photo lies in the frame, behind all
+                pw, ph = (float(v) for v in made["window"])
+                tl = point((0.5 * w - 0.5 * pw, 0.5 * h + 0.5 * ph))
+                p.setPen(Qt.NoPen)
+                p.setBrush(self.PHOTO)
+                p.drawRect(QRectF(tl.x(), tl.y(), pw * scale, ph * scale))
+
+
+class PictureFrameDialog(QDialog):
+    """The "Picture Frame…" dialog: a layered picture frame for the laser.
+
+    A photo of a size you choose - a print or a piece of paper - in a frame of plates cut
+    from the same sheet and glued up: the front with the window for it, a passe-partout
+    that reads as a border around the photo, one or two spacers with a pocket the photo
+    slides into from the top and a back with a keyhole to hang it on and a fold-out stand
+    to put it on a shelf. Two alignment holes hold the plates in register while the glue
+    sets. The preview shows the stack as it will be and the line under it what came out of
+    it, or why there is none; the dialog starts where the user left the numbers
+    (Settings) and remembers the new ones.
+    """
+
+    WINDOWS = ((tr("Rectangle"), "rect"), (tr("Rounded"), "rounded"), (tr("Oval"), "oval"))
+
+    def __init__(self, win):
+        super().__init__(win)
+        s = win.settings
+        self.setWindowTitle(tr("Picture Frame"))
+        lay = QFormLayout(self)
+
+        def spin(lo, hi, value, step=1.0):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(1)
+            sp.setSingleStep(step)
+            sp.setSuffix(" mm")
+            sp.setValue(float(value))
+            sp.valueChanged.connect(self.refresh)
+            return sp
+
+        self.photo = QComboBox()
+        for key, (label, _w, _h) in picture_frame.PHOTOS.items():
+            self.photo.addItem(label, key)
+        self.photo.setCurrentIndex(max(0, self.photo.findData(str(s.pframe_photo))))
+        self.photo.setToolTip(tr("The size of the photo in the frame"))
+        self.photo.currentIndexChanged.connect(self.refresh)
+        self.width = spin(picture_frame.PHOTO_MIN, picture_frame.PHOTO_MAX, s.pframe_w)
+        self.width.setToolTip(tr("The width of a photo of your own"))
+        self.height = spin(picture_frame.PHOTO_MIN, picture_frame.PHOTO_MAX, s.pframe_h)
+        self.height.setToolTip(tr("The height of a photo of your own"))
+        self.portrait = QRadioButton(tr("Portrait"))
+        self.landscape = QRadioButton(tr("Landscape"))
+        self.portrait.setToolTip(tr("The photo stands taller than it is wide"))
+        self.landscape.setToolTip(tr("The photo lies wider than it is tall"))
+        (self.landscape if s.pframe_landscape else self.portrait).setChecked(True)
+        self.portrait.toggled.connect(self.refresh)
+        self.landscape.toggled.connect(self.refresh)
+        round_row = QHBoxLayout()
+        round_row.addWidget(self.portrait)
+        round_row.addWidget(self.landscape)
+        self.border = spin(picture_frame.BORDER_MIN, picture_frame.BORDER_MAX, s.pframe_border)
+        self.border.setToolTip(tr("The width of the border around the window"))
+        self.window = QComboBox()
+        for label, key in self.WINDOWS:
+            self.window.addItem(label, key)
+        self.window.setCurrentIndex(max(0, self.window.findData(str(s.pframe_window))))
+        self.window.setToolTip(tr("The opening the photo shows through"))
+        self.window.currentIndexChanged.connect(self.refresh)
+        self.radius = spin(0.0, 150.0, s.pframe_radius, 0.5)
+        self.radius.setToolTip(tr("The rounding of the corners of a rounded window"))
+        self.mat = spin(0.0, picture_frame.MAT_MAX, s.pframe_mat, 0.5)
+        self.mat.setToolTip(tr("The passe-partout around the photo; 0 mm makes none"))
+        self.thick = spin(picture_frame.T_MIN, picture_frame.T_MAX, s.pframe_t)
+        self.thick.setToolTip(tr("The thickness of the sheet the plates are cut from"))
+        self.spacers = QSpinBox()
+        self.spacers.setRange(1, 2)
+        self.spacers.setValue(int(s.pframe_spacers))
+        self.spacers.setToolTip(tr("Two spacers when the photo is a print on thick card"))
+        self.spacers.valueChanged.connect(self.refresh)
+        self.hanger = QCheckBox(tr("Keyhole to hang it"))
+        self.hanger.setChecked(bool(s.pframe_hanger))
+        self.hanger.setToolTip(tr("A keyhole in the back, 25 mm below the top"))
+        self.hanger.toggled.connect(self.refresh)
+        self.stand = QCheckBox(tr("Fold-out stand"))
+        self.stand.setChecked(bool(s.pframe_stand))
+        self.stand.setToolTip(tr("A tongue cut in the back that bends out, so the frame "
+                                 "stands on a shelf"))
+        self.stand.toggled.connect(self.refresh)
+        self.pins = QCheckBox(tr("Alignment holes"))
+        self.pins.setChecked(bool(s.pframe_pins))
+        self.pins.setToolTip(tr("Two holes through every plate, for a toothpick or a dowel to "
+                                "line them up with"))
+        self.pins.toggled.connect(self.refresh)
+        self.preview = PictureFramePreview()
+        self.info = QLabel()
+        self.info.setWordWrap(True)
+        self.info.setToolTip(tr("How many plates the frame has and how big it is"))
+        lay.addRow(tr("Photo size"), self.photo)
+        lay.addRow(tr("Width"), self.width)
+        lay.addRow(tr("Height"), self.height)
+        lay.addRow(tr("Way round"), round_row)
+        lay.addRow(tr("Border width"), self.border)
+        lay.addRow(tr("Window"), self.window)
+        lay.addRow(tr("Corner radius"), self.radius)
+        lay.addRow(tr("Mat"), self.mat)
+        lay.addRow(tr("Sheet thickness"), self.thick)
+        lay.addRow(tr("Spacers"), self.spacers)
+        lay.addRow("", self.hanger)
+        lay.addRow("", self.stand)
+        lay.addRow("", self.pins)
+        lay.addRow(tr("Preview"), self.preview)
+        lay.addRow(self.info)
+        self.bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        self.bb.accepted.connect(self.accept)
+        self.bb.rejected.connect(self.reject)
+        lay.addRow(self.bb)
+        self.ok = self.bb.button(QDialogButtonBox.Ok)
+        self.refresh()
+
+    def options(self) -> dict:
+        return {"photo": str(self.photo.currentData()),
+                "w": round(self.width.value(), 3),
+                "h": round(self.height.value(), 3),
+                "landscape": bool(self.landscape.isChecked()),
+                "border": round(self.border.value(), 3),
+                "window": str(self.window.currentData()),
+                "radius": round(self.radius.value(), 3),
+                "mat": round(self.mat.value(), 3),
+                "t": round(self.thick.value(), 3),
+                "spacers": int(self.spacers.value()),
+                "hanger": bool(self.hanger.isChecked()),
+                "stand": bool(self.stand.isChecked()),
+                "pins": bool(self.pins.isChecked())}
+
+    def _made(self):
+        """The frame of the current settings, or the ValueError that says why there is
+        none."""
+        o = self.options()
+        return picture_frame.frame(
+            photo=picture_frame.photo_size(o["photo"], o["w"], o["h"]), border=o["border"],
+            window=o["window"], radius=o["radius"], mat=o["mat"], landscape=o["landscape"],
+            t=o["t"], spacers=o["spacers"], stand=o["stand"], hanger=o["hanger"],
+            pins=o["pins"])
+
+    def refresh(self, *_):
+        """The preview and the line under the dials: what the frame comes out at."""
+        custom = str(self.photo.currentData()) == "custom"
+        self.width.setEnabled(custom)
+        self.height.setEnabled(custom)
+        self.radius.setEnabled(str(self.window.currentData()) == "rounded")
+        try:
+            made = self._made()
+        except ValueError as e:                 # a dial out of range: say so
+            self.preview.set_made(None)
+            self.info.setStyleSheet(f"color: {theme.color('invalid')};")
+            self.info.setText(str(e))
+            self.ok.setEnabled(False)
+            return
+        self.preview.set_made(made)
+        self.info.setStyleSheet("")
+        n, (w, h) = len(made["plates"]), made["size"]
+        self.info.setText(tr("{n} plates, frame {w} x {h} mm")
+                          .format(n=n, w=_mm1(w), h=_mm1(h)))
         self.ok.setEnabled(True)
 
 

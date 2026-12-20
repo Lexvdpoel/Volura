@@ -43,7 +43,7 @@ from . import (__version__, background, bag_clip, ball_joint, battery_holder, be
                loft,
                material_test, maze, soap_dish, screw_jar, snap_fit,
                nesting, ops, ornament, part_favourites, pegboard, pen_cup, phone_stand, planetary,
-               photo_trace, plant_label, plant_pot, polygon_box, pulley,
+               photo_trace, picture_frame, plant_label, plant_pot, polygon_box, pulley,
                qr,
                plates, printer_link, print_cut, print_history, print_queue, print_watch, rotary,
                sheet3d, sheet_image, sheettools, slice_presets, sliceform, stamp, stencil, svg,
@@ -1275,6 +1275,54 @@ class Settings:
         except (TypeError, ValueError):
             self.lsign_pin_d = 3.0
         self.lsign_pin_d = max(0.5, min(10.0, self.lsign_pin_d))
+        self.pframe_photo = str(self.q.value("pframe_photo", "10x15"))
+        self.pframe_photo = self.pframe_photo if self.pframe_photo in picture_frame.PHOTOS \
+            else "10x15"
+        try:
+            self.pframe_w = float(self.q.value("pframe_w", 100.0))
+        except (TypeError, ValueError):
+            self.pframe_w = 100.0
+        self.pframe_w = max(picture_frame.PHOTO_MIN, min(picture_frame.PHOTO_MAX,
+                                                         self.pframe_w))
+        try:
+            self.pframe_h = float(self.q.value("pframe_h", 150.0))
+        except (TypeError, ValueError):
+            self.pframe_h = 150.0
+        self.pframe_h = max(picture_frame.PHOTO_MIN, min(picture_frame.PHOTO_MAX,
+                                                         self.pframe_h))
+        self.pframe_landscape = self._bool("pframe_landscape", False)
+        try:
+            self.pframe_border = float(self.q.value("pframe_border", 25.0))
+        except (TypeError, ValueError):
+            self.pframe_border = 25.0
+        self.pframe_border = max(picture_frame.BORDER_MIN,
+                                 min(picture_frame.BORDER_MAX, self.pframe_border))
+        self.pframe_window = str(self.q.value("pframe_window", "rect"))
+        self.pframe_window = self.pframe_window if self.pframe_window in picture_frame.WINDOWS \
+            else "rect"
+        try:
+            self.pframe_radius = float(self.q.value("pframe_radius", 6.0))
+        except (TypeError, ValueError):
+            self.pframe_radius = 6.0
+        self.pframe_radius = max(0.0, min(150.0, self.pframe_radius))
+        try:
+            self.pframe_mat = float(self.q.value("pframe_mat", 0.0))
+        except (TypeError, ValueError):
+            self.pframe_mat = 0.0
+        self.pframe_mat = max(0.0, min(picture_frame.MAT_MAX, self.pframe_mat))
+        try:
+            self.pframe_t = float(self.q.value("pframe_t", 3.0))
+        except (TypeError, ValueError):
+            self.pframe_t = 3.0
+        self.pframe_t = max(picture_frame.T_MIN, min(picture_frame.T_MAX, self.pframe_t))
+        try:
+            self.pframe_spacers = int(float(self.q.value("pframe_spacers", 1)))
+        except (TypeError, ValueError):
+            self.pframe_spacers = 1
+        self.pframe_spacers = max(1, min(2, self.pframe_spacers))
+        self.pframe_hanger = self._bool("pframe_hanger", True)
+        self.pframe_stand = self._bool("pframe_stand", True)
+        self.pframe_pins = self._bool("pframe_pins", True)
         try:
             self.gear_teeth = int(float(self.q.value("gear_teeth", 20)))
         except (TypeError, ValueError):
@@ -3344,6 +3392,19 @@ class Settings:
         self.q.setValue("lsign_radius", self.lsign_radius)
         self.q.setValue("lsign_pins", self.lsign_pins)
         self.q.setValue("lsign_pin_d", self.lsign_pin_d)
+        self.q.setValue("pframe_photo", self.pframe_photo)
+        self.q.setValue("pframe_w", self.pframe_w)
+        self.q.setValue("pframe_h", self.pframe_h)
+        self.q.setValue("pframe_landscape", self.pframe_landscape)
+        self.q.setValue("pframe_border", self.pframe_border)
+        self.q.setValue("pframe_window", self.pframe_window)
+        self.q.setValue("pframe_radius", self.pframe_radius)
+        self.q.setValue("pframe_mat", self.pframe_mat)
+        self.q.setValue("pframe_t", self.pframe_t)
+        self.q.setValue("pframe_spacers", self.pframe_spacers)
+        self.q.setValue("pframe_hanger", self.pframe_hanger)
+        self.q.setValue("pframe_stand", self.pframe_stand)
+        self.q.setValue("pframe_pins", self.pframe_pins)
         self.q.setValue("gear_teeth", self.gear_teeth)
         self.q.setValue("gear_module", self.gear_module)
         self.q.setValue("gear_angle", self.gear_angle)
@@ -5078,6 +5139,15 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                                    "above grown by a step - a halo in another colour - and a "
                                    "backing around everything, with alignment holes so the "
                                    "plates glue up in register"))
+        # ---- picture frame
+        self.a_picture_frame = A(tr("Picture Frame…"),
+                                 lambda checked=False: self.picture_frame_dialog(), None,
+                                 "text", False,
+                                 tr("A layered picture frame for the laser: the front with the "
+                                    "window for the photo, a passe-partout, a spacer with a "
+                                    "pocket the photo slides into from the top and a back with "
+                                    "a keyhole and a fold-out stand, all from the same sheet and "
+                                    "glued up as a stack"))
         # ---- bearing block
         self.a_bearing_block = A(tr("Bearing Block…"),
                                  lambda checked=False: self.bearing_block_dialog(), None,
@@ -5760,6 +5830,7 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                       self.a_fit_test, self.a_jigsaw, self.a_fold_box, self.a_topo_map,
                       self.a_slice_stack,
                       self.a_sliceform, self.a_name_list, self.a_layered_sign,
+                      self.a_picture_frame,
                       self.a_ornament,
                       self.a_clock_face, self.a_perpetual_calendar, self.a_game_board,
                       self.a_kumiko, self.a_maze,

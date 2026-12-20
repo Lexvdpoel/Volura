@@ -28,7 +28,7 @@ from . import (background, bed_photo, birdhouse, boxgen, calendar_discs, cam, ca
                dxf, edge_lit, errors, flatpack, fold_box, fonts, game_board, gcode, gcode_mill,
                gears, inlay,
                jigsaw, kumiko, layered_sign, linking, material_test, maze, name_list,
-               nesting, ops, ornament, pen_plot, photo_trace, polygon_box,
+               nesting, ops, ornament, pen_plot, picture_frame, photo_trace, polygon_box,
                print_cut, rotary, sheet3d,
                sheet_image, sheettools, slice_stack, sliceform, speaker_bandpass,
                speaker_bandpass_cab,
@@ -50,7 +50,7 @@ from .sheet_dialogs import (AlignMarksDialog, AutoArrangeDialog, BirdhouseDialog
                             HoldingTabsDialog, InlayDialog, JigsawDialog, KumikoDialog,
                             LayeredSignDialog,
                             LivingHingeDialog, MaterialTestDialog, MazeDialog, NameListDialog,
-                            OrnamentDialog,
+                            OrnamentDialog, PictureFrameDialog,
                             PrintCutMarksDialog, PerpetualCalendarDialog, PolygonBoxDialog,
                             RoundCornersDialog, RubberStampDialog, SheetExportDialog,
                             SheetSettingsDialog, SliceformDialog, SliceStackDialog, SpiroDialog,
@@ -2062,6 +2062,90 @@ class SheetMixin:
         self.sheet_view._refresh_outside(announce=False)
         w, h = made["size"]
         self.hint.setText(tr("{n} plates, {w} x {h} mm on the worksheet")
+                          .format(n=len(made["plates"]), w=f"{round(w, 1):g}",
+                                  h=f"{round(h, 1):g}"))
+        return added
+
+    # ------------------------------------------------------------ picture frame
+    def picture_frame_dialog(self):
+        """Laser and Mill > Picture Frame…: a layered picture frame for the laser."""
+        dlg = PictureFrameDialog(self)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        self.settings.pframe_photo = str(options["photo"])
+        self.settings.pframe_w = float(options["w"])
+        self.settings.pframe_h = float(options["h"])
+        self.settings.pframe_landscape = bool(options["landscape"])
+        self.settings.pframe_border = float(options["border"])
+        self.settings.pframe_window = str(options["window"])
+        self.settings.pframe_radius = float(options["radius"])
+        self.settings.pframe_mat = float(options["mat"])
+        self.settings.pframe_t = float(options["t"])
+        self.settings.pframe_spacers = int(options["spacers"])
+        self.settings.pframe_hanger = bool(options["hanger"])
+        self.settings.pframe_stand = bool(options["stand"])
+        self.settings.pframe_pins = bool(options["pins"])
+        self.settings.save()
+        made = self.make_picture_frame(options)
+        self.setFocus()
+        return made
+
+    def make_picture_frame(self, options):
+        """The picture frame on the worksheet: one undo step.
+
+        Every plate - the front, the passe-partout, the spacers, the back and their
+        alignment holes - goes on the cut layer side by side in the free place to the
+        right of the drawing, the way the plates of a layered sign do, and so do the
+        slits of the living hinge and the three sides of the fold-out stand; the drawing
+        itself stays as it is.
+        """
+        self.set_mode("2d")
+        sheet = self.doc.sheet
+        try:
+            made = picture_frame.frame(
+                photo=picture_frame.photo_size(options.get("photo"),
+                                               float(options.get("w", 100.0)),
+                                               float(options.get("h", 150.0))),
+                border=float(options.get("border", 25.0)),
+                window=str(options.get("window", "rect")),
+                radius=float(options.get("radius", 6.0)),
+                mat=float(options.get("mat", 0.0)),
+                landscape=bool(options.get("landscape", False)),
+                t=float(options.get("t", 3.0)),
+                spacers=int(options.get("spacers", 1)),
+                stand=bool(options.get("stand", True)),
+                hanger=bool(options.get("hanger", True)),
+                pins=bool(options.get("pins", True)))
+            laid = picture_frame.layout(made, gap=picture_frame.GAP)
+        except ValueError as e:                 # a dial out of range: say so
+            self.hint.setText(str(e))
+            return None
+        b = sheet.bounds()
+        dx = float(b[2]) + max(0.0, float(sheet.sheet_gap or 0.0)) if b is not None else 0.0
+        dy = float(b[1]) if b is not None else 0.0
+        cut = sheet.default_layer("cut") or default_layer_names("cut")[0]
+        drawing = Drawing()
+        drawing.ensure_layer(cut, "#ff0000", "cut")
+        shift = np.array([dx, dy], dtype=float)
+        for loop in laid["cut"]:
+            drawing.add_path(np.asarray(loop, dtype=float) + shift, closed=True, layer=cut,
+                             filled=True, src=1)
+        for path in laid["open"]:
+            drawing.add_path(np.asarray(path, dtype=float) + shift, closed=False, layer=cut,
+                             src=1)
+        for slit in laid["slits"]:
+            drawing.add_path(np.asarray(slit, dtype=float) + shift, closed=False, layer=cut,
+                             src=1)
+        self.doc.checkpoint()
+        added = sheet.merge(drawing)
+        self.doc.notify()
+        self.sheet_view.set_selection(added)
+        self.sheet_view.zoom_extents()
+        self.sheet_view._refresh_outside(announce=False)
+        w, h = made["size"]
+        self.hint.setText(tr("{n} plates, frame {w} x {h} mm on the worksheet")
                           .format(n=len(made["plates"]), w=f"{round(w, 1):g}",
                                   h=f"{round(h, 1):g}"))
         return added

@@ -367,7 +367,8 @@ def test_the_material_test_follows_the_clock_face_in_the_laser_menu(win):
     assert labels.index("Interlocking Slices") == labels.index("Slice Model into Layers") + 1
     assert labels.index("Names from a List") == labels.index("Interlocking Slices") + 1
     assert labels.index("Layered Sign") == labels.index("Names from a List") + 1
-    assert labels.index("Christmas Ornament") == labels.index("Layered Sign") + 1
+    assert labels.index("Picture Frame") == labels.index("Layered Sign") + 1
+    assert labels.index("Christmas Ornament") == labels.index("Picture Frame") + 1
     assert labels.index("Clock Face") == labels.index("Christmas Ornament") + 1
     # the perpetual calendar, the game board, the kumiko pattern and the maze stand between
     # the clock face and the test
