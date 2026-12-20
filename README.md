@@ -1157,6 +1157,13 @@ gets for free.
   piece; you choose the width of a bridge, how many every island gets, the angle they run
   at and the smallest island worth holding, and an island no bridge can reach is reported
   instead of quietly falling out
+- **Rubber stamps**: turn the selected closed shapes - a line of text, a logo - into a rubber
+  stamp (Laser and Mill > *Rubber Stamp…*): the letters are mirrored, because a stamp prints
+  the other way round, the background around them is engraved away so that they stand, and a
+  shoulder of rings with a power that falls towards the letters keeps their edges from
+  breaking off under the pad; you choose the margin, whether the outline is a rectangle or
+  follows the contour, the width and the steps of the shoulder and the power of the background,
+  and the stamp lands to the right of the selection on layers of its own
 - **Round corners**: put a radius in the sharp corners of the selected paths, open or
   closed, so a cut panel has no sharp edges left to cut into your hand; a corner whose
   segments are too short for the radius is rounded as far as they allow

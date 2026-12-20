@@ -25,7 +25,8 @@ from . import (background, boxgen, cam, cabinet, clock_face, collisions, dxf, er
                nesting, ops, pen_plot, photo_trace, rotary, sheet3d,
                sheet_image, sheettools, speaker_bandpass, speaker_bandpass_cab,
                speaker_box, speaker_dialogs, speaker_horn, speaker_hornload,
-               speaker_schematic, speaker_top, stencil, svg, tiling, topo_map, vector_export,
+               speaker_schematic, speaker_top, stamp, stencil, svg, tiling, topo_map,
+               vector_export,
                vinyl)
 from .brep import Entities
 from .i18n import tr, tr_noop, trn
@@ -38,9 +39,9 @@ from .sheet_dialogs import (AutoArrangeDialog, BoxJointDialog, CabinetDialog, Cl
                             FitTestDialog, FlatPackJointDialog, GCODE_S_MAX_DEFAULT,
                             HoldingTabsDialog, InlayDialog, JigsawDialog, LivingHingeDialog,
                             MaterialTestDialog, NameListDialog,
-                            RoundCornersDialog, SheetExportDialog, SheetSettingsDialog,
-                            StencilDialog, TilingDialog, TopoMapDialog, VectorExportDialog,
-                            VentPatternDialog)
+                            RoundCornersDialog, RubberStampDialog, SheetExportDialog,
+                            SheetSettingsDialog, StencilDialog, TilingDialog, TopoMapDialog,
+                            VectorExportDialog, VentPatternDialog)
 from .sheettools import joined_paths
 from .tools import format_length
 from .vector2d import (SHEET_SPACING, Drawing, LASER_OPS, MILL_OPS, OP_LABELS, VPath,
@@ -71,6 +72,11 @@ SPEAKER_CLASH_COLOR = "#c62828"
 #: only there to look at, and a wide waveguide is tessellated far finer than that shows
 SPEAKER_DUMMY_TOL = 0.5
 
+#: the colour of the layers of a rubber stamp: the background burns deepest and is the
+#: darkest, the rings of the shoulder are lighter, as the slope they are reads
+STAMP_BACK_COLOR = "#404040"
+STAMP_RING_COLOR = "#808080"
+
 
 def _flatpack_paths(sheet, shape, line, plan) -> list:
     """The loops of a flat-pack joint as paths of the worksheet.
@@ -100,6 +106,17 @@ def _flatpack_paths(sheet, shape, line, plan) -> list:
         out.append(loop(wedge, shape.layer, src))
         src += 1
     return out
+
+
+def _stamp_shift(made, sel, spacing=stamp.SPACING) -> np.ndarray:
+    """How far a stamp must move to stand to the right of the shapes it is made of, centred
+    on them in Y: the stamp is a new piece next to the drawing and not a replacement of it."""
+    here = np.vstack([np.asarray(p.pts, dtype=float) for p in sel if len(p.pts)])
+    mine = np.vstack([np.asarray(q, dtype=float) for q in made["outline"] if len(q)])
+    dx = float(here[:, 0].max()) + float(spacing) - float(mine[:, 0].min())
+    dy = 0.5 * (float(here[:, 1].min() + here[:, 1].max())
+                - float(mine[:, 1].min() + mine[:, 1].max()))
+    return np.array([dx, dy])
 
 
 def _speaker_source(design, alignment: str = "automatic"):
@@ -1958,6 +1975,145 @@ class SheetMixin:
                          .format(n=small))
         self.hint.setText(" ".join(notes))
         return fresh
+
+    # ------------------------------------------------------------ rubber stamps
+    def stamp_dialog(self):
+        """Laser and Mill > Rubber Stamp…: the selected shapes as a stamp the laser burns."""
+        sel = self._closed_selection()
+        if not sel:
+            self.hint.setText(tr("Select the closed shapes to make a stamp of first."))
+            self.setFocus()
+            return None
+        dlg = RubberStampDialog(self, sel)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        self.settings.stamp_margin = float(options["margin"])
+        self.settings.stamp_shape = str(options["shape"])
+        self.settings.stamp_radius = float(options["radius"])
+        self.settings.stamp_mirror = bool(options["mirror"])
+        self.settings.stamp_shoulder = float(options["shoulder"])
+        self.settings.stamp_steps = int(options["steps"])
+        self.settings.stamp_power = int(options["power"])
+        self.settings.save()
+        made = self.apply_stamp(options)
+        self.setFocus()
+        return made
+
+    #: from this many points on, the stamp is made off the GUI thread
+    BACKGROUND_STAMP_POINTS = 2000
+
+    def apply_stamp(self, options):
+        """The selected closed shapes as a rubber stamp: one undo step.
+
+        The letters stand and everything around them is burnt away, so the stamp is four
+        parts: the outline to cut, the background to burn at full depth, the rings of the
+        shoulder and - not on the worksheet at all - the letters themselves. Every part is a
+        region of its own and gets a source number of its own, so the background with its
+        holes stays one filled shape and the rings stay apart from each other; the background
+        burns on "Stamp background" and every ring on a layer of its own, "Stamp shoulder 1"
+        up, with the power falling towards the letters so the shoulder is a slope.
+
+        The shapes the stamp is made of stay as they are: the stamp stands to the right of
+        them, so both can still be seen and moved. The layers are made when they are not
+        there yet and reused when they are, and the power of a layer follows the dialog, also
+        on a layer that was already there.
+
+        A shape from an import easily has tens of thousands of points, so from
+        `BACKGROUND_STAMP_POINTS` on the stamp is made in the background, like the inlay of
+        the same selection.
+        """
+        sel = self._closed_selection()
+        if not sel:
+            self.hint.setText(tr("Select the closed shapes to make a stamp of first."))
+            return None
+        self.set_mode("2d")
+        sheet = self.doc.sheet
+        power = float(options.get("power", self.settings.stamp_power))
+        loops = [np.asarray(p.pts, dtype=float) for p in sel]
+        margin = float(options.get("margin", self.settings.stamp_margin))
+        shoulder_w = float(options.get("shoulder", self.settings.stamp_shoulder))
+        steps = int(options.get("steps", self.settings.stamp_steps))
+        mirror_it = bool(options.get("mirror", self.settings.stamp_mirror))
+        shape = str(options.get("shape", self.settings.stamp_shape))
+        radius = float(options.get("radius", self.settings.stamp_radius))
+
+        def work(report):
+            return stamp.stamp(loops, margin=margin, shoulder_w=shoulder_w, steps=steps,
+                               mirror_it=mirror_it, shape=shape, radius=radius)
+
+        if sum(len(p.pts) for p in sel) >= self.BACKGROUND_STAMP_POINTS:
+            job = background.run(self, work, text=tr("Making the stamp…"), wait=True)
+            if job.was_cancelled:
+                self.hint.setText(tr("Making the stamp was cancelled."))
+                return None
+            if job.error is not None:
+                return self._stamp_failure(job.error)
+            made = job.result
+        else:
+            try:
+                made = work(lambda *args: None)
+            except Exception as e:                  # the shape must never crash the window
+                return self._stamp_failure(e)
+        self.doc.checkpoint()
+        rings = stamp.ring_powers(power, len(made["shoulder"]))
+        back = self.stamp_layer(tr("Stamp background"), STAMP_BACK_COLOR, power)
+        parts = [(made["background"], back.name)]
+        left = [(ring, rings[k - 1]) for k, ring in enumerate(made["shoulder"], 1) if ring]
+        for n, (ring, ring_power) in enumerate(left, 1):
+            name = self.stamp_layer(tr("Stamp shoulder {n}").format(n=n), STAMP_RING_COLOR,
+                                    ring_power).name
+            parts.append((ring, name))
+        parts.append((made["outline"], self.stamp_cut_layer(sheet, sel)))
+        shift = _stamp_shift(made, sel)
+        src = next_src(sheet.paths)
+        keep, fresh = list(sheet.paths), []
+        for group, layer in parts:
+            for loop in group:
+                q = VPath(np.asarray(loop, dtype=float) + shift, True, layer, True, "nonzero",
+                          src, {})
+                keep.append(q)
+                fresh.append(q)
+            src += 1
+        sheet.paths = keep
+        self.doc.notify()
+        self.sheet_view.set_selection(fresh)
+        self.sheet_view._refresh_outside(announce=False)
+        notes = [tr("Stamp made to the right of the selection.")]
+        if bool(options.get("mirror", self.settings.stamp_mirror)):
+            notes.append(tr("The letters are mirrored, so the stamp prints the right way round."))
+        if left:
+            notes.append(tr("The background burns at {power:g}% and the shoulder steps down to "
+                            "{low:g}%.").format(power=power, low=min(p for _, p in left)))
+        self.hint.setText(" ".join(notes))
+        return fresh
+
+    def _stamp_failure(self, error):
+        """A stamp that could not be made: the reason in the status bar, never a crash."""
+        if isinstance(error, ValueError):
+            self.hint.setText(str(error))
+        else:
+            errors.log_exception(note=f"the stamp: {error}")
+            self.hint.setText(tr("The stamp failed: {error}").format(error=error))
+        return None
+
+    def stamp_layer(self, name, color, power):
+        """The layer a part of a stamp burns on: made when it is not there yet, reused when it
+        is. The power follows the dialog, also on a layer that was already there."""
+        sheet = self.doc.sheet
+        layer = sheet.layers.get(name)
+        if layer is None:
+            layer = sheet.ensure_layer(name, color, "raster")
+        layer.op = "raster"
+        layer.params.update({"power": round(float(power), 3)})
+        return layer
+
+    def stamp_cut_layer(self, sheet, sel):
+        """The layer the outline of a stamp is cut on: the layer that cuts here, or the layer
+        of the shapes the stamp is made of when the worksheet has none."""
+        return (sheet.default_layer("cut") or sheet.default_layer("mill_outside")
+                or sel[0].layer)
 
     # ------------------------------------------------------------ round corners
     def round_corners_dialog(self):

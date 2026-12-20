@@ -394,6 +394,14 @@ SVG = {
                f'<circle cx="12" cy="12" r="2.8" fill="#eef2f7" stroke="#d23b3b" '
                f'stroke-width="1.3"/>'
                f'<path d="M10 4.6 L10 19.4 M14 4.6 L14 19.4" stroke="#eef2f7" stroke-width="1.8"/>',
+    # rubber stamp: a knob on a neck, its head pressing a red mark on the plate below
+    "stamp": f'<rect x="3" y="19.4" width="18" height="2.4" rx="0.8" fill="#eef2f7" {S(w=1.3)}/>'
+             f'<path d="M7 17.7 L17 17.7" {N} stroke="#d23b3b" stroke-width="2.2" '
+             f'stroke-linecap="round"/>'
+             f'<rect x="6.5" y="12.6" width="11" height="4" rx="0.8" fill="#c98f4e" {S(w=1.3)}/>'
+             f'<rect x="10.3" y="8.4" width="3.4" height="4.2" fill="#e8c897" {S(w=1.3)}/>'
+             f'<path d="M7.5 8.6 C7.5 4.6 9.5 2.6 12 2.6 C14.5 2.6 16.5 4.6 16.5 8.6 Z" '
+             f'fill="#e3c9a1" {S(w=1.3)}/>',
     # round corners: a square with a red radius in its corner
     "round_corners": f'<path d="M4 20 L4 4 L20 4 L20 20 Z" {N} stroke="#9a9a9a" stroke-width="1.2" '
                      f'stroke-dasharray="2 1.6"/>'

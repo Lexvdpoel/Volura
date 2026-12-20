@@ -24,8 +24,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
 from . import (boxgen, cabinet, clock_face, flatpack, fonts, inlay, jigsaw, material_test,
-               name_list, nesting, pen_plot, rotary, stencil, theme, tiling, topo_map,
-               vector_export)
+               name_list, nesting, pen_plot, rotary, stamp, stencil, theme, tiling,
+               topo_map, vector_export)
 from .i18n import tr, trn
 from .panels import note, swatch
 from .settings import qsettings
@@ -2763,6 +2763,99 @@ class StencilDialog(QDialog):
         return {"bridge": round(self.bridge.value(), 6), "count": int(self.count.value()),
                 "angle": round(self.angle.value(), 6),
                 "min_island": round(self.small.value(), 6)}
+
+
+class RubberStampDialog(QDialog):
+    """The "Rubber Stamp…" dialog: the selected shapes as a stamp the laser burns.
+
+    A stamp is the letters of a drawing standing on a plate, with the background around them
+    burnt away and a shoulder around every letter: a slope of a few rings that rise from the
+    background to the letter, so the edge of a letter does not break off under the pad. A
+    stamp prints the other way round, so the letters are mirrored before they go on the
+    worksheet.
+
+    The dialog says where the outline of the stamp comes from - a rectangle with a corner
+    radius, or the contour of the letters themselves - how wide and how many rings the
+    shoulder has, and with what power the background burns. The rings get evenly less power,
+    down to 30% of that, so the shoulder stays a slope and not a step. It starts where the
+    user left the numbers (Settings) and remembers the new ones.
+    """
+
+    def __init__(self, win, paths=None):
+        super().__init__(win)
+        s = win.settings
+        self.loops = [np.asarray(p.pts, dtype=float) for p in (paths or ())
+                      if p.closed and len(p.pts) >= 3]
+        self.setWindowTitle(tr("Rubber Stamp"))
+        lay = QFormLayout(self)
+        self.margin = QDoubleSpinBox()
+        self.margin.setRange(stamp.MARGIN_MIN, stamp.MARGIN_MAX)
+        self.margin.setDecimals(2)
+        self.margin.setSingleStep(0.5)
+        self.margin.setSuffix(" mm")
+        self.margin.setValue(float(s.stamp_margin))
+        self.margin.setToolTip(tr("Millimetres of plate around the letters"))
+        self.shape = QComboBox()
+        self.shape.addItem(tr("Rectangle"), "rect")
+        self.shape.addItem(tr("Follow the contour"), "contour")
+        self.shape.setCurrentIndex(max(0, stamp.SHAPES.index(str(s.stamp_shape))))
+        self.shape.setToolTip(tr("Where the outline of the stamp comes from: a rectangle, or "
+                                 "the letters themselves"))
+        self.radius = QDoubleSpinBox()
+        self.radius.setRange(stamp.CORNER_MIN, stamp.CORNER_MAX)
+        self.radius.setDecimals(2)
+        self.radius.setSingleStep(0.5)
+        self.radius.setSuffix(" mm")
+        self.radius.setValue(float(s.stamp_radius))
+        self.radius.setToolTip(tr("Radius of the corners of the rectangle, as far as the "
+                                  "stamp allows"))
+        self.mirror = QCheckBox()
+        self.mirror.setChecked(bool(s.stamp_mirror))
+        self.mirror.setToolTip(tr("A stamp prints mirrored"))
+        self.shoulder = QDoubleSpinBox()
+        self.shoulder.setRange(stamp.SHOULDER_MIN, stamp.SHOULDER_MAX)
+        self.shoulder.setDecimals(2)
+        self.shoulder.setSingleStep(0.1)
+        self.shoulder.setSuffix(" mm")
+        self.shoulder.setValue(float(s.stamp_shoulder))
+        self.shoulder.setToolTip(tr("Width of the shoulder around the letters: wider holds "
+                                    "better, but it eats into the letters"))
+        self.steps = QSpinBox()
+        self.steps.setRange(stamp.STEPS_MIN, stamp.STEPS_MAX)
+        self.steps.setValue(int(s.stamp_steps))
+        self.steps.setToolTip(tr("Rings the shoulder is made of: more rings, a softer slope"))
+        self.power = QSpinBox()
+        self.power.setRange(stamp.POWER_MIN, stamp.POWER_MAX)
+        self.power.setValue(int(s.stamp_power))
+        self.power.setSuffix(" %")
+        self.power.setToolTip(tr("With what power the background burns away"))
+        lay.addRow(tr("Margin"), self.margin)
+        lay.addRow(tr("Shape"), self.shape)
+        lay.addRow(tr("Corner radius"), self.radius)
+        lay.addRow(tr("Mirror"), self.mirror)
+        lay.addRow(tr("Shoulder width"), self.shoulder)
+        lay.addRow(tr("Shoulder steps"), self.steps)
+        lay.addRow(tr("Power of the background"), self.power)
+        lay.addRow(note(tr("The rings of the shoulder burn with evenly less power, down to "
+                           "30% of it.")))
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        lay.addRow(bb)
+        self.ok = bb.button(QDialogButtonBox.Ok)
+        self.ok.setEnabled(bool(self.loops))
+        self.shape.currentIndexChanged.connect(self.refresh)
+        self.refresh()
+
+    def refresh(self):
+        """The corner radius belongs to the rectangle alone."""
+        self.radius.setEnabled(self.shape.currentData() == "rect")
+
+    def options(self) -> dict:
+        return {"margin": round(self.margin.value(), 6), "shape": self.shape.currentData(),
+                "radius": round(self.radius.value(), 6), "mirror": bool(self.mirror.isChecked()),
+                "shoulder": round(self.shoulder.value(), 6), "steps": int(self.steps.value()),
+                "power": int(self.power.value())}
 
 
 class RoundCornersDialog(QDialog):

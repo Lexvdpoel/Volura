@@ -42,7 +42,7 @@ from . import (__version__, background, bag_clip, ball_joint, battery_holder, be
                photo_trace, plant_label, plant_pot, pulley,
                qr,
                plates, printer_link, print_history, print_queue, print_watch, rotary,
-               sheet3d, sheettools, slice_presets, stencil, svg, tiling, topo_map,
+               sheet3d, sheettools, slice_presets, stamp, stencil, svg, tiling, topo_map,
                spacemouse, spool_adapter, spools, spring, standoff, storage_bin, text3d, theme, threads, tie_mount,
                tool_insert,
                vector_export, vector_import, wall_hook, workers, workspaces, wrap_text)
@@ -2471,6 +2471,35 @@ class Settings:
             self.stencil_min_island = 1.0
         self.stencil_min_island = max(0.0, min(stencil.ISLAND_MAX, self.stencil_min_island))
         try:
+            self.stamp_margin = float(self.q.value("stamp_margin", 3.0))
+        except (TypeError, ValueError):
+            self.stamp_margin = 3.0
+        self.stamp_margin = max(stamp.MARGIN_MIN, min(stamp.MARGIN_MAX, self.stamp_margin))
+        self.stamp_shape = str(self.q.value("stamp_shape", "rect"))
+        if self.stamp_shape not in stamp.SHAPES:
+            self.stamp_shape = "rect"
+        try:
+            self.stamp_radius = float(self.q.value("stamp_radius", 2.0))
+        except (TypeError, ValueError):
+            self.stamp_radius = 2.0
+        self.stamp_radius = max(stamp.CORNER_MIN, min(stamp.CORNER_MAX, self.stamp_radius))
+        self.stamp_mirror = self._bool("stamp_mirror", True)
+        try:
+            self.stamp_shoulder = float(self.q.value("stamp_shoulder", 0.8))
+        except (TypeError, ValueError):
+            self.stamp_shoulder = 0.8
+        self.stamp_shoulder = max(stamp.SHOULDER_MIN, min(stamp.SHOULDER_MAX, self.stamp_shoulder))
+        try:
+            self.stamp_steps = int(float(self.q.value("stamp_steps", 4)))
+        except (TypeError, ValueError):
+            self.stamp_steps = 4
+        self.stamp_steps = max(stamp.STEPS_MIN, min(stamp.STEPS_MAX, self.stamp_steps))
+        try:
+            self.stamp_power = int(float(self.q.value("stamp_power", 100)))
+        except (TypeError, ValueError):
+            self.stamp_power = 100
+        self.stamp_power = max(stamp.POWER_MIN, min(stamp.POWER_MAX, self.stamp_power))
+        try:
             self.corner_radius = float(self.q.value("corner_radius", 2.0))
         except (TypeError, ValueError):
             self.corner_radius = 2.0
@@ -3067,6 +3096,13 @@ class Settings:
         self.q.setValue("stencil_count", self.stencil_count)
         self.q.setValue("stencil_angle", self.stencil_angle)
         self.q.setValue("stencil_min_island", self.stencil_min_island)
+        self.q.setValue("stamp_margin", self.stamp_margin)
+        self.q.setValue("stamp_shape", self.stamp_shape)
+        self.q.setValue("stamp_radius", self.stamp_radius)
+        self.q.setValue("stamp_mirror", self.stamp_mirror)
+        self.q.setValue("stamp_shoulder", self.stamp_shoulder)
+        self.q.setValue("stamp_steps", self.stamp_steps)
+        self.q.setValue("stamp_power", self.stamp_power)
         self.q.setValue("corner_radius", self.corner_radius)
         self.q.setValue("dogbone_tool_d", self.dogbone_tool_d)
         self.q.setValue("inlay_tool_d", self.inlay_tool_d)
@@ -4796,6 +4832,13 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                            tr("Cut the selected shapes out of the sheet and hold the islands "
                               "they leave - the middle of an O, A, B or 8 - with bridges of "
                               "plate, so the stencil comes off the machine in one piece"))
+        # ---- rubber stamp
+        self.a_stamp = A(tr("Rubber Stamp…"),
+                         lambda checked=False: self.stamp_dialog(), None, "stamp", False,
+                         tr("Turn the selected closed shapes - a line of text, a logo - into a "
+                            "rubber stamp: the letters mirrored and standing, the background "
+                            "around them burnt away and a shoulder of rings around every letter "
+                            "so its edge does not break off, with the outline of the stamp to cut"))
         # ---- round corners
         self.a_round_corners = A(tr("Round &Corners…"),
                                  lambda checked=False: self.round_corners_dialog(), None,
@@ -4994,7 +5037,7 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                       self.a_clock_face,
                       self.a_material_test, None,
                       self.a_holding_tabs, self.a_flatpack, self.a_split_tiles, self.a_stencil,
-                      self.a_dogbone_corners,
+                      self.a_stamp, self.a_dogbone_corners,
                       self.a_make_inlay, None,
                       self.a_job_estimate, None, self.a_laser_controller,
                       self.a_cnc_controller))
@@ -5012,8 +5055,8 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
         self._show_mode_menus(getattr(self, "mode", "3d"))
 
     def refresh_stencil(self):
-        """Make Stencil… and Split into Tiles… only work on closed shapes: they are out
-        of reach without them."""
+        """Make Stencil…, Rubber Stamp… and Split into Tiles… only work on closed shapes: they
+        are out of reach without them."""
         closed = any(p.closed and len(p.pts) >= 3
                      for p in self.sheet_view.selected_paths())
         a = getattr(self, "a_stencil", None)
@@ -5022,6 +5065,9 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
         b = getattr(self, "a_split_tiles", None)
         if b is not None:
             b.setEnabled(closed)
+        c = getattr(self, "a_stamp", None)
+        if c is not None:
+            c.setEnabled(closed)
 
     def refresh_flatpack(self):
         """Flat-Pack Joint… needs exactly one closed shape and one two-point line: it is out
