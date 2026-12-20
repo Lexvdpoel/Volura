@@ -24,8 +24,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
 from . import (boxgen, cabinet, clock_face, flatpack, fonts, inlay, jigsaw, material_test,
-               name_list, nesting, pen_plot, rotary, stamp, stencil, theme, tiling,
-               topo_map, vector_export)
+               name_list, nesting, pen_plot, print_cut, rotary, stamp, stencil, theme,
+               tiling, topo_map, vector_export)
 from .i18n import tr, trn
 from .panels import note, swatch
 from .settings import qsettings
@@ -2763,6 +2763,195 @@ class StencilDialog(QDialog):
         return {"bridge": round(self.bridge.value(), 6), "count": int(self.count.value()),
                 "angle": round(self.angle.value(), 6),
                 "min_island": round(self.small.value(), 6)}
+
+
+class PrintCutMarksDialog(QDialog):
+    """The "Add Registration Marks…" dialog: how far out and how big the three marks are.
+
+    The marks print with the artwork and carry the cut onto the paper: three of them
+    around the corners of the selection, at the bottom left, the top left and the bottom
+    right - never at the top right, so a sheet fed the wrong way round cannot fit them.
+    The offset is how far the centre of a mark stands outside the corner of the drawing,
+    the size the diameter of its circle; both start where the user left them (Settings)
+    and the new ones are remembered.
+    """
+
+    def __init__(self, win):
+        super().__init__(win)
+        s = win.settings
+        self.setWindowTitle(tr("Add Registration Marks"))
+        lay = QFormLayout(self)
+        self.offset = QDoubleSpinBox()
+        self.offset.setRange(print_cut.OFFSET_MIN, print_cut.OFFSET_MAX)
+        self.offset.setDecimals(1)
+        self.offset.setSingleStep(0.5)
+        self.offset.setSuffix(" mm")
+        self.offset.setValue(float(s.printcut_offset))
+        self.offset.setToolTip(tr("How far the centre of a mark stands outside the corner "
+                                  "of the drawing"))
+        self.size = QDoubleSpinBox()
+        self.size.setRange(print_cut.SIZE_MIN, print_cut.SIZE_MAX)
+        self.size.setDecimals(1)
+        self.size.setSingleStep(0.5)
+        self.size.setSuffix(" mm")
+        self.size.setValue(float(s.printcut_size))
+        self.size.setToolTip(tr("The diameter of the circle of a mark"))
+        lay.addRow(tr("Offset"), self.offset)
+        lay.addRow(tr("Mark size"), self.size)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        lay.addRow(bb)
+
+    def options(self) -> dict:
+        return {"offset": round(self.offset.value(), 6), "size": round(self.size.value(), 6)}
+
+
+class PrintCutExportDialog(QDialog):
+    """The "Export for Printing…" dialog: the page the 1:1 PDF is written on.
+
+    The paper carries the artwork at its true size - the marks in black, the shapes in
+    the colour of their layer - so the printer has nothing to guess and the cut can run
+    over the print. A4 is the usual sticker sheet; "Fit the drawing" cuts the page to
+    the drawing with ten millimetres around it, for a sheet cutter. The line under the
+    combo says what the printer must not do, and the drawing that does not fit the page
+    is refused in the invalid colour before anything is written.
+    """
+
+    PAGES = ((tr("A4"), "a4"), (tr("A3"), "a3"), (tr("Letter"), "letter"),
+             (tr("Fit the drawing"), print_cut.FIT_PAGE))
+
+    def __init__(self, win):
+        super().__init__(win)
+        self.bounds = print_cut.print_bounds(win.doc.sheet)
+        self.setWindowTitle(tr("Export for Printing"))
+        lay = QFormLayout(self)
+        self.page = QComboBox()
+        for label, key in self.PAGES:
+            self.page.addItem(label, key)
+        self.page.setToolTip(tr("The paper the PDF is written for"))
+        self.note = QLabel(tr("Print at 100 %, not 'fit to page'."))
+        self.error = QLabel()
+        self.error.setWordWrap(True)
+        self.error.setStyleSheet(f"color: {theme.color('invalid')};")
+        self.page.currentIndexChanged.connect(self.refresh)
+        lay.addRow(tr("Page"), self.page)
+        lay.addRow(self.note)
+        lay.addRow(self.error)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        lay.addRow(bb)
+        self.ok = bb.button(QDialogButtonBox.Ok)
+        self.refresh()
+
+    def refresh(self):
+        """The error under the combo: nothing to print, or the drawing too big for the page."""
+        try:
+            if self.bounds is None:
+                raise ValueError(tr("There is nothing to print: draw a filled shape first."))
+            if not print_cut.fits(self.page.currentData(), self.bounds):
+                raise ValueError(tr("The drawing is too big for the page: choose a bigger "
+                                    "page, or 'Fit the drawing'."))
+        except ValueError as e:
+            self.error.setText(str(e))
+            self.ok.setEnabled(False)
+            return
+        self.error.setText("")
+        self.ok.setEnabled(True)
+
+    def page_key(self) -> str:
+        return str(self.page.currentData())
+
+
+class AlignMarksDialog(QDialog):
+    """The "Align to the Marks…" dialog: where the laser pointer found the marks.
+
+    Jog the laser pointer onto the centre of every registration mark and type the
+    machine position of that centre; from the three positions Volura works out the
+    transform - scale, turn, shear and shift - that takes the drawing to the sheet as it
+    lies on the bed, and shows what it found: the scale per axis, the turn, and the
+    things worth checking (a printer that does not print at 100 %, a sheet that looks
+    skewed or is fed the wrong way round). The numbers belong to this sheet on this
+    machine and are remembered nowhere; OK is out of reach while the three positions
+    cannot say where the sheet lies.
+    """
+
+    ROWS = (tr("Bottom left"), tr("Top left"), tr("Bottom right"))
+
+    def __init__(self, win, design=None):
+        super().__init__(win)
+        self.design = [tuple(map(float, c)) for c in (design or ((0.0, 0.0),) * 3)]
+        self.setWindowTitle(tr("Align to the Marks"))
+        lay = QFormLayout(self)
+        self.spins = []
+        for label in self.ROWS:
+            row = QHBoxLayout()
+            pair = []
+            for axis in ("X", "Y"):
+                sp = QDoubleSpinBox()
+                sp.setRange(-100000.0, 100000.0)
+                sp.setDecimals(3)
+                sp.setSingleStep(0.1)
+                sp.setSuffix(" mm")
+                sp.setToolTip(tr("The machine position of the centre of the mark, "
+                                 "as the laser pointer found it"))
+                pair.append(sp)
+                row.addWidget(sp)
+                row.addWidget(QLabel(axis))
+            self.spins.append(tuple(pair))
+            lay.addRow(label, row)
+        self.result = QLabel()
+        self.warn = QLabel()
+        self.warn.setWordWrap(True)
+        self.warn.setStyleSheet(f"color: {theme.color('warn')};")
+        self.error = QLabel()
+        self.error.setWordWrap(True)
+        self.error.setStyleSheet(f"color: {theme.color('invalid')};")
+        for x, y in self.spins:
+            x.valueChanged.connect(self.refresh)
+            y.valueChanged.connect(self.refresh)
+        lay.addRow(self.result)
+        lay.addRow(self.warn)
+        lay.addRow(self.error)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        lay.addRow(bb)
+        self.ok = bb.button(QDialogButtonBox.Ok)
+        for (x, y), (cx, cy) in zip(self.spins, self.design):
+            x.setValue(cx)
+            y.setValue(cy)
+        self.refresh()
+
+    def positions(self) -> list:
+        """The six machine positions as `(x, y)` per mark, in the order of the rows."""
+        return [(x.value(), y.value()) for x, y in self.spins]
+
+    def matrix(self):
+        """The fitted transform and its report; ValueError while the marks cannot say."""
+        return print_cut.fit(self.design, self.positions())
+
+    def refresh(self):
+        """The result line and the warnings, or the error that keeps OK out of reach."""
+        try:
+            _m, info = self.matrix()
+        except ValueError as e:
+            self.error.setText(str(e))
+            self.result.setText("")
+            self.warn.setText("")
+            self.ok.setEnabled(False)
+            return
+        self.error.setText("")
+        self.ok.setEnabled(True)
+        turn = float(info["rotation"])
+        turn = 0.0 if abs(turn) < 0.05 else turn     # no "-0.0°" on a straight sheet
+        self.result.setText(
+            tr("Scale {x} % x {y} %, turned {r}°")
+            .format(x=f"{info['scale_x'] * 100.0:.1f}",
+                    y=f"{info['scale_y'] * 100.0:.1f}",
+                    r=f"{turn:.1f}"))
+        self.warn.setText(" ".join(print_cut.warnings(info)))
 
 
 class RubberStampDialog(QDialog):

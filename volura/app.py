@@ -41,7 +41,7 @@ from . import (__version__, background, bag_clip, ball_joint, battery_holder, be
                nesting, ops, part_favourites, pegboard, pen_cup, phone_stand, planetary,
                photo_trace, plant_label, plant_pot, pulley,
                qr,
-               plates, printer_link, print_history, print_queue, print_watch, rotary,
+               plates, printer_link, print_cut, print_history, print_queue, print_watch, rotary,
                sheet3d, sheettools, slice_presets, stamp, stencil, svg, tiling, topo_map,
                spacemouse, spool_adapter, spools, spring, standoff, storage_bin, text3d, theme, threads, tie_mount,
                tool_insert,
@@ -68,6 +68,7 @@ from .sheet_dialogs import (AutoArrangeDialog, BoxJointDialog, DogboneCornersDia
                             EXPORT_FILTERS,
                             FitTestDialog, GCODE_DYNAMIC_KEY, GCODE_S_MAX_DEFAULT, GCODE_S_MAX_KEY,
                             HoldingTabsDialog, JobEstimateDialog, LivingHingeDialog,
+                            PrintCutExportDialog,
                             RoundCornersDialog, SHEET_EXPORT_KINDS, SheetExportDialog,
                             SheetSettingsDialog, VectorExportDialog, VectorPreview,
                             VentPatternDialog, fmt_time, gcode_export_defaults, pen_export_ext,
@@ -2500,6 +2501,18 @@ class Settings:
             self.stamp_power = 100
         self.stamp_power = max(stamp.POWER_MIN, min(stamp.POWER_MAX, self.stamp_power))
         try:
+            self.printcut_offset = float(self.q.value("printcut_offset", 5.0))
+        except (TypeError, ValueError):
+            self.printcut_offset = 5.0
+        self.printcut_offset = max(print_cut.OFFSET_MIN, min(print_cut.OFFSET_MAX,
+                                                             self.printcut_offset))
+        try:
+            self.printcut_size = float(self.q.value("printcut_size", 5.0))
+        except (TypeError, ValueError):
+            self.printcut_size = 5.0
+        self.printcut_size = max(print_cut.SIZE_MIN, min(print_cut.SIZE_MAX,
+                                                         self.printcut_size))
+        try:
             self.corner_radius = float(self.q.value("corner_radius", 2.0))
         except (TypeError, ValueError):
             self.corner_radius = 2.0
@@ -3103,6 +3116,8 @@ class Settings:
         self.q.setValue("stamp_shoulder", self.stamp_shoulder)
         self.q.setValue("stamp_steps", self.stamp_steps)
         self.q.setValue("stamp_power", self.stamp_power)
+        self.q.setValue("printcut_offset", self.printcut_offset)
+        self.q.setValue("printcut_size", self.printcut_size)
         self.q.setValue("corner_radius", self.corner_radius)
         self.q.setValue("dogbone_tool_d", self.dogbone_tool_d)
         self.q.setValue("inlay_tool_d", self.inlay_tool_d)
@@ -4839,6 +4854,23 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                             "rubber stamp: the letters mirrored and standing, the background "
                             "around them burnt away and a shoulder of rings around every letter "
                             "so its edge does not break off, with the outline of the stamp to cut"))
+        # ---- print and cut
+        self.a_printcut_marks = A(tr("Add Registration Marks…"),
+                                  lambda checked=False: self.print_cut_marks_dialog(), None,
+                                  None, False,
+                                  tr("Put three registration marks around the selection, to "
+                                     "print the artwork and cut its outline over it with the "
+                                     "laser"))
+        self.a_printcut_export = A(tr("Export for Printing…"),
+                                   lambda checked=False: self.print_cut_export(), None,
+                                   None, False,
+                                   tr("Write the filled artwork and the registration marks as "
+                                      "a PDF at their true size, for the printer"))
+        self.a_printcut_align = A(tr("Align to the Marks…"),
+                                  lambda checked=False: self.align_marks_dialog(), None,
+                                  None, False,
+                                  tr("Move the cut paths onto the printed marks, from the mark "
+                                     "positions you measured on the machine"))
         # ---- round corners
         self.a_round_corners = A(tr("Round &Corners…"),
                                  lambda checked=False: self.round_corners_dialog(), None,
@@ -5032,12 +5064,14 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
         m = mb.addMenu(tr("&Laser and Mill"))
         only("2d", m)
         self.laser_menu = m
+        printcut = sub(tr("Print and Cut"), m, (self.a_printcut_marks, self.a_printcut_export,
+                                                self.a_printcut_align))
         self.fill(m, (self.a_sheet_plaat, self.a_sheet_nest, None,
                       self.a_fit_test, self.a_jigsaw, self.a_topo_map, self.a_name_list,
                       self.a_clock_face,
                       self.a_material_test, None,
                       self.a_holding_tabs, self.a_flatpack, self.a_split_tiles, self.a_stencil,
-                      self.a_stamp, self.a_dogbone_corners,
+                      printcut, self.a_stamp, self.a_dogbone_corners,
                       self.a_make_inlay, None,
                       self.a_job_estimate, None, self.a_laser_controller,
                       self.a_cnc_controller))
@@ -6501,6 +6535,38 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                       "{n} parts of {t:g} mm placed in the model", len(groups))
         self.hint.setText(message.format(n=len(groups), t=float(t)))
         return groups
+
+    # ------------------------------------------------------------ print and cut
+    def print_cut_export(self):
+        """Laser and Mill > Print and Cut > Export for Printing…: the artwork as a 1:1 PDF.
+
+        The dialog picks the paper - A4, A3, Letter or a page cut to the drawing - and
+        the file dialog the place; `write_print_cut_pdf` in the worksheet mixin then
+        writes the filled shapes in their layer colours and the registration marks in
+        black, at their true size, so the printer has nothing to guess.
+        """
+        dlg = PrintCutExportDialog(self)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        page = dlg.page_key()
+        path, _ = QFileDialog.getSaveFileName(self, tr("Export for Printing"),
+                                              self.export_name(".pdf"),
+                                              tr("PDF files (*.pdf)"))
+        if not path:
+            self.setFocus()
+            return None
+        if not os.path.splitext(path)[1]:
+            path += ".pdf"
+        try:
+            n = self.write_print_cut_pdf(path, page)
+        except (OSError, ValueError) as e:
+            QMessageBox.critical(self, tr("Export Failed"), str(e))
+            return None
+        self.hint.setText(trn("{n} shape written for printing.",
+                              "{n} shapes written for printing.", n).format(n=n))
+        self.setFocus()
+        return path
 
     # ------------------------------------------------------------ export for laser and mill
     def export_sheet(self, kind="svg", path=None, options=None):

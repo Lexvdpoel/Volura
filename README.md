@@ -1164,6 +1164,12 @@ gets for free.
   breaking off under the pad; you choose the margin, whether the outline is a rectangle or
   follows the contour, the width and the steps of the shoulder and the power of the background,
   and the stamp lands to the right of the selection on layers of its own
+- **Print and cut**: print the artwork on paper or a sticker sheet and cut its outline on
+  the laser exactly over the print (Laser and Mill > *Print and Cut*): three registration
+  marks go around the selection on their own layer that no machine sees, the artwork and
+  the marks are exported as a 1:1 PDF (A4, A3, Letter or a page fitted to the drawing), and
+  from the three mark positions you measure on the machine with the laser pointer Volura
+  works out scale, turn and shift and moves the cut paths onto the print - in one undo step
 - **Round corners**: put a radius in the sharp corners of the selected paths, open or
   closed, so a cut panel has no sharp edges left to cut into your hand; a corner whose
   segments are too short for the radius is rounded as far as they allow

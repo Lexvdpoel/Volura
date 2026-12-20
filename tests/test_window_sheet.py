@@ -43,6 +43,8 @@ MOVED = ["open_sheet_settings", "auto_arrange",
          "holding_tabs_dialog", "apply_holding_tabs",
          "flatpack_dialog", "apply_flatpack",
          "round_corners_dialog", "dogbone_corners_dialog",
+         "print_cut_marks_dialog", "apply_print_cut_marks", "print_cut_design",
+         "align_marks_dialog", "write_print_cut_pdf",
          "_laser_layers", "_add_laser_menu", "_face_plate_thickness", "_place_beside_sheet",
          "_link_ents", "_link_sheet_loops", "_shape_matches", "_link_sent_to_sheet",
          "_link_parts_to_sheet", "sync_links", "_replace_sheet_src", "update_links",
@@ -55,7 +57,7 @@ MOVED = ["open_sheet_settings", "auto_arrange",
 # what stayed behind: the methods that ask something (the 3D side of the gear went with
 # the print methods in step 2, see tests/test_window_print.py)
 KEPT = ["apply_round_corners", "apply_dogbone_corners",
-        "send_selection_to_sheet", "sheet_to_model", "export_sheet",
+        "send_selection_to_sheet", "sheet_to_model", "export_sheet", "print_cut_export",
         "_export_vector_sync", "_export_vector_async", "_vector_export_failed"]
 
 CODE = ("import sys, volura.window_sheet; print(sorted(m for m in sys.modules"

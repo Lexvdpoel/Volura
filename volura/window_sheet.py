@@ -18,11 +18,14 @@ from dataclasses import replace
 
 import manifold3d as mf
 import numpy as np
+from PySide6.QtCore import QMarginsF, QPointF, QSizeF, Qt
+from PySide6.QtGui import (QBrush, QColor, QPainter, QPageLayout, QPageSize, QPdfWriter,
+                           QPen, QPolygonF)
 from PySide6.QtWidgets import QDialog
 
 from . import (background, boxgen, cam, cabinet, clock_face, collisions, dxf, errors, flatpack,
                fonts, gcode, gcode_mill, gears, inlay, jigsaw, linking, material_test, name_list,
-               nesting, ops, pen_plot, photo_trace, rotary, sheet3d,
+               nesting, ops, pen_plot, photo_trace, print_cut, rotary, sheet3d,
                sheet_image, sheettools, speaker_bandpass, speaker_bandpass_cab,
                speaker_box, speaker_dialogs, speaker_horn, speaker_hornload,
                speaker_schematic, speaker_top, stamp, stencil, svg, tiling, topo_map,
@@ -34,11 +37,11 @@ from .icons import icon
 from .model import ROOT
 from .panels import swatch
 from .part_dialogs import SpurGearDialog
-from .sheet_dialogs import (AutoArrangeDialog, BoxJointDialog, CabinetDialog, ClockFaceDialog,
-                            DogboneCornersDialog,
+from .sheet_dialogs import (AlignMarksDialog, AutoArrangeDialog, BoxJointDialog, CabinetDialog,
+                            ClockFaceDialog, DogboneCornersDialog,
                             FitTestDialog, FlatPackJointDialog, GCODE_S_MAX_DEFAULT,
                             HoldingTabsDialog, InlayDialog, JigsawDialog, LivingHingeDialog,
-                            MaterialTestDialog, NameListDialog,
+                            MaterialTestDialog, NameListDialog, PrintCutMarksDialog,
                             RoundCornersDialog, RubberStampDialog, SheetExportDialog,
                             SheetSettingsDialog, StencilDialog, TilingDialog, TopoMapDialog,
                             VectorExportDialog, VentPatternDialog)
@@ -1975,6 +1978,179 @@ class SheetMixin:
                          .format(n=small))
         self.hint.setText(" ".join(notes))
         return fresh
+
+    # ------------------------------------------------------------ print and cut
+    def print_cut_marks_dialog(self):
+        """Laser and Mill > Print and Cut > Add Registration Marks…: three marks around
+        the selection, to print the artwork and cut its outline over it."""
+        if not self.sheet_view.selected_paths():
+            self.hint.setText(tr("Select the shapes to print first."))
+            self.setFocus()
+            return None
+        dlg = PrintCutMarksDialog(self)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        self.settings.printcut_offset = float(options["offset"])
+        self.settings.printcut_size = float(options["size"])
+        self.settings.save()
+        made = self.apply_print_cut_marks(options)
+        self.setFocus()
+        return made
+
+    def apply_print_cut_marks(self, options=None):
+        """The three registration marks around the selection: one undo step.
+
+        Every mark is a filled circle with a thin cross through it, three paths on the
+        "Registration marks" layer - operation "none", so no machine ever sees them -
+        with one source number per mark, so the alignment step can find the marks again
+        by that layer name and read their centres. Nothing else is stored: the marks are
+        paths like any other, and the sheet keeps them when it is saved.
+        """
+        sel = self.sheet_view.selected_paths()
+        if not sel:
+            self.hint.setText(tr("Select the shapes to print first."))
+            return None
+        self.set_mode("2d")
+        options = options or {}
+        sheet = self.doc.sheet
+        offset = float(options.get("offset", self.settings.printcut_offset))
+        size = float(options.get("size", self.settings.printcut_size))
+        pts = np.vstack([np.asarray(p.pts, dtype=float) for p in sel if len(p.pts)])
+        lo, hi = pts.min(axis=0), pts.max(axis=0)
+        name = next((n for n in print_cut.marks_layer_names() if n in sheet.layers),
+                    print_cut.marks_layer())
+        layer = sheet.layers.get(name) or sheet.ensure_layer(name, "#000000", "none")
+        if layer.op != "none":
+            layer.op = "none"        # the marks are printed, never cut, whatever the layer did
+        self.doc.checkpoint()
+        src = next_src(sheet.paths)
+        fresh = []
+        for i, centre in enumerate(print_cut.marks((lo[0], lo[1], hi[0], hi[1]), offset,
+                                                   size)):
+            for loop in print_cut.mark_loops(centre, size):
+                q = VPath(np.asarray(loop, dtype=float), True, layer.name, True, "nonzero",
+                          src + i, {})
+                sheet.paths.append(q)
+                fresh.append(q)
+        self.doc.notify()
+        self.sheet_view.set_selection(fresh)
+        self.sheet_view._refresh_outside(announce=False)
+        self.hint.setText(trn("{n} registration mark added around the selection.",
+                              "{n} registration marks added around the selection.", 3)
+                          .format(n=3))
+        return fresh
+
+    def print_cut_design(self):
+        """The three mark centres as they are on the worksheet, for the align dialog.
+
+        The marks on the "Registration marks" layer, in the order of the dialog; when
+        the sheet carries no marks yet the centres the selection would get them at are
+        used, and with no selection either there is nothing to prefill.
+        """
+        sheet = self.doc.sheet
+        groups = print_cut.marks_group_centres(sheet)
+        if len(groups) >= 3:
+            return print_cut.order_three([c for c, _src in groups[:3]])
+        sel = self.sheet_view.selected_paths()
+        if not sel:
+            return None
+        pts = np.vstack([np.asarray(p.pts, dtype=float) for p in sel if len(p.pts)])
+        lo, hi = pts.min(axis=0), pts.max(axis=0)
+        return print_cut.marks((lo[0], lo[1], hi[0], hi[1]),
+                               float(self.settings.printcut_offset),
+                               float(self.settings.printcut_size))
+
+    def align_marks_dialog(self):
+        """Laser and Mill > Print and Cut > Align to the Marks…: the cut paths onto the
+        print, from the mark positions measured on the machine."""
+        design = self.print_cut_design()
+        if design is None:
+            self.hint.setText(tr("Add the registration marks first "
+                                 "(Print and Cut > Add Registration Marks…)."))
+            self.setFocus()
+            return None
+        dlg = AlignMarksDialog(self, design)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        try:
+            m, info = dlg.matrix()
+        except ValueError as e:
+            self.hint.setText(str(e))
+            return None
+        marks_names = print_cut.marks_layer_names()
+        # the marks are the reference the cut is laid on: never part of what moves,
+        # also not when they happen to be selected
+        sel = [p for p in self.sheet_view.selected_paths() if p.layer not in marks_names]
+        paths = sel or [p for p in self.doc.sheet.paths if p.layer not in marks_names]
+        if not paths:
+            self.hint.setText(tr("There are no paths to align: the sheet carries nothing "
+                                 "but the marks."))
+            return None
+        self.sheet_view.edit(lambda: self.sheet_view.transform_paths(paths, m))
+        notes = [dlg.result.text()]
+        notes.extend(print_cut.warnings(info))
+        self.hint.setText(" ".join(notes))
+        self.setFocus()
+        return m
+
+    #: dots per inch of the print-and-cut PDF: fine enough for a sticker
+    PDF_DPI = 600
+
+    def write_print_cut_pdf(self, path, page="a4"):
+        """The artwork and the registration marks as a 1:1 PDF, in millimetres.
+
+        What goes on the paper is what :func:`volura.print_cut.printable` says: the
+        filled shapes in the colour of their layer and the marks in black, on visible
+        layers; a cut path without a fill stays out, the laser cuts what the printer
+        does not print. The drawing lies centred on the page at its true size, or the
+        page is cut to the drawing with "fit". Returns how many paths were written.
+        """
+        sheet = self.doc.sheet
+        bounds = print_cut.print_bounds(sheet)
+        if bounds is None:
+            raise ValueError(tr("There is nothing to print: draw a filled shape first."))
+        if not print_cut.fits(page, bounds):
+            raise ValueError(tr("The drawing is too big for the page: choose a bigger "
+                                "page, or 'Fit the drawing'."))
+        pw, ph = print_cut.page_dims(page, bounds)
+        writer = QPdfWriter(path)
+        # Portrait keeps the size as it is, also when the drawing is wider than tall;
+        # Landscape would swap the two numbers.
+        size = QPageSize(QSizeF(pw, ph), QPageSize.Unit.Millimeter, "Volura",
+                         QPageSize.SizeMatchPolicy.ExactMatch)
+        writer.setPageLayout(QPageLayout(size, QPageLayout.Orientation.Portrait,
+                                         QMarginsF(0, 0, 0, 0), QPageLayout.Unit.Millimeter))
+        writer.setResolution(self.PDF_DPI)
+        painter = QPainter(writer)
+        try:
+            k = self.PDF_DPI / 25.4
+            painter.scale(k, k)
+            painter.setRenderHint(QPainter.Antialiasing)
+            pen = QPen()
+            pen.setStyle(Qt.PenStyle.NoPen)
+            painter.setPen(pen)
+            lo_x, lo_y = bounds[0], bounds[1]
+            left = 0.5 * (pw - (bounds[2] - lo_x))
+            bottom = 0.5 * (ph - (bounds[3] - lo_y))
+            for p in print_cut.printable(sheet):
+                on_marks = p.layer in print_cut.marks_layer_names()
+                color = QColor("#000000")
+                if not on_marks:
+                    color = QColor(sheet.layers[p.layer].color if p.layer
+                                   in sheet.layers else "#000000")
+                    if not color.isValid():
+                        color = QColor("#000000")
+                poly = QPolygonF([QPointF(left + float(x) - lo_x,
+                                          ph - bottom - (float(y) - lo_y))
+                                  for x, y in p.pts])
+                painter.setBrush(QBrush(color))
+                painter.drawPolygon(poly)
+        finally:
+            painter.end()
+        return len(print_cut.printable(sheet))
 
     # ------------------------------------------------------------ rubber stamps
     def stamp_dialog(self):

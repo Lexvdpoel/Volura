@@ -3059,7 +3059,7 @@ volura</code></pre>
       <li>Een eiland dat kleiner is dan de kleinste die je instelt, laat je vallen: een brug eroverheen zou smaller zijn dan de snede eromheen.</li>
       <li>De vormen houden hun laag en hun plek en het hele sjabloon is één undo-stap. Een eiland dat geen brug haalt wordt gemeld, en Volura probeert de bruggen op +90 en +45 graden voordat het het opgeeft.</li>
     </ul>
-    <h3><span lang="en">Rubber stamps</span><span lang="nl">Rubberstenen</span></h3>
+    <h3><span lang="en">Rubber stamps</span><span lang="nl">Stempels</span></h3>
     <p lang="en">A rubber stamp is the letters of a drawing standing on a plate: Volura mirrors them, burns the background around them away so that they stand, and leaves a shoulder around every letter, so the stamp takes the pressure of the pad without the edge of a letter breaking off.</p>
     <p lang="nl">Een rubberstempel is de letters van een tekening die op een plaat staan: Volura spiegelt ze, brandt de achtergrond eromheen weg zodat ze staan, en laat een schouder om elke letter, zodat de stempel de druk van de pad verdraagt zonder dat de rand van een letter afbreekt.</p>
     <p class="where" lang="en">Where: select the closed shapes - a line of text, a logo - and choose <b>Laser and Mill &gt; Rubber Stamp…</b></p>
@@ -3077,6 +3077,20 @@ volura</code></pre>
       <li>De omtrek van de stempel is een rechthoek met een hoekradius of hij volgt de contour van de letters, en hij ligt op de marge die je instelt van ze af; een schouder die breder is dan die marge blijft binnen de omtrek.</li>
       <li>Elke ring krijgt een eigen laag, "Stempel schouder 1" tot de laatste, met zijn vermogen, en de achtergrond brandt op "Stempel achtergrond"; de letters zelf blijven staan en worden niet getekend.</li>
       <li>De vormen die je selecteerde blijven zoals ze zijn en de stempel komt rechts ervan te staan, zodat je beide nog ziet; het hele stempel is één undo-stap en de getallen komen de volgende keer terug.</li>
+    <h3><span lang="en">Print and cut</span><span lang="nl">Printen en snijden</span></h3>
+    <p lang="en">A sticker or a sign that is printed first and cut after wants the cut to land exactly on the print. The printer is never quite at 100 %, the sheet slips and the paper comes out of the feeder a little turned, so Volura moves the cut paths onto the print instead of the other way round - with three registration marks that say where the sheet really lies.</p>
+    <p lang="nl">Een sticker of een bord dat eerst geprint en daarna gesneden wordt, wil dat de snede precies op de print valt. De printer zit nooit helemaal op 100 %, de plaat schuift en het papier komt een beetje gedraaid uit de voer, dus Volura verplaatst de snijbanen naar de print in plaats van andersom - met drie paspunten die zeggen waar de plaat echt ligt.</p>
+    <p class="where" lang="en">Where: select the shapes to print and choose <b>Laser and Mill &gt; Print and Cut</b> - the three steps below, in order</p>
+    <p class="where" lang="nl">Waar: selecteer de vormen die je wilt printen en kies <b>Laser en frees &gt; Printen en snijden</b> - de drie stappen hieronder, op volgorde</p>
+    <ul lang="en">
+      <li><b>Add Registration Marks</b> puts three marks around the selection - bottom left, top left and bottom right, never top right, so a sheet fed the wrong way round cannot fit them - on the "Registration marks" layer. That layer goes to no machine: the marks are printed, never cut. You choose how far outside the corner a mark stands and how big its circle is.</li>
+      <li><b>Export for Printing</b> writes the filled artwork in the colour of its layer and the marks in black as a PDF at 1:1 - on A4, A3, Letter or a page fitted to the drawing with ten millimetres around it. Print it at 100 %, not "fit to page", and put the paper on the machine.</li>
+      <li><b>Align to the Marks</b> asks where the laser pointer found the three marks: jog the pointer onto the centre of each one and type its machine position. Volura works out scale, turn and shift from the three positions, says what it found - and warns when the print is not at size or the sheet looks skewed - and moves the cut paths onto the print in one undo step. The marks themselves stay where they are.</li>
+    </ul>
+    <ul lang="nl">
+      <li><b>Paspunten toevoegen</b> zet drie paspunten rond de selectie - linksonder, linksboven en rechtsonder, nooit rechtsboven, zodat een plaat die verkeerd gevoerd is ze niet kan passen - op de laag "Paspunten". Die laag gaat naar geen enkele machine: de paspunten worden geprint, nooit gesneden. Je kiest hoe ver een punt buiten de hoek staat en hoe groot de cirkel is.</li>
+      <li><b>Exporteren om te printen</b> schrijft het gevulde werk in de kleur van zijn laag en de paspunten in het zwart als een PDF op 1:1 - op A4, A3, Letter of een pagina die aan de tekening wordt aangepast met tien millimeter eromheen. Print hem op 100 %, niet "passend maken", en leg het papier op de machine.</li>
+      <li><b>Uitlijnen op de paspunten</b> vraagt waar de laserpointer de drie paspunten vond: jog de pointer op het midden van elk punt en typ de machinepositie ervan. Volura haalt schaal, draaiing en verschuiving uit de drie posities, zegt wat het vond - en waarschuwt als de print niet op maat is of de plaat verdraaid lijkt - en verplaatst de snijbanen in één undo-stap naar de print. De paspunten zelf blijven waar ze zijn.</li>
     </ul>
     <h3><span lang="en">Fit test</span><span lang="nl">Passingstest</span></h3>
     <p lang="en">A comb of slots that shows which offset gives a good press fit for the sheet you are cutting, so your finger joints stop being loose or tight.</p>
