@@ -32,7 +32,7 @@ from . import (advent, background, bed_photo, birdhouse, bird_feeder, bookend, b
                jigsaw, key_rack, kumiko, lantern, layered_sign, linking, material_test, maze,
                name_list,
                nesting, ops, ornament, pen_plot, picture_frame, photo_trace, polygon_box,
-               print_cut, rotary, sheet3d,
+               print_cut, rotary, shadow_box, sheet3d,
                sheet_image, sheettools, slice_stack, sliceform, speaker_bandpass,
                speaker_bandpass_cab,
                speaker_box, speaker_dialogs, speaker_horn, speaker_hornload,
@@ -58,7 +58,8 @@ from .sheet_dialogs import (AlignMarksDialog, AdventCalendarDialog, AutoArrangeD
                             LivingHingeDialog, MaterialTestDialog, MazeDialog, NameListDialog,
                             OrnamentDialog, PictureFrameDialog,
                             PrintCutMarksDialog, PerpetualCalendarDialog, PolygonBoxDialog,
-                            RoundCornersDialog, RubberStampDialog, SheetExportDialog,
+                            RoundCornersDialog, RubberStampDialog, ShadowBoxDialog,
+                            SheetExportDialog,
                             SheetSettingsDialog, SliceformDialog, SliceStackDialog, SpiroDialog,
                             StencilDialog,
                             TilingDialog,
@@ -2484,6 +2485,74 @@ class SheetMixin:
         self.hint.setText(tr("{n} plates, frame {w} x {h} mm on the worksheet")
                           .format(n=len(made["plates"]), w=f"{round(w, 1):g}",
                                   h=f"{round(h, 1):g}"))
+        return added
+
+    # ------------------------------------------------------------ shadow box
+    def shadow_box_dialog(self):
+        """Laser and Mill > Shadow Box…: a layered shadow box for the laser."""
+        dlg = ShadowBoxDialog(self)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        self.settings.shadowbox_w = float(options["w"])
+        self.settings.shadowbox_h = float(options["h"])
+        self.settings.shadowbox_layers = int(options["layers"])
+        self.settings.shadowbox_scene = str(options["scene"])
+        self.settings.shadowbox_seed = int(options["seed"])
+        self.settings.shadowbox_t = float(options["t"])
+        self.settings.shadowbox_border = float(options["border"])
+        self.settings.shadowbox_spacers = int(options["spacing"])
+        self.settings.shadowbox_led = bool(options["led"])
+        self.settings.shadowbox_pins = bool(options["pins"])
+        self.settings.save()
+        made = self.make_shadow_box(options)
+        self.setFocus()
+        return made
+
+    def make_shadow_box(self, options):
+        """The shadow box on the worksheet: one undo step.
+
+        Every plate - the back, the scene plates, the spacers and the front frame, with
+        their alignment holes - goes on the cut layer, laid out side by side in the free
+        place to the right of the drawing, the way the plates of a picture frame do; the
+        drawing itself stays as it is.
+        """
+        self.set_mode("2d")
+        sheet = self.doc.sheet
+        try:
+            made = shadow_box.shadow_box(
+                w=float(options.get("w", 180.0)), h=float(options.get("h", 130.0)),
+                layers=int(options.get("layers", 5)),
+                scene=str(options.get("scene", "hills")),
+                seed=int(options.get("seed", 1)),
+                t=float(options.get("t", 3.0)),
+                border=float(options.get("border", 12.0)),
+                spacing=int(options.get("spacing", 2)),
+                back_led=bool(options.get("led", True)),
+                pins=bool(options.get("pins", True)))
+            laid = shadow_box.layout(made, gap=shadow_box.GAP)
+        except ValueError as e:                 # a dial out of range: say so
+            self.hint.setText(str(e))
+            return None
+        b = sheet.bounds()
+        dx = float(b[2]) + max(0.0, float(sheet.sheet_gap or 0.0)) if b is not None else 0.0
+        dy = float(b[1]) if b is not None else 0.0
+        cut = sheet.default_layer("cut") or default_layer_names("cut")[0]
+        drawing = Drawing()
+        drawing.ensure_layer(cut, "#ff0000", "cut")
+        shift = np.array([dx, dy], dtype=float)
+        for loop in laid["cut"]:
+            drawing.add_path(np.asarray(loop, dtype=float) + shift, closed=True, layer=cut,
+                             filled=True, src=1)
+        self.doc.checkpoint()
+        added = sheet.merge(drawing)
+        self.doc.notify()
+        self.sheet_view.set_selection(added)
+        self.sheet_view.zoom_extents()
+        self.sheet_view._refresh_outside(announce=False)
+        self.hint.setText(tr("{n} plates, {d} mm deep on the worksheet")
+                          .format(n=len(made["plates"]), d=f"{round(made['depth'], 1):g}"))
         return added
 
     # ------------------------------------------------------------ bookends

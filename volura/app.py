@@ -47,6 +47,7 @@ from . import (__version__, advent, background, bag_clip, ball_joint, battery_ho
                photo_trace, picture_frame, plant_label, plant_pot, polygon_box, pulley,
                qr,
                plates, printer_link, print_cut, print_history, print_queue, print_watch, rotary,
+               shadow_box,
                sheet3d, sheet_image, sheettools, slice_presets, sliceform, stamp, stencil, svg,
                tiling,
                topo_map,
@@ -1547,6 +1548,49 @@ class Settings:
         self.pframe_hanger = self._bool("pframe_hanger", True)
         self.pframe_stand = self._bool("pframe_stand", True)
         self.pframe_pins = self._bool("pframe_pins", True)
+        try:
+            self.shadowbox_w = float(self.q.value("shadowbox_w", 180.0))
+        except (TypeError, ValueError):
+            self.shadowbox_w = 180.0
+        self.shadowbox_w = max(shadow_box.W_MIN, min(shadow_box.W_MAX, self.shadowbox_w))
+        try:
+            self.shadowbox_h = float(self.q.value("shadowbox_h", 130.0))
+        except (TypeError, ValueError):
+            self.shadowbox_h = 130.0
+        self.shadowbox_h = max(shadow_box.W_MIN, min(shadow_box.W_MAX, self.shadowbox_h))
+        try:
+            self.shadowbox_layers = int(float(self.q.value("shadowbox_layers", 5)))
+        except (TypeError, ValueError):
+            self.shadowbox_layers = 5
+        self.shadowbox_layers = max(shadow_box.LAYERS_MIN,
+                                    min(shadow_box.LAYERS_MAX, self.shadowbox_layers))
+        self.shadowbox_scene = str(self.q.value("shadowbox_scene", "hills"))
+        self.shadowbox_scene = self.shadowbox_scene if self.shadowbox_scene \
+            in shadow_box.SCENES else "hills"
+        try:
+            self.shadowbox_seed = int(float(self.q.value("shadowbox_seed", 1)))
+        except (TypeError, ValueError):
+            self.shadowbox_seed = 1
+        self.shadowbox_seed = max(1, min(99999, self.shadowbox_seed))
+        try:
+            self.shadowbox_t = float(self.q.value("shadowbox_t", 3.0))
+        except (TypeError, ValueError):
+            self.shadowbox_t = 3.0
+        self.shadowbox_t = max(shadow_box.T_MIN, min(shadow_box.T_MAX, self.shadowbox_t))
+        try:
+            self.shadowbox_border = float(self.q.value("shadowbox_border", 12.0))
+        except (TypeError, ValueError):
+            self.shadowbox_border = 12.0
+        self.shadowbox_border = max(shadow_box.BORDER_MIN,
+                                    min(shadow_box.BORDER_MAX, self.shadowbox_border))
+        try:
+            self.shadowbox_spacers = int(float(self.q.value("shadowbox_spacers", 2)))
+        except (TypeError, ValueError):
+            self.shadowbox_spacers = 2
+        self.shadowbox_spacers = max(shadow_box.SPACERS_MIN,
+                                     min(shadow_box.SPACERS_MAX, self.shadowbox_spacers))
+        self.shadowbox_led = self._bool("shadowbox_led", True)
+        self.shadowbox_pins = self._bool("shadowbox_pins", True)
         try:
             self.gear_teeth = int(float(self.q.value("gear_teeth", 20)))
         except (TypeError, ValueError):
@@ -3714,6 +3758,16 @@ class Settings:
         self.q.setValue("pframe_hanger", self.pframe_hanger)
         self.q.setValue("pframe_stand", self.pframe_stand)
         self.q.setValue("pframe_pins", self.pframe_pins)
+        self.q.setValue("shadowbox_w", self.shadowbox_w)
+        self.q.setValue("shadowbox_h", self.shadowbox_h)
+        self.q.setValue("shadowbox_layers", self.shadowbox_layers)
+        self.q.setValue("shadowbox_scene", self.shadowbox_scene)
+        self.q.setValue("shadowbox_seed", self.shadowbox_seed)
+        self.q.setValue("shadowbox_t", self.shadowbox_t)
+        self.q.setValue("shadowbox_border", self.shadowbox_border)
+        self.q.setValue("shadowbox_spacers", self.shadowbox_spacers)
+        self.q.setValue("shadowbox_led", self.shadowbox_led)
+        self.q.setValue("shadowbox_pins", self.shadowbox_pins)
         self.q.setValue("gear_teeth", self.gear_teeth)
         self.q.setValue("gear_module", self.gear_module)
         self.q.setValue("gear_angle", self.gear_angle)
@@ -5506,6 +5560,15 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                                     "pocket the photo slides into from the top and a back with "
                                     "a keyhole and a fold-out stand, all from the same sheet and "
                                     "glued up as a stack"))
+        # ---- shadow box
+        self.a_shadow_box = A(tr("Shadow Box…"),
+                              lambda checked=False: self.shadow_box_dialog(), None,
+                              "text", False,
+                              tr("A layered shadow box for the laser: a scene in depth on 3 to 8 "
+                                 "scene plates that get lower and more detailed towards the "
+                                 "front, stacked with spacer frames inside a frame with a window "
+                                 "and a back with a keyhole and a slot for the cable of an LED "
+                                 "strip, all from one sheet"))
         # ---- bearing block
         self.a_bearing_block = A(tr("Bearing Block…"),
                                  lambda checked=False: self.bearing_block_dialog(), None,
@@ -6190,6 +6253,7 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                       self.a_sliceform, self.a_drawer_dividers, self.a_name_list,
                       self.a_layered_sign, self.a_bookends, self.a_key_rack,
                       self.a_picture_frame,
+                      self.a_shadow_box,
                       self.a_ornament,
                       self.a_clock_face, self.a_perpetual_calendar, self.a_advent_calendar,
                       self.a_game_board,

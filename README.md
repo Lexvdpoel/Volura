@@ -1195,6 +1195,11 @@ gets for free.
   photo of a size you choose - the front with the window for it (rectangle, rounded or
   oval), a passe-partout, a spacer with a pocket the photo slides into from the top and a
   back with a keyhole and a fold-out stand, all from the same sheet and glued up as a stack
+- **Shadow box**: Laser and Mill > *Shadow Box…* draws a layered shadow box for the laser:
+  a scene in depth - rolling hills, jagged mountains, a forest of fir trees, a city
+  skyline, rolling waves or a mix - on 3 to 8 scene plates that get lower and more
+  detailed towards the front, stacked with spacer frames inside a frame with a window and
+  a back with a keyhole and a slot for the cable of an LED strip, all from one sheet
 - **Spirograph pattern**: Laser and Mill > *Spirograph Pattern…* engraves a rosette from a
   wheel rolling inside a ring or around it (hypotrochoid or epitrochoid, with the teeth of
   both, the distance of the pen and up to twelve turned copies that lie between each

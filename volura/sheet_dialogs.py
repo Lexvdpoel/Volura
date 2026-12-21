@@ -29,7 +29,8 @@ from . import (advent, birdhouse, bird_feeder, bookend, boxgen, calendar_discs, 
                game_board, inlay, jigsaw,
                key_rack, kumiko, lantern, layered_sign, material_test, maze, name_list, nesting,
                ops,
-               ornament, pen_plot, picture_frame, polygon_box, print_cut, rotary, slice_stack,
+               ornament, pen_plot, picture_frame, polygon_box, print_cut, rotary,
+               shadow_box, slice_stack,
                sliceform, spiro,
                stamp,
                stencil, theme, tiling, topo_map, vector_export)
@@ -4379,6 +4380,213 @@ class PictureFrameDialog(QDialog):
         n, (w, h) = len(made["plates"]), made["size"]
         self.info.setText(tr("{n} plates, frame {w} x {h} mm")
                           .format(n=n, w=_mm1(w), h=_mm1(h)))
+        self.ok.setEnabled(True)
+
+
+class ShadowBoxPreview(QWidget):
+    """The stacked scene as it will be, for the "Shadow Box…" dialog.
+
+    Every plate filled, the back the lightest and the front the darkest, so the scene
+    plates read as a landscape with depth: through the window of the front frame and the
+    spacers the sky of every scene plate shows the plate behind it.
+    """
+
+    MARGIN = 10
+    LIGHT = np.array([238.0, 226.0, 202.0])     # the back: light plywood
+    DARK = np.array([72.0, 52.0, 34.0])         # the front: dark plywood
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.made = None
+        self.setMinimumSize(240, 200)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+    def set_made(self, made):
+        """What to draw: the box of `shadow_box.shadow_box`, or None."""
+        self.made = made
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor("#ffffff"))
+        box = self.rect().adjusted(self.MARGIN, self.MARGIN, -self.MARGIN, -self.MARGIN)
+        p.setPen(QPen(QColor("#c8c8c8")))
+        p.drawRect(box)
+        made = self.made
+        if not made or box.width() <= 0 or box.height() <= 0:
+            p.setPen(QColor("#808080"))
+            p.drawText(box, Qt.AlignCenter, tr("no cut lines"))
+            return
+        w, h = (float(v) for v in made["size"])
+        scale = min(box.width() / max(w, 1e-6), box.height() / max(h, 1e-6))
+        ox = box.x() + 0.5 * (box.width() - w * scale)
+        oy = box.bottom() - 0.5 * (box.height() - h * scale)
+
+        def point(xy):
+            return QPointF(ox + float(xy[0]) * scale, oy - float(xy[1]) * scale)
+
+        stack = made["stack"]
+        steps = max(1, len(stack) - 1)
+        for j in range(len(stack) - 1, -1, -1):
+            plate = stack[j]
+            shade = self.DARK + (self.LIGHT - self.DARK) * (j / steps)
+            colour = QColor(int(shade[0]), int(shade[1]), int(shade[2]))
+            p.setPen(QPen(colour.darker(130)))
+            p.setBrush(colour)
+            path = QPainterPath()
+            path.setFillRule(Qt.OddEvenFill)
+            for q in plate["cut"]:
+                q = np.asarray(q, dtype=float)
+                if len(q) < 3:
+                    continue
+                path.moveTo(point(q[0]))
+                for xy in q[1:]:
+                    path.lineTo(point(xy))
+                path.closeSubpath()
+            p.drawPath(path)
+
+
+class ShadowBoxDialog(QDialog):
+    """The "Shadow Box…" dialog: a layered shadow box for the laser.
+
+    A scene in depth - rolling hills, jagged mountains, a forest of fir trees, a city
+    skyline or rolling waves - on 3 to 8 scene plates that get lower and more detailed
+    towards the front, stacked with spacer frames between them inside a frame with a
+    window and a back with a keyhole and a slot for the cable of an LED strip, all from
+    one sheet. The preview shows the stack as it will be and the line under it what came
+    out of it, or why there is none; the dialog starts where the user left the numbers
+    (Settings) and remembers the new ones.
+    """
+
+    SCENES = ((tr("Hills"), "hills"), (tr("Mountains"), "mountains"),
+              (tr("Forest"), "forest"), (tr("City skyline"), "skyline"),
+              (tr("Waves"), "waves"), (tr("Mixed"), "mixed"))
+
+    def __init__(self, win):
+        super().__init__(win)
+        s = win.settings
+        self.setWindowTitle(tr("Shadow Box"))
+        lay = QFormLayout(self)
+
+        def spin(lo, hi, value, step=1.0):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(1)
+            sp.setSingleStep(step)
+            sp.setSuffix(" mm")
+            sp.setValue(float(value))
+            sp.valueChanged.connect(self.refresh)
+            return sp
+
+        self.width = spin(shadow_box.W_MIN, shadow_box.W_MAX, s.shadowbox_w)
+        self.width.setToolTip(tr("The width of the window of the scene"))
+        self.height = spin(shadow_box.W_MIN, shadow_box.W_MAX, s.shadowbox_h)
+        self.height.setToolTip(tr("The height of the window of the scene"))
+        self.layers = QSpinBox()
+        self.layers.setRange(shadow_box.LAYERS_MIN, shadow_box.LAYERS_MAX)
+        self.layers.setValue(int(s.shadowbox_layers))
+        self.layers.setToolTip(tr("The scene plates, from high and faint in the back to low "
+                                  "and bold in front"))
+        self.layers.valueChanged.connect(self.refresh)
+        self.scene = QComboBox()
+        for label, key in self.SCENES:
+            self.scene.addItem(label, key)
+        self.scene.setCurrentIndex(max(0, self.scene.findData(str(s.shadowbox_scene))))
+        self.scene.setToolTip(tr("What the layers of the box show"))
+        self.scene.currentIndexChanged.connect(self.refresh)
+        self.seed = QSpinBox()
+        self.seed.setRange(1, 99999)
+        self.seed.setValue(int(s.shadowbox_seed))
+        self.seed.setToolTip(tr("The same seed gives the same scene"))
+        self.seed.valueChanged.connect(self.refresh)
+        self.new_scene = QPushButton(tr("New scene"))
+        self.new_scene.setToolTip(tr("Roll a new scene"))
+        self.new_scene.clicked.connect(self._roll)
+        seed_row = QHBoxLayout()
+        seed_row.addWidget(self.seed)
+        seed_row.addWidget(self.new_scene)
+        self.thick = spin(shadow_box.T_MIN, shadow_box.T_MAX, s.shadowbox_t)
+        self.thick.setToolTip(tr("The thickness of the sheet the plates are cut from"))
+        self.border = spin(shadow_box.BORDER_MIN, shadow_box.BORDER_MAX, s.shadowbox_border)
+        self.border.setToolTip(tr("The width of the border around the scene"))
+        self.spacers = QSpinBox()
+        self.spacers.setRange(shadow_box.SPACERS_MIN, shadow_box.SPACERS_MAX)
+        self.spacers.setValue(int(s.shadowbox_spacers))
+        self.spacers.setToolTip(tr("Spacer frames between two scene plates"))
+        self.spacers.valueChanged.connect(self.refresh)
+        self.led = QCheckBox(tr("Slot for an LED strip"))
+        self.led.setChecked(bool(s.shadowbox_led))
+        self.led.setToolTip(tr("A 6 mm slot at the bottom of the back for the cable of an LED "
+                               "strip"))
+        self.led.toggled.connect(self.refresh)
+        self.pins = QCheckBox(tr("Alignment holes"))
+        self.pins.setChecked(bool(s.shadowbox_pins))
+        self.pins.setToolTip(tr("Two holes through every plate, for a toothpick or a dowel to "
+                                "line them up with"))
+        self.pins.toggled.connect(self.refresh)
+        self.preview = ShadowBoxPreview()
+        self.info = QLabel()
+        self.info.setWordWrap(True)
+        self.info.setToolTip(tr("How many plates the box has and how deep it is"))
+        lay.addRow(tr("Width"), self.width)
+        lay.addRow(tr("Height"), self.height)
+        lay.addRow(tr("Layers"), self.layers)
+        lay.addRow(tr("Scene"), self.scene)
+        lay.addRow(tr("Seed"), seed_row)
+        lay.addRow(tr("Sheet thickness"), self.thick)
+        lay.addRow(tr("Border width"), self.border)
+        lay.addRow(tr("Spacers"), self.spacers)
+        lay.addRow("", self.led)
+        lay.addRow("", self.pins)
+        lay.addRow(tr("Preview"), self.preview)
+        lay.addRow(self.info)
+        self.bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        self.bb.accepted.connect(self.accept)
+        self.bb.rejected.connect(self.reject)
+        lay.addRow(self.bb)
+        self.ok = self.bb.button(QDialogButtonBox.Ok)
+        self.refresh()
+
+    def _roll(self):
+        """The "New scene" button: a seed of its own, so the scene comes out new."""
+        self.seed.setValue(random.randint(1, 99999))
+
+    def options(self) -> dict:
+        return {"w": round(self.width.value(), 3),
+                "h": round(self.height.value(), 3),
+                "layers": int(self.layers.value()),
+                "scene": str(self.scene.currentData()),
+                "seed": int(self.seed.value()),
+                "t": round(self.thick.value(), 3),
+                "border": round(self.border.value(), 3),
+                "spacing": int(self.spacers.value()),
+                "led": bool(self.led.isChecked()),
+                "pins": bool(self.pins.isChecked())}
+
+    def _made(self):
+        """The box of the current settings, or the ValueError that says why there is
+        none."""
+        o = self.options()
+        return shadow_box.shadow_box(w=o["w"], h=o["h"], layers=o["layers"],
+                                     scene=o["scene"], seed=o["seed"], t=o["t"],
+                                     border=o["border"], spacing=o["spacing"],
+                                     back_led=o["led"], pins=o["pins"])
+
+    def refresh(self, *_):
+        """The preview and the line under the dials: what the box comes out at."""
+        try:
+            made = self._made()
+        except ValueError as e:                 # a dial out of range: say so
+            self.preview.set_made(None)
+            self.info.setStyleSheet(f"color: {theme.color('invalid')};")
+            self.info.setText(str(e))
+            self.ok.setEnabled(False)
+            return
+        self.preview.set_made(made)
+        self.info.setStyleSheet("")
+        n, d = len(made["plates"]), made["depth"]
+        self.info.setText(tr("{n} plates, {d} mm deep").format(n=n, d=_mm1(d)))
         self.ok.setEnabled(True)
 
 
