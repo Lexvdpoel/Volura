@@ -32,7 +32,7 @@ from . import (__version__, advent, background, bag_clip, ball_joint, battery_ho
                card_holder, cabinet, celtic,
                coaster, cookie_cutter,
                desk_hook, door_wedge, drawer_organizer,
-               dxf, edge_lit, enclosure, errors, face_text, face_texture, fan_guard,
+               dxf, edge_lit, egg_crate, enclosure, errors, face_text, face_texture, fan_guard,
                filament_clip,
                fileio, french_cleat, flatpack, fold_box, game_board, gcode, gcode_mill,
                gcode_thumbnail, gears,
@@ -875,6 +875,27 @@ class Settings:
             self.sliceform_clearance = 0.1
         self.sliceform_clearance = max(0.0, min(1.0, self.sliceform_clearance))
         self.sliceform_numbers = self._bool("sliceform_numbers", True)
+        # the egg-crate insert for a drawer (volura.egg_crate): the inside of the drawer,
+        # the compartments, the sizes you typed and the sheet it is cut from
+        self.eggcrate_w = self._number("eggcrate_w", 300.0, egg_crate.MIN_SPAN,
+                                       egg_crate.MAX_SPAN)
+        self.eggcrate_d = self._number("eggcrate_d", 200.0, egg_crate.MIN_SPAN,
+                                       egg_crate.MAX_SPAN)
+        self.eggcrate_h = self._number("eggcrate_h", 60.0, egg_crate.MIN_HIGH,
+                                       egg_crate.MAX_HIGH)
+        self.eggcrate_cols = int(self._number("eggcrate_cols", 3.0, egg_crate.MIN_COUNT,
+                                              egg_crate.MAX_COUNT))
+        self.eggcrate_rows = int(self._number("eggcrate_rows", 2.0, egg_crate.MIN_COUNT,
+                                              egg_crate.MAX_COUNT))
+        self.eggcrate_col_sizes = str(self.q.value("eggcrate_col_sizes", "") or "")
+        self.eggcrate_row_sizes = str(self.q.value("eggcrate_row_sizes", "") or "")
+        self.eggcrate_t = self._number("eggcrate_t", 3.0, egg_crate.MIN_T, egg_crate.MAX_T)
+        self.eggcrate_fit = self._number("eggcrate_fit", 0.15, 0.0, 1.0)
+        self.eggcrate_clearance = self._number("eggcrate_clearance", egg_crate.CLEARANCE,
+                                               0.0, 20.0)
+        self.eggcrate_frame = self._bool("eggcrate_frame", False)
+        self.eggcrate_notch = self._bool("eggcrate_notch", True)
+        self.eggcrate_names = self._bool("eggcrate_names", False)
         try:
             self.spiro_copies = int(float(self.q.value("spiro_copies", 1)))
         except (TypeError, ValueError):
@@ -3227,6 +3248,14 @@ class Settings:
         v = self.q.value(key, default)
         return v in (True, "true", "1", 1)
 
+    def _number(self, key, default, lo, hi):
+        """A remembered number between `lo` and `hi`, the default when it is no number."""
+        try:
+            value = float(self.q.value(key, default))
+        except (TypeError, ValueError):
+            value = float(default)
+        return max(float(lo), min(float(hi), value))
+
     def save(self):
         self.q.setValue("bed_size", list(self.bed_size))
         self.q.setValue("show_grid", self.show_grid)
@@ -3277,6 +3306,19 @@ class Settings:
         self.q.setValue("sliceform_t", self.sliceform_t)
         self.q.setValue("sliceform_clearance", self.sliceform_clearance)
         self.q.setValue("sliceform_numbers", self.sliceform_numbers)
+        self.q.setValue("eggcrate_w", self.eggcrate_w)
+        self.q.setValue("eggcrate_d", self.eggcrate_d)
+        self.q.setValue("eggcrate_h", self.eggcrate_h)
+        self.q.setValue("eggcrate_cols", self.eggcrate_cols)
+        self.q.setValue("eggcrate_rows", self.eggcrate_rows)
+        self.q.setValue("eggcrate_col_sizes", self.eggcrate_col_sizes)
+        self.q.setValue("eggcrate_row_sizes", self.eggcrate_row_sizes)
+        self.q.setValue("eggcrate_t", self.eggcrate_t)
+        self.q.setValue("eggcrate_fit", self.eggcrate_fit)
+        self.q.setValue("eggcrate_clearance", self.eggcrate_clearance)
+        self.q.setValue("eggcrate_frame", self.eggcrate_frame)
+        self.q.setValue("eggcrate_notch", self.eggcrate_notch)
+        self.q.setValue("eggcrate_names", self.eggcrate_names)
         self.q.setValue("screw_hole_kind", self.screw_hole_kind)
         self.q.setValue("screw_hole_clearance", self.screw_hole_clearance)
         self.q.setValue("screw_hole_teardrop", self.screw_hole_teardrop)
@@ -5221,6 +5263,14 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                                 "into each other at right angles - one set along X, one along "
                                 "Y - cut from sheet of a thickness you choose and laid out on "
                                 "the worksheet, so the shape can be rebuilt without glue"))
+        # ---- drawer dividers
+        self.a_drawer_dividers = A(tr("Drawer Dividers…"),
+                                   lambda checked=False: self.drawer_dividers_dialog(), None,
+                                   "egg_crate", False,
+                                   tr("An egg-crate insert for a drawer or a box, cut on the "
+                                      "laser: strips of sheet that slide into each other with "
+                                      "cross-halving joints, the compartments you choose and a "
+                                      "frame around them if you want one"))
         # ---- game board
         self.a_game_board = A(tr("Game Board…"),
                               lambda checked=False: self.game_board_dialog(), None,
@@ -5993,7 +6043,8 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
         self.fill(m, (self.a_sheet_plaat, self.a_sheet_nest, None,
                       self.a_fit_test, self.a_jigsaw, self.a_fold_box, self.a_topo_map,
                       self.a_slice_stack,
-                      self.a_sliceform, self.a_name_list, self.a_layered_sign, self.a_bookends,
+                      self.a_sliceform, self.a_drawer_dividers, self.a_name_list,
+                      self.a_layered_sign, self.a_bookends,
                       self.a_picture_frame,
                       self.a_ornament,
                       self.a_clock_face, self.a_perpetual_calendar, self.a_advent_calendar,

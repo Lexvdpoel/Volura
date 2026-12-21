@@ -1153,6 +1153,12 @@ gets for free.
   angles - one set along X, one along Y - cut from sheet of a thickness you choose, with a
   little clearance on every slot and the number of every slice engraved inside it, laid out
   on the worksheet so the shape can be rebuilt without glue
+- **Drawer dividers**: Laser and Mill > *Drawer Dividers…* cuts an egg-crate insert for a
+  drawer or a box: strips of sheet that slide into each other with cross-halving joints -
+  the set along the longer side of the drawer slotted from the top, the other from the
+  bottom - for the inside width, depth and height you measure, with the compartments of
+  equal size or of the widths and depths you type, an optional frame around them, finger
+  notches in the strips and the name of every strip engraved beside it
 - **Slice Model into Layers**: Laser and Mill > *Slice Model into Layers…* cuts the 3D model
   into flat layers of the thickness of your sheet - the whole model or the selected parts, at
   any scale - and lays them out on the worksheet in rows, the bottom layer first: every layer

@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
 
 from . import (advent, birdhouse, bookend, boxgen, calendar_discs, cabinet, celtic,
                clock_face,
-               edge_lit, flatpack, fold_box, fonts,
+               edge_lit, egg_crate, flatpack, fold_box, fonts,
                game_board, inlay, jigsaw,
                kumiko, layered_sign, material_test, maze, name_list, nesting, ops,
                ornament, pen_plot, picture_frame, polygon_box, print_cut, rotary, slice_stack,
@@ -3112,6 +3112,270 @@ class SliceformDialog(QDialog):
     def accept(self):
         if self.manifolds():
             super().accept()
+
+
+class EggCratePreview(QWidget):
+    """The drawer dividers as they come out, for the "Drawer Dividers…" dialog.
+
+    The insert seen from above - the compartments with the strips between them, in the
+    light brown of plywood and the drawer around it in grey - and beside it the strips as
+    they are cut from the sheet.
+    """
+
+    MARGIN = 10
+    GAP = 14.0
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.made = None
+        self.setMinimumSize(300, 200)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+    def set_view(self, made):
+        """What to draw: the result of `egg_crate.dividers`, or None when there is none."""
+        self.made = made
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor("#ffffff"))
+        box = self.rect().adjusted(self.MARGIN, self.MARGIN, -self.MARGIN, -self.MARGIN)
+        p.setPen(QPen(QColor("#c8c8c8")))
+        p.drawRect(box)
+        if not self.made or box.width() <= 0 or box.height() <= 0:
+            p.setPen(QColor("#808080"))
+            p.drawText(box, Qt.AlignCenter, tr("no dividers"))
+            return
+        left = QRectF(box.x(), box.y(), 0.5 * (box.width() - self.GAP), box.height())
+        right = QRectF(left.right() + self.GAP, box.y(),
+                       box.width() - left.width() - self.GAP, box.height())
+        self._top_view(p, left)
+        self._flat(p, right)
+
+    def _top_view(self, p, box):
+        """The insert seen from above: the strips and the drawer they drop into."""
+        strips = self.made["strips"]
+        pts = []
+        for s in strips:
+            half = 0.5 * float(s["t"])
+            if s["axis"] == "x":
+                pts += [(float(s["start"]), float(s["at"]) - half),
+                        (float(s["end"]), float(s["at"]) + half)]
+            else:
+                pts += [(float(s["at"]) - half, float(s["start"])),
+                        (float(s["at"]) + half, float(s["end"]))]
+        w, d = (float(self.made["outer"][0]), float(self.made["outer"][1]))
+        pts += [(0.0, 0.0), (w, d)]
+        arr = np.array(pts, dtype=float)
+        lo, hi = arr.min(axis=0), arr.max(axis=0)
+        scale = min(box.width() / max(float(hi[0] - lo[0]), 1e-6),
+                    box.height() / max(float(hi[1] - lo[1]), 1e-6))
+        ox = box.x() + 0.5 * (box.width() - (float(hi[0] - lo[0])) * scale) - float(lo[0]) * scale
+        oy = box.y() + 0.5 * (box.height() - (float(hi[1] - lo[1])) * scale) + float(hi[1]) * scale
+
+        def point(x, y):
+            return QPointF(ox + float(x) * scale, oy - float(y) * scale)
+
+        def rect(x0, y0, x1, y1):
+            return QRectF(point(x0, y1), point(x1, y0))
+
+        p.setPen(QPen(QColor("#b0b0b0"), 1.0, Qt.DashLine))       # the drawer it drops into
+        p.setBrush(Qt.NoBrush)
+        p.drawRect(rect(0.0, 0.0, w, d))
+        p.setPen(QPen(QColor("#6b4a22"), 0.8))
+        p.setBrush(QBrush(QColor("#dcb98a")))                     # the strips
+        for s in strips:
+            half = 0.5 * float(s["t"])
+            if s["axis"] == "x":
+                p.drawRect(rect(float(s["start"]), float(s["at"]) - half,
+                                float(s["end"]), float(s["at"]) + half))
+            else:
+                p.drawRect(rect(float(s["at"]) - half, float(s["start"]),
+                                float(s["at"]) + half, float(s["end"])))
+
+    def _flat(self, p, box):
+        """The strips as they are cut from the sheet, laid out in rows."""
+        loops = [np.asarray(loop, dtype=float) for loop in self.made["cut"]]
+        if not loops:
+            return
+        arr = np.vstack(loops)
+        lo, hi = arr.min(axis=0), arr.max(axis=0)
+        scale = min(box.width() / max(float(hi[0] - lo[0]), 1e-6),
+                    box.height() / max(float(hi[1] - lo[1]), 1e-6))
+        ox = box.x() + 0.5 * (box.width() - (float(hi[0] - lo[0])) * scale) - float(lo[0]) * scale
+        oy = box.y() + 0.5 * (box.height() - (float(hi[1] - lo[1])) * scale) + float(hi[1]) * scale
+        p.setPen(QPen(QColor("#6b4a22"), 0.8))
+        p.setBrush(QBrush(QColor("#dcb98a")))
+        for loop in loops:
+            path = QPainterPath()
+            path.addPolygon(QPolygonF([QPointF(ox + float(q[0]) * scale,
+                                               oy - float(q[1]) * scale) for q in loop]))
+            p.drawPath(path)
+
+
+class DrawerDividersDialog(QDialog):
+    """The "Drawer Dividers…" dialog: an egg-crate insert for a drawer or a box.
+
+    The inside of the drawer - width, depth and height - divided into compartments by
+    strips of sheet that slide into each other at right angles, the long set slotted from
+    the top and the short one from the bottom, so the insert stands up on its own without
+    glue. The compartments are of equal size or of the widths and depths you type, the
+    insert may get a frame around them and a finger notch in every strip, and the whole
+    layout lands on the worksheet in one undo step with the name of every strip engraved
+    beside it. The preview shows the compartments from above and the strips as they are
+    cut, the line under them says how many strips and how small the compartments are or
+    what is wrong, and the settings are remembered in the window.
+    """
+
+    def __init__(self, win):
+        super().__init__(win)
+        s = win.settings
+        self.win = win
+        self.setWindowTitle(tr("Drawer Dividers"))
+        lay = QFormLayout(self)
+
+        def millimetres(lo, hi, value, step=1.0, decimals=1):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(decimals)
+            sp.setSingleStep(step)
+            sp.setSuffix(" mm")
+            sp.setValue(float(value))
+            return sp
+
+        self.width = millimetres(egg_crate.MIN_SPAN, egg_crate.MAX_SPAN, s.eggcrate_w)
+        self.width.setToolTip(tr("The inside width of the drawer, across the columns"))
+        self.depth = millimetres(egg_crate.MIN_SPAN, egg_crate.MAX_SPAN, s.eggcrate_d)
+        self.depth.setToolTip(tr("The inside depth of the drawer, from wall to wall"))
+        self.height = millimetres(egg_crate.MIN_HIGH, egg_crate.MAX_HIGH, s.eggcrate_h)
+        self.height.setToolTip(tr("How high the drawer is; the strips stand 5 mm lower"))
+
+        self.cols = QSpinBox()
+        self.cols.setRange(egg_crate.MIN_COUNT, egg_crate.MAX_COUNT)
+        self.cols.setValue(int(s.eggcrate_cols))
+        self.cols.setToolTip(tr("How many compartments across the width of the drawer"))
+        self.rows = QSpinBox()
+        self.rows.setRange(egg_crate.MIN_COUNT, egg_crate.MAX_COUNT)
+        self.rows.setValue(int(s.eggcrate_rows))
+        self.rows.setToolTip(tr("How many compartments along the depth of the drawer"))
+
+        sizes = QGroupBox(tr("Sizes"))
+        slay = QFormLayout(sizes)
+        self.col_sizes = QLineEdit(str(s.eggcrate_col_sizes))
+        self.col_sizes.setToolTip(tr("The width of every column in millimetres, as in "
+                                     "\"60, 0, 0\"; empty takes them equal, and a 0 is the "
+                                     "rest, shared equally"))
+        self.row_sizes = QLineEdit(str(s.eggcrate_row_sizes))
+        self.row_sizes.setToolTip(tr("The depth of every row in millimetres, as in \"60, 0\"; "
+                                     "empty takes them equal, and a 0 is the rest, shared "
+                                     "equally"))
+        slay.addRow(tr("Column widths"), self.col_sizes)
+        slay.addRow(tr("Row depths"), self.row_sizes)
+
+        self.thickness = millimetres(egg_crate.MIN_T, egg_crate.MAX_T, s.eggcrate_t, 0.5)
+        self.thickness.setToolTip(tr("The thickness of the sheet the strips are cut from"))
+        self.fit = millimetres(0.0, 1.0, s.eggcrate_fit, 0.05, 2)
+        self.fit.setToolTip(tr("The room on every slot, so the strips slide into each other "
+                               "without forcing"))
+        self.clearance = millimetres(0.0, 20.0, s.eggcrate_clearance, 0.5)
+        self.clearance.setToolTip(tr("The room the insert keeps to the drawer on every side, "
+                                     "so it drops in"))
+
+        self.frame = QCheckBox(tr("Frame around the dividers"))
+        self.frame.setChecked(bool(s.eggcrate_frame))
+        self.frame.setToolTip(tr("A border of strips around the compartments; the strips then "
+                                 "run two sheet thicknesses beyond it at both ends"))
+        self.notch = QCheckBox(tr("Finger notches"))
+        self.notch.setChecked(bool(s.eggcrate_notch))
+        self.notch.setToolTip(tr("A rounded notch in the top edge of every strip above a "
+                                 "compartment wider than 40 mm, so a finger reaches into it"))
+        self.names = QCheckBox(tr("Engrave the strip names"))
+        self.names.setChecked(bool(s.eggcrate_names))
+        self.names.setToolTip(tr("The name of every strip - A1, B2 and so on - engraved on "
+                                 "the sheet beside it"))
+
+        self.preview = EggCratePreview()
+        self.note = QLabel()
+        self.note.setWordWrap(True)
+        self.note.setTextFormat(Qt.PlainText)
+
+        for widget in (self.width, self.depth, self.height, self.thickness, self.fit,
+                       self.clearance):
+            widget.valueChanged.connect(self.refresh)
+        for widget in (self.cols, self.rows):
+            widget.valueChanged.connect(self.refresh)
+        for widget in (self.col_sizes, self.row_sizes):
+            widget.textChanged.connect(self.refresh)
+        for box in (self.frame, self.notch, self.names):
+            box.toggled.connect(self.refresh)
+
+        lay.addRow(tr("Inner width"), self.width)
+        lay.addRow(tr("Inner depth"), self.depth)
+        lay.addRow(tr("Inner height"), self.height)
+        lay.addRow(tr("Columns"), self.cols)
+        lay.addRow(tr("Rows"), self.rows)
+        lay.addRow(sizes)
+        lay.addRow(tr("Sheet thickness"), self.thickness)
+        lay.addRow(tr("Fit"), self.fit)
+        lay.addRow(tr("Clearance"), self.clearance)
+        lay.addRow("", self.frame)
+        lay.addRow("", self.notch)
+        lay.addRow("", self.names)
+        lay.addRow(tr("Preview"), self.preview)
+        lay.addRow("", self.note)
+        self.buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        self.buttons.accepted.connect(self.accept)
+        self.buttons.rejected.connect(self.reject)
+        lay.addRow(self.buttons)
+        self.refresh()
+
+    def made(self):
+        """The insert of the fields as they are, or the error the user has to act on."""
+        return egg_crate.dividers(
+            self.width.value(), self.depth.value(), self.height.value(),
+            cols=int(self.cols.value()), rows=int(self.rows.value()),
+            t=float(self.thickness.value()), fit=float(self.fit.value()),
+            clearance=float(self.clearance.value()),
+            col_sizes=egg_crate.parse_sizes(self.col_sizes.text()),
+            row_sizes=egg_crate.parse_sizes(self.row_sizes.text()),
+            frame=bool(self.frame.isChecked()),
+            finger_notch=bool(self.notch.isChecked()))
+
+    def options(self) -> dict:
+        """What the dialog gives back: the choices the strips are cut with."""
+        return {"w": round(float(self.width.value()), 3),
+                "d": round(float(self.depth.value()), 3),
+                "h": round(float(self.height.value()), 3),
+                "cols": int(self.cols.value()), "rows": int(self.rows.value()),
+                "col_sizes": self.col_sizes.text().strip()[:200],
+                "row_sizes": self.row_sizes.text().strip()[:200],
+                "t": round(float(self.thickness.value()), 3),
+                "fit": round(float(self.fit.value()), 3),
+                "clearance": round(float(self.clearance.value()), 3),
+                "frame": bool(self.frame.isChecked()),
+                "notch": bool(self.notch.isChecked()),
+                "names": bool(self.names.isChecked())}
+
+    def refresh(self, *_):
+        """The preview and the line under it: how many strips, or what is wrong."""
+        try:
+            made = self.made()
+        except ValueError as e:                 # a drawer too small, a compartment too narrow
+            self.preview.set_view(None)
+            self.note.setStyleSheet(f"color: {theme.color('invalid')};")
+            self.note.setText(str(e))
+            self.buttons.button(QDialogButtonBox.Ok).setEnabled(False)
+            return
+        self.preview.set_view(made)
+        self.note.setStyleSheet("")
+        loc = QLocale()                         # 49,5 in Dutch, like the spin boxes
+        cw = min(x1 - x0 for x0, _y0, x1, _y1 in made["compartments"])
+        cd = min(y1 - y0 for _x0, y0, _x1, y1 in made["compartments"])
+        self.note.setText(tr("{n} strips, compartments {cw} x {cd} mm")
+                          .format(n=len(made["strips"]), cw=loc.toString(cw, "f", 1),
+                                  cd=loc.toString(cd, "f", 1)))
+        self.buttons.button(QDialogButtonBox.Ok).setEnabled(True)
 
 
 class NameListDialog(QDialog):

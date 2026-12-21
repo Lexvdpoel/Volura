@@ -359,13 +359,15 @@ def test_the_kind_of_the_dialog_comes_from_the_settings(win):
 
 def test_the_material_test_follows_the_clock_face_in_the_laser_menu(win):
     labels = menu_labels(win, "Laser and Mill")
-    # the jigsaw, the folding box or card, the topographic map, the slice command, the names
-    # from a list, the layered sign, the Christmas ornament, the clock face, then the test
+    # the jigsaw, the folding box or card, the topographic map, the slice command, the drawer
+    # dividers, the names from a list, the layered sign, the Christmas ornament, the clock
+    # face, then the test
     assert labels.index("Folding Box or Card") == labels.index("Jigsaw Puzzle") + 1
     assert labels.index("Topographic Map") == labels.index("Folding Box or Card") + 1
     assert labels.index("Slice Model into Layers") == labels.index("Topographic Map") + 1
     assert labels.index("Interlocking Slices") == labels.index("Slice Model into Layers") + 1
-    assert labels.index("Names from a List") == labels.index("Interlocking Slices") + 1
+    assert labels.index("Drawer Dividers") == labels.index("Interlocking Slices") + 1
+    assert labels.index("Names from a List") == labels.index("Drawer Dividers") + 1
     assert labels.index("Layered Sign") == labels.index("Names from a List") + 1
     assert labels.index("Bookends") == labels.index("Layered Sign") + 1
     assert labels.index("Picture Frame") == labels.index("Bookends") + 1

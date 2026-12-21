@@ -26,7 +26,7 @@ from PySide6.QtWidgets import QDialog
 from . import (advent, background, bed_photo, birdhouse, bookend, boxgen, calendar_discs,
                cam, cabinet, celtic,
                clock_face, collisions,
-               dxf, edge_lit, errors, flatpack, fold_box, fonts, game_board, gcode, gcode_mill,
+               dxf, edge_lit, egg_crate, errors, flatpack, fold_box, fonts, game_board, gcode, gcode_mill,
                gears, inlay,
                jigsaw, kumiko, layered_sign, linking, material_test, maze, name_list,
                nesting, ops, ornament, pen_plot, picture_frame, photo_trace, polygon_box,
@@ -45,7 +45,8 @@ from .panels import swatch
 from .part_dialogs import SpurGearDialog
 from .sheet_dialogs import (AlignMarksDialog, AdventCalendarDialog, AutoArrangeDialog,
                             BirdhouseDialog, BookendDialog, BoxJointDialog, CabinetDialog,
-                            CelticKnotDialog, ClockFaceDialog, DogboneCornersDialog, EdgeLitDialog,
+                            CelticKnotDialog, ClockFaceDialog, DogboneCornersDialog,
+                            DrawerDividersDialog, EdgeLitDialog,
                             FitTestDialog, FlatPackJointDialog, FoldBoxDialog, GameBoardDialog,
                             GCODE_S_MAX_DEFAULT,
                             HoldingTabsDialog, InlayDialog, JigsawDialog, KumikoDialog,
@@ -139,6 +140,36 @@ def _stamp_shift(made, sel, spacing=stamp.SPACING) -> np.ndarray:
     dy = 0.5 * (float(here[:, 1].min() + here[:, 1].max())
                 - float(mine[:, 1].min() + mine[:, 1].max()))
     return np.array([dx, dy])
+
+
+def _strip_names(made, height=6.0) -> list:
+    """The name of every strip of a drawer divider insert as contours on the worksheet.
+
+    `made` is the result of `egg_crate.dividers`, with its "labels": the name of every
+    strip and the point of the worksheet where it stands. The letters are centred on that
+    point and scaled to the strip they belong to, so a short strip gets small letters
+    rather than letters over its edge; the list is empty when the font yields nothing, as
+    in a window without a Qt application.
+    """
+    out = []
+    for strip, (name, point) in zip(made["strips"], made["labels"]):
+        pts = np.asarray(strip["cut"], dtype=float)
+        span = pts.max(axis=0) - pts.min(axis=0)
+        wide = max(1, len(str(name)))
+        h = max(1.0, min(float(height), 0.3 * float(span[1]),
+                         1.2 * float(span[0]) / wide))
+        loops = fonts.text_loops(str(name), height=h)
+        if not loops:
+            continue
+        room = 0.8 * float(span[0])
+        got = np.concatenate([np.asarray(L, dtype=float) for L in loops])
+        scale = min(1.0, room / float(got[:, 0].max() - got[:, 0].min())) if \
+            float(got[:, 0].max() - got[:, 0].min()) > 1e-9 else 1.0
+        scaled = [np.ascontiguousarray(np.asarray(L, dtype=float) * scale) for L in loops]
+        allp = np.concatenate(scaled)
+        shift = np.asarray(point, dtype=float) - 0.5 * (allp.min(axis=0) + allp.max(axis=0))
+        out.append([np.ascontiguousarray(L + shift, dtype=float) for L in scaled])
+    return out
 
 
 def _speaker_source(design, alignment: str = "automatic"):
@@ -1912,6 +1943,83 @@ class SheetMixin:
         w, h = made["size"]
         self.hint.setText(tr("{n} slices, {w} x {h} mm on the sheet")
                           .format(n=made["count"], w=f"{w:g}", h=f"{h:g}"))
+        return added
+
+    # ------------------------------------------------------------ drawer dividers
+    def drawer_dividers_dialog(self):
+        """Laser and Mill > Drawer Dividers…: an egg-crate insert for a drawer or a box."""
+        dlg = DrawerDividersDialog(self)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        self.settings.eggcrate_w = float(options["w"])
+        self.settings.eggcrate_d = float(options["d"])
+        self.settings.eggcrate_h = float(options["h"])
+        self.settings.eggcrate_cols = int(options["cols"])
+        self.settings.eggcrate_rows = int(options["rows"])
+        self.settings.eggcrate_col_sizes = str(options["col_sizes"])
+        self.settings.eggcrate_row_sizes = str(options["row_sizes"])
+        self.settings.eggcrate_t = float(options["t"])
+        self.settings.eggcrate_fit = float(options["fit"])
+        self.settings.eggcrate_clearance = float(options["clearance"])
+        self.settings.eggcrate_frame = bool(options["frame"])
+        self.settings.eggcrate_notch = bool(options["notch"])
+        self.settings.eggcrate_names = bool(options["names"])
+        self.settings.save()
+        made = self.make_drawer_dividers(options)
+        self.setFocus()
+        return made
+
+    def make_drawer_dividers(self, options):
+        """The strips of the insert on the worksheet: one undo step.
+
+        Every strip is a contour on the cut layer, laid out in rows in the free place to
+        the right of the drawing, and with the names ticked the name of every strip is
+        engraved beside it on the engrave layer.
+        """
+        self.set_mode("2d")
+        sheet = self.doc.sheet
+        try:
+            made = egg_crate.dividers(float(options["w"]), float(options["d"]),
+                                      float(options["h"]), cols=int(options["cols"]),
+                                      rows=int(options["rows"]), t=float(options["t"]),
+                                      fit=float(options["fit"]),
+                                      clearance=float(options["clearance"]),
+                                      col_sizes=egg_crate.parse_sizes(options["col_sizes"]),
+                                      row_sizes=egg_crate.parse_sizes(options["row_sizes"]),
+                                      frame=bool(options["frame"]),
+                                      finger_notch=bool(options["notch"]))
+        except Exception as e:                      # the generator must never crash
+            return self._box_failure(e, "the drawer dividers",
+                                     tr("The drawer dividers failed: {error}"))
+        b = sheet.bounds()
+        dx = float(b[2]) + max(0.0, float(sheet.sheet_gap or 0.0)) if b is not None else 0.0
+        dy = float(b[1]) if b is not None else 0.0
+        cut = sheet.default_layer("cut") or default_layer_names("cut")[0]
+        engrave = sheet.default_layer("engrave") or sheet.free_layer_name()
+        drawing = Drawing()
+        drawing.ensure_layer(cut, "#ff0000", "cut")
+        shift = np.array([dx, dy], dtype=float)
+        for k, loop in enumerate(made["cut"]):
+            drawing.add_path(np.asarray(loop, dtype=float) + shift, closed=True, layer=cut,
+                             filled=True, src=k + 1)
+        names = _strip_names(made) if options.get("names") else []
+        if names:
+            drawing.ensure_layer(engrave, "#0000ff", "engrave")
+        for k, loops in enumerate(names):
+            for loop in loops:
+                drawing.add_path(np.asarray(loop, dtype=float) + shift, closed=True,
+                                 layer=engrave, filled=True, src=k + 1)
+        self.doc.checkpoint()
+        added = sheet.merge(drawing)
+        self.doc.notify()
+        self.sheet_view.set_selection(added)
+        self.sheet_view.zoom_extents()
+        self.sheet_view._refresh_outside(announce=False)
+        w, h = made["size"]
+        self.hint.setText(tr("{n} strips, {w} x {h} mm on the sheet")
+                          .format(n=len(made["strips"]), w=f"{w:g}", h=f"{h:g}"))
         return added
 
     # ------------------------------------------------------------ names from a list

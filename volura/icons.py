@@ -357,6 +357,13 @@ SVG = {
                  f'M15.5 13.8 L15.5 21" {N} stroke="#2f6fd6" stroke-width="1.6"/>'
                  f'<path d="M3 8.5 L21 8.5 M3 15.5 L21 15.5" {N} stroke="#d23b3b" '
                  f'stroke-width="1.6"/>',
+    # drawer dividers: an egg-crate insert seen from above, the strips of one set lying
+    # over the strips of the other, in the two tones of plywood
+    "egg_crate": f'<rect x="3" y="3" width="18" height="18" rx="1.2" fill="#eef2f7" {S(w=1.3)}/>'
+                 f'<rect x="4.2" y="7.6" width="15.6" height="2.4" fill="#d9b98a" {S(w=0.7)}/>'
+                 f'<rect x="4.2" y="14" width="15.6" height="2.4" fill="#d9b98a" {S(w=0.7)}/>'
+                 f'<rect x="7.4" y="4.2" width="2.4" height="15.6" fill="#b98c52" {S(w=0.7)}/>'
+                 f'<rect x="14.2" y="4.2" width="2.4" height="15.6" fill="#b98c52" {S(w=0.7)}/>',
     # material test: a card of squares, the fill burning more the further right and up it lies
     "material_test": f'<rect x="2.5" y="2.5" width="19" height="19" rx="1.5" fill="#eef2f7" '
                      f'{S(w=1.3)}/>'
