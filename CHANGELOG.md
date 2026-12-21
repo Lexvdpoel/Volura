@@ -3,6 +3,23 @@
 What changed in each version of Volura. Downloads are on the
 [releases page](https://github.com/Lexvdpoel/Volura/releases).
 
+## 0.2.111 — 2026-12-21
+
+### New
+- **Lanterns.** *Laser and Mill > Lantern…* draws a lantern for a tealight with four
+  finger-jointed walls or six walls on living hinges, a pattern of openings - honeycomb, round
+  holes, Voronoi cells, slots, stars or a word cut as a stencil - a holder ring for the tealight
+  and an open top. Use an LED tealight.
+- **Drawer dividers.** *Laser and Mill > Drawer Dividers…* draws slotted strips that slide into
+  each other and divide a drawer into equal compartments or the sizes you type, with finger
+  notches and an optional frame.
+- **Key racks.** *Laser and Mill > Key Rack…* draws a board for the wall with hooks on tabs
+  through slots, a shelf for the post on two brackets, a name or house number engraved and two
+  keyholes to hang it.
+- **Bird feeders.** *Laser and Mill > Bird Feeder…* draws a feeder with a tray and a rim, a
+  pitched roof whose back half lifts off to refill a seed hopper, a perch along the long sides
+  and the pilot holes marked.
+
 ## 0.2.110 — 2026-12-21
 
 ### New
