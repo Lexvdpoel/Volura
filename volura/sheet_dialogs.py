@@ -27,7 +27,8 @@ from . import (advent, birdhouse, bookend, boxgen, calendar_discs, cabinet, celt
                clock_face,
                edge_lit, egg_crate, flatpack, fold_box, fonts,
                game_board, inlay, jigsaw,
-               key_rack, kumiko, layered_sign, material_test, maze, name_list, nesting, ops,
+               key_rack, kumiko, lantern, layered_sign, material_test, maze, name_list, nesting,
+               ops,
                ornament, pen_plot, picture_frame, polygon_box, print_cut, rotary, slice_stack,
                sliceform, spiro,
                stamp,
@@ -1022,6 +1023,268 @@ class BoxJointDialog(QDialog):
                 "kerf": round(self.kerf.value(), 6), "lid": str(self.lid.currentData()),
                 "pin_d": round(self.pin.value(), 6),
                 "labels": self.labels.isChecked(), "mode": self.mode}
+
+
+class LanternPreview(QWidget):
+    """The lantern as it will be cut, for the "Lantern…" dialog: one wall with its pattern
+    on the left and the flat parts side by side on the right, what is cut through in red
+    and the slits of the hinges in blue."""
+
+    MARGIN = 10
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.wall = None
+        self.made = None
+        self.setMinimumSize(300, 210)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+    def set_parts(self, wall, made):
+        """What to draw: the wall preview `(outline, holes)` and the parts of
+        `lantern.lantern`, or None when the fields are not yet right."""
+        self.wall = wall
+        self.made = made
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor("#ffffff"))
+        box = self.rect().adjusted(self.MARGIN, self.MARGIN, -self.MARGIN, -self.MARGIN)
+        p.setPen(QPen(QColor("#c8c8c8")))
+        p.drawRect(box)
+        if box.width() <= 0 or box.height() <= 0:
+            return
+        if self.wall is None and self.made is None:
+            p.setPen(QColor("#808080"))
+            p.drawText(box, Qt.AlignCenter, tr("no cut lines"))
+            return
+        half = int(0.36 * box.width())
+        left = QRectF(box.x(), box.y(), half - self.MARGIN, box.height())
+        right = QRectF(box.x() + half, box.y(), box.width() - half, box.height())
+        p.setPen(QPen(QColor("#e0e0e0")))
+        p.drawLine(int(box.x() + half), int(box.y()), int(box.x() + half), int(box.bottom()))
+
+        def draw(loops, area, color, close=True):
+            loops = [np.asarray(q, dtype=float) for q in loops if len(q)]
+            if not loops or area.width() <= 0 or area.height() <= 0:
+                return
+            pts = np.vstack(loops)
+            lo, hi = pts.min(axis=0), pts.max(axis=0)
+            w = max(float(hi[0] - lo[0]), 1e-6)
+            h = max(float(hi[1] - lo[1]), 1e-6)
+            scale = min(area.width() / w, area.height() / h)
+            ox = area.x() + 0.5 * (area.width() - w * scale)
+            oy = area.bottom() - 0.5 * (area.height() - h * scale)
+
+            def point(xy):
+                return QPointF(ox + (float(xy[0]) - float(lo[0])) * scale,
+                               oy - (float(xy[1]) - float(lo[1])) * scale)
+            pen = QPen(QColor(color))
+            pen.setWidthF(1.1)
+            p.setPen(pen)
+            for q in loops:
+                path = QPainterPath(point(q[0]))
+                for xy in q[1:]:
+                    path.lineTo(point(xy))
+                if close:
+                    path.closeSubpath()
+                p.drawPath(path)
+
+        if self.wall is not None:
+            outline, holes = self.wall
+            draw([outline] + list(holes), left, "#d02020")
+        if self.made is not None:
+            draw(self.made["cut"], right, "#d02020")
+            draw(self.made["slits"], right, "#1f4fd8", close=False)
+
+
+class LanternDialog(QDialog):
+    """The "Lantern…" dialog: a lantern for a tealight or an LED candle, from one sheet.
+
+    The sides say which lantern it is: four is the finger-jointed box of the "Box with
+    Finger Joints…" command with its lid turned into a top frame, six is the strip that
+    bends on living hinges. The pattern of openings sits inside the face of every wall,
+    the holder ring holds the tealight on the bottom and the top hole lets the heat out -
+    a real flame only with walls of at least 3 mm of wood and the top open, an LED
+    tealight is the safer choice. The dialog draws one wall with its pattern and the flat
+    parts on every change, says how many parts there are and how much of the walls is
+    open or what the sizes cannot do, and remembers the last settings.
+    """
+
+    SHEET = "sheet"
+    MODEL = "model"
+
+    def __init__(self, win):
+        super().__init__(win)
+        self.win = win
+        self.mode = self.SHEET
+        self.setWindowTitle(tr("Lantern"))
+        s = win.settings
+        lay = QFormLayout(self)
+
+        def spin(lo, hi, value, step=0.5):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(2)
+            sp.setSingleStep(step)
+            sp.setSuffix(" mm")
+            sp.setValue(float(value))
+            return sp
+
+        self.sides = QComboBox()
+        self.sides.addItem(tr("Square (4 sides)"), 4)
+        self.sides.addItem(tr("Hexagonal (6 sides)"), 6)
+        self.sides.setCurrentIndex(0 if int(s.lantern_sides) == 4 else 1)
+        self.sides.setToolTip(tr("The square lantern is a finger-jointed box; the hexagonal "
+                                 "one is a strip of wall that bends on living hinges"))
+        self.w = spin(lantern.W_MIN, lantern.W_MAX, s.lantern_w, 5.0)
+        self.w.setToolTip(tr("The width of the lantern; for the hexagonal one the inside, "
+                             "from corner to corner"))
+        self.h = spin(lantern.H_MIN, lantern.H_MAX, s.lantern_h, 5.0)
+        self.h.setToolTip(tr("The height of the lantern"))
+        self.t = spin(lantern.T_MIN, lantern.T_MAX, s.lantern_t, 0.1)
+        self.t.setToolTip(tr("Thickness of the sheet; a real flame needs walls of 3 mm of "
+                             "wood or more"))
+        self.pattern = QComboBox()
+        for key in lantern.PATTERNS:
+            self.pattern.addItem(lantern.PATTERN_LABELS[key], key)
+        self.pattern.setCurrentIndex(max(0, self.pattern.findData(str(s.lantern_pattern))))
+        self.pattern.setToolTip(tr("Honeycomb and round holes stand on a triangular grid, "
+                                   "Voronoi cells scatter like a mosaic, slots are the long "
+                                   "holes of a machine guard, stars stand on the grid of the "
+                                   "honeycomb and a word is cut as a stencil"))
+        self.size = spin(1.0, 50.0, s.lantern_size, 0.5)
+        self.size.setToolTip(tr("Width of one hole: across the flats for a hexagon, the "
+                                "diameter of a circle, the width of a slot, across the "
+                                "points of a star"))
+        self.web = spin(0.5, 20.0, s.lantern_web, 0.5)
+        self.web.setToolTip(tr("Width of the material between two holes; too thin and it "
+                               "warps or tears out"))
+        self.margin = spin(0.0, 50.0, s.lantern_margin, 0.5)
+        self.margin.setToolTip(tr("Material that stays free of holes around the edge of a "
+                                  "wall, so the wall keeps its strength"))
+        self.seed = QSpinBox()
+        self.seed.setRange(1, 999999)
+        self.seed.setValue(int(s.lantern_seed))
+        self.seed.setToolTip(tr("The draw of the scatter: the same seed gives the same "
+                                "pattern, so a pattern can be made again exactly"))
+        shuffle = QPushButton(tr("New Pattern"))
+        shuffle.setToolTip(tr("Pick a new seed at random, for a different draw"))
+        shuffle.clicked.connect(lambda: self.seed.setValue(
+            random.randint(self.seed.minimum(), self.seed.maximum())))
+        seedbox = QWidget()
+        seedrow = QHBoxLayout(seedbox)
+        seedrow.setContentsMargins(0, 0, 0, 0)
+        seedrow.addWidget(self.seed, 1)
+        seedrow.addWidget(shuffle)
+        self.word = QLineEdit(str(s.lantern_word))
+        self.word.setToolTip(tr("The word cut as a stencil in every wall; the counters of an "
+                                "O or an A stay attached to the wall by bridges"))
+        self.tealight = spin(0.0, 200.0, s.lantern_tealight, 1.0)
+        self.tealight.setToolTip(tr("The diameter of the tealight that the holder ring holds; "
+                                    "0 leaves the ring out"))
+        self.top = QDoubleSpinBox()
+        self.top.setRange(30.0, 90.0)
+        self.top.setDecimals(0)
+        self.top.setSingleStep(5.0)
+        self.top.setSuffix(" %")
+        self.top.setValue(round(100.0 * float(s.lantern_top_hole)))
+        self.top.setToolTip(tr("The opening in the middle of the top frame, as a fraction of "
+                               "its width: the heat and the smoke out"))
+        self.preview = LanternPreview()
+        self.info = QLabel()
+        self.info.setWordWrap(True)
+        self.info.setToolTip(tr("How many parts there are and how much of the walls is open"))
+        self.note = QLabel(tr("Use an LED tealight; a real flame only with walls of 3 mm wood "
+                              "or more and the top open."))
+        self.note.setWordWrap(True)
+        self.note.setTextFormat(Qt.PlainText)
+        lay.addRow(tr("Sides"), self.sides)
+        lay.addRow(tr("Width"), self.w)
+        lay.addRow(tr("Height"), self.h)
+        lay.addRow(tr("Sheet thickness"), self.t)
+        lay.addRow(tr("Pattern"), self.pattern)
+        lay.addRow(tr("Hole size"), self.size)
+        lay.addRow(tr("Web"), self.web)
+        lay.addRow(tr("Margin"), self.margin)
+        lay.addRow(tr("Seed"), seedbox)
+        lay.addRow(tr("Word"), self.word)
+        lay.addRow(tr("Tealight diameter"), self.tealight)
+        lay.addRow(tr("Top hole"), self.top)
+        lay.addRow(tr("Preview"), self.preview)
+        lay.addRow(self.info)
+        lay.addRow(self.note)
+        bb = QDialogButtonBox(QDialogButtonBox.Cancel)
+        to_sheet = QPushButton(tr("On Worksheet"))
+        to_sheet.setToolTip(tr("Cut the flat parts on the worksheet, in the free place next "
+                               "to the drawing"))
+        to_model = QPushButton(tr("Preview in 3D"))
+        to_model.setToolTip(tr("Put the panels of the lantern into the model, the way the "
+                               "glued lantern looks"))
+        bb.addButton(to_sheet, QDialogButtonBox.AcceptRole)
+        bb.addButton(to_model, QDialogButtonBox.AcceptRole)
+        bb.rejected.connect(self.reject)
+        to_sheet.clicked.connect(lambda checked=False: self._choose(self.SHEET))
+        to_model.clicked.connect(lambda checked=False: self._choose(self.MODEL))
+        lay.addRow(bb)
+        self.to_sheet, self.to_model = to_sheet, to_model
+
+        def sync(_=None):
+            key = str(self.pattern.currentData())
+            lay.setRowVisible(seedbox, key == "voronoi")
+            lay.setRowVisible(self.word, key == "word")
+
+        for sp in (self.w, self.h, self.t, self.size, self.web, self.margin, self.tealight,
+                   self.top):
+            sp.valueChanged.connect(self._refresh)
+        self.sides.currentIndexChanged.connect(self._refresh)
+        self.pattern.currentIndexChanged.connect(sync)
+        self.pattern.currentIndexChanged.connect(self._refresh)
+        self.seed.valueChanged.connect(self._refresh)
+        self.word.textChanged.connect(self._refresh)
+        sync()
+        self._refresh()
+
+    def _choose(self, mode):
+        self.mode = mode
+        self.accept()
+
+    def options(self) -> dict:
+        key = str(self.pattern.currentData())
+        return {"sides": int(self.sides.currentData()),
+                "w": round(self.w.value(), 6), "h": round(self.h.value(), 6),
+                "t": round(self.t.value(), 6), "pattern": key,
+                "size": round(self.size.value(), 6), "web": round(self.web.value(), 6),
+                "margin": round(self.margin.value(), 6), "seed": int(self.seed.value()),
+                "word": self.word.text().strip() if key == "word" else "",
+                "tealight_d": round(self.tealight.value(), 6),
+                "top_hole": round(self.top.value() / 100.0, 6),
+                "mode": self.mode}
+
+    def _refresh(self, *_args):
+        """The preview of one wall and the flat parts, and the line under it: how many
+        parts and how much is open, or what the sizes cannot do."""
+        o = self.options()
+        try:
+            made = lantern.lantern(o["w"], o["h"], o["t"], o["pattern"], o["size"],
+                                   o["web"], o["margin"], o["seed"], o["word"], o["sides"],
+                                   o["tealight_d"], o["top_hole"])
+        except ValueError as e:                 # sizes that cannot work: say so
+            self.preview.set_parts(None, None)
+            self.info.setStyleSheet(f"color: {theme.color('invalid')};")
+            self.info.setText(str(e))
+            self.to_sheet.setEnabled(False)
+            self.to_model.setEnabled(False)
+            return
+        self.preview.set_parts(made["wall_preview"], made)
+        self.info.setStyleSheet("")
+        self.to_sheet.setEnabled(True)
+        self.to_model.setEnabled(True)
+        loc = QLocale()                         # 26,5 in Dutch, like the spin boxes
+        self.info.setText(tr("{n} parts, {p} % open")
+                          .format(n=made["parts"],
+                                  p=loc.toString(100.0 * made["open_area"], "f", 1)))
 
 
 class BirdhousePreview(QWidget):
