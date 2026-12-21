@@ -42,7 +42,7 @@ from . import (__version__, advent, background, bag_clip, ball_joint, battery_ho
                keyschemes, knob, kumiko, lantern, label_plate, lamp_shade, lattice, linking,
                lithophane,
                loft,
-               material_test, maze, soap_dish, screw_jar, snap_fit,
+               material_test, maze, mobile, soap_dish, screw_jar, snap_fit,
                nesting, ops, ornament, part_favourites, pegboard, pen_cup, phone_stand, planetary,
                photo_trace, picture_frame, plant_label, plant_pot, polygon_box, pulley,
                qr,
@@ -1376,6 +1376,45 @@ class Settings:
             else "none"
         self.ornament_family = str(self.q.value("ornament_family", "") or "")
         self.ornament_bold = self._bool("ornament_bold", False)
+        # Laser and Mill > Mobile: the levels, the layout and the shapes of the last mobile
+        try:
+            self.mobile_levels = int(float(self.q.value("mobile_levels", 3)))
+        except (TypeError, ValueError):
+            self.mobile_levels = 3
+        self.mobile_levels = max(mobile.LEVELS_MIN, min(mobile.LEVELS_MAX, self.mobile_levels))
+        self.mobile_layout = str(self.q.value("mobile_layout", "balanced") or "balanced")
+        self.mobile_layout = self.mobile_layout if self.mobile_layout in mobile.LAYOUTS \
+            else "balanced"
+        self.mobile_kinds = [k for k in str(self.q.value(
+            "mobile_kinds", "star,moon,cloud") or "").split(",") if k in mobile.KINDS]
+        if not self.mobile_kinds:
+            self.mobile_kinds = ["star", "moon", "cloud"]
+        try:
+            self.mobile_size = float(self.q.value("mobile_size", 60.0))
+        except (TypeError, ValueError):
+            self.mobile_size = 60.0
+        self.mobile_size = max(mobile.SIZE_MIN, min(mobile.SIZE_MAX, self.mobile_size))
+        self.mobile_vary = self._bool("mobile_vary", True)
+        try:
+            self.mobile_seed = int(float(self.q.value("mobile_seed", 1)))
+        except (TypeError, ValueError):
+            self.mobile_seed = 1
+        self.mobile_seed = max(0, min(999999, self.mobile_seed))
+        try:
+            self.mobile_span = float(self.q.value("mobile_span", 300.0))
+        except (TypeError, ValueError):
+            self.mobile_span = 300.0
+        self.mobile_span = max(mobile.SPAN_MIN, min(mobile.SPAN_MAX, self.mobile_span))
+        try:
+            self.mobile_arm_w = float(self.q.value("mobile_arm_w", 8.0))
+        except (TypeError, ValueError):
+            self.mobile_arm_w = 8.0
+        self.mobile_arm_w = max(mobile.ARM_W_MIN, min(mobile.ARM_W_MAX, self.mobile_arm_w))
+        try:
+            self.mobile_hole = float(self.q.value("mobile_hole", 2.5))
+        except (TypeError, ValueError):
+            self.mobile_hole = 2.5
+        self.mobile_hole = max(1.0, min(6.0, self.mobile_hole))
         try:
             self.name_list_w = float(self.q.value("name_list_w", 60.0))
         except (TypeError, ValueError):
@@ -3642,6 +3681,15 @@ class Settings:
         self.q.setValue("ornament_style", self.ornament_style)
         self.q.setValue("ornament_family", self.ornament_family)
         self.q.setValue("ornament_bold", self.ornament_bold)
+        self.q.setValue("mobile_levels", self.mobile_levels)
+        self.q.setValue("mobile_layout", self.mobile_layout)
+        self.q.setValue("mobile_kinds", ",".join(self.mobile_kinds))
+        self.q.setValue("mobile_size", self.mobile_size)
+        self.q.setValue("mobile_vary", self.mobile_vary)
+        self.q.setValue("mobile_seed", self.mobile_seed)
+        self.q.setValue("mobile_span", self.mobile_span)
+        self.q.setValue("mobile_arm_w", self.mobile_arm_w)
+        self.q.setValue("mobile_hole", self.mobile_hole)
         self.q.setValue("jigsaw_rows", self.jigsaw_rows)
         self.q.setValue("jigsaw_cols", self.jigsaw_cols)
         self.q.setValue("jigsaw_knob", self.jigsaw_knob)
@@ -5426,6 +5474,14 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                                "hole for the ribbon, a name or a year engraved in it and an "
                                "optional pattern of cut-outs, as one ornament or a sheet of "
                                "them"))
+        # ---- mobiles
+        self.a_mobile = A(tr("Mobile…"),
+                          lambda checked=False: self.mobile_dialog(), None, "ornament",
+                          False,
+                          tr("A hanging mobile for the laser: stars, hearts, moons, clouds, "
+                             "birds, fish or circles hanging from balanced arms in a tree, "
+                             "every arm's hole worked out so the mobile hangs level, all the "
+                             "parts cut from one sheet"))
         # ---- bookends
         self.a_bookends = A(tr("Bookends…"),
                             lambda checked=False: self.bookend_dialog(), None,
@@ -6289,6 +6345,7 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                       self.a_picture_frame,
                       self.a_shadow_box,
                       self.a_ornament,
+                      self.a_mobile,
                       self.a_clock_face, self.a_perpetual_calendar, self.a_advent_calendar,
                       self.a_game_board,
                       self.a_kumiko, self.a_celtic, self.a_maze,

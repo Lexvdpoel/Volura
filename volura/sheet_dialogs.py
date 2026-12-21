@@ -18,8 +18,8 @@ from PySide6.QtGui import (QBrush, QColor, QFont, QImage, QPainter, QPainterPath
                            QPolygonF, QStandardItem, QStandardItemModel)
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog,
                                QDialogButtonBox, QDoubleSpinBox, QFileDialog, QFontComboBox,
-                               QFormLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel,
-                               QLineEdit, QListWidget, QListWidgetItem, QPlainTextEdit,
+                               QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView,
+                               QLabel, QLineEdit, QListWidget, QListWidgetItem, QPlainTextEdit,
                                QPushButton, QRadioButton, QSizePolicy, QSpinBox, QTableWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
@@ -27,7 +27,8 @@ from . import (advent, birdhouse, bird_feeder, bookend, boxgen, calendar_discs, 
                clock_face,
                edge_lit, egg_crate, flatpack, fold_box, fonts,
                game_board, inlay, jigsaw,
-               key_rack, kumiko, lantern, layered_sign, material_test, maze, name_list, nesting,
+               key_rack, kumiko, lantern, layered_sign, material_test, maze, mobile, name_list,
+               nesting,
                ops,
                ornament, pen_plot, picture_frame, polygon_box, print_cut, rotary,
                shadow_box, slice_stack,
@@ -5557,6 +5558,253 @@ class OrnamentDialog(QDialog):
         return ornament.sheet(o["kind"], self.names_of(o["names"]), o["size"], gap=4.0,
                               area=self._area(), hole_d=o["hole_d"], style=o["style"],
                               family=o["family"] or None, bold=o["bold"])
+
+
+class MobilePreview(QWidget):
+    """The mobile as it will hang and as it will be cut, for the "Mobile…" dialog.
+
+    The same small painter as the clock face preview, twice in one box: the assembled
+    mobile on the left - the arms, the shapes and the threads between them as thin
+    lines - and the flat parts on the right, the cutting in red, as they stand on
+    their layer.
+    """
+
+    MARGIN = 10
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.tree = None
+        self.flat = None
+        self.setMinimumSize(300, 240)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+    def set_mobile(self, made, laid):
+        """What to draw: the mobile of `mobile.mobile` and its flat layout of
+        `mobile.flat`, or None."""
+        self.tree = None if made is None else made["tree"]
+        self.flat = None if laid is None else laid
+        self.update()
+
+    def _panel(self, p, box, colours, threads=()):
+        """One half of the preview: the loops fitted in `box`, `threads` as thin grey
+        lines, the loops by colour - `colours` a list of (loop, colour)."""
+        all_loops = [q for q, _ in colours]
+        if threads:
+            all_loops = all_loops + [np.array([t[0], t[1]], dtype=float)
+                                     for t in threads]
+        if not all_loops or box.width() <= 0 or box.height() <= 0:
+            return
+        pts = np.vstack(all_loops)
+        lo, hi = pts.min(axis=0), pts.max(axis=0)
+        w = max(float(hi[0] - lo[0]), 1e-6)
+        h = max(float(hi[1] - lo[1]), 1e-6)
+        scale = min(box.width() / w, box.height() / h)
+        ox = box.x() + 0.5 * (box.width() - w * scale)
+        oy = box.bottom() - 0.5 * (box.height() - h * scale)
+
+        def point(xy):
+            return QPointF(ox + (float(xy[0]) - float(lo[0])) * scale,
+                           oy - (float(xy[1]) - float(lo[1])) * scale)
+
+        for t in threads:
+            pen = QPen(QColor("#9a9a9a"))
+            pen.setWidthF(0.8)
+            p.setPen(pen)
+            p.drawLine(point(t[0]), point(t[1]))
+        for q, colour in colours:
+            q = np.asarray(q, dtype=float)
+            if len(q) < 2:
+                continue
+            pen = QPen(QColor(colour))
+            pen.setWidthF(1.2)
+            p.setPen(pen)
+            path = QPainterPath(point(q[0]))
+            for xy in q[1:]:
+                path.lineTo(point(xy))
+            path.closeSubpath()                 # the loops are closed: draw the last edge
+            p.drawPath(path)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor("#ffffff"))
+        box = self.rect().adjusted(self.MARGIN, self.MARGIN, -self.MARGIN, -self.MARGIN)
+        p.setPen(QPen(QColor("#c8c8c8")))
+        p.drawRect(box)
+        if self.tree is None or self.flat is None or box.width() <= 0 \
+                or box.height() <= 0:
+            p.setPen(QColor("#808080"))
+            p.drawText(box, Qt.AlignCenter, tr("no cut lines"))
+            return
+        half = 0.5 * (box.width() - 6.0)
+        left = QRectF(box.left(), box.top(), half, box.height())
+        right = QRectF(box.left() + half + 6.0, box.top(), half, box.height())
+        # the assembled mobile: the arms in dark grey, the shapes in red, the threads
+        # between them
+        arms, shapes, threads = [], [], []
+
+        def walk(node):
+            if node["kind"] == "arm":
+                arms.append(node)
+            else:
+                shapes.append(node)
+            threads.extend(node["threads"])
+            for child in node.get("children", []):
+                walk(child)
+
+        walk(self.tree)
+        self._panel(p, left,
+                    [(q, "#3c3c3c") for n in arms for q in n["loops"]]
+                    + [(q, "#d23b3b") for n in shapes for q in n["loops"]],
+                    threads)
+        # the flat parts, the cutting in red
+        self._panel(p, right,
+                    [(q, "#d23b3b") for part in self.flat["parts"]
+                     for q in part["cut"]])
+
+
+class MobileDialog(QDialog):
+    """The "Mobile…" dialog: a hanging mobile for the laser, from one sheet.
+
+    Shapes - a star, a heart, a moon, a cloud, a bird, a fish or a circle, or the
+    selected shapes - hang from balanced arms in a tree: "balanced" a full binary tree
+    of 2^levels shapes, "cascade" the classic Calder cascade. Volura works out where
+    the hanging hole of every arm goes so the mobile hangs level - the balance point
+    of everything hanging from it, the arm's own weight included - and the parts, the
+    arms with their three holes and the shapes with theirs, are cut flat from one
+    sheet with small holes for the thread. The preview shows the assembled mobile with
+    its threads and the flat parts; the line under the fields says how many parts come
+    out and how wide they are, or why there are none. The values come from Settings
+    and are remembered.
+    """
+
+    LAYOUTS = ((tr("Balanced"), "balanced"), (tr("Cascade"), "cascade"))
+    KINDS = ((tr("Star"), "star"), (tr("Heart"), "heart"), (tr("Moon"), "moon"),
+             (tr("Cloud"), "cloud"), (tr("Bird"), "bird"), (tr("Fish"), "fish"),
+             (tr("Circle"), "circle"))
+
+    def __init__(self, win):
+        super().__init__(win)
+        s = win.settings
+        self.setWindowTitle(tr("Mobile"))
+        lay = QFormLayout(self)
+
+        def spin(lo, hi, value, step=1.0):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(1)
+            sp.setSingleStep(step)
+            sp.setSuffix(" mm")
+            sp.setValue(float(value))
+            sp.valueChanged.connect(self.refresh)
+            return sp
+
+        self.levels = QSpinBox()
+        self.levels.setRange(mobile.LEVELS_MIN, mobile.LEVELS_MAX)
+        self.levels.setValue(int(s.mobile_levels))
+        self.levels.setToolTip(tr("The levels of arms: one arm at the top, a full tree below it"))
+        self.levels.valueChanged.connect(self.refresh)
+
+        self.arrangement = QComboBox()
+        for label, key in self.LAYOUTS:
+            self.arrangement.addItem(label, key)
+        self.arrangement.setCurrentIndex(max(0, self.arrangement.findData(str(s.mobile_layout))))
+        self.arrangement.setToolTip(tr("Balanced: a full tree of shapes; cascade: the classic Calder cascade"))
+        self.arrangement.currentIndexChanged.connect(self.refresh)
+
+        grid = QGridLayout()
+        grid.setSpacing(2)
+        self.checks = {}
+        for i, (label, key) in enumerate(self.KINDS):
+            check = QCheckBox(label)
+            check.setChecked(key in (s.mobile_kinds or []))
+            check.toggled.connect(self.refresh)
+            self.checks[key] = check
+            grid.addWidget(check, i // 4, i % 4)
+        self.shapes = QWidget()
+        self.shapes.setLayout(grid)
+        self.shapes.setToolTip(tr("The shapes the mobile hangs, cycled over the arms"))
+
+        self.size = spin(mobile.SIZE_MIN, mobile.SIZE_MAX, s.mobile_size)
+        self.size.setToolTip(tr("The height of the shapes"))
+        self.vary = QCheckBox(tr("Vary the sizes"))
+        self.vary.setChecked(bool(s.mobile_vary))
+        self.vary.setToolTip(tr("The sizes differ by up to 20 %, so the shapes are not all the same"))
+        self.vary.toggled.connect(self.refresh)
+        self.seed = QSpinBox()
+        self.seed.setRange(0, 999999)
+        self.seed.setValue(int(s.mobile_seed))
+        self.seed.setToolTip(tr("The pattern number of the random sizes; the same number gives the same mobile"))
+        self.seed.valueChanged.connect(self.refresh)
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(self.vary)
+        row.addWidget(self.seed)
+        row.addStretch(1)
+        vary_row = QWidget()
+        vary_row.setLayout(row)
+
+        self.span = spin(mobile.SPAN_MIN, mobile.SPAN_MAX, s.mobile_span)
+        self.span.setToolTip(tr("The length of the top arm; each arm down is 65 % of the one above"))
+        self.arm_w = spin(mobile.ARM_W_MIN, mobile.ARM_W_MAX, s.mobile_arm_w)
+        self.arm_w.setToolTip(tr("The width of the arms, with round ends"))
+        self.hole = spin(1.0, 6.0, s.mobile_hole, 0.5)
+        self.hole.setToolTip(tr("The hole for the thread at the ends of the arms and at the top of the shapes"))
+
+        self.preview = MobilePreview()
+        self.info = QLabel()
+        self.info.setWordWrap(True)
+        self.info.setToolTip(tr("How many parts come out and how wide they are"))
+
+        lay.addRow(tr("Levels"), self.levels)
+        lay.addRow(tr("Layout"), self.arrangement)
+        lay.addRow(tr("Shapes"), self.shapes)
+        lay.addRow(tr("Size"), self.size)
+        lay.addRow("", vary_row)
+        lay.addRow(tr("Span"), self.span)
+        lay.addRow(tr("Arm width"), self.arm_w)
+        lay.addRow(tr("Thread hole"), self.hole)
+        lay.addRow(tr("Preview"), self.preview)
+        lay.addRow("", self.info)
+        self.bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        self.bb.accepted.connect(self.accept)
+        self.bb.rejected.connect(self.reject)
+        lay.addRow(self.bb)
+        self.refresh()
+
+    def options(self) -> dict:
+        return {"levels": int(self.levels.value()),
+                "layout": str(self.arrangement.currentData()),
+                "kinds": [key for key, check in self.checks.items() if check.isChecked()],
+                "size": round(self.size.value(), 3),
+                "vary": bool(self.vary.isChecked()),
+                "seed": int(self.seed.value()),
+                "span": round(self.span.value(), 3),
+                "arm_w": round(self.arm_w.value(), 3),
+                "hole_d": round(self.hole.value(), 3)}
+
+    def refresh(self, *_):
+        """The preview of the assembled mobile and of the flat parts, and the line
+        under the fields: how many parts of how wide, or why there are none."""
+        o = self.options()
+        try:
+            made = mobile.mobile(levels=o["levels"], layout=o["layout"],
+                                 kinds=tuple(o["kinds"]), size=o["size"],
+                                 span=o["span"], arm_w=o["arm_w"], hole_d=o["hole_d"],
+                                 vary=o["vary"], seed=o["seed"])
+            laid = mobile.flat(made["parts"])
+        except ValueError as e:                 # an arm too short: say so
+            self.preview.set_mobile(None, None)
+            self.info.setStyleSheet(f"color: {theme.color('invalid')};")
+            self.info.setText(str(e))
+            self.bb.button(QDialogButtonBox.Ok).setEnabled(False)
+            return
+        self.info.setStyleSheet("")
+        loc = QLocale()                         # 49,5 in Dutch, like the spin boxes
+        self.info.setText(tr("{n} parts, {w} mm wide").format(
+            n=len(made["parts"]), w=loc.toString(float(laid["size"][0]), "f", 0)))
+        self.preview.set_mobile(made, laid)
+        self.bb.button(QDialogButtonBox.Ok).setEnabled(True)
 
 
 class ClockFacePreview(QWidget):

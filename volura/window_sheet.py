@@ -30,7 +30,7 @@ from . import (advent, background, bed_photo, birdhouse, bird_feeder, bookend, b
                dxf, edge_lit, egg_crate, errors, flatpack, fold_box, fonts, game_board, gcode, gcode_mill,
                gears, inlay,
                jigsaw, key_rack, kumiko, lantern, layered_sign, linking, material_test, maze,
-               name_list,
+               mobile, name_list,
                nesting, ops, ornament, pen_plot, picture_frame, photo_trace, polygon_box,
                print_cut, rotary, shadow_box, sheet3d,
                sheet_image, sheettools, slice_stack, sliceform, speaker_bandpass,
@@ -55,7 +55,8 @@ from .sheet_dialogs import (AlignMarksDialog, AdventCalendarDialog, AutoArrangeD
                             HoldingTabsDialog, InlayDialog, JigsawDialog, KeyRackDialog,
                             KumikoDialog,
                             LayeredSignDialog, LanternDialog,
-                            LivingHingeDialog, MaterialTestDialog, MazeDialog, NameListDialog,
+                            LivingHingeDialog, MaterialTestDialog, MazeDialog, MobileDialog,
+                            NameListDialog,
                             OrnamentDialog, PictureFrameDialog,
                             PrintCutMarksDialog, PerpetualCalendarDialog, PolygonBoxDialog,
                             RoundCornersDialog, RubberStampDialog, ShadowBoxDialog,
@@ -2874,6 +2875,74 @@ class SheetMixin:
         n = len(made)
         self.hint.setText(trn("{n} Christmas ornament on the worksheet.",
                               "{n} Christmas ornaments on the worksheet.", n).format(n=n))
+        return added
+
+    # ------------------------------------------------------------ mobiles
+    def mobile_dialog(self):
+        """Laser and Mill > Mobile…: a hanging mobile of balanced arms, cut from one
+        sheet, with a hole for the thread in every arm end and at the top of every
+        shape."""
+        dlg = MobileDialog(self)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        self.settings.mobile_levels = int(options["levels"])
+        self.settings.mobile_layout = str(options["layout"])
+        self.settings.mobile_kinds = list(options["kinds"])
+        self.settings.mobile_size = float(options["size"])
+        self.settings.mobile_vary = bool(options["vary"])
+        self.settings.mobile_seed = int(options["seed"])
+        self.settings.mobile_span = float(options["span"])
+        self.settings.mobile_arm_w = float(options["arm_w"])
+        self.settings.mobile_hole = float(options["hole_d"])
+        self.settings.save()
+        made = self.make_mobile(options)
+        self.setFocus()
+        return made
+
+    def make_mobile(self, options):
+        """The mobile on the worksheet: one undo step.
+
+        Every part - the arms with their three holes and the shapes with theirs - goes
+        on the cut layer, laid out flat in a grid in the free place to the right of the
+        drawing; the threads are not cut, they are only in the preview.
+        """
+        self.set_mode("2d")
+        sheet = self.doc.sheet
+        try:
+            made = mobile.mobile(levels=int(options["levels"]),
+                                 layout=str(options["layout"]),
+                                 kinds=tuple(options["kinds"]),
+                                 size=float(options["size"]),
+                                 span=float(options["span"]),
+                                 arm_w=float(options["arm_w"]),
+                                 hole_d=float(options["hole_d"]),
+                                 vary=bool(options["vary"]),
+                                 seed=int(options["seed"]))
+            laid = mobile.flat(made["parts"])
+        except Exception as e:                      # the generator must never crash
+            return self._box_failure(e, "the mobile", tr("The mobile failed: {error}"))
+        b = sheet.bounds()
+        dx = float(b[2]) + max(0.0, float(sheet.sheet_gap or 0.0)) if b is not None else 0.0
+        dy = float(b[1]) if b is not None else 0.0
+        cut = sheet.default_layer("cut") or default_layer_names("cut")[0]
+        drawing = Drawing()
+        drawing.ensure_layer(cut, "#ff0000", "cut")
+        shift = np.array([dx, dy], dtype=float)
+        for part in laid["parts"]:
+            for loop in part["cut"]:
+                drawing.add_path(np.asarray(loop, dtype=float) + shift, closed=True,
+                                 layer=cut, filled=True, src=1)
+        self.doc.checkpoint()
+        added = sheet.merge(drawing)
+        self.doc.notify()
+        self.sheet_view.set_selection(added)
+        self.sheet_view.zoom_extents()
+        self.sheet_view._refresh_outside(announce=False)
+        n = len(made["parts"])
+        self.hint.setText(trn("{n} part of a mobile on the worksheet.",
+                              "{n} parts of a mobile on the worksheet.", n).format(n=n))
         return added
 
     # ------------------------------------------------------------ clock face

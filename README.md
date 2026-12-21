@@ -1184,6 +1184,11 @@ gets for free.
   the tree - a star, a bauble, a snowflake, a tree, a bell or a heart - with a hole for the
   ribbon, a name or a year engraved in it and an optional pattern of cut-outs, as one
   ornament or a sheet of them laid out in a grid
+- **Mobiles**: Laser and Mill > *Mobile…* draws a hanging mobile from one sheet - a star,
+  a heart, a moon, a cloud, a bird, a fish or a circle hanging on threads from balanced
+  arms in a tree, "balanced" a full tree of shapes or "cascade" the classic Calder cascade -
+  with the hanging hole of every arm worked out so the mobile hangs level, and all the
+  parts laid out flat on the cut layer
 - **Layered sign**: Laser and Mill > *Layered Sign…* turns a line of text (or a selected
   shape) into a sign of 2 to 5 stacked plates: the top plate the letters, every plate under
   it the outline of the plate above grown by a step - a halo in another colour of plywood or
