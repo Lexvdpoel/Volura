@@ -370,7 +370,8 @@ def test_the_material_test_follows_the_clock_face_in_the_laser_menu(win):
     assert labels.index("Names from a List") == labels.index("Drawer Dividers") + 1
     assert labels.index("Layered Sign") == labels.index("Names from a List") + 1
     assert labels.index("Bookends") == labels.index("Layered Sign") + 1
-    assert labels.index("Picture Frame") == labels.index("Bookends") + 1
+    assert labels.index("Key Rack") == labels.index("Bookends") + 1
+    assert labels.index("Picture Frame") == labels.index("Key Rack") + 1
     assert labels.index("Christmas Ornament") == labels.index("Picture Frame") + 1
     assert labels.index("Clock Face") == labels.index("Christmas Ornament") + 1
     # the perpetual calendar, the advent calendar, the game board, the kumiko pattern, the

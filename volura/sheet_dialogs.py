@@ -27,7 +27,7 @@ from . import (advent, birdhouse, bookend, boxgen, calendar_discs, cabinet, celt
                clock_face,
                edge_lit, egg_crate, flatpack, fold_box, fonts,
                game_board, inlay, jigsaw,
-               kumiko, layered_sign, material_test, maze, name_list, nesting, ops,
+               key_rack, kumiko, layered_sign, material_test, maze, name_list, nesting, ops,
                ornament, pen_plot, picture_frame, polygon_box, print_cut, rotary, slice_stack,
                sliceform, spiro,
                stamp,
@@ -4247,6 +4247,289 @@ class BookendDialog(QDialog):
         laid = bookend.layout(made)
         w, h = laid["size"]
         self.info.setText(tr("2 bookends, {n} parts, {w} x {h} mm")
+                          .format(n=len(made["parts"]), w=_mm1(w), h=_mm1(h)))
+        self.ok.setEnabled(True)
+
+
+def key_rack_letters(options):
+    """The `letters` callable of `key_rack.key_rack`: the text in the font of the dialog."""
+    family = str(options.get("family") or "") or None
+
+    def letters(text, _family, height):
+        return fonts.text_loops(str(text or ""), family, float(height), False)
+
+    return letters
+
+
+class KeyRackPreview(QWidget):
+    """The board of a key rack from the front and its flat parts, for the "Key Rack…" dialog.
+
+    On the left the board as it hangs on the wall: the outline with its slots and the two
+    keyholes, the hooks standing out of it, the shelf and its brackets in front of it and
+    the engraved text. On the right every part as it is cut, side by side in the row they
+    are laid out in, with the text next to the board it belongs to.
+    """
+
+    MARGIN = 10
+    SPLIT = 0.5                    # the part of the preview the front view takes
+    LIGHT = np.array([228.0, 208.0, 172.0])     # the board: light plywood
+    MID = np.array([205.0, 178.0, 134.0])       # the hooks: a shade darker
+    DARK = np.array([168.0, 136.0, 98.0])       # the shelf and the brackets: the darkest
+    GREY = QColor("#9a9a9a")
+    BLUE = QColor("#2244cc")
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.made = None
+        self.setMinimumSize(320, 200)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+    def set_made(self, made):
+        """What to draw: the `key_rack` of `volura.key_rack`, or None."""
+        self.made = made
+        self.update()
+
+    @staticmethod
+    def _fit(box, lo, hi) -> tuple:
+        """The scale and the offset that put the box (lo, hi) of millimetres in `box`."""
+        w = max(float(hi[0] - lo[0]), 1e-6)
+        h = max(float(hi[1] - lo[1]), 1e-6)
+        scale = min(box.width() / w, box.height() / h)
+        ox = box.x() + 0.5 * (box.width() - w * scale)
+        oy = box.bottom() - 0.5 * (box.height() - h * scale)
+        return scale, ox, oy
+
+    @staticmethod
+    def _point(ox, oy, scale, lo, xy) -> QPointF:
+        """A point of millimetres to a point of the widget."""
+        return QPointF(ox + (float(xy[0]) - float(lo[0])) * scale,
+                       oy - (float(xy[1]) - float(lo[1])) * scale)
+
+    def _draw_path(self, p, loops, lo, scale, ox, oy, colour, fill=True) -> None:
+        """One part as a path of millimetres: every loop, the holes as holes."""
+        path = QPainterPath()
+        if fill:
+            path.setFillRule(Qt.OddEvenFill)
+        for q in loops:
+            q = np.asarray(q, dtype=float)
+            if len(q) < 3:
+                continue
+            path.moveTo(self._point(ox, oy, scale, lo, q[0]))
+            for xy in q[1:]:
+                path.lineTo(self._point(ox, oy, scale, lo, xy))
+            path.closeSubpath()
+        if fill:
+            p.setBrush(colour)
+        else:
+            p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(colour.darker(140) if fill else colour))
+        p.drawPath(path)
+
+    def _draw_front(self, p, box, made) -> None:
+        """The board from the front: the outline with its slots and keyholes, the hooks,
+        the shelf and its brackets, and the engraved text."""
+        board = made["parts"][0]["cut"]
+        pts = np.vstack([np.asarray(q, dtype=float) for q in board])
+        lo, hi = pts.min(axis=0), pts.max(axis=0)
+        scale, ox, oy = self._fit(box, lo, hi)
+        self._draw_path(p, board, lo, scale, ox, oy, QColor(*[int(c) for c in self.LIGHT]))
+        t = float(made["t"])
+        grey = QBrush(self.GREY)
+        p.setPen(QPen(self.GREY.darker(140)))
+        p.setBrush(grey)
+        hook_h = key_rack.HOOK_BAR_H + key_rack.HOOK_TIP_H
+        for cx in made["hook_x"]:                     # the hooks, seen from the front
+            rect = QRectF(self._point(ox, oy, scale, lo, [cx - 0.5 * t, key_rack.HOOK_ROW]),
+                          QPointF(self._point(ox, oy, scale, lo,
+                                              [cx + 0.5 * t, key_rack.HOOK_ROW + hook_h])))
+            p.drawRect(rect)
+        if made["shelf_w"] > 0.0:                     # the shelf and its brackets
+            shelf_top = float(made["shelf_top"])
+            rect = QRectF(self._point(ox, oy, scale, lo,
+                                      [made["shelf_x"], shelf_top - t]),
+                          QPointF(self._point(ox, oy, scale, lo,
+                                              [made["shelf_x"] + made["shelf_w"], shelf_top])))
+            p.drawRect(rect)
+            leg = key_rack.BRACKET_PART * float(made["shelf_d"])
+            for bx in made["bracket_x"]:
+                rect = QRectF(self._point(ox, oy, scale, lo,
+                                          [bx - 0.5 * t, shelf_top - t - leg]),
+                              QPointF(self._point(ox, oy, scale, lo,
+                                                  [bx + 0.5 * t, shelf_top - t])))
+                p.drawRect(rect)
+        self._draw_path(p, made["engrave"], lo, scale, ox, oy, self.BLUE)
+
+    def _draw_flat(self, p, box, made) -> None:
+        """The parts as they are cut, side by side, their slots as holes of their part,
+        and the engraved text next to the board."""
+        laid = key_rack.layout(made)
+        cut = laid["cut"]
+        if not cut:
+            return
+        pts = np.vstack([np.asarray(q, dtype=float) for q in cut])
+        lo, hi = pts.min(axis=0), pts.max(axis=0)
+        scale, ox, oy = self._fit(box, lo, hi)
+        n_hooks = len(made["hook_x"])
+        i = 0
+        for k, part in enumerate(made["parts"]):
+            loops = cut[i:i + len(part["cut"])]
+            i += len(part["cut"])
+            if not loops:
+                continue
+            shade = self.LIGHT if k == 0 else self.MID if k <= n_hooks else self.DARK
+            self._draw_path(p, loops, lo, scale, ox, oy,
+                            QColor(*[int(c) for c in shade]))
+        self._draw_path(p, laid["engrave"], lo, scale, ox, oy, self.BLUE)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor("#ffffff"))
+        box = self.rect().adjusted(self.MARGIN, self.MARGIN, -self.MARGIN, -self.MARGIN)
+        p.setPen(QPen(QColor("#c8c8c8")))
+        p.drawRect(box)
+        made = self.made
+        if not made or box.width() <= 40 or box.height() <= 40:
+            p.setPen(QColor("#808080"))
+            p.drawText(box, Qt.AlignCenter, tr("no cut lines"))
+            return
+        split = box.x() + int(self.SPLIT * box.width())
+        self._draw_front(p, QRectF(box.x(), box.y(), split - box.x(), box.height()), made)
+        flat = QRectF(split + 8, box.y(), box.right() - split - 8, box.height())
+        if flat.width() > 20:
+            self._draw_flat(p, flat, made)
+
+
+class KeyRackDialog(QDialog):
+    """The "Key Rack…" dialog: a key rack for the wall, for the laser or the mill.
+
+    The back board is a rounded rectangle or the outline of a house, with the name or the
+    house number engraved and two keyhole hangers to hang it on two screws; a row of flat
+    J-hooks stands out of it on tabs through slots, and an optional shelf for the letters
+    hangs on two tabs with two triangular brackets under it. The preview shows the board
+    from the front and the flat parts, and the line under the fields says how many parts
+    come out and how much sheet they need, or why there are none; the dialog starts where
+    the user left the numbers (Settings) and remembers the new ones.
+    """
+
+    SHAPES = ((tr("Rounded"), "rounded"), (tr("House"), "house"))
+
+    def __init__(self, win):
+        super().__init__(win)
+        s = win.settings
+        self.setWindowTitle(tr("Key Rack"))
+        lay = QFormLayout(self)
+
+        def spin(lo, hi, value, step=1.0, decimals=1):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(decimals)
+            sp.setSingleStep(step)
+            sp.setSuffix(" mm")
+            sp.setValue(float(value))
+            sp.valueChanged.connect(self.refresh)
+            return sp
+
+        self.shape = QComboBox()
+        for label, key in self.SHAPES:
+            self.shape.addItem(label, key)
+        self.shape.setCurrentIndex(max(0, self.shape.findData(str(s.keyrack_shape))))
+        self.shape.setToolTip(tr("The shape of the board: a rounded rectangle or the "
+                                 "outline of a house"))
+        self.shape.currentIndexChanged.connect(self.refresh)
+        self.width = spin(key_rack.W_MIN, key_rack.W_MAX, s.keyrack_w)
+        self.width.setToolTip(tr("The width of the board"))
+        self.height = spin(key_rack.H_MIN, key_rack.H_MAX, s.keyrack_h)
+        self.height.setToolTip(tr("The height of the board"))
+        self.thickness = spin(key_rack.T_MIN, key_rack.T_MAX, s.keyrack_t, 0.5)
+        self.thickness.setToolTip(tr("The thickness of the sheet"))
+        self.hooks = QSpinBox()
+        self.hooks.setRange(key_rack.HOOKS_MIN, key_rack.HOOKS_MAX)
+        self.hooks.setValue(int(s.keyrack_hooks))
+        self.hooks.setToolTip(tr("How many hooks the rack has"))
+        self.hooks.valueChanged.connect(self.refresh)
+        self.hook_len = spin(key_rack.HOOK_LEN_MIN, key_rack.HOOK_LEN_MAX,
+                             s.keyrack_hook_len, 5.0)
+        self.hook_len.setToolTip(tr("How far a hook stands out of the board"))
+        self.shelf = QCheckBox(tr("Shelf for letters"))
+        self.shelf.setChecked(bool(s.keyrack_shelf))
+        self.shelf.setToolTip(tr("A shelf for the letters on two brackets under it"))
+        self.shelf.toggled.connect(self.refresh)
+        self.shelf_d = spin(key_rack.SHELF_D_MIN, key_rack.SHELF_D_MAX, s.keyrack_shelf_d,
+                            5.0)
+        self.shelf_d.setToolTip(tr("How deep the shelf is"))
+        self.shelf_d.valueChanged.connect(self.refresh)
+        self.text = QLineEdit(str(s.keyrack_text or ""))
+        self.text.setToolTip(tr("The name or house number on the board"))
+        self.text.textChanged.connect(self.refresh)
+        self.family = QFontComboBox()
+        self.family.setCurrentFont(QFont(s.keyrack_family or fonts.default_family()))
+        self.family.setToolTip(tr("The font of the letters"))
+        self.family.currentFontChanged.connect(self.refresh)
+        self.fit = spin(bookend.FIT_MIN, bookend.FIT_MAX, s.keyrack_fit, 0.05, 2)
+        self.fit.setToolTip(tr("The clearance between a tab and its slot"))
+        self.preview = KeyRackPreview()
+        self.info = QLabel()
+        self.info.setWordWrap(True)
+        lay.addRow(tr("Shape"), self.shape)
+        lay.addRow(tr("Width"), self.width)
+        lay.addRow(tr("Height"), self.height)
+        lay.addRow(tr("Sheet thickness"), self.thickness)
+        lay.addRow(tr("Hooks"), self.hooks)
+        lay.addRow(tr("Hook length"), self.hook_len)
+        lay.addRow("", self.shelf)
+        lay.addRow(tr("Shelf depth"), self.shelf_d)
+        lay.addRow(tr("Text"), self.text)
+        lay.addRow(tr("Font"), self.family)
+        lay.addRow(tr("Fit"), self.fit)
+        lay.addRow(tr("Preview"), self.preview)
+        lay.addRow(self.info)
+        self.bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        self.bb.accepted.connect(self.accept)
+        self.bb.rejected.connect(self.reject)
+        lay.addRow(self.bb)
+        self.ok = self.bb.button(QDialogButtonBox.Ok)
+        self.shelf_d.setEnabled(bool(s.keyrack_shelf))
+        self.shelf.toggled.connect(self.shelf_d.setEnabled)
+        self.refresh()
+
+    def options(self) -> dict:
+        return {"shape": str(self.shape.currentData()),
+                "w": round(self.width.value(), 3),
+                "h": round(self.height.value(), 3),
+                "t": round(self.thickness.value(), 3),
+                "hooks": int(self.hooks.value()),
+                "hook_len": round(self.hook_len.value(), 3),
+                "shelf": bool(self.shelf.isChecked()),
+                "shelf_d": round(self.shelf_d.value(), 3),
+                "text": self.text.text(),
+                "family": self.family.currentFont().family(),
+                "fit": round(self.fit.value(), 3)}
+
+    def _made(self):
+        """The rack of the current settings, or the ValueError that says why there is none."""
+        o = self.options()
+        return key_rack.key_rack(w=o["w"], h=o["h"], t=o["t"], shape=o["shape"],
+                                 hooks=o["hooks"], hook_len=o["hook_len"],
+                                 shelf=o["shelf"], shelf_d=o["shelf_d"], text=o["text"],
+                                 fit=o["fit"], letters=key_rack_letters(o))
+
+    def refresh(self, *_):
+        """The preview and the line under the dials: what the rack comes out at."""
+        self.shelf_d.setEnabled(bool(self.shelf.isChecked()))
+        try:
+            made = self._made()
+        except ValueError as e:                 # a dial out of range: say so
+            self.preview.set_made(None)
+            self.info.setStyleSheet(f"color: {theme.color('invalid')};")
+            self.info.setText(str(e))
+            self.ok.setEnabled(False)
+            return
+        self.preview.set_made(made)
+        self.info.setStyleSheet("")
+        laid = key_rack.layout(made)
+        w, h = laid["size"]
+        self.info.setText(tr("{n} parts, {w} x {h} mm")
                           .format(n=len(made["parts"]), w=_mm1(w), h=_mm1(h)))
         self.ok.setEnabled(True)
 

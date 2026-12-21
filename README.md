@@ -1180,6 +1180,10 @@ gets for free.
   upright - a plain rounded panel, a word or the selected shape - standing on two tabs in a
   foot plate, with an optional triangular brace at the back, all six parts side by side on
   the cut layer
+- **Key Rack**: Laser and Mill > *Key Rack…* draws a key rack for the wall from one sheet: a
+  back board (rounded or a house) with the name or house number engraved, two keyhole
+  hangers, a row of flat hooks on tabs through slots and an optional shelf for letters on
+  two brackets, all laid out side by side on the cut layer
 - **Picture frame**: Laser and Mill > *Picture Frame…* draws a layered picture frame for a
   photo of a size you choose - the front with the window for it (rectangle, rounded or
   oval), a passe-partout, a spacer with a pocket the photo slides into from the top and a

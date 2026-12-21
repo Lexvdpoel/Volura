@@ -28,7 +28,7 @@ from . import (advent, background, bed_photo, birdhouse, bookend, boxgen, calend
                clock_face, collisions,
                dxf, edge_lit, egg_crate, errors, flatpack, fold_box, fonts, game_board, gcode, gcode_mill,
                gears, inlay,
-               jigsaw, kumiko, layered_sign, linking, material_test, maze, name_list,
+               jigsaw, key_rack, kumiko, layered_sign, linking, material_test, maze, name_list,
                nesting, ops, ornament, pen_plot, picture_frame, photo_trace, polygon_box,
                print_cut, rotary, sheet3d,
                sheet_image, sheettools, slice_stack, sliceform, speaker_bandpass,
@@ -49,7 +49,8 @@ from .sheet_dialogs import (AlignMarksDialog, AdventCalendarDialog, AutoArrangeD
                             DrawerDividersDialog, EdgeLitDialog,
                             FitTestDialog, FlatPackJointDialog, FoldBoxDialog, GameBoardDialog,
                             GCODE_S_MAX_DEFAULT,
-                            HoldingTabsDialog, InlayDialog, JigsawDialog, KumikoDialog,
+                            HoldingTabsDialog, InlayDialog, JigsawDialog, KeyRackDialog,
+                            KumikoDialog,
                             LayeredSignDialog,
                             LivingHingeDialog, MaterialTestDialog, MazeDialog, NameListDialog,
                             OrnamentDialog, PictureFrameDialog,
@@ -59,7 +60,8 @@ from .sheet_dialogs import (AlignMarksDialog, AdventCalendarDialog, AutoArrangeD
                             StencilDialog,
                             TilingDialog,
                             TopoMapDialog,
-                            VectorExportDialog, VentPatternDialog, bookend_loops, sign_loops,
+                            VectorExportDialog, VentPatternDialog, bookend_loops,
+                            key_rack_letters, sign_loops,
                             spiro_pattern)
 from .sheettools import joined_paths
 from .tools import format_length
@@ -2325,6 +2327,86 @@ class SheetMixin:
         self.sheet_view._refresh_outside(announce=False)
         w, h = laid["size"]
         self.hint.setText(tr("2 bookends, {n} parts, {w} x {h} mm on the worksheet")
+                          .format(n=len(made["parts"]), w=f"{round(w, 1):g}",
+                                  h=f"{round(h, 1):g}"))
+        return added
+
+    # ------------------------------------------------------------ key racks
+    def key_rack_dialog(self):
+        """Laser and Mill > Key Rack…: a key rack for the wall for the laser or the mill."""
+        dlg = KeyRackDialog(self)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        self.settings.keyrack_shape = str(options["shape"])
+        self.settings.keyrack_w = float(options["w"])
+        self.settings.keyrack_h = float(options["h"])
+        self.settings.keyrack_t = float(options["t"])
+        self.settings.keyrack_hooks = int(options["hooks"])
+        self.settings.keyrack_hook_len = float(options["hook_len"])
+        self.settings.keyrack_shelf = bool(options["shelf"])
+        self.settings.keyrack_shelf_d = float(options["shelf_d"])
+        self.settings.keyrack_text = str(options["text"])[:200]
+        self.settings.keyrack_family = str(options["family"])
+        self.settings.keyrack_fit = float(options["fit"])
+        self.settings.save()
+        made = self.make_key_rack(options)
+        self.setFocus()
+        return made
+
+    def make_key_rack(self, options):
+        """The parts of a key rack on the worksheet: one undo step.
+
+        Every part - the board with its slots and keyholes, the hooks, the shelf and the
+        brackets - goes on the cut layer, side by side in the free place to the right of
+        the drawing, the way the bookends lay their parts out; the engraved text goes on
+        the engrave layer, next to the board it belongs to.
+        """
+        self.set_mode("2d")
+        sheet = self.doc.sheet
+        try:
+            o = options or {}
+            made = key_rack.key_rack(w=float(o.get("w", 240.0)),
+                                     h=float(o.get("h", 120.0)),
+                                     t=float(o.get("t", key_rack.T_DEFAULT)),
+                                     shape=str(o.get("shape", "rounded")),
+                                     hooks=int(o.get("hooks", 5)),
+                                     hook_len=float(o.get("hook_len",
+                                                          key_rack.HOOK_LEN_DEFAULT)),
+                                     shelf=bool(o.get("shelf", True)),
+                                     shelf_d=float(o.get("shelf_d",
+                                                         key_rack.SHELF_D_DEFAULT)),
+                                     text=str(o.get("text") or ""),
+                                     fit=float(o.get("fit", key_rack.FIT_DEFAULT)),
+                                     letters=key_rack_letters(o))
+            laid = key_rack.layout(made)
+        except ValueError as e:                 # a dial out of range: say so
+            self.hint.setText(str(e))
+            return None
+        b = sheet.bounds()
+        dx = float(b[2]) + max(0.0, float(sheet.sheet_gap or 0.0)) if b is not None else 0.0
+        dy = float(b[1]) if b is not None else 0.0
+        cut = sheet.default_layer("cut") or default_layer_names("cut")[0]
+        engrave = sheet.default_layer("engrave") or sheet.free_layer_name()
+        drawing = Drawing()
+        drawing.ensure_layer(cut, "#ff0000", "cut")
+        drawing.ensure_layer(engrave, "#0000ff", "engrave")
+        shift = np.array([dx, dy], dtype=float)
+        for loop in laid["cut"]:
+            drawing.add_path(np.asarray(loop, dtype=float) + shift, closed=True, layer=cut,
+                             filled=True, src=1)
+        for loop in laid["engrave"]:
+            drawing.add_path(np.asarray(loop, dtype=float) + shift, closed=True,
+                             layer=engrave, filled=True, src=1)
+        self.doc.checkpoint()
+        added = sheet.merge(drawing)
+        self.doc.notify()
+        self.sheet_view.set_selection(added)
+        self.sheet_view.zoom_extents()
+        self.sheet_view._refresh_outside(announce=False)
+        w, h = laid["size"]
+        self.hint.setText(tr("{n} parts, {w} x {h} mm on the worksheet")
                           .format(n=len(made["parts"]), w=f"{round(w, 1):g}",
                                   h=f"{round(h, 1):g}"))
         return added

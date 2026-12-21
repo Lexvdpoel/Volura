@@ -38,7 +38,7 @@ from . import (__version__, advent, background, bag_clip, ball_joint, battery_ho
                gcode_thumbnail, gears,
                gridfinity, grommet,
                hex_key_holder, hinge, hinge_place, hose_adapter, hose_clamp, i18n, joints,
-               jigsaw,
+               jigsaw, key_rack,
                keyschemes, knob, kumiko, label_plate, lamp_shade, lattice, linking, lithophane,
                loft,
                material_test, maze, soap_dish, screw_jar, snap_fit,
@@ -1377,6 +1377,52 @@ class Settings:
         except (TypeError, ValueError):
             self.bookend_fit = bookend.FIT_DEFAULT
         self.bookend_fit = max(bookend.FIT_MIN, min(bookend.FIT_MAX, self.bookend_fit))
+        self.keyrack_shape = str(self.q.value("keyrack_shape", "rounded") or "rounded")
+        self.keyrack_shape = self.keyrack_shape if self.keyrack_shape in ("rounded",
+                                                                           "house") else "rounded"
+        self.keyrack_text = str(self.q.value("keyrack_text", "") or "")[:200]
+        self.keyrack_family = str(self.q.value("keyrack_family", "") or "")
+        try:
+            self.keyrack_w = float(self.q.value("keyrack_w", 240.0))
+        except (TypeError, ValueError):
+            self.keyrack_w = 240.0
+        self.keyrack_w = max(key_rack.W_MIN, min(key_rack.W_MAX, self.keyrack_w))
+        try:
+            self.keyrack_h = float(self.q.value("keyrack_h", 120.0))
+        except (TypeError, ValueError):
+            self.keyrack_h = 120.0
+        self.keyrack_h = max(key_rack.H_MIN, min(key_rack.H_MAX, self.keyrack_h))
+        try:
+            self.keyrack_t = float(self.q.value("keyrack_t", key_rack.T_DEFAULT))
+        except (TypeError, ValueError):
+            self.keyrack_t = key_rack.T_DEFAULT
+        self.keyrack_t = max(key_rack.T_MIN, min(key_rack.T_MAX, self.keyrack_t))
+        try:
+            self.keyrack_hooks = int(float(self.q.value("keyrack_hooks", 5)))
+        except (TypeError, ValueError):
+            self.keyrack_hooks = 5
+        self.keyrack_hooks = max(key_rack.HOOKS_MIN, min(key_rack.HOOKS_MAX,
+                                                         self.keyrack_hooks))
+        try:
+            self.keyrack_hook_len = float(self.q.value("keyrack_hook_len",
+                                                       key_rack.HOOK_LEN_DEFAULT))
+        except (TypeError, ValueError):
+            self.keyrack_hook_len = key_rack.HOOK_LEN_DEFAULT
+        self.keyrack_hook_len = max(key_rack.HOOK_LEN_MIN, min(key_rack.HOOK_LEN_MAX,
+                                                               self.keyrack_hook_len))
+        self.keyrack_shelf = bool(self.q.value("keyrack_shelf", True))
+        try:
+            self.keyrack_shelf_d = float(self.q.value("keyrack_shelf_d",
+                                                      key_rack.SHELF_D_DEFAULT))
+        except (TypeError, ValueError):
+            self.keyrack_shelf_d = key_rack.SHELF_D_DEFAULT
+        self.keyrack_shelf_d = max(key_rack.SHELF_D_MIN, min(key_rack.SHELF_D_MAX,
+                                                             self.keyrack_shelf_d))
+        try:
+            self.keyrack_fit = float(self.q.value("keyrack_fit", key_rack.FIT_DEFAULT))
+        except (TypeError, ValueError):
+            self.keyrack_fit = key_rack.FIT_DEFAULT
+        self.keyrack_fit = max(bookend.FIT_MIN, min(bookend.FIT_MAX, self.keyrack_fit))
         self.lsign_h = max(10.0, min(300.0, self.lsign_h))
         try:
             self.lsign_count = int(float(self.q.value("lsign_count", 3)))
@@ -3478,6 +3524,17 @@ class Settings:
         self.q.setValue("bookend_foot", self.bookend_foot)
         self.q.setValue("bookend_brace", self.bookend_brace)
         self.q.setValue("bookend_fit", self.bookend_fit)
+        self.q.setValue("keyrack_shape", self.keyrack_shape)
+        self.q.setValue("keyrack_text", self.keyrack_text)
+        self.q.setValue("keyrack_family", self.keyrack_family)
+        self.q.setValue("keyrack_w", self.keyrack_w)
+        self.q.setValue("keyrack_h", self.keyrack_h)
+        self.q.setValue("keyrack_t", self.keyrack_t)
+        self.q.setValue("keyrack_hooks", self.keyrack_hooks)
+        self.q.setValue("keyrack_hook_len", self.keyrack_hook_len)
+        self.q.setValue("keyrack_shelf", self.keyrack_shelf)
+        self.q.setValue("keyrack_shelf_d", self.keyrack_shelf_d)
+        self.q.setValue("keyrack_fit", self.keyrack_fit)
         self.q.setValue("foldbox_dust", self.foldbox_dust)
         self.q.setValue("foldbox_card_w", self.foldbox_card_w)
         self.q.setValue("foldbox_card_h", self.foldbox_card_h)
@@ -5219,6 +5276,15 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                                "plain panel, a word or the shape you selected - that stands on "
                                "a foot on two tabs, with a brace at the back of the upright, "
                                "cut flat from one sheet"))
+        # ---- key racks
+        self.a_key_rack = A(tr("Key Rack…"),
+                            lambda checked=False: self.key_rack_dialog(), None,
+                            "text", False,
+                            tr("A key rack for the wall for the laser or the mill: a back "
+                               "board with a name or house number engraved, a row of flat "
+                               "hooks on tabs through slots, an optional shelf for letters "
+                               "on two brackets and two keyhole hangers, cut flat from one "
+                               "sheet"))
         # ---- jigsaw puzzle
         self.a_jigsaw = A(tr("Jigsaw Puzzle…"),
                           lambda checked=False: self.jigsaw_dialog(), None, "jigsaw", False,
@@ -6044,7 +6110,7 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                       self.a_fit_test, self.a_jigsaw, self.a_fold_box, self.a_topo_map,
                       self.a_slice_stack,
                       self.a_sliceform, self.a_drawer_dividers, self.a_name_list,
-                      self.a_layered_sign, self.a_bookends,
+                      self.a_layered_sign, self.a_bookends, self.a_key_rack,
                       self.a_picture_frame,
                       self.a_ornament,
                       self.a_clock_face, self.a_perpetual_calendar, self.a_advent_calendar,
