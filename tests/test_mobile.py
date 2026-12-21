@@ -242,6 +242,9 @@ def test_an_arm_too_short_for_its_shapes_is_refused():
     # the same mobile on a wider arm is fine
     made = mobile.mobile(kinds=("bird",), size=60.0, span=600.0)
     assert len(made["parts"]) == 15
+    # an arm that only has to grow a little grows: the default mobile hangs free
+    made = mobile.mobile()
+    assert made["tree"]["length"] >= 300.0
 
 
 def test_four_balanced_levels_need_a_wider_span():
@@ -424,3 +427,25 @@ def test_the_preview_draws_the_mobile_and_the_flat_parts(win):
     QCoreApplication.processEvents()
     assert ink(dlg.preview) > 100, "the preview drew nothing"
     dlg.close()
+
+@pytest.mark.parametrize("levels", [2, 3, 4])
+@pytest.mark.parametrize("seed", [1, 2, 3])
+def test_two_sub_mobiles_never_hang_over_each_other(levels, seed):
+    """Only the arm of a sub-mobile was looked at, so in a balanced mobile two sub-mobiles
+    hung over each other; every arm is now long enough for its two sides not to touch."""
+    span = 600.0 if levels == 4 else 300.0          # four levels need a wider top arm
+    made = mobile.mobile(levels=levels, layout="balanced", seed=seed, vary=True, span=span)
+
+    def walk(node):
+        yield node
+        for c in node.get("children", ()):
+            yield from walk(c)
+
+    for node in walk(made["tree"]):
+        if node["kind"] != "arm":
+            continue
+        left, right = node["children"]
+        ea = max(float(np.asarray(q)[:, 0].max()) for sub in walk(left) for q in sub["loops"])
+        eb = min(float(np.asarray(q)[:, 0].min()) for sub in walk(right) for q in sub["loops"])
+        assert eb - ea >= mobile.GAP_MIN - 1e-6, "two sub-mobiles touch"
+    assert made["balance"] < 1e-6

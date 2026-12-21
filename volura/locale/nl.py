@@ -7894,6 +7894,7 @@ TRANSLATIONS = {
     '{n} Christmas ornament on the worksheet.': '{n} kerstversiering op het werkblad.',
     '{n} Christmas ornaments on the worksheet.': '{n} kerstversieringen op het werkblad.',
     # mobiles: shapes hanging from balanced arms that Volura balances itself
+    'The shapes would touch unless the top arm were {n} mm long: make the span longer, the shapes smaller or use fewer levels.': 'De vormen zouden elkaar raken tenzij de bovenste arm {n} mm lang was: maak de arm langer, de vormen kleiner of gebruik minder niveaus.',
     'Mobile…': 'Mobile…',
     'Mobile': 'Mobile',
     'A hanging mobile for the laser: stars, hearts, moons, clouds, birds, fish or circles hanging from balanced arms in a tree, every arm\'s hole worked out so the mobile hangs level, all the parts cut from one sheet': 'Een hangende mobile voor de laser: sterren, harten, manen, wolken, vogels, vissen of cirkels die aan in balans zijnde armen in een boom hangen, elk gat in een arm uitgerekend zodat de mobile waterpas hangt, alle onderdelen gesneden uit één plaat',

@@ -56,6 +56,10 @@ ARM_W_DEFAULT = 8.0
 HOLE_D_DEFAULT = 2.5
 #: each arm down is this fraction of the arm above it
 LEVEL_SCALE = 0.65
+#: the least air between two sub-mobiles that hang from one arm: mm, and a part of the size
+GAP_MIN, GAP_PART = 5.0, 0.1
+#: the most the top arm may grow past the span to keep the sub-mobiles apart
+SPAN_GROWTH = 2.0
 #: the random variation of the sizes, +- this fraction, with the seed
 VARY = 0.2
 #: the mm of material the hanging hole of a shape keeps to the outline
@@ -285,7 +289,8 @@ def mobile(levels=3, layout="balanced", kinds=("star", "moon", "cloud"), size=SI
     2**levels shapes or "cascade" the classic cascade of levels + 1 shapes; the shapes
     cycle over `kinds` (from `KINDS`, or the selected `shapes` when they are given) at
     `size` millimetres high, with a random variation of +-20 % from the `seed` when
-    `vary`. The top arm is `span` long, each arm down 0.65 times the one above, and
+    `vary`. The top arm is at least `span` long, each arm down at least 0.65 times the
+    one above, and longer when the sub-mobiles at its ends would touch otherwise; and
     what hangs from an arm end hangs `drop` below it on a thread.
 
     {"parts": the parts to cut - {"name", "cut": the loops, the arms with their three
@@ -358,6 +363,9 @@ def mobile(levels=3, layout="balanced", kinds=("star", "moon", "cloud"), size=SI
         node["weight"], node["com"] = part_weight(node["cut"])
         hole_c = node["cut"][1].mean(axis=0)
         node["delta"] = float(node["com"][0] - hole_c[0])
+        # how far the shape reaches to the left and the right of its hanging hole
+        node["ext"] = (float(node["outline"][:, 0].min() - hole_c[0]),
+                       float(node["outline"][:, 0].max() - hole_c[0]))
 
     # ---- the arms from the bottom up: the hole of every arm where the torque balances
     arm_no = 0
@@ -372,7 +380,14 @@ def mobile(levels=3, layout="balanced", kinds=("star", "moon", "cloud"), size=SI
     for node in _post(root):
         if node["kind"] != "arm":
             continue
-        length = span * LEVEL_SCALE ** (node["level"] - 1)
+        # long enough for the two sub-mobiles not to touch: the left one reaches
+        # ext_l[1] to the right of the left end, the right one ext_r[0] to the left of the
+        # right end, with GAP between them. The nominal length (the span, 0.65 times per
+        # level down) is the least an arm gets; a wide sub-mobile makes its arm longer.
+        ext_l, ext_r = (c["ext"] for c in node["children"])
+        gap = max(GAP_MIN, GAP_PART * size)
+        length = max(span * LEVEL_SCALE ** (node["level"] - 1),
+                     ext_l[1] - ext_r[0] + gap)
         node["length"] = length
         wl, wr = (c["weight"] for c in node["children"])
         cl, cr = (c.get("delta", 0.0) for c in node["children"])
@@ -387,6 +402,17 @@ def mobile(levels=3, layout="balanced", kinds=("star", "moon", "cloud"), size=SI
         node["cut"] = [capsule] + holes + [ornament._circle(0.5 * hole_d, (xb, 0.0))]
         own, _ = part_weight(node["cut"])
         node["weight"] = own + wl + wr
+        # the reach of the whole sub-mobile from this arm's hanging hole
+        half = 0.5 * arm_w
+        node["ext"] = (min(-xb - half, -xb + ext_l[0], -xb + length + ext_r[0]),
+                       max(-xb + length + half, -xb + ext_l[1], -xb + length + ext_r[1]))
+
+    # the arms grow until their sub-mobiles do not touch; a top arm that would have to grow
+    # past twice the span makes a mobile far wider than asked for: say so instead
+    if root["length"] > SPAN_GROWTH * span + 1e-9:
+        raise ValueError(tr("The shapes would touch unless the top arm were {n} mm long: "
+                            "make the span longer, the shapes smaller or use fewer "
+                            "levels.").format(n=f"{root['length']:.0f}"))
 
     # ---- the assembled mobile, hanging straight down from every hole
     def place(node, hx, hy, thread):
@@ -408,14 +434,16 @@ def mobile(levels=3, layout="balanced", kinds=("star", "moon", "cloud"), size=SI
 
     place(root, 0.0, -drop, None)
 
-    # ---- the two things that hang from one arm must not touch: the left load and
-    #      the right load of every arm, at one level, by the x of their placed loops
+    # ---- the two things that hang from one arm must not touch: the whole sub-mobile on
+    #      the left and the whole one on the right, by the x of all their placed loops
+    #      (only the arm of a sub-mobile was looked at before, and two sub-mobiles of a
+    #      balanced mobile hung over each other)
     for node in _walk(root):
         if node["kind"] != "arm":
             continue
         left, right = node["children"]
-        ea = max(float(q[:, 0].max()) for q in left["loops"])
-        eb = min(float(q[:, 0].min()) for q in right["loops"])
+        ea = max(float(q[:, 0].max()) for sub in _walk(left) for q in sub["loops"])
+        eb = min(float(q[:, 0].min()) for sub in _walk(right) for q in sub["loops"])
         if eb < ea - 1e-9:
             raise ValueError(tr("The arm is too short: the shapes hanging from it "
                                 "would touch. Increase the span or make the shapes "
