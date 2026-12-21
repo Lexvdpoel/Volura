@@ -183,11 +183,12 @@ def _fillet(pts, radius) -> np.ndarray:
         centre = a + (u1 + u2) / float(np.linalg.norm(u1 + u2)) * (r / math.sin(half))
         t1, t2 = a + u1 * d, a + u2 * d
         out.append(t1)
-        out.extend(_arc(centre, r,
-                        math.atan2(float(t1[1]) - float(centre[1]),
-                                   float(t1[0]) - float(centre[0])),
-                        math.atan2(float(t2[1]) - float(centre[1]),
-                                   float(t2[0]) - float(centre[0])))[1:-1])
+        a0 = math.atan2(float(t1[1]) - float(centre[1]), float(t1[0]) - float(centre[0]))
+        a1 = math.atan2(float(t2[1]) - float(centre[1]), float(t2[0]) - float(centre[0]))
+        # the short way round: atan2 jumps at pi, and the long way drew a loop - a little
+        # hook - at the corners where the tiers of the tree meet
+        a1 = a0 + math.remainder(a1 - a0, 2.0 * math.pi)
+        out.extend(_arc(centre, r, a0, a1)[1:-1])
         out.append(t2)
     return _ccw(np.ascontiguousarray(np.asarray(out, dtype=float), dtype=float))
 
@@ -568,9 +569,13 @@ def _numbers(doors, letters) -> list[np.ndarray]:
     of its door."""
     out = []
     for n, (x, y, dw, dh) in doors:
-        at = np.array([float(x) + 0.5 * float(dw), float(y) + 0.5 * float(dh)])
+        # the number stands in the door beside the hinge strip along its left edge, with a
+        # millimetre of air to it: over the slits it would be cut through
+        clear = HINGE_BAND + 1.0
+        room = float(dw) - clear
+        at = np.array([float(x) + clear + 0.5 * room, float(y) + 0.5 * float(dh)])
         out += [np.ascontiguousarray(np.asarray(q, dtype=float) + at, dtype=float)
-                for q in number(str(n), letters, dw, dh)]
+                for q in number(str(n), letters, room, dh)]
     return out
 
 

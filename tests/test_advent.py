@@ -223,12 +223,29 @@ def test_the_same_seed_gives_the_same_order_of_the_days():
     assert a != [n for n, _ in calendar(seed=12)["doors"]]
 
 
-def test_every_number_stands_in_the_middle_of_its_door():
+def test_every_number_stands_in_its_door_beside_the_hinge():
+    """The number is centred in the door less the hinge strip along its left edge and a
+    millimetre of air: over the slits it would be cut through."""
     made = calendar()
+    clear = advent.HINGE_BAND + 1.0
     assert len(made["plates"][0]["engrave"]) == advent.DOORS
     for (n, (x, y, dw, dh)), loop in zip(made["doors"], made["plates"][0]["engrave"]):
-        assert centre(loop) == pytest.approx((x + 0.5 * dw, y + 0.5 * dh), abs=1e-6), \
-            f"the number of door {n} is not in its door"
+        assert centre(loop) == pytest.approx((x + clear + 0.5 * (dw - clear), y + 0.5 * dh),
+                                             abs=1e-6), f"the number of door {n} is off"
+        assert np.asarray(loop)[:, 0].min() >= x + clear - 1e-6, \
+            f"the number of door {n} runs over its hinge"
+
+
+def test_the_corners_of_the_tree_have_no_hooks():
+    """A rounding drawn the long way round left a little loop at the corners where the
+    tiers meet: the outline crossed itself there."""
+    import manifold3d as mf
+    loop = advent.outline("tree", 300.0, 400.0)
+    shoelace = abs(advent._area(loop))
+    assert mf.CrossSection([np.ascontiguousarray(loop)]).area() == pytest.approx(shoelace,
+                                                                                 rel=1e-6)
+    turn = np.diff(np.unwrap(np.arctan2(*np.diff(np.vstack([loop, loop[:1]]), axis=0).T[::-1])))
+    assert np.abs(turn).max() < np.pi * 0.75, "the outline doubles back on itself"
 
 
 def test_a_calendar_without_letters_still_has_its_doors():
