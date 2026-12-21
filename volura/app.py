@@ -53,7 +53,8 @@ from . import (__version__, advent, background, bag_clip, ball_joint, battery_ho
                topo_map,
                spacemouse, spiro, spool_adapter, spools, spring, standoff, storage_bin, text3d, theme, threads, tie_mount,
                tool_insert,
-               vector_export, vector_import, wall_hook, workers, workspaces, wrap_text)
+               vector_export, vector_import, wall_hook, workers, workspaces, wrap_text,
+               wine_rack)
 from .brep import Entities
 from .inference import GeoCache
 from .mesh_formats import MESH_EXTENSIONS, is_mesh
@@ -898,6 +899,22 @@ class Settings:
         self.eggcrate_frame = self._bool("eggcrate_frame", False)
         self.eggcrate_notch = self._bool("eggcrate_notch", True)
         self.eggcrate_names = self._bool("eggcrate_names", False)
+        # the wine rack (volura.wine_rack): the bottles that lie in it, the rack and the
+        # sheet it is cut from
+        self.winerack_cols = int(self._number("winerack_cols", 4.0, wine_rack.COL_MIN,
+                                              wine_rack.COL_MAX))
+        self.winerack_rows = int(self._number("winerack_rows", 3.0, wine_rack.ROW_MIN,
+                                              wine_rack.ROW_MAX))
+        self.winerack_body_d = self._number("winerack_body_d", 80.0, wine_rack.BODY_MIN,
+                                            wine_rack.BODY_MAX)
+        self.winerack_neck_d = self._number("winerack_neck_d", 32.0, wine_rack.NECK_MIN,
+                                            wine_rack.NECK_MAX)
+        self.winerack_body_len = self._number("winerack_body_len", 210.0,
+                                              wine_rack.BODY_LEN_MIN, wine_rack.BODY_LEN_MAX)
+        self.winerack_t = self._number("winerack_t", 6.0, wine_rack.T_MIN, wine_rack.T_MAX)
+        self.winerack_fit = self._number("winerack_fit", 0.1, 0.0, 1.0)
+        self.winerack_top = self._bool("winerack_top", False)
+        self.winerack_wall = self._bool("winerack_wall", False)
         try:
             self.spiro_copies = int(float(self.q.value("spiro_copies", 1)))
         except (TypeError, ValueError):
@@ -3465,6 +3482,15 @@ class Settings:
         self.q.setValue("eggcrate_frame", self.eggcrate_frame)
         self.q.setValue("eggcrate_notch", self.eggcrate_notch)
         self.q.setValue("eggcrate_names", self.eggcrate_names)
+        self.q.setValue("winerack_cols", self.winerack_cols)
+        self.q.setValue("winerack_rows", self.winerack_rows)
+        self.q.setValue("winerack_body_d", self.winerack_body_d)
+        self.q.setValue("winerack_neck_d", self.winerack_neck_d)
+        self.q.setValue("winerack_body_len", self.winerack_body_len)
+        self.q.setValue("winerack_t", self.winerack_t)
+        self.q.setValue("winerack_fit", self.winerack_fit)
+        self.q.setValue("winerack_top", self.winerack_top)
+        self.q.setValue("winerack_wall", self.winerack_wall)
         self.q.setValue("screw_hole_kind", self.screw_hole_kind)
         self.q.setValue("screw_hole_clearance", self.screw_hole_clearance)
         self.q.setValue("screw_hole_teardrop", self.screw_hole_teardrop)
@@ -5469,6 +5495,13 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                                       "laser: strips of sheet that slide into each other with "
                                       "cross-halving joints, the compartments you choose and a "
                                       "frame around them if you want one"))
+        # ---- wine rack
+        self.a_wine_rack = A(tr("Wine Rack…"),
+                             lambda checked=False: self.wine_rack_dialog(), None, None, False,
+                             tr("A rack for bottles that lie down, neck out: every row a front "
+                                "board with neck holes and a back board with body holes, held "
+                                "apart by two side panels with finger joints, stacked in rows "
+                                "for a cupboard shelf or for the wall"))
         # ---- game board
         self.a_game_board = A(tr("Game Board…"),
                               lambda checked=False: self.game_board_dialog(), None,
@@ -6250,7 +6283,8 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
         self.fill(m, (self.a_sheet_plaat, self.a_sheet_nest, None,
                       self.a_fit_test, self.a_jigsaw, self.a_fold_box, self.a_topo_map,
                       self.a_slice_stack,
-                      self.a_sliceform, self.a_drawer_dividers, self.a_name_list,
+                      self.a_sliceform, self.a_drawer_dividers, self.a_wine_rack,
+                      self.a_name_list,
                       self.a_layered_sign, self.a_bookends, self.a_key_rack,
                       self.a_picture_frame,
                       self.a_shadow_box,

@@ -1166,6 +1166,12 @@ gets for free.
   bottom - for the inside width, depth and height you measure, with the compartments of
   equal size or of the widths and depths you type, an optional frame around them, finger
   notches in the strips and the name of every strip engraved beside it
+- **Wine rack**: Laser and Mill > *Wine Rack…* cuts a rack for bottles that lie down, neck
+  out: every row a front board with a hole for the neck of a bottle and a back board with a
+  hole for its body, held apart by two side panels with finger joints and stacked in rows -
+  for as many bottles across and rows as you choose, from a 75 cl bottle to a magnum, with a
+  sheet thickness and a fit of your own, an optional top shelf and two keyholes to hang it on
+  the wall; the parts go on the worksheet or the rack is placed in the model
 - **Slice Model into Layers**: Laser and Mill > *Slice Model into Layers…* cuts the 3D model
   into flat layers of the thickness of your sheet - the whole model or the selected parts, at
   any scale - and lays them out on the worksheet in rows, the bottom layer first: every layer

@@ -38,7 +38,7 @@ from . import (advent, background, bed_photo, birdhouse, bird_feeder, bookend, b
                speaker_box, speaker_dialogs, speaker_horn, speaker_hornload,
                speaker_schematic, speaker_top, spiro, stamp, stencil, svg, tiling, topo_map,
                vector_export,
-               vinyl)
+               vinyl, wine_rack)
 from .brep import Entities
 from .i18n import tr, tr_noop, trn
 from .icons import icon
@@ -65,8 +65,7 @@ from .sheet_dialogs import (AlignMarksDialog, AdventCalendarDialog, AutoArrangeD
                             TilingDialog,
                             TopoMapDialog,
                             VectorExportDialog, VentPatternDialog, bookend_loops,
-                            key_rack_letters, sign_loops,
-                            spiro_pattern)
+                            key_rack_letters, sign_loops, spiro_pattern, WineRackDialog)
 from .sheettools import joined_paths
 from .tools import format_length
 from .vector2d import (SHEET_SPACING, Drawing, LASER_OPS, MILL_OPS, OP_LABELS, VPath,
@@ -2248,6 +2247,104 @@ class SheetMixin:
         self.hint.setText(tr("{n} strips, {w} x {h} mm on the sheet")
                           .format(n=len(made["strips"]), w=f"{w:g}", h=f"{h:g}"))
         return added
+
+    # ------------------------------------------------------------ wine rack
+    def wine_rack_dialog(self):
+        """Laser and Mill > Wine Rack…: a rack for bottles that lie down."""
+        dlg = WineRackDialog(self)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        self.settings.winerack_cols = int(options["cols"])
+        self.settings.winerack_rows = int(options["rows"])
+        self.settings.winerack_body_d = float(options["body_d"])
+        self.settings.winerack_neck_d = float(options["neck_d"])
+        self.settings.winerack_body_len = float(options["body_len"])
+        self.settings.winerack_t = float(options["t"])
+        self.settings.winerack_fit = float(options["fit"])
+        self.settings.winerack_top = bool(options["top"])
+        self.settings.winerack_wall = bool(options["wall"])
+        self.settings.save()
+        if options["mode"] == WineRackDialog.MODEL:
+            made = self.make_wine_rack_model(options)
+        else:
+            made = self.make_wine_rack_sheet(options)
+        self.setFocus()
+        return made
+
+    def wine_rack_spec_from(self, options):
+        """The keyword arguments of `wine_rack.wine_rack` from an options dict as the dialog
+        gave it, with the defaults of the core for anything missing."""
+        o = dict(options or {})
+        return {"cols": int(o.get("cols", 4)), "rows": int(o.get("rows", 3)),
+                "body_d": float(o.get("body_d", 80.0)), "neck_d": float(o.get("neck_d", 32.0)),
+                "body_len": float(o.get("body_len", 210.0)), "t": float(o.get("t", 6.0)),
+                "fit": float(o.get("fit", 0.1)), "top": bool(o.get("top", False)),
+                "wall": bool(o.get("wall", False))}
+
+    def make_wine_rack_sheet(self, options):
+        """The parts of the rack on the worksheet: one undo step.
+
+        Every part is a contour on the cut layer with its holes, laid out in rows in the
+        free place to the right of the drawing, the same as the drawer dividers.
+        """
+        self.set_mode("2d")
+        sheet = self.doc.sheet
+        try:
+            made = wine_rack.wine_rack(**self.wine_rack_spec_from(options))
+        except Exception as e:                      # the generator must never crash
+            return self._box_failure(e, "the wine rack",
+                                     tr("The wine rack failed: {error}"))
+        b = sheet.bounds()
+        dx = float(b[2]) + max(0.0, float(sheet.sheet_gap or 0.0)) if b is not None else 0.0
+        dy = float(b[1]) if b is not None else 0.0
+        cut = sheet.default_layer("cut") or default_layer_names("cut")[0]
+        drawing = Drawing()
+        drawing.ensure_layer(cut, "#ff0000", "cut")
+        shift = np.array([dx, dy], dtype=float)
+        for k, part in enumerate(made["parts"]):
+            for loop in [part["loop"]] + list(part["holes"]):
+                drawing.add_path(np.asarray(loop, dtype=float) + shift, closed=True,
+                                 layer=cut, filled=True, src=k + 1)
+        self.doc.checkpoint()
+        added = sheet.merge(drawing)
+        self.doc.notify()
+        self.sheet_view.set_selection(added)
+        self.sheet_view.zoom_extents()
+        self.sheet_view._refresh_outside(announce=False)
+        w, d, h = made["size"]
+        self.hint.setText(tr("{n} bottles, {w} x {d} x {h} mm on the worksheet")
+                          .format(n=made["bottles"], w=f"{w:g}", d=f"{d:g}", h=f"{h:g}"))
+        return added
+
+    def make_wine_rack_model(self, options):
+        """The assembled rack in the model: every part as its own group, in its place in
+        the rack - the way the box command places the panels of the box."""
+        self.set_mode("3d")
+        try:
+            made = wine_rack.wine_rack(**self.wine_rack_spec_from(options))
+            panels = made["panels"]
+            solids = boxgen.panels_to_manifolds(panels)
+        except Exception as e:                      # the generator must never crash
+            return self._box_failure(e, "the wine rack",
+                                     tr("The wine rack failed: {error}"))
+        w, d, h = made["size"]
+        bx, by, _bz = self.settings.bed_size
+        shift = (bx / 2.0 - w / 2.0, by / 2.0 - d / 2.0, 0.0)
+        self.doc.checkpoint()
+        groups = []
+        for p, man in zip(panels, solids):
+            g = ops.group_from_manifold(self.doc, man.translate(shift),
+                                        self.settings.current_color,
+                                        tr("Wine rack - {name}").format(name=p.name))
+            groups.append(g)
+        self.doc.set_selection([("g", g.id, g.id) for g in groups])
+        self.doc.notify()
+        self.view.zoom_extents()
+        self.hint.setText(tr("{n} bottles, {w} x {d} x {h} mm placed in the model")
+                          .format(n=made["bottles"], w=f"{w:g}", d=f"{d:g}", h=f"{h:g}"))
+        return groups
 
     # ------------------------------------------------------------ names from a list
     def name_list_dialog(self):
