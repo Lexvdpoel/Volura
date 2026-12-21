@@ -23,7 +23,8 @@ from PySide6.QtGui import (QBrush, QColor, QPainter, QPainterPath, QPageLayout, 
                            QPdfWriter, QPen, QPolygonF)
 from PySide6.QtWidgets import QDialog
 
-from . import (advent, background, bed_photo, birdhouse, bookend, boxgen, calendar_discs,
+from . import (advent, background, bed_photo, birdhouse, bird_feeder, bookend, boxgen,
+               calendar_discs,
                cam, cabinet, celtic,
                clock_face, collisions,
                dxf, edge_lit, egg_crate, errors, flatpack, fold_box, fonts, game_board, gcode, gcode_mill,
@@ -45,7 +46,8 @@ from .model import ROOT
 from .panels import swatch
 from .part_dialogs import SpurGearDialog
 from .sheet_dialogs import (AlignMarksDialog, AdventCalendarDialog, AutoArrangeDialog,
-                            BirdhouseDialog, BookendDialog, BoxJointDialog, CabinetDialog,
+                            BirdhouseDialog, BirdFeederDialog, BookendDialog, BoxJointDialog,
+                            CabinetDialog,
                             CelticKnotDialog, ClockFaceDialog, DogboneCornersDialog,
                             DrawerDividersDialog, EdgeLitDialog,
                             FitTestDialog, FlatPackJointDialog, FoldBoxDialog, GameBoardDialog,
@@ -765,6 +767,118 @@ class SheetMixin:
         self.doc.notify()
         self.view.zoom_extents()
         self.hint.setText(tr("{n} panels of the birdhouse placed in the model ({w:g} × {d:g} × {h:g} mm)")
+                          .format(n=len(groups), w=W, d=D, h=H))
+        return groups
+
+    # ------------------------------------------------------------ bird feeder
+    def bird_feeder_dialog(self):
+        """Laser and Mill > Bird Feeder…: the flat parts of a seed feeder on the worksheet
+        or the assembled feeder in the model."""
+        dlg = BirdFeederDialog(self)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        self.settings.feeder_w = float(options["w"])
+        self.settings.feeder_d = float(options["d"])
+        self.settings.feeder_h = float(options["h"])
+        self.settings.feeder_t = float(options["t"])
+        self.settings.feeder_pitch = float(options["pitch"])
+        self.settings.feeder_overhang = float(options["overhang"])
+        self.settings.feeder_hopper = bool(options["hopper"])
+        self.settings.feeder_gap = float(options["gap"])
+        self.settings.feeder_rim = float(options["rim"])
+        self.settings.feeder_marks = bool(options["marks"])
+        self.settings.save()
+        if options["mode"] == BirdFeederDialog.MODEL:
+            made = self.make_bird_feeder_model(options)
+        else:
+            made = self.make_bird_feeder_sheet(options)
+        self.setFocus()
+        return made
+
+    def bird_feeder_spec_from(self, options):
+        """The keyword arguments of `bird_feeder.bird_feeder` from an options dict as the
+        dialog gave it: the perch, the drain holes and the pilot holes keep their defaults,
+        and the dialog's "gap" is the gap under the hopper walls."""
+        o = dict(options or {})
+        return {"w": float(o.get("w", bird_feeder.DEFAULT_W)),
+                "d": float(o.get("d", bird_feeder.DEFAULT_D)),
+                "h": float(o.get("h", bird_feeder.DEFAULT_H)),
+                "t": float(o.get("t", bird_feeder.DEFAULT_T)),
+                "roof_pitch": float(o.get("pitch", bird_feeder.DEFAULT_PITCH)),
+                "roof_overhang": float(o.get("overhang", bird_feeder.DEFAULT_OVERHANG)),
+                "hopper": bool(o.get("hopper", True)),
+                "hopper_gap": float(o.get("gap", bird_feeder.DEFAULT_HOPPER_GAP)),
+                "rim": float(o.get("rim", bird_feeder.DEFAULT_RIM))}
+
+    def make_bird_feeder_sheet(self, options):
+        """"On Worksheet": the flat parts on the cut layer and the pilot marks on the
+        engrave layer, in the free place to the right of the drawing.
+
+        One undo step, the same as the box: the parts go on in the same step and come
+        back together when it is undone. Without the marks the engrave layer gets
+        nothing.
+        """
+        self.set_mode("2d")
+        sheet = self.doc.sheet
+        try:
+            made = bird_feeder.bird_feeder(**self.bird_feeder_spec_from(options))
+        except Exception as e:                      # the generator must never crash
+            return self._box_failure(e, "the bird feeder", tr("The bird feeder failed: {error}"))
+        b = sheet.bounds()
+        dx = float(b[2]) + max(0.0, float(sheet.sheet_gap or 0.0)) if b is not None else 0.0
+        dy = float(b[1]) if b is not None else 0.0
+        off = np.array([dx, dy])
+        cut = sheet.default_layer("cut") or default_layer_names("cut")[0]
+        engrave = sheet.default_layer("engrave") or default_layer_names("engrave")[0]
+        marks = bool(options.get("marks", True))
+        drawing = Drawing()
+        drawing.ensure_layer(cut, "#ff0000", "cut")
+        if marks:
+            drawing.ensure_layer(engrave, "#0000ff", "engrave")
+        for part in made["cut"]:
+            drawing.add_path(np.asarray(part["loop"], dtype=float) + off, closed=True,
+                             layer=cut, filled=True, src=int(part["panel"]) + 1)
+        if marks:
+            for part in made["marks"]:
+                drawing.add_path(np.asarray(part["loop"], dtype=float) + off, closed=True,
+                                 layer=engrave, filled=True, src=int(part["panel"]) + 1)
+        self.doc.checkpoint()
+        added = sheet.merge(drawing)
+        self.doc.notify()
+        self.sheet_view.set_selection(added)
+        self.sheet_view.zoom_extents()
+        self.sheet_view._refresh_outside(announce=False)
+        W, D, H = made["size"]
+        self.hint.setText(tr("{n} parts of the bird feeder on the worksheet ({w:g} × {d:g} × {h:g} mm)")
+                          .format(n=len(made["panels"]), w=W, d=D, h=H))
+        return added
+
+    def make_bird_feeder_model(self, options):
+        """"In the model": the assembled feeder, every panel as its own group, the way
+        `make_box_model` places the panels of the box."""
+        self.set_mode("3d")
+        try:
+            made = bird_feeder.bird_feeder(**self.bird_feeder_spec_from(options))
+            panels = made["panels"]
+            solids = boxgen.panels_to_manifolds(panels)
+        except Exception as e:                      # the generator must never crash
+            return self._box_failure(e, "the bird feeder", tr("The bird feeder failed: {error}"))
+        W, D, H = made["size"]
+        bx, by, _bz = self.settings.bed_size
+        shift = (bx / 2.0 - W / 2.0, by / 2.0 - D / 2.0, 0.0)
+        self.doc.checkpoint()
+        groups = []
+        for p, man in zip(panels, solids):
+            g = ops.group_from_manifold(self.doc, man.translate(shift),
+                                        self.settings.current_color,
+                                        tr("Bird Feeder - {name}").format(name=p.name))
+            groups.append(g)
+        self.doc.set_selection([("g", g.id, g.id) for g in groups])
+        self.doc.notify()
+        self.view.zoom_extents()
+        self.hint.setText(tr("{n} panels of the bird feeder placed in the model ({w:g} × {d:g} × {h:g} mm)")
                           .format(n=len(groups), w=W, d=D, h=H))
         return groups
 

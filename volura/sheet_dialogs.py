@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
                                QPushButton, QRadioButton, QSizePolicy, QSpinBox, QTableWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
-from . import (advent, birdhouse, bookend, boxgen, calendar_discs, cabinet, celtic,
+from . import (advent, birdhouse, bird_feeder, bookend, boxgen, calendar_discs, cabinet, celtic,
                clock_face,
                edge_lit, egg_crate, flatpack, fold_box, fonts,
                game_board, inlay, jigsaw,
@@ -1503,6 +1503,147 @@ class BirdhouseDialog(QDialog):
                               .format(n=len(made["panels"]), d=f"{made['hole']:g}"))
         else:
             self.info.setText(tr("{n} parts, open front").format(n=len(made["panels"])))
+
+
+class BirdFeederDialog(QDialog):
+    """The "Bird Feeder…" dialog: the sizes of a seed feeder for the garden.
+
+    The feeder is a tray with a raised rim, two gables with a pitched roof, a seed hopper
+    and perch rails. The preview shows the flat parts as they will be cut — the outlines in
+    red, the pilot-hole marks in blue — and the line under it says how many parts there are,
+    or why the sizes cannot work. "On Worksheet" puts the parts on the cut layer (the marks
+    on the engrave layer) in the free place, "In the model" places the assembled feeder.
+    """
+
+    SHEET = "sheet"
+    MODEL = "model"
+
+    def __init__(self, win):
+        super().__init__(win)
+        self.win = win
+        self.mode = self.SHEET
+        self.setWindowTitle(tr("Bird Feeder"))
+        s = win.settings
+        lay = QFormLayout(self)
+        self.form = lay
+
+        def spin(lo, hi, value, step=0.5):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(1)
+            sp.setSingleStep(step)
+            sp.setSuffix(" mm")
+            sp.setValue(float(value))
+            return sp
+
+        self.w = spin(bird_feeder.WIDTH_MIN, bird_feeder.WIDTH_MAX, s.feeder_w, 5.0)
+        self.w.setToolTip(tr("The width of the tray"))
+        self.d = spin(bird_feeder.DEPTH_MIN, bird_feeder.DEPTH_MAX, s.feeder_d, 5.0)
+        self.d.setToolTip(tr("The depth of the tray"))
+        self.h = spin(bird_feeder.HEIGHT_MIN, bird_feeder.HEIGHT_MAX, s.feeder_h, 5.0)
+        self.h.setToolTip(tr("The height of the gables at the ridge, above the tray"))
+        self.t = spin(bird_feeder.THICKNESS_MIN, bird_feeder.THICKNESS_MAX, s.feeder_t)
+        self.t.setToolTip(tr("Board thickness: thin plywood for the laser, thicker boards "
+                             "for the mill"))
+        self.pitch = spin(bird_feeder.PITCH_MIN, bird_feeder.PITCH_MAX, s.feeder_pitch, 1.0)
+        self.pitch.setSuffix(" °")
+        self.pitch.setToolTip(tr("The degrees the roof slopes down from the ridge"))
+        self.overhang = spin(bird_feeder.OVERHANG_MIN, bird_feeder.OVERHANG_MAX,
+                             s.feeder_overhang, 5.0)
+        self.overhang.setToolTip(tr("How far the roof reaches over the gables and the eaves"))
+        self.rim = spin(bird_feeder.RIM_MIN, bird_feeder.RIM_MAX, s.feeder_rim)
+        self.rim.setToolTip(tr("The height of the rim that holds the seed; the long sides are "
+                               "10 mm taller, so the birds can perch on them"))
+        self.hopper = QCheckBox(tr("Seed hopper"))
+        self.hopper.setToolTip(tr("Two walls between the gables that let the seed trickle out "
+                                  "under their bottom edge; lift the loose roof plate to fill "
+                                  "them"))
+        self.hopper.setChecked(bool(s.feeder_hopper))
+        self.gap = spin(bird_feeder.HOPPER_GAP_MIN, bird_feeder.HOPPER_GAP_MAX, s.feeder_gap)
+        self.gap.setToolTip(tr("The gap under the hopper walls, above the tray floor, so the "
+                               "seed runs out onto the tray"))
+        self.gap.setEnabled(self.hopper.isChecked())
+        self.marks = QCheckBox(tr("Mark the pilot holes"))
+        self.marks.setToolTip(tr("Put the pilot holes for the screws on the engrave layer, so "
+                                 "you can drill them or let the laser mark them"))
+        self.marks.setChecked(bool(s.feeder_marks))
+        self.preview = BirdhousePreview()
+        self.info = QLabel()
+        self.info.setWordWrap(True)
+        self.info.setToolTip(tr("How many parts there are"))
+        self.note = QLabel(tr("Hang it where cats cannot reach it, and clean the tray now and "
+                              "then."))
+        self.note.setWordWrap(True)
+        lay.addRow(tr("Width"), self.w)
+        lay.addRow(tr("Depth"), self.d)
+        lay.addRow(tr("Height"), self.h)
+        lay.addRow(tr("Board thickness"), self.t)
+        lay.addRow(tr("Roof pitch"), self.pitch)
+        lay.addRow(tr("Roof overhang"), self.overhang)
+        lay.addRow(tr("Rim height"), self.rim)
+        lay.addRow("", self.hopper)
+        lay.addRow(tr("Gap under the hopper walls"), self.gap)
+        lay.addRow("", self.marks)
+        lay.addRow(tr("Preview"), self.preview)
+        lay.addRow(self.info)
+        lay.addRow(self.note)
+        bb = QDialogButtonBox(QDialogButtonBox.Cancel)
+        to_sheet = QPushButton(tr("On Worksheet"))
+        to_sheet.setToolTip(tr("Put the flat parts on the worksheet and the pilot marks on "
+                               "the engrave layer, in the free place"))
+        to_model = QPushButton(tr("In the model"))
+        to_model.setToolTip(tr("Place the assembled feeder in the model, the way it looks "
+                               "in the garden"))
+        bb.addButton(to_sheet, QDialogButtonBox.AcceptRole)
+        bb.addButton(to_model, QDialogButtonBox.AcceptRole)
+        bb.rejected.connect(self.reject)
+        to_sheet.clicked.connect(lambda checked=False: self._choose(self.SHEET))
+        to_model.clicked.connect(lambda checked=False: self._choose(self.MODEL))
+        lay.addRow(bb)
+        self.bb = bb
+        self.to_sheet, self.to_model = to_sheet, to_model
+        for sp in (self.w, self.d, self.h, self.t, self.pitch, self.overhang, self.rim,
+                   self.gap):
+            sp.valueChanged.connect(self._refresh)
+        self.hopper.toggled.connect(self._hopper_toggled)
+        self._refresh()
+
+    def _choose(self, mode):
+        self.mode = mode
+        self.accept()
+
+    def _hopper_toggled(self, *_args):
+        self.gap.setEnabled(self.hopper.isChecked())
+        self._refresh()
+
+    def options(self) -> dict:
+        return {"w": round(self.w.value(), 3), "d": round(self.d.value(), 3),
+                "h": round(self.h.value(), 3), "t": round(self.t.value(), 3),
+                "pitch": round(self.pitch.value(), 3),
+                "overhang": round(self.overhang.value(), 3),
+                "hopper": bool(self.hopper.isChecked()),
+                "gap": round(self.gap.value(), 3), "rim": round(self.rim.value(), 3),
+                "marks": bool(self.marks.isChecked()), "mode": self.mode}
+
+    def _refresh(self, *_args):
+        """The preview of the flat parts and the line under it."""
+        o = self.options()
+        try:
+            made = bird_feeder.bird_feeder(o["w"], o["d"], o["h"], o["t"], o["pitch"],
+                                           o["overhang"], o["hopper"], o["gap"], o["rim"])
+        except ValueError as e:                 # sizes that cannot work: say so
+            self.preview.set_parts([], [])
+            self.info.setStyleSheet(f"color: {theme.color('invalid')};")
+            self.info.setText(str(e))
+            self.to_sheet.setEnabled(False)
+            self.to_model.setEnabled(False)
+            return
+        self.preview.set_parts([m["loop"] for m in made["cut"]],
+                               [m["loop"] for m in made["marks"]])
+        self.info.setStyleSheet("")
+        self.to_sheet.setEnabled(True)
+        self.to_model.setEnabled(True)
+        self.info.setText(tr("{n} parts").format(n=len(made["panels"])))
 
 
 class CabinetDialog(QDialog):

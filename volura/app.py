@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QColorDialog, QComboBox,
                                QToolBar, QToolButton, QVBoxLayout)
 
 from . import (__version__, advent, background, bag_clip, ball_joint, battery_holder,
-               bed_photo, bearing_block, birdhouse,
+               bed_photo, bearing_block, bird_feeder, birdhouse,
                bin_rack, bit_holder, bookend, boxgen, bracket, braille, calendar_discs,
                cable_chain, cable_clip, cable_comb, cable_gland, cable_winder, calibrations, cam,
                card_holder, cabinet, celtic,
@@ -1047,6 +1047,26 @@ class Settings:
             except (TypeError, ValueError):
                 setattr(self, key, default)
         self.birdhouse_drain = self._bool("birdhouse_drain", True)
+        # Laser and Mill > Bird Feeder: the sizes of the last seed feeder
+        for key, default, lo, hi in (
+                ("feeder_w", bird_feeder.DEFAULT_W, bird_feeder.WIDTH_MIN, bird_feeder.WIDTH_MAX),
+                ("feeder_d", bird_feeder.DEFAULT_D, bird_feeder.DEPTH_MIN, bird_feeder.DEPTH_MAX),
+                ("feeder_h", bird_feeder.DEFAULT_H, bird_feeder.HEIGHT_MIN, bird_feeder.HEIGHT_MAX),
+                ("feeder_t", bird_feeder.DEFAULT_T, bird_feeder.THICKNESS_MIN,
+                 bird_feeder.THICKNESS_MAX),
+                ("feeder_pitch", bird_feeder.DEFAULT_PITCH, bird_feeder.PITCH_MIN,
+                 bird_feeder.PITCH_MAX),
+                ("feeder_overhang", bird_feeder.DEFAULT_OVERHANG, bird_feeder.OVERHANG_MIN,
+                 bird_feeder.OVERHANG_MAX),
+                ("feeder_gap", bird_feeder.DEFAULT_HOPPER_GAP, bird_feeder.HOPPER_GAP_MIN,
+                 bird_feeder.HOPPER_GAP_MAX),
+                ("feeder_rim", bird_feeder.DEFAULT_RIM, bird_feeder.RIM_MIN, bird_feeder.RIM_MAX)):
+            try:
+                setattr(self, key, max(lo, min(hi, float(self.q.value(key, default)))))
+            except (TypeError, ValueError):
+                setattr(self, key, default)
+        self.feeder_hopper = self._bool("feeder_hopper", True)
+        self.feeder_marks = self._bool("feeder_marks", True)
         self.birdhouse_marks = self._bool("birdhouse_marks", True)
         # Laser and Mill > Lantern: the pattern and the sizes of the last lantern
         self.lantern_sides = int(float(self.q.value("lantern_sides", 4)))
@@ -3366,6 +3386,16 @@ class Settings:
         self.q.setValue("print_infill", self.print_infill)
         self.q.setValue("elephant_foot_size", self.elephant_foot_size)
         self.q.setValue("mouse_ear_diameter", self.mouse_ear_diameter)
+        self.q.setValue("feeder_w", self.feeder_w)
+        self.q.setValue("feeder_d", self.feeder_d)
+        self.q.setValue("feeder_h", self.feeder_h)
+        self.q.setValue("feeder_t", self.feeder_t)
+        self.q.setValue("feeder_pitch", self.feeder_pitch)
+        self.q.setValue("feeder_overhang", self.feeder_overhang)
+        self.q.setValue("feeder_hopper", self.feeder_hopper)
+        self.q.setValue("feeder_gap", self.feeder_gap)
+        self.q.setValue("feeder_rim", self.feeder_rim)
+        self.q.setValue("feeder_marks", self.feeder_marks)
         self.q.setValue("mouse_ear_height", self.mouse_ear_height)
         self.q.setValue("lattice_cell", self.lattice_cell)
         self.q.setValue("lattice_thickness", self.lattice_thickness)
@@ -5275,6 +5305,11 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                              tr("Birdhouse for the garden: the flat parts of a nesting box for "
                                 "the laser or the mill, with the entrance hole sized for the "
                                 "bird you choose"))
+        self.a_bird_feeder = A(tr("Bird Feeder…"),
+                               lambda checked=False: self.bird_feeder_dialog(), None,
+                               "boxjoint", False,
+                               tr("Bird feeder for the garden: the flat parts of a seed feeder "
+                                  "with a hopper and perches, on the worksheet or in the model"))
         self.a_cabinet = A(tr("Cabinet…"),
                            lambda checked=False: self.cabinet_dialog(), None, None,
                            False,
@@ -6160,6 +6195,7 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                       self.a_game_board,
                       self.a_kumiko, self.a_celtic, self.a_maze,
                       self.a_material_test, self.a_spiro, self.a_polygon_box, self.a_birdhouse,
+                      self.a_bird_feeder,
                       self.a_lantern,
                       None,
                       self.a_holding_tabs, self.a_flatpack, self.a_split_tiles, self.a_stencil,

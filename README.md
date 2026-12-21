@@ -992,6 +992,9 @@ gets for free.
   house sparrow, starling or your own size, a back with a hanging tab, two sides with a sloping
   top, a floor on drip edges with drain holes and a roof with an overhang - with a cleaning door
   on one side and pilot marks for the screws
+- **Bird feeders**: a tray with drain holes, a rim that holds the seed with perch rails on the
+  long sides, two gables under a pitched roof of two plates and a seed hopper of two walls -
+  with holes for the hanging cord and pilot marks for the screws
 - **Polygon boxes** for the laser: five to twelve sides, an N-gon bottom and lid and the walls
   as one strip that bends at every corner on a living hinge, with a tab into every slot of the
   bottom plate and a lid with a centring lip
