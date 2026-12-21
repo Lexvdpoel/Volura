@@ -503,3 +503,19 @@ def test_the_settings_come_back_on_the_next_dialog(win, monkeypatch):
 
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-q"]))
+
+def test_the_letters_of_a_word_stand_side_by_side():
+    """Every letter was centred on its own, so the whole word stood on one spot."""
+    def boxes(text, height):
+        return [np.array([[i * 8.0, 0.0], [i * 8.0 + 6.0, 0.0], [i * 8.0 + 6.0, 10.0],
+                          [i * 8.0, 10.0]]) for i, _ in enumerate(text)]
+    made = lantern.lantern(pattern="word", word="ABC", letters=boxes)
+    loops = [np.asarray(q, dtype=float) for q in made["cut"]]
+    # the first wall: the first loop as high as the lantern
+    wall = next(q for q in loops if np.ptp(q[:, 1]) > 100.0)
+    x0, x1 = float(wall[:, 0].min()), float(wall[:, 0].max())
+    letters = [q for q in loops if np.ptp(q[:, 0]) < 40.0
+               and x0 < float(q[:, 0].mean()) < x1]
+    assert len(letters) == 3, "the three letters on the first wall"
+    xs = sorted(float(q[:, 0].mean()) for q in letters)
+    assert xs[1] - xs[0] > 5.0 and xs[2] - xs[1] > 5.0, "the letters lie on top of each other"

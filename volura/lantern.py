@@ -199,9 +199,11 @@ def _word_holes(region, word, letters) -> list[np.ndarray]:
     out = []
     for _ in range(24):
         out = []
+        # the whole word is centred in the room, every letter moved by the same amount:
+        # centring each loop on its own stacked all the letters on one spot
+        shift = mid - 0.5 * (hi - lo) * s
         for q in loops:
-            placed = (np.asarray(q, dtype=float) - lo) * s
-            placed = placed - 0.5 * (placed.min(axis=0) + placed.max(axis=0)) + mid
+            placed = (np.asarray(q, dtype=float) - lo) * s + shift
             if abs(polygon_area(placed)) >= MIN_HOLE_AREA:
                 out.append(np.ascontiguousarray(placed))
         # the box of the room reaches past a room with teeth along its edges: a letter in
