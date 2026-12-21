@@ -5211,7 +5211,9 @@ class CelticKnotDialog(QDialog):
         self.band = millimetres(celtic.BAND_MIN, 0.6 * celtic.CELL_MAX,
                                 max(celtic.BAND_MIN, min(0.6 * celtic.CELL_MAX,
                                                          float(s.celtic_band) or
-                                                         celtic.CELL_MIN * celtic.BAND_FRACTION)),
+                                                         celtic.BAND_FRACTION * min(
+                                                             s.celtic_w / s.celtic_cols,
+                                                             s.celtic_h / s.celtic_rows))),
                                 0.1)
         self.band.setToolTip(tr("The width of the cords: the material that stays"))
         self.frame = millimetres(celtic.FRAME_MIN, celtic.FRAME_MAX, s.celtic_frame, 0.5)

@@ -152,12 +152,22 @@ def _push_line(pts: list, points: list, step: float) -> None:
 
 
 def _push_corner(pts: list, a: np.ndarray, cur: np.ndarray, b: np.ndarray,
-                 step: float) -> None:
+                 step: float, pull: float = 0.0) -> None:
     """The corner of the cord at its node: the cubic Bezier from a to b that leaves a on along
     the step it comes in and arrives at b on along the step it goes out by, and touches the
     node - the control points (4 * node - a) / 3 and (4 * node - b) / 3 put the curve through
     the node at its middle - sampled about every `step` mm. The curve stays inside the lattice:
-    at a 90 degree corner it never gets further from the node than the half steps around it."""
+    at a 90 degree corner it never gets further from the node than the half steps around it.
+
+    With `pull` the curve passes that far from the node instead of through it, towards the
+    chord between a and b: at a break two cords turn back at the same node, and through the
+    node they would touch.
+    """
+    if pull > 0.0:
+        towards = 0.5 * (a + b) - cur
+        room = float(np.linalg.norm(towards))
+        if room > EPS:
+            cur = cur + towards * (min(pull, 0.9 * room) / room)
     p = (4.0 * cur - a) / 3.0
     q = (4.0 * cur - b) / 3.0
     t = np.linspace(0.0, 1.0, 33)[:, None]
@@ -411,7 +421,7 @@ def _walk(cols: int, rows: int, breaks: set):
 
 
 def _cord_polyline(nodes: list, corners: list, cell: float, step: float,
-                   run_nodes: bool) -> np.ndarray:
+                   run_nodes: bool, pull: float = 0.0) -> np.ndarray:
     """The cord as a closed polyline in mm: through the node positions, the corners at the
     reflections and the breaks rounded by the curve that runs on along the steps it comes and
     goes by and touches the node - `_push_corner` - sampled about every `step` mm. With
@@ -431,7 +441,9 @@ def _cord_polyline(nodes: list, corners: list, cell: float, step: float,
         prev, cur, nxt = pos[(ci - 1) % n], pos[ci], pos[(ci + 1) % n]
         a = 0.5 * (prev + cur)
         b = 0.5 * (cur + nxt)
-        _push_corner(pts, a, cur, b, step)
+        # a corner of 2 is a break: the curve keeps `pull` from the node, so the cord turning
+        # back on the other side of the break stays clear of it
+        _push_corner(pts, a, cur, b, step, pull if corners[ci] == 2 else 0.0)
         cj = idx[(k + 1) % len(idx)]
         if run_nodes:
             run = [b]
@@ -462,26 +474,71 @@ def _stroke_polys(verts: np.ndarray, band: float) -> list:
     return polys
 
 
-def _bands_of(strokes: list, crossings: list, band: float, gaps: bool) -> list:
-    """The band of every cord, with at a crossing of another cord the gap cut where it goes
-    under: the local stretch of the cord over - from the midpoint of its incoming step to the
-    midpoint of its outgoing step - buffered by band / 2 + gap is taken out of it, and the
-    cord over runs through. A cord that crosses itself keeps its own crossings: it cannot go
-    under itself."""
-    r = band * (0.5 + GAP_FRACTION)
+def _dense(verts: np.ndarray, step: float) -> np.ndarray:
+    """The closed polyline with every segment split into pieces no longer than `step`: a
+    straight run of a cord is one long segment over several crossings, and the gaps are
+    cut piece by piece."""
     out = []
-    for n, polys in enumerate(strokes):
+    m = len(verts)
+    for i in range(m):
+        a, b = verts[i], verts[(i + 1) % m]
+        k = max(1, int(math.ceil(float(np.linalg.norm(b - a)) / max(step, EPS))))
+        out += [a + (b - a) * (j / k) for j in range(k)]
+    return np.asarray(out, dtype=float)
+
+
+def _bands_of(verts_list: list, crossings: list, band: float, gaps: bool) -> list:
+    """The band of every cord, with a gap where it goes under at a crossing.
+
+    The band is the stroke of the cord's polyline: a rectangle per segment and a disc at
+    each end of it. At a crossing where the cord goes under, the segments of its UNDER pass
+    that come closer to the node than band + gap along the pass are left out - a segment of
+    the under pass runs along the under direction `u` and lies on the line through the node,
+    the over pass runs across it - so the band stops `gap` short of the edge of the band
+    over (the round end of the stroke takes band / 2 of the band + gap). That works when the
+    cord crosses itself too: the over pass of the same cord runs along `o` and keeps its
+    segments, so the cord goes under itself the way a knot of one cord must.
+    """
+    gap = GAP_FRACTION * band
+    reach = band + gap                       # along the under pass, from the node
+    side = 0.5 * band                        # across it: the under pass lies on the line
+    out = []
+    for n, verts in enumerate(verts_list):
+        verts = _dense(np.asarray(verts, dtype=float), 0.25 * band)
+        a_all = verts
+        b_all = np.roll(verts, -1, axis=0)
+        d_all = b_all - a_all
+        lengths = np.linalg.norm(d_all, axis=1)
+        keep = lengths > EPS
+        t_all = d_all / np.maximum(lengths, EPS)[:, None]
+        mid = 0.5 * (a_all + b_all)
+        mine = [(p, o, u) for (p, over, under, o, u) in crossings if gaps and under == n]
+        if mine:
+            P = np.asarray([c[0] for c in mine], dtype=float)
+            O = np.asarray([c[1] for c in mine], dtype=float)
+            U = np.asarray([c[2] for c in mine], dtype=float)
+            # every segment against every crossing where this cord goes under, at once
+            rel = mid[:, None, :] - P[None, :, :]
+            along_u = np.abs(np.einsum("mkj,kj->mk", rel, U))
+            across = np.abs(np.einsum("mkj,kj->mk", rel, O))
+            parallel = np.abs(t_all @ U.T)
+            drop = ((parallel > 0.7) & (across < side) & (along_u < reach)).any(axis=1)
+            keep &= ~drop
+        polys = []
+        m = len(verts)
+        for i in np.nonzero(keep)[0]:
+            a, b = a_all[i], b_all[i]
+            polys.append(_band_poly(a, b, band))
+            # a disc where the band ends or turns: a straight run of short pieces needs
+            # none between them, and the union of thousands of discs is what is slow
+            prev_kept = keep[(i - 1) % m]
+            next_kept = keep[(i + 1) % m]
+            if not prev_kept or float(t_all[i] @ t_all[(i - 1) % m]) < 0.9995:
+                polys.append(_disc(a, 0.5 * band))
+            if not next_kept:
+                polys.append(_disc(b, 0.5 * band))
         cs = mf.CrossSection([np.ascontiguousarray(p) for p in polys if len(p) >= 3],
                              mf.FillRule.NonZero)
-        if gaps:
-            cut = []
-            for (node, over, under, a, b) in crossings:
-                if under != n or over == under:
-                    continue
-                cut += _capsule(a, b, r)
-            if cut:
-                cs = cs - mf.CrossSection([np.ascontiguousarray(p) for p in cut],
-                                          mf.FillRule.NonZero)
         out.append([np.asarray(p, dtype=float) for p in cs.to_polygons()
                     if len(p) >= 3 and abs(polygon_area(p)) >= MIN_OPENING])
     return out
@@ -508,19 +565,23 @@ def knot(cols: int, rows: int, cell: float, kind: str = "plait", band=None,
     breaks = pattern_breaks(kind, cols, rows)
     hbreak, vbreak = _break_sets(breaks)
     walks, cross = _walk(cols, rows, breaks)
-    corners = [[_reflection(x, y, cols, rows) or (x, y) in hbreak or (x, y) in vbreak
+    # 1 for a reflection at the border, 2 for a break: the curve of a break keeps half a
+    # band and half a gap from its node, so the two cords that turn back there do not touch
+    corners = [[1 if _reflection(x, y, cols, rows) else
+                (2 if (x, y) in hbreak or (x, y) in vbreak else 0)
                 for (x, y) in nodes] for nodes in walks]
-    cords = [_cord_polyline(nodes, cs, cell, SAMPLE, True)
+    pull = 0.5 * band * (1.0 + GAP_FRACTION)
+    cords = [_cord_polyline(nodes, cs, cell, SAMPLE, True, pull)
              for nodes, cs in zip(walks, corners)]
-    strokes = [_stroke_polys(_cord_polyline(nodes, cs, cell, max(SAMPLE, band / 6.0), False),
-                             band) for nodes, cs in zip(walks, corners)]
+    verts = [_cord_polyline(nodes, cs, cell, max(SAMPLE, band / 6.0), False, pull)
+             for nodes, cs in zip(walks, corners)]
     crossings = [(_node_pos(x, y, cell), over, under) for ((x, y), over, under, _) in cross]
-    stretches = []
+    passes = []
     for ((x, y), over, under, (dx, dy)) in cross:
-        p = _node_pos(x, y, cell)
-        q = np.array([0.25 * cell * dx, 0.25 * cell * dy])
-        stretches.append((p, over, under, p - q, p + q))
-    bands = _bands_of(strokes, stretches, band, gaps)
+        o = np.array([dx, dy], dtype=float) / math.sqrt(2.0)      # the pass over
+        u = np.array([dx, -dy], dtype=float) / math.sqrt(2.0)     # the pass under, across it
+        passes.append((_node_pos(x, y, cell), over, under, o, u))
+    bands = _bands_of(verts, passes, band, gaps)
     return {"cords": cords, "crossings": crossings, "bands": bands,
             "size": (cols * cell, rows * cell)}
 
@@ -653,20 +714,26 @@ def ring(n: int, r_in: float, r_out: float, band=None, gaps: bool = True) -> dic
     if not (r_in > 0.0 and r_out > r_in):
         raise ValueError(tr("A ring must have an inner and an outer radius, the outer the "
                             "larger."))
-    cell = r_out - r_in
-    band = _check_band(band, 2.0 * cell)
+    cell = r_out - r_in                      # the strip holds one cell of the lattice
+    band = _check_band(band, cell)
     walks, cross = _ring_walk(n)
     cords = [_ring_polyline(nodes, n, r_in, r_out, SAMPLE) for nodes in walks]
-    strokes = [_stroke_polys(_ring_polyline(nodes, n, r_in, r_out, max(SAMPLE, band / 6.0)),
-                             band) for nodes in walks]
+    verts = [_ring_polyline(nodes, n, r_in, r_out, max(SAMPLE, band / 6.0)) for nodes in walks]
     crossings = [(_ring_map(x, y, n, r_in, r_out), over, under)
                  for ((x, y), over, under, _) in cross]
-    stretches = []
+
+    def unit(v):
+        return v / max(float(np.linalg.norm(v)), EPS)
+
+    passes = []
     for ((x, y), over, under, (dx, dy)) in cross:
-        a = _ring_map(x - 0.5 * dx, y - 0.5 * dy, n, r_in, r_out)
-        b = _ring_map(x + 0.5 * dx, y + 0.5 * dy, n, r_in, r_out)
-        stretches.append((_ring_map(x, y, n, r_in, r_out), over, under, a, b))
-    bands = _bands_of(strokes, stretches, band, gaps)
+        p = _ring_map(x, y, n, r_in, r_out)
+        o = unit(_ring_map(x + 0.05 * dx, y + 0.05 * dy, n, r_in, r_out)
+                 - _ring_map(x - 0.05 * dx, y - 0.05 * dy, n, r_in, r_out))
+        u = unit(_ring_map(x + 0.05 * dx, y - 0.05 * dy, n, r_in, r_out)
+                 - _ring_map(x - 0.05 * dx, y + 0.05 * dy, n, r_in, r_out))
+        passes.append((p, over, under, o, u))
+    bands = _bands_of(verts, passes, band, gaps)
     return {"cords": cords, "crossings": crossings, "bands": bands,
             "size": (2.0 * r_out, 2.0 * r_out)}
 

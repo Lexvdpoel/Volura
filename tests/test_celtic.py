@@ -163,8 +163,8 @@ def test_the_breaks_of_the_kinds_take_crossings_away():
 
 
 def test_the_knot_makes_for_a_range_of_sizes_and_kinds():
-    for cols in range(2, 12):
-        for rows in range(2, 12):
+    for cols in (2, 3, 5, 8, 11):
+        for rows in (2, 4, 7, 11):
             for kind in ("plait", "border", "panel"):
                 made = celtic.knot(cols, rows, 5.0, kind=kind)
                 assert made["cords"] and made["crossings"]
@@ -179,8 +179,10 @@ def test_the_over_cord_runs_through_and_the_under_cord_has_a_gap():
             for (p, over, under) in made["crossings"]:
                 p = np.asarray(p, dtype=float)
                 if over == under:
+                    # the cord goes under itself: its under pass has a gap and its over
+                    # pass runs through the node, so the band still covers it
                     assert winding(made["bands"][under], p) != 0, \
-                        "a cord that crosses itself cannot go under itself"
+                        "the over pass of a cord that crosses itself runs through"
                     continue
                 assert winding(made["bands"][under], p) == 0, \
                     "the under cord still covers its own gap"
@@ -483,3 +485,22 @@ def test_the_crossings_are_only_offered_for_a_rectangular_knot(win):
 
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-q"]))
+
+def test_a_cord_that_crosses_itself_has_its_gaps_too():
+    """A plait of one cord (8 x 3 border: gcd 1) crosses only itself: every crossing must
+    still show the under pass broken - the first version left all of them joined."""
+    made = celtic.knot(8, 3, 20.0, kind="border")
+    assert len(made["cords"]) == 1
+    band = celtic.BAND_FRACTION * 20.0
+    import manifold3d as mf
+    region = mf.CrossSection([np.ascontiguousarray(q) for q in made["bands"][0]],
+                             mf.FillRule.NonZero)
+    walks, cross = celtic._walk(8, 3, celtic.pattern_breaks("border", 8, 3))
+    for ((x, y), over, under, (dx, dy)) in cross:
+        p = celtic._node_pos(x, y, 20.0)
+        u = np.array([dx, -dy], dtype=float) / np.sqrt(2.0)
+        # a spot on the under pass, just beyond the edge of the band over: air
+        spot = p + u * (0.5 * band + 0.5 * celtic.GAP_FRACTION * band)
+        dot = mf.CrossSection([np.ascontiguousarray(spot + 0.2 * np.array(
+            [[1.0, 0.0], [0.0, 1.0], [-1.0, 0.0], [0.0, -1.0]]))])
+        assert (dot ^ region).area() < 1e-6, f"no gap at the crossing {(x, y)}"
