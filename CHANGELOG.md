@@ -3,6 +3,29 @@
 What changed in each version of Volura. Downloads are on the
 [releases page](https://github.com/Lexvdpoel/Volura/releases).
 
+## 0.2.110 — 2026-12-21
+
+### New
+- **Birdhouses.** *Laser and Mill > Birdhouse…* draws a nesting box with the entrance hole for
+  the bird you choose - blue tit, great tit, house sparrow, starling, robin or your own size -
+  a sloping roof that overhangs, a side that opens as a cleaning door, drain holes, a hanging
+  tab and the pilot holes marked for the screws.
+- **Celtic knots.** *Laser and Mill > Celtic Knot…* draws interlaced knotwork - a plait, a
+  border or a panel, or a ring - with the over-and-under crossings shown by gaps, to engrave,
+  or with the background cut away so the knot stays in one piece in its frame.
+- **Picture frames.** *Laser and Mill > Picture Frame…* draws a layered frame for a photo of a
+  standard size: the front with a rectangular, rounded or oval window, a passe-partout, a
+  spacer the photo slides into from the top and a back with a keyhole and a fold-out stand.
+- **Perpetual calendars.** *Laser and Mill > Perpetual Calendar…* draws three turning discs for
+  the day, the date and the month behind a front plate with windows, with the names engraved
+  round their rims in your language.
+- **Bookends.** *Laser and Mill > Bookends…* draws a pair of bookends - a plain upright, a word
+  or the shape you selected - on a foot that slides under the books, joined by tabs through
+  slots, with an optional brace.
+- **Advent calendars.** *Laser and Mill > Advent Calendar…* draws a layered house, tree or
+  rectangle with 24 numbered doors that open on a living hinge, the numbers shuffled, a pocket
+  behind every door and a back with a keyhole.
+
 ## 0.2.109 — 2026-12-20
 
 ### New
