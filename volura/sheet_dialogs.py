@@ -3318,7 +3318,7 @@ class DrawerDividersDialog(QDialog):
         lay.addRow(sizes)
         lay.addRow(tr("Sheet thickness"), self.thickness)
         lay.addRow(tr("Fit"), self.fit)
-        lay.addRow(tr("Clearance"), self.clearance)
+        lay.addRow(tr("Room to the drawer"), self.clearance)
         lay.addRow("", self.frame)
         lay.addRow("", self.notch)
         lay.addRow("", self.names)

@@ -7342,6 +7342,7 @@ TRANSLATIONS = {
     '{n} slices, {w} x {h} mm on the sheet': '{n} plakken, {w} x {h} mm op de plaat',
     'The interlocking slices failed: {error}': 'De in elkaar stekende plakken zijn mislukt: {error}',
     # drawer dividers: an egg-crate insert for a drawer, cut on the laser
+    'Room to the drawer': 'Ruimte tot de la',
     'Drawer Dividers…': 'Vakverdeling voor een lade…',
     'Drawer Dividers': 'Vakverdeling voor een lade',
     'An egg-crate insert for a drawer or a box, cut on the laser: strips of sheet that slide into each other with cross-halving joints, the compartments you choose and a frame around them if you want one': 'Een rasterinzet voor een la of een doos, te snijden met de laser: latten die met halve verbindingen in elkaar schuiven, de vakken die je kiest en een rand eromheen als je dat wilt',
