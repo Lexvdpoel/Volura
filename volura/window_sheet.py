@@ -28,7 +28,8 @@ from . import (advent, background, bed_photo, birdhouse, bookend, boxgen, calend
                clock_face, collisions,
                dxf, edge_lit, egg_crate, errors, flatpack, fold_box, fonts, game_board, gcode, gcode_mill,
                gears, inlay,
-               jigsaw, key_rack, kumiko, layered_sign, linking, material_test, maze, name_list,
+               jigsaw, key_rack, kumiko, lantern, layered_sign, linking, material_test, maze,
+               name_list,
                nesting, ops, ornament, pen_plot, picture_frame, photo_trace, polygon_box,
                print_cut, rotary, sheet3d,
                sheet_image, sheettools, slice_stack, sliceform, speaker_bandpass,
@@ -51,7 +52,7 @@ from .sheet_dialogs import (AlignMarksDialog, AdventCalendarDialog, AutoArrangeD
                             GCODE_S_MAX_DEFAULT,
                             HoldingTabsDialog, InlayDialog, JigsawDialog, KeyRackDialog,
                             KumikoDialog,
-                            LayeredSignDialog,
+                            LayeredSignDialog, LanternDialog,
                             LivingHingeDialog, MaterialTestDialog, MazeDialog, NameListDialog,
                             OrnamentDialog, PictureFrameDialog,
                             PrintCutMarksDialog, PerpetualCalendarDialog, PolygonBoxDialog,
@@ -545,6 +546,115 @@ class SheetMixin:
         self.view.zoom_extents()
         self.hint.setText(tr("{n} panels of the box placed in the model ({w:g} × {d:g} × {h:g} mm)")
                           .format(n=len(groups), w=W, d=D, h=H))
+        return groups
+
+    # ------------------------------------------------------------ lantern
+    def lantern_dialog(self):
+        """Laser and Mill > Lantern…: the flat parts on the worksheet or the lantern in 3D."""
+        dlg = LanternDialog(self)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        self.settings.lantern_sides = int(options["sides"])
+        self.settings.lantern_w = float(options["w"])
+        self.settings.lantern_h = float(options["h"])
+        self.settings.lantern_t = float(options["t"])
+        self.settings.lantern_pattern = str(options["pattern"])
+        self.settings.lantern_size = float(options["size"])
+        self.settings.lantern_web = float(options["web"])
+        self.settings.lantern_margin = float(options["margin"])
+        self.settings.lantern_seed = int(options["seed"])
+        self.settings.lantern_word = str(options["word"])
+        self.settings.lantern_tealight = float(options["tealight_d"])
+        self.settings.lantern_top_hole = float(options["top_hole"])
+        self.settings.save()
+        if options["mode"] == LanternDialog.MODEL:
+            made = self.make_lantern_model(options)
+        else:
+            made = self.make_lantern_sheet(options)
+        self.setFocus()
+        return made
+
+    def lantern_spec_from(self, options):
+        """The keyword arguments of `lantern.lantern` from an options dict as the dialog
+        gave it, with the defaults of the core for anything missing."""
+        o = dict(options or {})
+        return {"w": float(o.get("w", 80.0)), "h": float(o.get("h", 120.0)),
+                "t": float(o.get("t", 3.0)), "pattern": str(o.get("pattern", "hex")),
+                "size": float(o.get("size", 8.0)), "web": float(o.get("web", 2.5)),
+                "margin": float(o.get("margin", 10.0)), "seed": int(o.get("seed", 1)),
+                "word": str(o.get("word", "")), "sides": int(o.get("sides", 4)),
+                "tealight_d": float(o.get("tealight_d", lantern.TEALIGHT_D)),
+                "top_hole": float(o.get("top_hole", 0.6))}
+
+    def make_lantern_sheet(self, options):
+        """"On Worksheet": the flat parts of the lantern on the cut layer, in the free
+        place to the right of the drawing.
+
+        One undo step, the same as the box: the parts go on in the same step and come
+        back together when it is undone. The slits of the hinges of the hexagonal wall
+        are cuts too and go on the cut layer as well, so the wall bends at every corner.
+        """
+        self.set_mode("2d")
+        sheet = self.doc.sheet
+        try:
+            made = lantern.lantern(**self.lantern_spec_from(options))
+        except Exception as e:                      # the generator must never crash
+            return self._box_failure(e, "the lantern", tr("The lantern failed: {error}"))
+        b = sheet.bounds()
+        dx = float(b[2]) + max(0.0, float(sheet.sheet_gap or 0.0)) if b is not None else 0.0
+        dy = float(b[1]) if b is not None else 0.0
+        shift = np.array([dx, dy], dtype=float)
+        cut = sheet.default_layer("cut") or default_layer_names("cut")[0]
+        drawing = Drawing()
+        drawing.ensure_layer(cut, "#ff0000", "cut")
+        for loop in made["cut"]:
+            drawing.add_path(np.asarray(loop, dtype=float) + shift, closed=True, layer=cut,
+                             src=1)
+        for slit in made["slits"]:
+            drawing.add_path(np.asarray(slit, dtype=float) + shift, closed=False, layer=cut,
+                             src=1)
+        self.doc.checkpoint()
+        added = sheet.merge(drawing)
+        self.doc.notify()
+        self.sheet_view.set_selection(added)
+        self.sheet_view.zoom_extents()
+        self.sheet_view._refresh_outside(announce=False)
+        self.hint.setText(tr("{n} parts of the lantern on the worksheet ({w:g} × {h:g} mm)")
+                          .format(n=made["parts"], w=float(options.get("w", 80.0)),
+                                  h=float(options.get("h", 120.0))))
+        return added
+
+    def make_lantern_model(self, options):
+        """"Preview in 3D": every panel as its own group, in its place in the lantern -
+        the way the box command places the panels of the box."""
+        self.set_mode("3d")
+        try:
+            made = lantern.lantern(**self.lantern_spec_from(options))
+            panels = made["panels"]
+            solids = boxgen.panels_to_manifolds(panels)
+        except Exception as e:                      # the generator must never crash
+            return self._box_failure(e, "the lantern", tr("The lantern failed: {error}"))
+        pts = np.vstack([np.asarray(p.placed(), dtype=float) for p in panels])
+        lo, hi = pts.min(axis=0), pts.max(axis=0)
+        bx, by, _bz = self.settings.bed_size
+        shift = (bx / 2.0 - 0.5 * (lo[0] + hi[0]), by / 2.0 - 0.5 * (lo[1] + hi[1]),
+                 -float(lo[2]))
+        self.doc.checkpoint()
+        groups = []
+        for p, man in zip(panels, solids):
+            g = ops.group_from_manifold(self.doc, man.translate(shift),
+                                        self.settings.current_color,
+                                        tr("Lantern - {name}").format(name=p.name))
+            groups.append(g)
+        self.doc.set_selection([("g", g.id, g.id) for g in groups])
+        self.doc.notify()
+        self.view.zoom_extents()
+        self.hint.setText(tr("{n} parts of the lantern placed in the model "
+                             "({w:g} × {h:g} mm)")
+                          .format(n=len(groups), w=float(options.get("w", 80.0)),
+                                  h=float(options.get("h", 120.0))))
         return groups
 
     # ------------------------------------------------------------ birdhouse

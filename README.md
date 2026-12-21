@@ -984,6 +984,10 @@ gets for free.
 - **Boxes with finger joints**, on the worksheet or as a 3D preview, open, with a fixed lid or
   with a sliding lid that runs on glued rails, or a hinged lid on a pin hinge cut from the
   same sheet
+- **Lanterns** for a tealight or an LED candle: a square finger-jointed box or a hexagonal
+  strip that bends on living hinges, with walls in a pattern of honeycomb, round holes,
+  Voronoi cells, slots, stars or a word cut as a stencil, a holder ring for the candle and
+  a hole in the top for the heat
 - **Birdhouses**: six flat panels - front with the entrance hole of a blue tit, great tit,
   house sparrow, starling or your own size, a back with a hanging tab, two sides with a sloping
   top, a floor on drip edges with drain holes and a roof with an overhang - with a cleaning door

@@ -175,7 +175,10 @@ def _word_holes(region, word, letters) -> list[np.ndarray]:
 
     The letters go through `stencil.stencil` with every island bridged (a counter smaller
     than anything gets bridges too), so the middle of an O, A or B stays attached to the
-    wall and the cut comes off the machine in one piece.
+    wall and the cut comes off the machine in one piece. The word is scaled to the room and
+    shrunk until every point of it lies inside the room: the bounding box of a room with
+    teeth along its edges reaches further out than the room, and a letter in such a corner
+    would stand closer to the edge of the wall than the margin.
     """
     if not str(word or "").strip():
         raise ValueError(tr("A word pattern needs a word: type one in the Word field."))
@@ -191,14 +194,28 @@ def _word_holes(region, word, letters) -> list[np.ndarray]:
     if min(wide, high) <= 1e-9 or min(rw, rh) < WORD_MIN:
         raise ValueError(tr("The word does not fit on the walls: make the lantern bigger or "
                             "use fewer letters."))
-    s = min(rw / wide, rh / high)
     mid = 0.5 * (rlo + rhi)
+    s = min(rw / wide, rh / high)
     out = []
-    for q in loops:
-        placed = (np.asarray(q, dtype=float) - lo) * s
-        placed = placed - 0.5 * (placed.min(axis=0) + placed.max(axis=0)) + mid
-        if abs(polygon_area(placed)) >= MIN_HOLE_AREA:
-            out.append(np.ascontiguousarray(placed))
+    for _ in range(24):
+        out = []
+        for q in loops:
+            placed = (np.asarray(q, dtype=float) - lo) * s
+            placed = placed - 0.5 * (placed.min(axis=0) + placed.max(axis=0)) + mid
+            if abs(polygon_area(placed)) >= MIN_HOLE_AREA:
+                out.append(np.ascontiguousarray(placed))
+        # the box of the room reaches past a room with teeth along its edges: a letter in
+        # such a corner would stand closer to the edge of the wall than the margin, so the
+        # word shrinks until every point of it lies inside the room itself
+        if out:
+            pts = np.concatenate(out)
+            kept = boxgen._inside_points([region], pts) | \
+                (boxgen._edge_distances([region], pts) <= 1e-6)
+            if bool(np.all(kept)):
+                break
+        s *= 0.9
+    else:
+        out = []
     if not out:
         raise ValueError(tr("The word does not fit on the walls: make the lantern bigger or "
                             "use fewer letters."))
@@ -211,8 +228,9 @@ def _word_holes(region, word, letters) -> list[np.ndarray]:
     return holes
 
 
-def _pattern_holes(region, pattern, size, web, seed, word, letters) -> list[np.ndarray]:
-    """The holes of one wall: the pattern of `pattern` inside the room `region`."""
+def _pattern_holes(region, pattern, size, web, seed, word, letters, angle=0.0) -> list[np.ndarray]:
+    """The holes of one wall: the pattern of `pattern` inside the room `region`; `angle`
+    turns the rows of the slots, so a tall narrow panel can carry them upright."""
     pattern = str(pattern or "hex").strip().lower()
     if pattern not in PATTERNS:
         raise ValueError(tr("That pattern of openings is unknown."))
@@ -220,6 +238,8 @@ def _pattern_holes(region, pattern, size, web, seed, word, letters) -> list[np.n
         return _stars_holes(region, size, web, 0.0)
     if pattern == "word":
         return _word_holes(region, word, letters)
+    if pattern == "slots":
+        return vent_pattern(region, pattern, size, web, 0.0, seed, angle=angle)
     return vent_pattern(region, pattern, size, web, 0.0, seed)
 
 
@@ -396,9 +416,12 @@ def _hexagonal(w, h, t, pattern, size, web, margin, seed, words, top_hole, teali
                                 "lantern: choose a smaller margin."))
         regions.append(np.array([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], dtype=float))
     panel_holes = []
+    # the slots run along the wall: a panel of the strip is tall and narrow, so their
+    # rows stand upright on it instead of crossing the hinge zones sideways
+    angle = 90.0 if pattern == "slots" else 0.0
     for region in regions:
         holes = _pattern_holes(region, pattern, size, web, seed,
-                               words[len(panel_holes) % len(words)], letters)
+                               words[len(panel_holes) % len(words)], letters, angle)
         if not holes:
             raise _no_holes(pattern)
         panel_holes.append(holes)
@@ -422,7 +445,10 @@ def _hexagonal(w, h, t, pattern, size, web, margin, seed, words, top_hole, teali
         out.append(holder)
     wall_area = n * flat * h
     open_area = sum(abs(polygon_area(q)) for holes in panel_holes for q in holes) / wall_area
-    parts = [(made["outline"], [], made["slits"])]
+    # the strip is one part: its outline with the pattern of every panel in its flat part
+    # and the slits of its hinges
+    strip_holes = [q for holes in panel_holes for q in holes]
+    parts = [(made["outline"], strip_holes, made["slits"])]
     parts += [(q.points, getattr(q, "holes", ()), ()) for q in out]
     cut, slits, whole = _place(parts)
     return {"panels": out, "cut": cut, "slits": slits, "size": whole,

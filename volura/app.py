@@ -39,7 +39,8 @@ from . import (__version__, advent, background, bag_clip, ball_joint, battery_ho
                gridfinity, grommet,
                hex_key_holder, hinge, hinge_place, hose_adapter, hose_clamp, i18n, joints,
                jigsaw, key_rack,
-               keyschemes, knob, kumiko, label_plate, lamp_shade, lattice, linking, lithophane,
+               keyschemes, knob, kumiko, lantern, label_plate, lamp_shade, lattice, linking,
+               lithophane,
                loft,
                material_test, maze, soap_dish, screw_jar, snap_fit,
                nesting, ops, ornament, part_favourites, pegboard, pen_cup, phone_stand, planetary,
@@ -1047,6 +1048,31 @@ class Settings:
                 setattr(self, key, default)
         self.birdhouse_drain = self._bool("birdhouse_drain", True)
         self.birdhouse_marks = self._bool("birdhouse_marks", True)
+        # Laser and Mill > Lantern: the pattern and the sizes of the last lantern
+        self.lantern_sides = int(float(self.q.value("lantern_sides", 4)))
+        if self.lantern_sides not in lantern.SIDES:
+            self.lantern_sides = 4
+        self.lantern_pattern = str(self.q.value("lantern_pattern", "hex"))
+        if self.lantern_pattern not in lantern.PATTERNS:
+            self.lantern_pattern = "hex"
+        for key, default, lo, hi in (
+                ("lantern_w", 80.0, lantern.W_MIN, lantern.W_MAX),
+                ("lantern_h", 120.0, lantern.H_MIN, lantern.H_MAX),
+                ("lantern_t", 3.0, lantern.T_MIN, lantern.T_MAX),
+                ("lantern_size", 8.0, 1.0, 50.0),
+                ("lantern_web", 2.5, 0.5, 20.0),
+                ("lantern_margin", 10.0, 0.0, 50.0),
+                ("lantern_tealight", lantern.TEALIGHT_D, 0.0, 200.0),
+                ("lantern_top_hole", 0.6, 0.3, 0.9)):
+            try:
+                setattr(self, key, max(lo, min(hi, float(self.q.value(key, default)))))
+            except (TypeError, ValueError):
+                setattr(self, key, default)
+        try:
+            self.lantern_seed = max(1, min(999999, int(float(self.q.value("lantern_seed", 1)))))
+        except (TypeError, ValueError):
+            self.lantern_seed = 1
+        self.lantern_word = str(self.q.value("lantern_word", "") or "")
         try:
             self.topo_width = float(self.q.value("topo_width", 200.0))
         except (TypeError, ValueError):
@@ -3412,6 +3438,18 @@ class Settings:
         self.q.setValue("birdhouse_slope", self.birdhouse_slope)
         self.q.setValue("birdhouse_drain", self.birdhouse_drain)
         self.q.setValue("birdhouse_marks", self.birdhouse_marks)
+        self.q.setValue("lantern_sides", self.lantern_sides)
+        self.q.setValue("lantern_w", self.lantern_w)
+        self.q.setValue("lantern_h", self.lantern_h)
+        self.q.setValue("lantern_t", self.lantern_t)
+        self.q.setValue("lantern_pattern", self.lantern_pattern)
+        self.q.setValue("lantern_size", self.lantern_size)
+        self.q.setValue("lantern_web", self.lantern_web)
+        self.q.setValue("lantern_margin", self.lantern_margin)
+        self.q.setValue("lantern_seed", self.lantern_seed)
+        self.q.setValue("lantern_word", self.lantern_word)
+        self.q.setValue("lantern_tealight", self.lantern_tealight)
+        self.q.setValue("lantern_top_hole", self.lantern_top_hole)
         self.q.setValue("spiro_kind", self.spiro_kind)
         self.q.setValue("spiro_fixed", self.spiro_fixed)
         self.q.setValue("spiro_rolling", self.spiro_rolling)
@@ -5226,6 +5264,11 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                              False,
                              tr("Box with finger joints for the laser cutter, on the worksheet "
                                 "or as a preview in 3D"))
+        self.a_lantern = A(tr("Lantern…"),
+                           lambda checked=False: self.lantern_dialog(), None, "lantern",
+                           False,
+                           tr("Lantern for a tealight or an LED candle: a box of patterned "
+                              "walls that throws light, from one sheet"))
         self.a_birdhouse = A(tr("Birdhouse…"),
                              lambda checked=False: self.birdhouse_dialog(), None, "boxjoint",
                              False,
@@ -6117,6 +6160,7 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                       self.a_game_board,
                       self.a_kumiko, self.a_celtic, self.a_maze,
                       self.a_material_test, self.a_spiro, self.a_polygon_box, self.a_birdhouse,
+                      self.a_lantern,
                       None,
                       self.a_holding_tabs, self.a_flatpack, self.a_split_tiles, self.a_stencil,
                       printcut, self.a_stamp, self.a_edge_lit, self.a_dogbone_corners,
@@ -6343,7 +6387,8 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
               self.a_sheet_to_layer)),
             ("LaserToolbar", tr("Laser and Mill"),
              (self.a_sheet_plaat, self.a_sheet_nest, None,
-              self.a_box_joint, self.a_spur_gear, self.a_fit_test, self.a_speaker,
+              self.a_box_joint, self.a_lantern, self.a_spur_gear, self.a_fit_test,
+              self.a_speaker,
               self.a_birdhouse, None,
               self.a_holding_tabs, self.a_dogbone_corners, self.a_make_inlay, None,
               self.a_sheet_to_model, self.a_job_estimate)),
@@ -6374,15 +6419,18 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
         workspace = workspaces.normal(workspace or self.workspace)
         if workspace == workspaces.LASER:
             return (self.a_sheet_plaat, self.a_sheet_nest, None,
-                    self.a_box_joint, self.a_spur_gear, self.a_fit_test, self.a_speaker,
+                    self.a_box_joint, self.a_lantern, self.a_spur_gear, self.a_fit_test,
+                    self.a_speaker,
                     self.a_birdhouse, None,
                     self.a_holding_tabs, None, self.a_job_estimate)
         if workspace == workspaces.CNC:
             return (self.a_sheet_plaat, self.a_sheet_nest, None,
-                    self.a_box_joint, self.a_spur_gear, self.a_speaker, self.a_birdhouse, None,
+                    self.a_box_joint, self.a_lantern, self.a_spur_gear, self.a_speaker,
+                    self.a_birdhouse, None,
                     self.a_holding_tabs, self.a_dogbone_corners, self.a_make_inlay)
         return (self.a_sheet_plaat, self.a_sheet_nest, None,
-                self.a_box_joint, self.a_spur_gear, self.a_speaker, self.a_birdhouse, None,
+                self.a_box_joint, self.a_lantern, self.a_spur_gear, self.a_speaker,
+                self.a_birdhouse, None,
                 self.a_sheet_to_model)
 
     def _fill_machine_toolbar(self):

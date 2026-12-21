@@ -275,7 +275,10 @@ def test_the_spur_gear_follows_the_finger_joint_box_in_the_draw_menu(win):
 
 def test_the_spur_gear_follows_the_finger_joint_box_on_the_laser_toolbar(win):
     labels = [clean(a.text()) for a in win.tb_laser.actions() if not a.isSeparator()]
-    assert labels.index("Spur Gear") == labels.index("Box with Finger Joints") + 1
+    assert labels.index("Lantern") == labels.index("Box with Finger Joints") + 1, \
+        "the lantern stands next to the box"
+    assert labels.index("Spur Gear") == labels.index("Lantern") + 1, \
+        "the spur gear still follows the box, with the lantern between them"
 
 
 # ---------------------------------------------------------------- the printed wheel

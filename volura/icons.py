@@ -255,6 +255,14 @@ SVG = {
                 f'stroke-linecap="round"/>'
                 f'<path d="M20 9 L20 6 M17 6 L17 9 M14 6 L14 9" {N} stroke="#d23b3b" '
                 f'stroke-width="1.5" stroke-linecap="round"/>',
+    # lantern: a box with holes in its walls, the top open and the light above it
+    "lantern": f'<path d="M6 10 L18 10 L18 21 L6 21 Z" fill="#f2c230" {S()}/>'
+               f'<circle cx="9.5" cy="14" r="1.4" fill="#fff" {S(w=1.1)}/>'
+               f'<circle cx="14.5" cy="14" r="1.4" fill="#fff" {S(w=1.1)}/>'
+               f'<circle cx="12" cy="18" r="1.4" fill="#fff" {S(w=1.1)}/>'
+               f'<path d="M5 7.5 L19 7.5 L18 10 L6 10 Z" fill="#cfe0f5" {S()}/>'
+               f'<path d="M12 2.5 L12 5 M8.4 3.4 L9.6 5.6 M15.6 3.4 L14.4 5.6" {N} '
+               f'stroke="#d23b3b" stroke-width="1.4" stroke-linecap="round"/>',
     # loudspeaker cabinet: a cabinet seen from the front, with the driver and the slot port
     "speaker": f'<rect x="4" y="2.5" width="16" height="19" rx="1.5" fill="#e3c9a1" {S()}/>'
                f'<circle cx="12" cy="14.5" r="5.2" fill="#cfe0f5" {S(w=1.4)}/>'

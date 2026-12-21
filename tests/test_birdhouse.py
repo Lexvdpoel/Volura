@@ -520,5 +520,7 @@ def test_birdhouse_follows_the_box_on_the_laser_toolbar(win):
     labels = [clean(a.text()) for a in win.tb_laser.actions() if not a.isSeparator()]
     assert "Birdhouse" in labels
     assert labels.index("Birdhouse") > labels.index("Box with Finger Joints")
-    assert labels.index("Spur Gear") == labels.index("Box with Finger Joints") + 1, \
-        "the spur gear still follows the box"
+    assert labels.index("Lantern") == labels.index("Box with Finger Joints") + 1, \
+        "the lantern stands next to the box"
+    assert labels.index("Spur Gear") == labels.index("Lantern") + 1, \
+        "the spur gear still follows the box, with the lantern between them"
