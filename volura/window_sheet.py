@@ -23,7 +23,8 @@ from PySide6.QtGui import (QBrush, QColor, QPainter, QPainterPath, QPageLayout, 
                            QPdfWriter, QPen, QPolygonF)
 from PySide6.QtWidgets import QDialog
 
-from . import (background, bed_photo, birdhouse, bookend, boxgen, calendar_discs, cam, cabinet,
+from . import (advent, background, bed_photo, birdhouse, bookend, boxgen, calendar_discs,
+               cam, cabinet,
                clock_face, collisions,
                dxf, edge_lit, errors, flatpack, fold_box, fonts, game_board, gcode, gcode_mill,
                gears, inlay,
@@ -42,8 +43,8 @@ from .icons import icon
 from .model import ROOT
 from .panels import swatch
 from .part_dialogs import SpurGearDialog
-from .sheet_dialogs import (AlignMarksDialog, AutoArrangeDialog, BirdhouseDialog, BookendDialog,
-                            BoxJointDialog, CabinetDialog,
+from .sheet_dialogs import (AlignMarksDialog, AdventCalendarDialog, AutoArrangeDialog,
+                            BirdhouseDialog, BookendDialog, BoxJointDialog, CabinetDialog,
                             ClockFaceDialog, DogboneCornersDialog, EdgeLitDialog,
                             FitTestDialog, FlatPackJointDialog, FoldBoxDialog, GameBoardDialog,
                             GCODE_S_MAX_DEFAULT,
@@ -2431,6 +2432,84 @@ class SheetMixin:
         self.sheet_view._refresh_outside(announce=False)
         w, h = made["size"]
         self.hint.setText(tr("{n} parts, {w} x {h} mm").format(
+            n=len(parts), w=f"{round(w, 1):g}", h=f"{round(h, 1):g}"))
+        return added
+
+    # ------------------------------------------------------------ advent calendar
+    def advent_calendar_dialog(self):
+        """Laser and Mill > Advent Calendar…: a flat layered advent calendar for the laser."""
+        dlg = AdventCalendarDialog(self)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        self.settings.advent_shape = str(options["shape"])
+        self.settings.advent_w = float(options["w"])
+        self.settings.advent_h = float(options["h"])
+        self.settings.advent_border = float(options["border"])
+        self.settings.advent_gap = float(options["gap"])
+        self.settings.advent_t = float(options["t"])
+        self.settings.advent_spacers = int(options["spacers"])
+        self.settings.advent_shuffle = bool(options["shuffle"])
+        self.settings.advent_seed = int(options["seed"])
+        self.settings.advent_family = str(options["family"])
+        self.settings.advent_bold = bool(options["bold"])
+        self.settings.save()
+        made = self.make_advent_calendar(options)
+        self.setFocus()
+        return made
+
+    def make_advent_calendar(self, options):
+        """The advent calendar on the worksheet: one undo step.
+
+        The outlines of the plates, the pockets of the spacers, the keyhole hanger and the
+        pin holes go on the cut layer with the three cut sides of every door and the slits of
+        their hinges - all of it cut from the sheet - and the numbers on the engrave layer.
+        The plates stand side by side in the free place to the right of the drawing, like the
+        plates of a layered sign.
+        """
+        self.set_mode("2d")
+        sheet = self.doc.sheet
+        try:
+            made = advent.advent(
+                shape=str(options.get("shape", "house")), w=float(options.get("w", 300.0)),
+                h=float(options.get("h", 400.0)), border=float(options.get("border", 12.0)),
+                gap=float(options.get("gap", 6.0)), t=float(options.get("t", 3.0)),
+                spacers=int(options.get("spacers", 1)), seed=int(options.get("seed", 2024)),
+                shuffle=bool(options.get("shuffle", True)),
+                letters=advent.font_letters(family=str(options.get("family") or ""),
+                                            bold=bool(options.get("bold", False))))
+            parts = advent.layout(made, gap=advent.GAP)
+        except Exception as e:                      # the generator must never crash
+            return self._box_failure(e, "the advent calendar",
+                                     tr("The advent calendar failed: {error}"))
+        cut = sheet.default_layer("cut") or default_layer_names("cut")[0]
+        engrave = sheet.default_layer("engrave") or default_layer_names("engrave")[0]
+        drawing = Drawing()
+        drawing.ensure_layer(cut, "#ff0000", "cut")
+        drawing.ensure_layer(engrave, "#0000ff", "engrave")
+        b = sheet.bounds()
+        dx = float(b[2]) + max(0.0, float(sheet.sheet_gap or 0.0)) if b is not None else 0.0
+        dy = float(b[1]) if b is not None else 0.0
+        shift = np.array([dx, dy], dtype=float)
+        for plate in parts:
+            for loop in plate["cut"]:
+                drawing.add_path(np.asarray(loop, dtype=float) + shift, closed=True, layer=cut,
+                                 filled=True, src=1)
+            for path in list(plate["open"]) + list(plate["slits"]):
+                drawing.add_path(np.asarray(path, dtype=float) + shift, closed=False, layer=cut,
+                                 src=1)
+            for loop in plate["engrave"]:
+                drawing.add_path(np.asarray(loop, dtype=float) + shift, closed=True,
+                                 layer=engrave, filled=True, src=1)
+        self.doc.checkpoint()
+        added = sheet.merge(drawing)
+        self.doc.notify()
+        self.sheet_view.set_selection(added)
+        self.sheet_view.zoom_extents()
+        self.sheet_view._refresh_outside(announce=False)
+        w, h = made["size"]
+        self.hint.setText(tr("{n} plates, {w} x {h} mm on the worksheet").format(
             n=len(parts), w=f"{round(w, 1):g}", h=f"{round(h, 1):g}"))
         return added
 

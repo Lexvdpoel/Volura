@@ -23,8 +23,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
                                QPushButton, QRadioButton, QSizePolicy, QSpinBox, QTableWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
-from . import (birdhouse, bookend, boxgen, calendar_discs, cabinet, clock_face, edge_lit, flatpack,
-               fold_box, fonts,
+from . import (advent, birdhouse, bookend, boxgen, calendar_discs, cabinet, clock_face,
+               edge_lit, flatpack, fold_box, fonts,
                game_board, inlay, jigsaw,
                kumiko, layered_sign, material_test, maze, name_list, nesting, ops,
                ornament, pen_plot, picture_frame, polygon_box, print_cut, rotary, slice_stack,
@@ -4519,6 +4519,214 @@ class PerpetualCalendarDialog(QDialog):
         self.info.setText(tr("{n} parts, {w} x {h} mm").format(
             n=len(made["parts"]), w=loc.toString(float(w), "f", 0),
             h=loc.toString(float(h), "f", 0)))
+        self.bb.button(QDialogButtonBox.Ok).setEnabled(True)
+
+
+class AdventPreview(QWidget):
+    """The front of an advent calendar as it will be cut, for the "Advent Calendar…" dialog.
+
+    The same small painter as the clock face preview: the plate fitted in the box with the
+    doors in it, the cut loops and the three cut sides of every door in red, the slits of
+    their hinges and the numbers in blue, as they stand on their layers.
+    """
+
+    MARGIN = 10
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.plate = None
+        self.setMinimumSize(240, 220)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+    def set_calendar(self, made):
+        """What to draw: the front plate of `advent.advent`, or None."""
+        self.plate = None if made is None else [
+            list(made["plates"][0][kind]) for kind in ("cut", "open", "slits", "engrave")]
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor("#ffffff"))
+        box = self.rect().adjusted(self.MARGIN, self.MARGIN, -self.MARGIN, -self.MARGIN)
+        p.setPen(QPen(QColor("#c8c8c8")))
+        p.drawRect(box)
+        plate = self.plate or [[], [], [], []]
+        loops = [q for kind in plate for q in kind]
+        if not loops or box.width() <= 0 or box.height() <= 0:
+            p.setPen(QColor("#808080"))
+            p.drawText(box, Qt.AlignCenter, tr("no cut lines"))
+            return
+        pts = np.vstack([np.asarray(q, dtype=float) for q in loops])
+        lo, hi = pts.min(axis=0), pts.max(axis=0)
+        w = max(float(hi[0] - lo[0]), 1e-6)
+        h = max(float(hi[1] - lo[1]), 1e-6)
+        scale = min(box.width() / w, box.height() / h)
+        ox = box.x() + 0.5 * (box.width() - w * scale)
+        oy = box.bottom() - 0.5 * (box.height() - h * scale)
+
+        def point(xy):
+            return QPointF(ox + (float(xy[0]) - float(lo[0])) * scale,
+                           oy - (float(xy[1]) - float(lo[1])) * scale)
+
+        for kind, colour, closed in ((0, "#d23b3b", True), (1, "#d23b3b", False),
+                                     (2, "#2f6fd6", False), (3, "#2f6fd6", True)):
+            pen = QPen(QColor(colour))
+            pen.setWidthF(1.2)
+            p.setPen(pen)
+            for q in plate[kind]:
+                q = np.asarray(q, dtype=float)
+                if len(q) < 2:
+                    continue
+                path = QPainterPath(point(q[0]))
+                for xy in q[1:]:
+                    path.lineTo(point(xy))
+                if closed:
+                    path.closeSubpath()          # a cut loop is closed: draw the last edge
+                p.drawPath(path)
+
+
+class AdventCalendarDialog(QDialog):
+    """The "Advent Calendar…" dialog: a flat layered advent calendar for the laser.
+
+    A front plate - a house front with a pitched roof, a fir tree or a plain rectangle - with
+    24 numbered doors cut on three sides and hanging on a living hinge, a spacer with a pocket
+    behind every door for a small gift and a back plate to hang it on. The dialog draws a
+    preview of the front on every change, says how many doors and plates it is or why there
+    are none, and remembers the last settings.
+    """
+
+    SHAPES = ((tr("Rectangle"), "rect"), (tr("House"), "house"), (tr("Fir tree"), "tree"))
+
+    def __init__(self, win):
+        super().__init__(win)
+        from .fonts import PREFERRED
+        s = win.settings
+        self.setWindowTitle(tr("Advent Calendar"))
+        lay = QFormLayout(self)
+
+        def millimetres(lo, hi, value, step=1.0):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(1)
+            sp.setSingleStep(step)
+            sp.setSuffix(" mm")
+            sp.setValue(float(value))
+            return sp
+
+        self.shape = QComboBox()
+        for label, key in self.SHAPES:
+            self.shape.addItem(label, key)
+        self.shape.setCurrentIndex(max(0, self.shape.findData(str(s.advent_shape))))
+        self.shape.setToolTip(tr("The shape of the front of the calendar"))
+        self.width = millimetres(advent.W_MIN, advent.W_MAX, s.advent_w, 10.0)
+        self.width.setToolTip(tr("The width of the plate"))
+        self.height = millimetres(advent.H_MIN, advent.H_MAX, s.advent_h, 10.0)
+        self.height.setToolTip(tr("The height of the plate"))
+        self.border = millimetres(advent.BORDER_MIN, advent.BORDER_MAX, s.advent_border)
+        self.border.setToolTip(tr("The border between the outline of the plate and its doors"))
+        self.gap = millimetres(advent.GAP_MIN, advent.GAP_MAX, s.advent_gap)
+        self.gap.setToolTip(tr("The air between two doors"))
+        self.thickness = millimetres(advent.T_MIN, advent.T_MAX, s.advent_t, 0.5)
+        self.thickness.setToolTip(tr("The sheet every plate is cut from"))
+        self.spacers = QSpinBox()
+        self.spacers.setRange(advent.SPACERS_MIN, advent.SPACERS_MAX)
+        self.spacers.setValue(int(s.advent_spacers))
+        self.spacers.setToolTip(tr("How many spacer plates there are, for a deeper pocket"))
+        self.shuffle = QCheckBox(tr("Shuffle the numbers"))
+        self.shuffle.setToolTip(tr("The days are not in reading order, so every morning is a "
+                                   "surprise"))
+        self.shuffle.setChecked(bool(s.advent_shuffle))
+        self.seed = QSpinBox()
+        self.seed.setRange(1, 999999)
+        self.seed.setValue(int(s.advent_seed))
+        self.seed.setToolTip(tr("The same seed gives the same order of the days"))
+        self.new_order = QPushButton(tr("New order"))
+        self.new_order.setToolTip(tr("Another order of the days"))
+        self.new_order.clicked.connect(self._new_order)
+        self.family = QComboBox()
+        self.family.addItems(PREFERRED)
+        if str(s.advent_family) in PREFERRED:
+            self.family.setCurrentText(str(s.advent_family))
+        self.family.setToolTip(tr("The font of the numbers"))
+        self.bold = QCheckBox(tr("Bold"))
+        self.bold.setToolTip(tr("The numbers in a bold font"))
+        self.bold.setChecked(bool(s.advent_bold))
+        self.preview = AdventPreview()
+        # no colour up front: a line that starts in the invalid colour kept it on screen after
+        # refresh cleared its style sheet - refresh sets the colour when it needs it
+        self.info = QLabel()
+        seed_row = QHBoxLayout()
+        seed_row.addWidget(self.seed)
+        seed_row.addWidget(self.new_order)
+        seed_row.addStretch(1)
+
+        for widget in (self.width, self.height, self.border, self.gap, self.thickness):
+            widget.valueChanged.connect(self.refresh)
+        self.spacers.valueChanged.connect(self.refresh)
+        self.shape.currentIndexChanged.connect(self.refresh)
+        self.seed.valueChanged.connect(self.refresh)
+        for check in (self.shuffle, self.bold):
+            check.toggled.connect(self.refresh)
+        self.family.currentTextChanged.connect(self.refresh)
+
+        lay.addRow(tr("Shape"), self.shape)
+        lay.addRow(tr("Width"), self.width)
+        lay.addRow(tr("Height"), self.height)
+        lay.addRow(tr("Border"), self.border)
+        lay.addRow(tr("Gap between the doors"), self.gap)
+        lay.addRow(tr("Sheet thickness"), self.thickness)
+        lay.addRow(tr("Spacers"), self.spacers)
+        lay.addRow("", self.shuffle)
+        lay.addRow(tr("Seed"), seed_row)
+        lay.addRow(tr("Font"), self.family)
+        lay.addRow("", self.bold)
+        lay.addRow(tr("Preview"), self.preview)
+        lay.addRow(self.info)
+        self.bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        self.bb.accepted.connect(self.accept)
+        self.bb.rejected.connect(self.reject)
+        lay.addRow(self.bb)
+        self.refresh()
+
+    def _new_order(self):
+        """Another order of the days: a new seed, and the preview with it."""
+        self.seed.setValue(random.randint(self.seed.minimum(), self.seed.maximum()))
+
+    def options(self) -> dict:
+        return {"shape": str(self.shape.currentData()), "w": round(self.width.value(), 3),
+                "h": round(self.height.value(), 3), "border": round(self.border.value(), 3),
+                "gap": round(self.gap.value(), 3), "t": round(self.thickness.value(), 3),
+                "spacers": int(self.spacers.value()), "shuffle": bool(self.shuffle.isChecked()),
+                "seed": int(self.seed.value()), "family": self.family.currentText(),
+                "bold": bool(self.bold.isChecked())}
+
+    def letters(self):
+        """The `letters` callable of the font and the weight chosen here."""
+        return advent.font_letters(family=self.family.currentText(),
+                                   bold=self.bold.isChecked())
+
+    def refresh(self, *_):
+        """The preview and the line under the fields: how many doors and plates, or why there
+        are none."""
+        o = self.options()
+        try:
+            made = advent.advent(shape=o["shape"], w=o["w"], h=o["h"], border=o["border"],
+                                 gap=o["gap"], t=o["t"], spacers=o["spacers"], seed=o["seed"],
+                                 shuffle=o["shuffle"], letters=self.letters())
+        except ValueError as e:                 # the doors do not fit: say so
+            self.preview.set_calendar(None)
+            self.info.setStyleSheet(f"color: {theme.color('invalid')};")
+            self.info.setText(str(e))
+            self.bb.button(QDialogButtonBox.Ok).setEnabled(False)
+            return
+        self.preview.set_calendar(made)
+        self.info.setStyleSheet("")
+        loc = QLocale()                         # 300,0 in Dutch, like the spin boxes
+        w, h = made["size"]
+        self.info.setText(tr("24 doors of {w} x {h} mm, {n} plates").format(
+            w=loc.toString(float(w), "f", 0), h=loc.toString(float(h), "f", 0),
+            n=len(made["plates"])))
         self.bb.button(QDialogButtonBox.Ok).setEnabled(True)
 
 

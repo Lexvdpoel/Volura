@@ -1202,6 +1202,12 @@ gets for free.
   date and the month, three discs that carry their names engraved round their rim and turn
   on pins behind it, a spacer that holds the discs and a back plate with a keyhole hanger -
   cut and engraved side by side on the worksheet, with a preview of the assembled calendar
+- **Advent calendar**: Laser and Mill > *Advent Calendar…* draws a flat layered advent
+  calendar for the laser - a front plate, a rectangle, a house front or a fir tree, with 24
+  numbered doors cut on three sides and hanging on a living hinge, a spacer with a pocket
+  behind every door for a small gift and a back plate with a keyhole hanger - the days
+  shuffled or in reading order, cut and engraved side by side on the worksheet, with a
+  preview of the front
 - **Game board**: Laser and Mill > *Game Board…* draws a chess, draughts (10 x 10) or
   backgammon board for the laser: the outline to cut, the dark squares and the points as
   fills to engrave, a border with the coordinates of a chess board, and the pieces - discs

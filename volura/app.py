@@ -25,8 +25,8 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QColorDialog, QComboBox,
                                QTextBrowser, QWidget,
                                QToolBar, QToolButton, QVBoxLayout)
 
-from . import (__version__, background, bag_clip, ball_joint, battery_holder, bed_photo,
-               bearing_block, birdhouse,
+from . import (__version__, advent, background, bag_clip, ball_joint, battery_holder,
+               bed_photo, bearing_block, birdhouse,
                bin_rack, bit_holder, bookend, boxgen, bracket, braille, calendar_discs,
                cable_chain, cable_clip, cable_comb, cable_gland, cable_winder, calibrations, cam,
                card_holder, cabinet,
@@ -1097,6 +1097,47 @@ class Settings:
         self.pcal_ridges = self._bool("pcal_ridges", True)
         self.pcal_family = str(self.q.value("pcal_family", ""))
         self.pcal_bold = self._bool("pcal_bold", False)
+        self.advent_shape = str(self.q.value("advent_shape", "house"))
+        self.advent_shape = self.advent_shape if self.advent_shape in advent.SHAPES else "house"
+        try:
+            self.advent_w = float(self.q.value("advent_w", 300.0))
+        except (TypeError, ValueError):
+            self.advent_w = 300.0
+        self.advent_w = max(advent.W_MIN, min(advent.W_MAX, self.advent_w))
+        try:
+            self.advent_h = float(self.q.value("advent_h", 400.0))
+        except (TypeError, ValueError):
+            self.advent_h = 400.0
+        self.advent_h = max(advent.H_MIN, min(advent.H_MAX, self.advent_h))
+        try:
+            self.advent_border = float(self.q.value("advent_border", 12.0))
+        except (TypeError, ValueError):
+            self.advent_border = 12.0
+        self.advent_border = max(advent.BORDER_MIN, min(advent.BORDER_MAX, self.advent_border))
+        try:
+            self.advent_gap = float(self.q.value("advent_gap", 6.0))
+        except (TypeError, ValueError):
+            self.advent_gap = 6.0
+        self.advent_gap = max(advent.GAP_MIN, min(advent.GAP_MAX, self.advent_gap))
+        try:
+            self.advent_t = float(self.q.value("advent_t", 3.0))
+        except (TypeError, ValueError):
+            self.advent_t = 3.0
+        self.advent_t = max(advent.T_MIN, min(advent.T_MAX, self.advent_t))
+        try:
+            self.advent_spacers = int(float(self.q.value("advent_spacers", 1)))
+        except (TypeError, ValueError):
+            self.advent_spacers = 1
+        self.advent_spacers = max(advent.SPACERS_MIN,
+                                  min(advent.SPACERS_MAX, self.advent_spacers))
+        self.advent_shuffle = self._bool("advent_shuffle", True)
+        try:
+            self.advent_seed = int(float(self.q.value("advent_seed", advent.SEED)))
+        except (TypeError, ValueError):
+            self.advent_seed = advent.SEED
+        self.advent_seed = max(1, min(999999, self.advent_seed))
+        self.advent_family = str(self.q.value("advent_family", ""))
+        self.advent_bold = self._bool("advent_bold", False)
         self.board_kind = str(self.q.value("board_kind", "chess"))
         self.board_kind = (self.board_kind if self.board_kind in ("chess", "draughts",
                                                                   "backgammon") else "chess")
@@ -3392,6 +3433,17 @@ class Settings:
         self.q.setValue("pcal_ridges", self.pcal_ridges)
         self.q.setValue("pcal_family", self.pcal_family)
         self.q.setValue("pcal_bold", self.pcal_bold)
+        self.q.setValue("advent_shape", self.advent_shape)
+        self.q.setValue("advent_w", self.advent_w)
+        self.q.setValue("advent_h", self.advent_h)
+        self.q.setValue("advent_border", self.advent_border)
+        self.q.setValue("advent_gap", self.advent_gap)
+        self.q.setValue("advent_t", self.advent_t)
+        self.q.setValue("advent_spacers", self.advent_spacers)
+        self.q.setValue("advent_shuffle", self.advent_shuffle)
+        self.q.setValue("advent_seed", self.advent_seed)
+        self.q.setValue("advent_family", self.advent_family)
+        self.q.setValue("advent_bold", self.advent_bold)
         self.q.setValue("board_kind", self.board_kind)
         self.q.setValue("board_square", self.board_square)
         self.q.setValue("board_width", self.board_width)
@@ -5143,6 +5195,14 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                                          "plate with three windows for the day, the date and the "
                                          "month, three discs that turn on pins behind it, a "
                                          "spacer that holds them and a back plate to hang it on"))
+        # ---- advent calendar
+        self.a_advent_calendar = A(tr("Advent Calendar…"),
+                                   lambda checked=False: self.advent_calendar_dialog(),
+                                   None, "clock_face", False,
+                                   tr("A flat layered advent calendar for the laser: a front "
+                                      "plate with 24 numbered doors on a living hinge, a spacer "
+                                      "with a pocket behind every door and a back plate to hang "
+                                      "it on"))
         # ---- kumiko pattern
         self.a_kumiko = A(tr("Kumiko Pattern…"),
                           lambda checked=False: self.kumiko_dialog(), None,
@@ -5880,7 +5940,8 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                       self.a_sliceform, self.a_name_list, self.a_layered_sign, self.a_bookends,
                       self.a_picture_frame,
                       self.a_ornament,
-                      self.a_clock_face, self.a_perpetual_calendar, self.a_game_board,
+                      self.a_clock_face, self.a_perpetual_calendar, self.a_advent_calendar,
+                      self.a_game_board,
                       self.a_kumiko, self.a_maze,
                       self.a_material_test, self.a_spiro, self.a_polygon_box, self.a_birdhouse,
                       None,

@@ -306,9 +306,10 @@ def test_a_backgammon_board_too_small_for_its_bar_is_refused():
 
 # ------------------------------------------------------------------ in the window
 
-def test_the_game_board_follows_the_perpetual_calendar_in_the_laser_menu(win):
+def test_the_game_board_follows_the_advent_calendar_in_the_laser_menu(win):
     labels = menu_labels(win, "Laser and Mill")
-    assert labels.index("Game Board") == labels.index("Perpetual Calendar") + 1
+    assert labels.index("Advent Calendar") == labels.index("Perpetual Calendar") + 1
+    assert labels.index("Game Board") == labels.index("Advent Calendar") + 1
 
 
 def test_the_command_puts_the_board_and_the_pieces_on_the_layers_in_one_undo_step(win):
