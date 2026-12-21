@@ -23,11 +23,12 @@ The two gables stand on the tray inside the rim at the short ends, as wide as th
 depth (`d - 2t`), with a triangle on top of a rectangle: the ridge is `h` above the tray
 and the eaves `rise` lower, `rise = (d - 2t) / 2 · tan(roof_pitch)`. The roof is two plates
 resting on the gables' slopes, overhanging the gables by `roof_overhang` at the ends and at
-the eaves. The two plates meet at the ridge with their top edges butting against each
-other: two flat plates on the same slope cannot overlap at the ridge without cutting into
-each other, so the front plate is the one that is screwed down to the gables (pilot holes
-on it) and the back plate is loose — no pilot marks on it, held by the front plate at the
-ridge. Lift the loose plate to fill the hopper from the top. Two 6 mm holes in the ridge
+the eaves. At the ridge the front plate runs on past the ridge by `t / sin(2 · pitch)`
+and the back plate stops `t / tan(2 · pitch)` short of it, so the end of the back plate
+tucks under the front one and the ridge is closed - two plates that both stop at the ridge
+leave a V-shaped slot along it that lets the rain in. The front plate is screwed down to
+the gables (pilot holes on it) and the back plate is loose — no pilot marks on it, held at
+the ridge under the front plate. Lift the loose plate to fill the hopper from the top. Two 6 mm holes in the ridge
 line, 30 mm in from the gable ends, take the hanging cord.
 
 The hopper walls stand between the gables, parallel to the long sides, set in by `d / 4`
@@ -70,6 +71,8 @@ DRAIN_D = 6.0
 DRAIN_IN = 15.0
 #: the gap left at each corner of the rim, open to the outside, so water can run off (mm)
 CORNER_GAP = 5.0
+#: mm, the play where the back roof plate tucks under the front one at the ridge
+RIDGE_PLAY = 0.2
 #: the holes in the ridge for the hanging cord: this diameter, this far in from the gable
 #: ends and this far from the ridge edge, along the slope (mm)
 CORD_D = 6.0
@@ -173,6 +176,10 @@ def bird_feeder(w=DEFAULT_W, d=DEFAULT_D, h=DEFAULT_H, t=DEFAULT_T,
     # plate is its mirror image. Both top edges meet at the ridge plane y = d / 2.
     y_front_eave = t - roof_overhang * co
     slope_len = (y_ridge - y_front_eave) / co
+    # the ridge closed: the front plate runs past the ridge, the back one tucks under it
+    two = 2.0 * math.radians(float(roof_pitch))
+    past = t / math.sin(two) + RIDGE_PLAY        # the front plate, past the ridge
+    short = t / math.tan(two) + RIDGE_PLAY       # the back plate, short of the ridge
 
     X, Y, Z = (np.array([1.0, 0.0, 0.0]), np.array([0.0, 1.0, 0.0]),
                np.array([0.0, 0.0, 1.0]))
@@ -201,14 +208,15 @@ def bird_feeder(w=DEFAULT_W, d=DEFAULT_D, h=DEFAULT_H, t=DEFAULT_T,
     gable_right = panel(tr("Gable"), gable_pts, _matrix(Y, Z, X, (w - 2.0 * t, t, t)))
     # ---- the roof: two plates on the gables' slopes. The front one is screwed down to the
     # gables and carries the cord holes in its ridge edge; the back one is loose.
-    front_roof = panel(tr("Roof"), _rect(x1 - x0, slope_len),
+    front_roof = panel(tr("Roof"), _rect(x1 - x0, slope_len + past),
                        _matrix(X, (0.0, co, si), (0.0, -si, co),
                                (x0, y_front_eave, eave_z - roof_overhang * si)),
                        [_circle((CORD_IN + roof_overhang, slope_len - CORD_V), 0.5 * CORD_D),
                         _circle((w - 2.0 * t - CORD_IN + roof_overhang, slope_len - CORD_V),
                                 0.5 * CORD_D)])
-    back_roof = panel(tr("Roof"), _rect(x1 - x0, slope_len),
-                      _matrix(X, (0.0, co, -si), (0.0, si, co), (x0, y_ridge, ridge_z)))
+    back_roof = panel(tr("Roof"), _rect(x1 - x0, slope_len - short),
+                      _matrix(X, (0.0, co, -si), (0.0, si, co),
+                              (x0, y_ridge + short * co, ridge_z - short * si)))
     panels = [tray, rim_front, rim_back, rim_left, rim_right, gable_left, gable_right,
               front_roof, back_roof]
     # ---- the hopper: two walls between the gables, set in by d / 4 from the long sides

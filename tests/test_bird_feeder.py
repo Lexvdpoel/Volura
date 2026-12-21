@@ -168,9 +168,17 @@ def test_the_two_roof_plates_meet_at_the_ridge(pitch):
     front, back = made["panels"][7], made["panels"][8]
     fp = np.asarray(front.placed(np.asarray(front.points, dtype=float)), dtype=float)
     bp = np.asarray(back.placed(np.asarray(back.points, dtype=float)), dtype=float)
-    # the front plate rises to the ridge, the back plate falls from it: both meet at y = d / 2
-    assert float(fp[:, 1].max()) == pytest.approx(0.5 * D)
-    assert float(bp[:, 1].min()) == pytest.approx(0.5 * D)
+    # the front plate runs past the ridge by t / sin(2 pitch) along its slope, the back
+    # plate starts t / tan(2 pitch) beyond it, so its end tucks under the front plate
+    import math
+    two = 2.0 * math.radians(pitch)
+    co = math.cos(math.radians(pitch))
+    past = T / math.sin(two) + bird_feeder.RIDGE_PLAY
+    short = T / math.tan(two) + bird_feeder.RIDGE_PLAY
+    assert float(fp[:, 1].max()) > 0.5 * D, "the front plate stops at the ridge"
+    assert float(bp[:, 1].min()) == pytest.approx(0.5 * D + short * co, abs=1e-6)
+    # the front plate's bottom face passes the ridge by `past` along the slope
+    assert past > short
 
 
 def test_the_roof_overhangs_the_gables_at_the_ends():
@@ -440,3 +448,24 @@ def test_bird_feeder_sits_after_the_birdhouse_in_the_laser_and_mill_menu(win):
     labels = menu_labels(win, "Laser and Mill")
     assert "Bird Feeder" in labels
     assert labels.index("Bird Feeder") == labels.index("Birdhouse") + 1
+
+def test_the_ridge_is_closed():
+    """Two roof plates that both stop at the ridge leave a V-shaped slot along it: the
+    front plate now runs past the ridge and the back plate tucks under it."""
+    import manifold3d as mf
+    from volura import boxgen
+    made = bird_feeder.bird_feeder()
+    mans = boxgen.panels_to_manifolds(made["panels"])
+    names = [pan.name for pan in made["panels"]]
+    roofs = [m for m, n in zip(mans, names) if n == names[7]]
+    assert len(roofs) == 2
+    t = 9.0
+    w, d = 200.0, 150.0
+    ridge_z = t + 180.0
+    # a thin probe just above the ridge line, between the gables: the roof must cover it
+    probe = mf.Manifold.cube([20.0, 2.0, 0.5 * t]).translate([0.5 * w - 10.0, 0.5 * d - 1.0,
+                                                               ridge_z + 0.25 * t])
+    covered = sum((probe ^ r).volume() for r in roofs)
+    assert covered > 0.95 * probe.volume(), "the ridge is open"
+    # and the two plates do not cut into each other
+    assert (roofs[0] ^ roofs[1]).volume() < 1.0
