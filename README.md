@@ -1001,6 +1001,9 @@ gets for free.
   box as the landing board, two sides, a front in two plates with a ventilation slot between
   them and a roof that slopes to the front - with grooves engraved across the inside of the
   back for the bats to grip, two keyholes to hang it and pilot marks for the screws
+- **Insect hotels**: a house-shaped frame with a bar grille in front, shelves and dividers
+  slotted into each other at right angles and stacks of bee blocks with holes of 4, 6 and
+  8 mm drilled through - with pilot marks for the screws
 - **Polygon boxes** for the laser: five to twelve sides, an N-gon bottom and lid and the walls
   as one strip that bends at every corner on a living hinge, with a tab into every slot of the
   bottom plate and a lid with a centring lip

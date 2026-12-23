@@ -37,7 +37,8 @@ from . import (__version__, advent, background, bag_clip, ball_joint, battery_ho
                fileio, french_cleat, flatpack, fold_box, game_board, gcode, gcode_mill,
                gcode_thumbnail, gears,
                gridfinity, grommet,
-               hex_key_holder, hinge, hinge_place, hose_adapter, hose_clamp, i18n, joints,
+               hex_key_holder, hinge, hinge_place, hose_adapter, hose_clamp, i18n,
+               insect_hotel, joints,
                jigsaw, key_rack,
                keyschemes, knob, kumiko, lantern, label_plate, lamp_shade, lattice, linking,
                lithophane,
@@ -1133,6 +1134,36 @@ class Settings:
         self.feeder_hopper = self._bool("feeder_hopper", True)
         self.feeder_marks = self._bool("feeder_marks", True)
         self.birdhouse_marks = self._bool("birdhouse_marks", True)
+        # Laser and Mill > Insect Hotel: the sizes of the last bug house
+        for key, default, lo, hi in (
+                ("insecthotel_w", insect_hotel.DEFAULT_W, insect_hotel.WIDTH_MIN,
+                 insect_hotel.WIDTH_MAX),
+                ("insecthotel_h", insect_hotel.DEFAULT_H, insect_hotel.HEIGHT_MIN,
+                 insect_hotel.HEIGHT_MAX),
+                ("insecthotel_d", insect_hotel.DEFAULT_D, insect_hotel.DEPTH_MIN,
+                 insect_hotel.DEPTH_MAX),
+                ("insecthotel_t", insect_hotel.DEFAULT_T, insect_hotel.THICKNESS_MIN,
+                 insect_hotel.THICKNESS_MAX),
+                ("insecthotel_pitch", insect_hotel.DEFAULT_PITCH, insect_hotel.PITCH_MIN,
+                 insect_hotel.PITCH_MAX),
+                ("insecthotel_overhang", insect_hotel.DEFAULT_OVERHANG,
+                 insect_hotel.OVERHANG_MIN, insect_hotel.OVERHANG_MAX),
+                ("insecthotel_rows", insect_hotel.DEFAULT_ROWS, insect_hotel.ROWS_MIN,
+                 insect_hotel.ROWS_MAX),
+                ("insecthotel_cols", insect_hotel.DEFAULT_COLS, insect_hotel.COLS_MIN,
+                 insect_hotel.COLS_MAX),
+                ("insecthotel_bar_gap", insect_hotel.DEFAULT_BAR_GAP,
+                 insect_hotel.BAR_GAP_MIN, insect_hotel.BAR_GAP_MAX),
+                ("insecthotel_bee_cells", insect_hotel.DEFAULT_BEE_CELLS, 0,
+                 insect_hotel.ROWS_MAX * insect_hotel.COLS_MAX)):
+            try:
+                if key.endswith(("_rows", "_cols", "_bee_cells")):
+                    setattr(self, key, max(lo, min(hi, int(float(self.q.value(key, default))))))
+                else:
+                    setattr(self, key, max(lo, min(hi, float(self.q.value(key, default)))))
+            except (TypeError, ValueError):
+                setattr(self, key, default)
+        self.insecthotel_marks = self._bool("insecthotel_marks", True)
         # Laser and Mill > Bat Box: the sizes of the last bat box
         for key, default, lo, hi in (
                 ("batbox_w", bat_box.DEFAULT_W, bat_box.WIDTH_MIN, bat_box.WIDTH_MAX),
@@ -3799,6 +3830,17 @@ class Settings:
         self.q.setValue("birdhouse_slope", self.birdhouse_slope)
         self.q.setValue("birdhouse_drain", self.birdhouse_drain)
         self.q.setValue("birdhouse_marks", self.birdhouse_marks)
+        self.q.setValue("insecthotel_w", self.insecthotel_w)
+        self.q.setValue("insecthotel_h", self.insecthotel_h)
+        self.q.setValue("insecthotel_d", self.insecthotel_d)
+        self.q.setValue("insecthotel_t", self.insecthotel_t)
+        self.q.setValue("insecthotel_pitch", self.insecthotel_pitch)
+        self.q.setValue("insecthotel_overhang", self.insecthotel_overhang)
+        self.q.setValue("insecthotel_rows", self.insecthotel_rows)
+        self.q.setValue("insecthotel_cols", self.insecthotel_cols)
+        self.q.setValue("insecthotel_bar_gap", self.insecthotel_bar_gap)
+        self.q.setValue("insecthotel_bee_cells", self.insecthotel_bee_cells)
+        self.q.setValue("insecthotel_marks", self.insecthotel_marks)
         self.q.setValue("batbox_w", self.batbox_w)
         self.q.setValue("batbox_h", self.batbox_h)
         self.q.setValue("batbox_gap", self.batbox_gap)
@@ -5800,6 +5842,12 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                                  "out of it on tabs through slots, each with a guard strip and "
                                  "an end wall, a funnel to drop the marbles in and a catch cup "
                                  "under the last ramp, cut flat from one sheet"))
+        self.a_insect_hotel = A(tr("Insect Hotel…"),
+                                lambda checked=False: self.insect_hotel_dialog(), None,
+                                "boxjoint", False,
+                                tr("Insect hotel for the garden: a house-shaped frame with "
+                                   "compartments, a bar grille and drilled-hole bee blocks, on "
+                                   "the worksheet or in the model"))
         # ---- jigsaw puzzle
         self.a_jigsaw = A(tr("Jigsaw Puzzle…"),
                           lambda checked=False: self.jigsaw_dialog(), None, "jigsaw", False,
@@ -6674,7 +6722,7 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                       self.a_game_board,
                       self.a_kumiko, self.a_celtic, self.a_maze,
                       self.a_material_test, self.a_spiro, self.a_polygon_box, self.a_birdhouse,
-                      self.a_bird_feeder, self.a_bat_box,
+                      self.a_bird_feeder, self.a_insect_hotel, self.a_bat_box,
                       self.a_lantern,
                       self.a_napkin,
                       None,

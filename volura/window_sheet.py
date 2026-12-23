@@ -28,7 +28,7 @@ from . import (advent, background, bat_box, bed_photo, birdhouse, bird_feeder, b
                cam, cabinet, celtic,
                clock_face, collisions,
                dxf, edge_lit, egg_crate, errors, flatpack, fold_box, fonts, game_board, gcode, gcode_mill,
-               gears, inlay,
+               gears, inlay, insect_hotel,
                jigsaw, key_rack, kumiko, lantern, layered_sign, linking, material_test,
                marble_run, maze,
                mobile, name_list,
@@ -56,7 +56,8 @@ from .sheet_dialogs import (AlignMarksDialog, AdventCalendarDialog, AutoArrangeD
                             DrawerDividersDialog, EdgeLitDialog,
                             FitTestDialog, FlatPackJointDialog, FoldBoxDialog, GameBoardDialog,
                             GCODE_S_MAX_DEFAULT,
-                            HoldingTabsDialog, InlayDialog, JigsawDialog, KeyRackDialog,
+                            HoldingTabsDialog, InlayDialog, InsectHotelDialog, JigsawDialog,
+                            KeyRackDialog,
                             KumikoDialog,
                             LayeredSignDialog, LanternDialog,
                             LivingHingeDialog, MarbleRunDialog, MaterialTestDialog, MazeDialog,
@@ -1075,6 +1076,123 @@ class SheetMixin:
                              "({w:g} × {d:g} × {h:g} mm)")
                           .format(n=len(groups), w=float(made["size"][0]),
                                   d=float(made["size"][1]), h=float(made["size"][2])))
+        return groups
+
+    # ------------------------------------------------------------ insect hotel
+    def insect_hotel_dialog(self):
+        """Laser and Mill > Insect Hotel…: the flat parts of a bug house on the worksheet
+        or the assembled hotel in the model."""
+        dlg = InsectHotelDialog(self)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        self.settings.insecthotel_w = float(options["w"])
+        self.settings.insecthotel_h = float(options["h"])
+        self.settings.insecthotel_d = float(options["d"])
+        self.settings.insecthotel_t = float(options["t"])
+        self.settings.insecthotel_pitch = float(options["pitch"])
+        self.settings.insecthotel_overhang = float(options["overhang"])
+        self.settings.insecthotel_rows = int(options["rows"])
+        self.settings.insecthotel_cols = int(options["cols"])
+        self.settings.insecthotel_bar_gap = float(options["bar_gap"])
+        self.settings.insecthotel_bee_cells = int(options["bee_cells"])
+        self.settings.insecthotel_marks = bool(options["marks"])
+        self.settings.save()
+        if options["mode"] == InsectHotelDialog.MODEL:
+            made = self.make_insect_hotel_model(options)
+        else:
+            made = self.make_insect_hotel_sheet(options)
+        self.setFocus()
+        return made
+
+    def insect_hotel_spec_from(self, options):
+        """The keyword arguments of `insect_hotel.insect_hotel` from an options dict as the
+        dialog gave it: the fit keeps its default, the dialog has no field for it."""
+        o = dict(options or {})
+        return {"w": float(o.get("w", insect_hotel.DEFAULT_W)),
+                "h": float(o.get("h", insect_hotel.DEFAULT_H)),
+                "d": float(o.get("d", insect_hotel.DEFAULT_D)),
+                "t": float(o.get("t", insect_hotel.DEFAULT_T)),
+                "roof_pitch": float(o.get("pitch", insect_hotel.DEFAULT_PITCH)),
+                "overhang": float(o.get("overhang", insect_hotel.DEFAULT_OVERHANG)),
+                "rows": int(o.get("rows", insect_hotel.DEFAULT_ROWS)),
+                "cols": int(o.get("cols", insect_hotel.DEFAULT_COLS)),
+                "bar_gap": float(o.get("bar_gap", insect_hotel.DEFAULT_BAR_GAP)),
+                "bee_cells": int(o.get("bee_cells", insect_hotel.DEFAULT_BEE_CELLS))}
+
+    def make_insect_hotel_sheet(self, options):
+        """"On Worksheet": the flat parts on the cut layer and the pilot marks on the
+        engrave layer, in the free place to the right of the drawing.
+
+        One undo step, the same as the box: the parts go on in the same step and come
+        back together when it is undone. Without the marks the engrave layer gets
+        nothing.
+        """
+        self.set_mode("2d")
+        sheet = self.doc.sheet
+        try:
+            made = insect_hotel.insect_hotel(**self.insect_hotel_spec_from(options))
+        except Exception as e:                      # the generator must never crash
+            return self._box_failure(e, "the insect hotel",
+                                     tr("The insect hotel failed: {error}"))
+        b = sheet.bounds()
+        dx = float(b[2]) + max(0.0, float(sheet.sheet_gap or 0.0)) if b is not None else 0.0
+        dy = float(b[1]) if b is not None else 0.0
+        off = np.array([dx, dy])
+        cut = sheet.default_layer("cut") or default_layer_names("cut")[0]
+        engrave = sheet.default_layer("engrave") or default_layer_names("engrave")[0]
+        marks = bool(options.get("marks", True))
+        drawing = Drawing()
+        drawing.ensure_layer(cut, "#ff0000", "cut")
+        if marks:
+            drawing.ensure_layer(engrave, "#0000ff", "engrave")
+        for part in made["cut"]:
+            drawing.add_path(np.asarray(part["loop"], dtype=float) + off, closed=True,
+                             layer=cut, filled=True, src=int(part["panel"]) + 1)
+        if marks:
+            for part in made["marks"]:
+                drawing.add_path(np.asarray(part["loop"], dtype=float) + off, closed=True,
+                                 layer=engrave, filled=True, src=int(part["panel"]) + 1)
+        self.doc.checkpoint()
+        added = sheet.merge(drawing)
+        self.doc.notify()
+        self.sheet_view.set_selection(added)
+        self.sheet_view.zoom_extents()
+        self.sheet_view._refresh_outside(announce=False)
+        W, D, H = made["size"]
+        self.hint.setText(tr("{n} parts of the insect hotel on the worksheet "
+                             "({w:g} × {d:g} × {h:g} mm)")
+                          .format(n=len(made["panels"]), w=W, d=D, h=H))
+        return added
+
+    def make_insect_hotel_model(self, options):
+        """"In the model": the assembled hotel, every panel as its own group, the way
+        `make_box_model` places the panels of the box."""
+        self.set_mode("3d")
+        try:
+            made = insect_hotel.insect_hotel(**self.insect_hotel_spec_from(options))
+            panels = made["panels"]
+            solids = boxgen.panels_to_manifolds(panels)
+        except Exception as e:                      # the generator must never crash
+            return self._box_failure(e, "the insect hotel",
+                                     tr("The insect hotel failed: {error}"))
+        W, D, H = made["size"]
+        bx, by, _bz = self.settings.bed_size
+        shift = (bx / 2.0 - W / 2.0, by / 2.0 - D / 2.0, 0.0)
+        self.doc.checkpoint()
+        groups = []
+        for p, man in zip(panels, solids):
+            g = ops.group_from_manifold(self.doc, man.translate(shift),
+                                        self.settings.current_color,
+                                        tr("Insect Hotel - {name}").format(name=p.name))
+            groups.append(g)
+        self.doc.set_selection([("g", g.id, g.id) for g in groups])
+        self.doc.notify()
+        self.view.zoom_extents()
+        self.hint.setText(tr("{n} panels of the insect hotel placed in the model "
+                             "({w:g} × {d:g} × {h:g} mm)")
+                          .format(n=len(groups), w=W, d=D, h=H))
         return groups
 
     # ------------------------------------------------------------ cabinet from sheet material

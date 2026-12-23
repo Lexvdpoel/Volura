@@ -27,7 +27,7 @@ from . import (advent, bat_box, birdhouse, bird_feeder, bookend, boxgen, calenda
                cabinet, celtic,
                clock_face,
                edge_lit, egg_crate, flatpack, fold_box, fonts,
-               game_board, inlay, jigsaw,
+               game_board, inlay, insect_hotel, jigsaw,
                key_rack, kumiko, lantern, layered_sign, material_test, marble_run, maze,
                mobile, name_list,
                name_train, napkin_holder, nesting,
@@ -1918,6 +1918,226 @@ class BatBoxDialog(QDialog):
         self.to_model.setEnabled(True)
         self.info.setText(tr("{n} parts, chamber {g} mm")
                           .format(n=len(made["panels"]), g=f"{o['gap']:g}"))
+
+
+class InsectHotelPreview(QWidget):
+    """The front view of the assembled insect hotel, for the "Insect Hotel…" dialog.
+
+    Every panel projected onto the plane of the front: the frame, the compartments, the
+    bars of the grille and the holes of the bee blocks, the way the hotel looks in the
+    garden when you stand in front of it.
+    """
+
+    MARGIN = 12
+    SIDE = 250
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.panels = []
+        self.setFixedSize(self.SIDE, self.SIDE)
+
+    def set_parts(self, panels):
+        """What to draw: the panels of `insect_hotel.insect_hotel`, or none."""
+        self.panels = list(panels or ())
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor("#ffffff"))
+        box = self.rect().adjusted(self.MARGIN, self.MARGIN, -self.MARGIN, -self.MARGIN)
+        p.setPen(QPen(QColor("#c8c8c8")))
+        p.drawRect(box)
+        loops = []
+        for panel in self.panels:
+            pts = np.asarray(panel.placed(np.asarray(panel.points, dtype=float)), dtype=float)
+            loops.append(pts[:, [0, 2]])
+            for hole in getattr(panel, "holes", ()):
+                q = np.asarray(panel.placed(np.asarray(hole, dtype=float)), dtype=float)
+                loops.append(q[:, [0, 2]])
+        if not loops or box.width() <= 0 or box.height() <= 0:
+            p.setPen(QColor("#808080"))
+            p.drawText(box, Qt.AlignCenter, tr("no parts yet"))
+            return
+        pts = np.vstack(loops)
+        lo, hi = pts.min(axis=0), pts.max(axis=0)
+        w = max(float(hi[0] - lo[0]), 1e-6)
+        h = max(float(hi[1] - lo[1]), 1e-6)
+        scale = min(box.width() / w, box.height() / h)
+        ox = box.x() + 0.5 * (box.width() - w * scale)
+        oy = box.bottom() - 0.5 * (box.height() - h * scale)
+
+        def point(xy):
+            return QPointF(ox + (float(xy[0]) - float(lo[0])) * scale,
+                           oy - (float(xy[1]) - float(lo[1])) * scale)
+
+        p.setPen(QPen(QColor("#404040")))
+        for q in loops:
+            if len(q) < 2:
+                continue
+            path = QPainterPath(point(q[0]))
+            for xy in q[1:]:
+                path.lineTo(point(xy))
+            path.closeSubpath()
+            p.drawPath(path)
+
+
+class InsectHotelDialog(QDialog):
+    """The "Insect Hotel…" dialog: the sizes of a bug house for the garden.
+
+    The hotel is a house-shaped frame with shelves and dividers inside, a bar grille in
+    front and drilled-hole bee blocks in part of the compartments. The previews show the
+    hotel from the front — the frame, the compartments, the bars, the bee blocks' holes —
+    and the flat parts as they will be cut, the outlines in red and the pilot-hole marks
+    in blue; the line under them says how many parts and compartments there are, or why
+    the sizes cannot work. "On Worksheet" puts the parts on the cut layer (the marks on
+    the engrave layer) in the free place, "In the model" places the assembled hotel.
+    """
+
+    SHEET = "sheet"
+    MODEL = "model"
+
+    def __init__(self, win):
+        super().__init__(win)
+        self.win = win
+        self.mode = self.SHEET
+        self.setWindowTitle(tr("Insect Hotel"))
+        s = win.settings
+        lay = QFormLayout(self)
+        self.form = lay
+
+        def spin(lo, hi, value, step=0.5):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(1)
+            sp.setSingleStep(step)
+            sp.setSuffix(" mm")
+            sp.setValue(float(value))
+            return sp
+
+        def count(lo, hi, value):
+            sp = QSpinBox()
+            sp.setRange(lo, hi)
+            sp.setValue(int(value))
+            return sp
+
+        self.w = spin(insect_hotel.WIDTH_MIN, insect_hotel.WIDTH_MAX, s.insecthotel_w, 5.0)
+        self.w.setToolTip(tr("The width of the house"))
+        self.h = spin(insect_hotel.HEIGHT_MIN, insect_hotel.HEIGHT_MAX, s.insecthotel_h, 5.0)
+        self.h.setToolTip(tr("The height of the house at the ridge"))
+        self.d = spin(insect_hotel.DEPTH_MIN, insect_hotel.DEPTH_MAX, s.insecthotel_d, 5.0)
+        self.d.setToolTip(tr("The depth of the house"))
+        self.t = spin(insect_hotel.THICKNESS_MIN, insect_hotel.THICKNESS_MAX, s.insecthotel_t)
+        self.t.setToolTip(tr("Board thickness: thin plywood for the laser, thicker boards "
+                             "for the mill"))
+        self.pitch = spin(insect_hotel.PITCH_MIN, insect_hotel.PITCH_MAX,
+                          s.insecthotel_pitch, 1.0)
+        self.pitch.setSuffix(" °")
+        self.pitch.setToolTip(tr("The degrees of the roof and of the gable of the back"))
+        self.overhang = spin(insect_hotel.OVERHANG_MIN, insect_hotel.OVERHANG_MAX,
+                             s.insecthotel_overhang, 5.0)
+        self.overhang.setToolTip(tr("How far the roof reaches past the front edge of the "
+                                    "house"))
+        self.rows = count(insect_hotel.ROWS_MIN, insect_hotel.ROWS_MAX, s.insecthotel_rows)
+        self.rows.setToolTip(tr("The rows of compartments, plus the gable above the top "
+                                "shelf"))
+        self.cols = count(insect_hotel.COLS_MIN, insect_hotel.COLS_MAX, s.insecthotel_cols)
+        self.cols.setToolTip(tr("The columns of compartments"))
+        self.bar_gap = spin(insect_hotel.BAR_GAP_MIN, insect_hotel.BAR_GAP_MAX,
+                            s.insecthotel_bar_gap)
+        self.bar_gap.setToolTip(tr("The space between the bars of the grille"))
+        self.bee_cells = count(0, insect_hotel.ROWS_MAX * insect_hotel.COLS_MAX,
+                               s.insecthotel_bee_cells)
+        self.bee_cells.setToolTip(tr("How many compartments get a stack of drilled-hole "
+                                     "bee blocks, the two bottom corners first"))
+        self.marks = QCheckBox(tr("Mark the pilot holes"))
+        self.marks.setToolTip(tr("Put the pilot holes for the screws on the engrave layer, "
+                                 "so you can drill them or let the laser mark them"))
+        self.marks.setChecked(bool(s.insecthotel_marks))
+        self.preview = InsectHotelPreview()
+        self.parts_preview = BirdhousePreview()
+        pair = QHBoxLayout()
+        pair.addWidget(self.preview)
+        pair.addWidget(self.parts_preview)
+        self.info = QLabel()
+        self.info.setWordWrap(True)
+        self.info.setToolTip(tr("How many parts and compartments there are"))
+        self.note = QLabel(tr("Hang it in a sunny, sheltered spot facing south-east; fill "
+                              "the open compartments with pine cones, straw or hollow "
+                              "stems."))
+        self.note.setWordWrap(True)
+        lay.addRow(tr("Width"), self.w)
+        lay.addRow(tr("Height"), self.h)
+        lay.addRow(tr("Depth"), self.d)
+        lay.addRow(tr("Board thickness"), self.t)
+        lay.addRow(tr("Roof pitch"), self.pitch)
+        lay.addRow(tr("Roof overhang"), self.overhang)
+        lay.addRow(tr("Rows"), self.rows)
+        lay.addRow(tr("Columns"), self.cols)
+        lay.addRow(tr("Bar spacing"), self.bar_gap)
+        lay.addRow(tr("Bee blocks"), self.bee_cells)
+        lay.addRow("", self.marks)
+        lay.addRow(tr("Preview"), pair)
+        lay.addRow(self.info)
+        lay.addRow(self.note)
+        bb = QDialogButtonBox(QDialogButtonBox.Cancel)
+        to_sheet = QPushButton(tr("On Worksheet"))
+        to_sheet.setToolTip(tr("Put the flat parts on the worksheet and the pilot marks on "
+                               "the engrave layer, in the free place"))
+        to_model = QPushButton(tr("In the model"))
+        to_model.setToolTip(tr("Place the assembled hotel in the model, the way it looks "
+                               "in the garden"))
+        bb.addButton(to_sheet, QDialogButtonBox.AcceptRole)
+        bb.addButton(to_model, QDialogButtonBox.AcceptRole)
+        bb.rejected.connect(self.reject)
+        to_sheet.clicked.connect(lambda checked=False: self._choose(self.SHEET))
+        to_model.clicked.connect(lambda checked=False: self._choose(self.MODEL))
+        lay.addRow(bb)
+        self.bb = bb
+        self.to_sheet, self.to_model = to_sheet, to_model
+        for sp in (self.w, self.h, self.d, self.t, self.pitch, self.overhang, self.bar_gap):
+            sp.valueChanged.connect(self._refresh)
+        for sp in (self.rows, self.cols, self.bee_cells):
+            sp.valueChanged.connect(self._refresh)
+        self._refresh()
+
+    def _choose(self, mode):
+        self.mode = mode
+        self.accept()
+
+    def options(self) -> dict:
+        return {"w": round(self.w.value(), 3), "h": round(self.h.value(), 3),
+                "d": round(self.d.value(), 3), "t": round(self.t.value(), 3),
+                "pitch": round(self.pitch.value(), 3),
+                "overhang": round(self.overhang.value(), 3),
+                "rows": int(self.rows.value()), "cols": int(self.cols.value()),
+                "bar_gap": round(self.bar_gap.value(), 3),
+                "bee_cells": int(self.bee_cells.value()),
+                "marks": bool(self.marks.isChecked()), "mode": self.mode}
+
+    def _refresh(self, *_args):
+        """The previews and the line under them."""
+        o = self.options()
+        try:
+            made = insect_hotel.insect_hotel(o["w"], o["h"], o["d"], o["t"], o["pitch"],
+                                             o["overhang"], o["rows"], o["cols"],
+                                             o["bar_gap"], o["bee_cells"])
+        except ValueError as e:                 # sizes that cannot work: say so
+            self.preview.set_parts([])
+            self.parts_preview.set_parts([], [])
+            self.info.setStyleSheet(f"color: {theme.color('invalid')};")
+            self.info.setText(str(e))
+            self.to_sheet.setEnabled(False)
+            self.to_model.setEnabled(False)
+            return
+        self.preview.set_parts(made["panels"])
+        self.parts_preview.set_parts([m["loop"] for m in made["cut"]],
+                                     [m["loop"] for m in made["marks"]])
+        self.info.setStyleSheet("")
+        self.to_sheet.setEnabled(True)
+        self.to_model.setEnabled(True)
+        self.info.setText(tr("{n} parts, {c} compartments")
+                          .format(n=len(made["panels"]), c=len(made["cells"])))
 
 
 class CabinetDialog(QDialog):

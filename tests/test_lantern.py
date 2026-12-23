@@ -353,7 +353,8 @@ def accept_with(**kw):
 def test_the_lantern_sits_with_the_box_commands_in_the_laser_menu(win):
     labels = menu_labels(win, "Laser and Mill")
     assert labels.index("Lantern") == max(labels.index(name) for name in
-                                          ("Birdhouse", "Bird Feeder", "Bat Box")) + 1
+                                          ("Birdhouse", "Bird Feeder", "Insect Hotel",
+                                           "Bat Box")) + 1
 
 
 def test_the_lantern_follows_the_box_on_the_laser_toolbar(win):

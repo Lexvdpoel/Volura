@@ -493,9 +493,9 @@ def test_the_dialog_says_what_it_cuts_and_hangs_it_where(win):
     dlg.close()
 
 
-def test_the_bat_box_follows_the_bird_feeder_in_the_laser_and_mill_menu(win):
+def test_the_bat_box_follows_the_insect_hotel_in_the_laser_and_mill_menu(win):
     labels = menu_labels(win, "Laser and Mill")
-    assert labels.index("Bat Box") == labels.index("Bird Feeder") + 1
+    assert labels.index("Bat Box") == labels.index("Insect Hotel") + 1
 
 
 def test_every_pilot_hole_screws_into_another_panel():
