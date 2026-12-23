@@ -47,7 +47,8 @@ from . import (__version__, advent, background, bag_clip, ball_joint, battery_ho
                nesting, ops, ornament, part_favourites, pegboard, pen_cup, phone_stand, planetary,
                photo_trace, picture_frame, plant_label, plant_pot, polygon_box, pulley,
                qr,
-               plates, printer_link, print_cut, print_history, print_queue, print_watch, rotary,
+               plates, printer_link, print_cut, print_history, print_queue, print_watch, puzzles,
+               rotary,
                shadow_box,
                sheet3d, sheet_image, sheettools, slice_presets, sliceform, stamp, stencil, svg,
                tiling,
@@ -750,6 +751,33 @@ class Settings:
         except (TypeError, ValueError):
             self.jigsaw_seed = 1
         self.jigsaw_seed = max(1, min(999999, self.jigsaw_seed))
+        self.puzzle_kind = str(self.q.value("puzzle_kind", "tangram"))
+        self.puzzle_kind = self.puzzle_kind if self.puzzle_kind in puzzles.KINDS else "tangram"
+        try:
+            self.puzzle_size = float(self.q.value("puzzle_size", 120.0))
+        except (TypeError, ValueError):
+            self.puzzle_size = 120.0
+        self.puzzle_size = max(puzzles.SIZE_MIN, min(puzzles.SIZE_MAX, self.puzzle_size))
+        try:
+            self.puzzle_unit = float(self.q.value("puzzle_unit", 20.0))
+        except (TypeError, ValueError):
+            self.puzzle_unit = 20.0
+        self.puzzle_unit = max(puzzles.UNIT_MIN, min(puzzles.UNIT_MAX, self.puzzle_unit))
+        self.puzzle_tray = str(self.q.value("puzzle_tray", "6x10"))
+        self.puzzle_tray = self.puzzle_tray if self.puzzle_tray in puzzles.TRAY_KEYS else "6x10"
+        self.puzzle_name = str(self.q.value("puzzle_name", "EMMA"))
+        try:
+            self.puzzle_height = float(self.q.value("puzzle_height", 60.0))
+        except (TypeError, ValueError):
+            self.puzzle_height = 60.0
+        self.puzzle_height = max(10.0, min(300.0, self.puzzle_height))
+        self.puzzle_family = str(self.q.value("puzzle_family", ""))
+        try:
+            self.puzzle_fit = float(self.q.value("puzzle_fit", puzzles.FIT))
+        except (TypeError, ValueError):
+            self.puzzle_fit = puzzles.FIT
+        self.puzzle_fit = max(0.0, min(1.0, self.puzzle_fit))
+        self.puzzle_tray_on = self._bool("puzzle_tray_on", True)
         self.foldbox_kind = str(self.q.value("foldbox_kind", "box"))
         self.foldbox_kind = self.foldbox_kind if self.foldbox_kind in ("box", "card") else "box"
         try:
@@ -3777,6 +3805,15 @@ class Settings:
         self.q.setValue("jigsaw_knob", self.jigsaw_knob)
         self.q.setValue("jigsaw_jitter", self.jigsaw_jitter)
         self.q.setValue("jigsaw_seed", self.jigsaw_seed)
+        self.q.setValue("puzzle_kind", self.puzzle_kind)
+        self.q.setValue("puzzle_size", self.puzzle_size)
+        self.q.setValue("puzzle_unit", self.puzzle_unit)
+        self.q.setValue("puzzle_tray", self.puzzle_tray)
+        self.q.setValue("puzzle_name", self.puzzle_name)
+        self.q.setValue("puzzle_height", self.puzzle_height)
+        self.q.setValue("puzzle_family", self.puzzle_family)
+        self.q.setValue("puzzle_fit", self.puzzle_fit)
+        self.q.setValue("puzzle_tray_on", self.puzzle_tray_on)
         self.q.setValue("foldbox_kind", self.foldbox_kind)
         self.q.setValue("foldbox_length", self.foldbox_length)
         self.q.setValue("foldbox_width", self.foldbox_width)
@@ -5618,6 +5655,12 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                           tr("The cut lines of a jigsaw puzzle with knob-and-socket edges, over "
                              "a rectangle or over a selected shape, for a photo engraved on "
                              "plywood"))
+        # ---- wooden puzzle
+        self.a_puzzle = A(tr("Puzzle…"),
+                          lambda checked=False: self.puzzle_dialog(), None, None, False,
+                          tr("A wooden puzzle for the laser: a tangram of the seven classic "
+                             "pieces from a square, the twelve pentominoes or the letters of a "
+                             "name as solid pieces, each with a tray and a base to stand in"))
         # ---- polygon box
         self.a_polygon_box = A(tr("Polygon Box…"),
                                lambda checked=False: self.polygon_box_dialog(), None, None,
@@ -6458,7 +6501,8 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
         printcut = sub(tr("Print and Cut"), m, (self.a_printcut_marks, self.a_printcut_export,
                                                 self.a_printcut_align))
         self.fill(m, (self.a_sheet_plaat, self.a_sheet_nest, None,
-                      self.a_fit_test, self.a_jigsaw, self.a_fold_box, self.a_topo_map,
+                      self.a_fit_test, self.a_jigsaw, self.a_puzzle, self.a_fold_box,
+                      self.a_topo_map,
                       self.a_slice_stack, self.a_ring_bowl,
                       self.a_sliceform, self.a_drawer_dividers, self.a_wine_rack,
                       self.a_name_list,

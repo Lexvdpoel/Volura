@@ -288,9 +288,9 @@ def menu_labels(win, title):
     raise AssertionError(f"no menu {title}")
 
 
-def test_the_folding_box_follows_the_jigsaw_puzzle_in_the_laser_menu(win):
+def test_the_folding_box_follows_the_puzzle_in_the_laser_menu(win):
     labels = menu_labels(win, "Laser and Mill")
-    assert labels.index("Folding Box or Card") == labels.index("Jigsaw Puzzle") + 1
+    assert labels.index("Folding Box or Card") == labels.index("Puzzle") + 1
 
 
 def accept_with(**kw):

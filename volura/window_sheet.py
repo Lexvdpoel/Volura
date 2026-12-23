@@ -33,7 +33,7 @@ from . import (advent, background, bed_photo, birdhouse, bird_feeder, bookend, b
                mobile, name_list,
                name_train,
                nesting, ops, ornament, pen_plot, picture_frame, photo_trace, polygon_box,
-               print_cut, ring_bowl, rotary, shadow_box, sheet3d,
+               print_cut, puzzles, ring_bowl, rotary, shadow_box, sheet3d,
                sheet_image, sheettools, slice_stack, sliceform, speaker_bandpass,
                speaker_bandpass_cab,
                speaker_box, speaker_dialogs, speaker_horn, speaker_hornload,
@@ -60,7 +60,7 @@ from .sheet_dialogs import (AlignMarksDialog, AdventCalendarDialog, AutoArrangeD
                             NameListDialog, NameTrainDialog,
                             OrnamentDialog, PictureFrameDialog,
                             PrintCutMarksDialog, PerpetualCalendarDialog, PolygonBoxDialog,
-                            RingBowlDialog,
+                            PuzzleDialog, RingBowlDialog,
                             RoundCornersDialog, RubberStampDialog, ShadowBoxDialog,
                             SheetExportDialog,
                             SheetSettingsDialog, SliceformDialog, SliceStackDialog, SpiroDialog,
@@ -1786,6 +1786,74 @@ class SheetMixin:
                           .format(n=pieces) if over != "shape" else
                           tr("{n} pieces over the selected shape: cut the inner lines, its "
                              "outline is already there.").format(n=pieces))
+        return added
+
+    # ------------------------------------------------------------ wooden puzzle
+    def puzzle_dialog(self):
+        """Laser and Mill > Puzzle…: a tangram, the pentominoes or a name as wood pieces."""
+        dlg = PuzzleDialog(self)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        self.settings.puzzle_kind = str(options["kind"])
+        self.settings.puzzle_size = float(options["size"])
+        self.settings.puzzle_unit = float(options["unit"])
+        self.settings.puzzle_tray = str(options["tray"])
+        self.settings.puzzle_name = str(options["name"])
+        self.settings.puzzle_height = float(options["height"])
+        self.settings.puzzle_family = str(options["family"])
+        self.settings.puzzle_fit = float(options["fit"])
+        self.settings.puzzle_tray_on = bool(options["tray_on"])
+        self.settings.save()
+        made = self.make_puzzle(options)
+        self.setFocus()
+        return made
+
+    def make_puzzle(self, options):
+        """A wooden puzzle on the cut layer: the pieces, the tray and the base, one undo step.
+
+        The loops of `puzzles.puzzle_job` - the pieces first, then the tray and the base -
+        take the free place to the right of the drawing, one gap further on, like the
+        jigsaw puzzle, so a puzzle never lands on what is already on the worksheet.
+        """
+        self.set_mode("2d")
+        sheet = self.doc.sheet
+        kind = str(options.get("kind", "tangram"))
+        layer = sheet.default_layer("cut") or default_layer_names("cut")[0]
+        try:
+            family = str(options.get("family", ""))
+            letters = None
+            if family:
+                letters = lambda text, height: fonts.text_loops(text, family, float(height))
+            made = puzzles.puzzle_job(kind=kind, size=float(options["size"]),
+                                      unit=float(options["unit"]), tray=str(options["tray"]),
+                                      name=str(options.get("name", "")),
+                                      height=float(options["height"]),
+                                      fit=float(options["fit"]), letters=letters,
+                                      tray_on=bool(options["tray_on"]))
+            b = sheet.bounds()
+            dx = float(b[2]) + max(0.0, float(sheet.sheet_gap or 0.0)) if b is not None else 0.0
+            dy = float(b[1]) if b is not None else 0.0
+            drawing = Drawing()
+            for loop in made["cut"]:
+                drawing.add_path(np.asarray(loop, dtype=float) + np.array([dx, dy]),
+                                 closed=True, layer=layer, src=1)
+        except Exception as e:                      # the generator must never crash
+            return self._box_failure(e, "the puzzle", tr("The puzzle failed: {error}"))
+        self.doc.checkpoint()
+        added = sheet.merge(drawing)
+        self.doc.notify()
+        self.sheet_view.set_selection(added)
+        self.sheet_view.zoom_extents()
+        self.sheet_view._refresh_outside(announce=False)
+        if kind == "name":
+            pieces = sum(1 for ch in str(options.get("name", "")) if ch.strip())
+        else:
+            pieces = 7 if kind == "tangram" else len(puzzles.PENTOMINO_NAMES)
+        w, h = made["size"]
+        self.hint.setText(tr("{n} pieces, {w} x {h} mm of puzzle added to the sheet.")
+                          .format(n=pieces, w=f"{w:g}", h=f"{h:g}"))
         return added
 
     # ------------------------------------------------------------ folding box or card

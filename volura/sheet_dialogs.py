@@ -30,7 +30,7 @@ from . import (advent, birdhouse, bird_feeder, bookend, boxgen, calendar_discs, 
                key_rack, kumiko, lantern, layered_sign, material_test, maze, mobile, name_list,
                name_train, nesting,
                ops,
-               ornament, pen_plot, picture_frame, polygon_box, print_cut, ring_bowl, rotary,
+               ornament, pen_plot, picture_frame, polygon_box, print_cut, puzzles, ring_bowl, rotary,
                shadow_box, slice_stack,
                sliceform, spiro,
                stamp,
@@ -2432,6 +2432,247 @@ class JigsawDialog(QDialog):
             w=loc.toString(made['width'] / made['cols'], "f", 1),
             h=loc.toString(made['height'] / made['rows'], "f", 1))
         return made, note
+
+
+class PuzzlePreview(QWidget):
+    """The puzzle as it will be cut, for the "Puzzle…" dialog.
+
+    The loops filled with the colour of plywood with their cut lines stroked over them in
+    red: the assembled view shows how the pieces lie in the tray, the flat one what the
+    laser gets - the pieces, the tray frame with its opening and the base plate side by
+    side, laid out as `puzzles.puzzle_job` lays them.
+    """
+
+    MARGIN = 10
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.fills = []
+        self.outlines = []
+        self.setMinimumSize(170, 150)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+    def set_puzzle(self, fills, outlines):
+        """What to draw: the loops filled as wood and the loops stroked as cut lines."""
+        self.fills = list(fills or ())
+        self.outlines = list(outlines or ())
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor("#ffffff"))
+        box = self.rect().adjusted(self.MARGIN, self.MARGIN, -self.MARGIN, -self.MARGIN)
+        p.setPen(QPen(QColor("#c8c8c8")))
+        p.drawRect(box)
+        loops = list(self.fills) + list(self.outlines)
+        if not loops or box.width() <= 0 or box.height() <= 0:
+            p.setPen(QColor("#808080"))
+            p.drawText(box, Qt.AlignCenter, tr("no puzzle"))
+            return
+        pts = np.vstack([np.asarray(q, dtype=float) for q in loops])
+        lo, hi = pts.min(axis=0), pts.max(axis=0)
+        w = max(float(hi[0] - lo[0]), 1e-6)
+        h = max(float(hi[1] - lo[1]), 1e-6)
+        scale = min(box.width() / w, box.height() / h)
+        ox = box.x() + 0.5 * (box.width() - w * scale)
+        oy = box.bottom() - 0.5 * (box.height() - h * scale)
+
+        def point(xy):
+            return QPointF(ox + (float(xy[0]) - float(lo[0])) * scale,
+                           oy - (float(xy[1]) - float(lo[1])) * scale)
+
+        def poly(loop):
+            return QPolygonF([point(xy) for xy in np.asarray(loop, dtype=float)])
+
+        p.setPen(Qt.NoPen)
+        p.setBrush(QBrush(QColor("#dcb98a")))               # the plywood of the pieces
+        for q in self.fills:
+            p.drawPolygon(poly(q))
+        pen = QPen(QColor("#d23b3b"))
+        pen.setWidthF(1.0)
+        p.setPen(pen)
+        p.setBrush(Qt.NoBrush)
+        for q in loops:
+            p.drawPolygon(poly(q))
+
+
+class PuzzleDialog(QDialog):
+    """The "Puzzle…" dialog: a wooden puzzle for the laser.
+
+    A tangram of the seven classic pieces from a square, the twelve free pentominoes or
+    the letters of a name as solid pieces that stand in a tray, each with a tray and a
+    base plate so the pieces have a floor and the puzzle becomes a box that holds them.
+    The dialog shows the pieces as they lie in the tray and the flat parts on every
+    change, says how many pieces the puzzle has and how big it is, and remembers the
+    last settings.
+    """
+
+    KINDS = ((tr("Tangram"), "tangram"), (tr("Pentominoes"), "pentomino"),
+             (tr("Name puzzle"), "name"))
+    #: mm, the height of the letters of a name puzzle the spin box allows
+    HEIGHT_MIN, HEIGHT_MAX = 10.0, 300.0
+
+    def __init__(self, win):
+        super().__init__(win)
+        s = win.settings
+        self.setWindowTitle(tr("Puzzle"))
+        lay = QFormLayout(self)
+        self.form = lay
+
+        def millimetres(lo, hi, value, step=1.0, decimals=1):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(decimals)
+            sp.setSingleStep(step)
+            sp.setSuffix(" mm")
+            sp.setValue(float(value))
+            return sp
+
+        self.kind = QComboBox()
+        for label, key in self.KINDS:
+            self.kind.addItem(label, key)
+        self.kind.setCurrentIndex(max(0, self.kind.findData(str(s.puzzle_kind))))
+        self.kind.setToolTip(tr("A tangram of seven pieces from a square, the twelve "
+                                "pentominoes or the letters of a name"))
+
+        self.size = millimetres(puzzles.SIZE_MIN, puzzles.SIZE_MAX, s.puzzle_size, 5.0)
+        self.size.setToolTip(tr("The side of the square of the tangram"))
+        self.size.valueChanged.connect(self.refresh)
+
+        self.unit = millimetres(puzzles.UNIT_MIN, puzzles.UNIT_MAX, s.puzzle_unit)
+        self.unit.setToolTip(tr("The side of one cell of a pentomino"))
+        self.unit.valueChanged.connect(self.refresh)
+
+        self.tray = QComboBox()
+        for key in puzzles.TRAY_KEYS:
+            self.tray.addItem(key, key)
+        self.tray.setCurrentIndex(max(0, self.tray.findData(str(s.puzzle_tray))))
+        self.tray.setToolTip(tr("The cells of the tray of the pentomino set"))
+        self.tray.currentIndexChanged.connect(self.refresh)
+
+        self.name = QLineEdit(str(s.puzzle_name))
+        self.name.setToolTip(tr("The letters of the name puzzle, spaces are gaps"))
+        self.name.textChanged.connect(self.refresh)
+
+        self.height = millimetres(self.HEIGHT_MIN, self.HEIGHT_MAX, s.puzzle_height, 5.0)
+        self.height.setToolTip(tr("The height of the letters of the name"))
+        self.height.valueChanged.connect(self.refresh)
+
+        self.family = QFontComboBox()
+        if str(s.puzzle_family):
+            self.family.setCurrentFont(QFont(str(s.puzzle_family)))
+        self.family.setToolTip(tr("The font of the letters of the name"))
+        self.family.currentFontChanged.connect(self.refresh)
+
+        self.fit = millimetres(0.0, 1.0, s.puzzle_fit, 0.05, decimals=2)
+        self.fit.setToolTip(tr("The play a piece has in its pocket of the tray"))
+        self.fit.valueChanged.connect(self.refresh)
+
+        self.tray_on = QCheckBox(tr("With a tray and a base"))
+        self.tray_on.setToolTip(tr("Cut a frame plate with the pockets or the opening and a "
+                                   "base plate, glued under it, so the pieces stand in a box"))
+        self.tray_on.setChecked(bool(s.puzzle_tray_on))
+        self.tray_on.toggled.connect(self.refresh)
+
+        self.assembled = PuzzlePreview()
+        self.flat = PuzzlePreview()
+        views = QHBoxLayout()
+        views.addWidget(self.assembled)
+        views.addWidget(self.flat)
+
+        self.info = QLabel()
+        self.info.setToolTip(tr("How many pieces the puzzle has and how big it comes to"))
+
+        lay.addRow(tr("Kind"), self.kind)
+        lay.addRow(tr("Size"), self.size)
+        lay.addRow(tr("Unit"), self.unit)
+        lay.addRow(tr("Tray size"), self.tray)
+        lay.addRow(tr("Name"), self.name)
+        lay.addRow(tr("Letter height"), self.height)
+        lay.addRow(tr("Font"), self.family)
+        lay.addRow(tr("Fit"), self.fit)
+        lay.addRow(self.tray_on)
+        lay.addRow(tr("Assembled"), self.assembled)
+        lay.addRow(tr("Flat parts"), self.flat)
+        lay.addRow(self.info)
+        self.bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        self.bb.accepted.connect(self.accept)
+        self.bb.rejected.connect(self.reject)
+        lay.addRow(self.bb)
+        self.kind.currentIndexChanged.connect(self.refresh)
+        self.refresh()
+
+    def options(self) -> dict:
+        return {"kind": str(self.kind.currentData()),
+                "size": round(self.size.value(), 3), "unit": round(self.unit.value(), 3),
+                "tray": str(self.tray.currentData()), "name": self.name.text(),
+                "height": round(self.height.value(), 3),
+                "family": self.family.currentFont().family(),
+                "fit": round(self.fit.value(), 3), "tray_on": bool(self.tray_on.isChecked())}
+
+    def _letters(self):
+        """The `letters(text, height)` callable of the chosen font, for the name puzzle."""
+        family = self.family.currentFont().family()
+
+        def letters(text, height):
+            return fonts.text_loops(str(text), family, float(height))
+
+        return letters
+
+    def piece_count(self) -> int:
+        """How many pieces the puzzle of the settings as they are has."""
+        kind = str(self.kind.currentData())
+        if kind == "tangram":
+            return 7
+        if kind == "pentomino":
+            return len(puzzles.PENTOMINO_NAMES)
+        return sum(1 for ch in self.name.text() if ch.strip())
+
+    def refresh(self, *_):
+        """The fields of the kind that is chosen, the two previews and the line under them."""
+        kind = str(self.kind.currentData())
+        # the whole row - label and field - so no label of another kind is left behind
+        self.form.setRowVisible(self.size, kind == "tangram")
+        for widget in (self.unit, self.tray):
+            self.form.setRowVisible(widget, kind == "pentomino")
+        for widget in (self.name, self.height, self.family):
+            self.form.setRowVisible(widget, kind == "name")
+        o = self.options()
+        try:
+            made = puzzles.puzzle_job(kind=o["kind"], size=o["size"], unit=o["unit"],
+                                      tray=o["tray"], name=o["name"], height=o["height"],
+                                      fit=o["fit"], letters=self._letters(),
+                                      tray_on=o["tray_on"])
+            fills, outlines = self._assembled(kind, o)
+        except ValueError as e:                 # a name that falls apart: say so
+            self.assembled.set_puzzle([], [])
+            self.flat.set_puzzle([], [])
+            self.info.setStyleSheet(f"color: {theme.color('invalid')};")
+            self.info.setText(str(e))
+            self.bb.button(QDialogButtonBox.Ok).setEnabled(False)
+            return
+        n = self.piece_count()
+        cut = made["cut"]
+        self.flat.set_puzzle(cut[:n], cut[n:])
+        self.assembled.set_puzzle(fills, outlines)
+        self.info.setStyleSheet("")
+        self.bb.button(QDialogButtonBox.Ok).setEnabled(True)
+        w, h = made["size"]
+        self.info.setText(tr("{n} pieces, {w} x {h} mm").format(n=n, w=f"{w:g}", h=f"{h:g}"))
+
+    def _assembled(self, kind, o):
+        """The pieces as they lie in the tray: the loops to fill and the ones to stroke."""
+        if kind == "tangram":
+            return puzzles.tangram(o["size"], assembled=True), []
+        if kind == "pentomino":
+            rows, cols = (int(v) for v in str(o["tray"]).split("x"))
+            pack = [q for _name, q in puzzles.pentomino_pack(rows, cols, o["unit"])]
+            opening = puzzles.pentomino_tray(rows, cols, o["unit"], fit=0.0)["frame"][1]
+            return pack, [opening]
+        made = puzzles.name_puzzle(o["name"], o["height"], self._letters(), fit=o["fit"],
+                                   base=False)
+        return [q for _ch, q in made["pieces"]], made["tray"][:1]
 
 
 class FoldBoxPreview(QWidget):
