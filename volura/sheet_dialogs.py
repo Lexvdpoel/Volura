@@ -28,7 +28,7 @@ from . import (advent, birdhouse, bird_feeder, bookend, boxgen, calendar_discs, 
                edge_lit, egg_crate, flatpack, fold_box, fonts,
                game_board, inlay, jigsaw,
                key_rack, kumiko, lantern, layered_sign, material_test, maze, mobile, name_list,
-               name_train, nesting,
+               name_train, napkin_holder, nesting,
                ops,
                ornament, pen_plot, picture_frame, polygon_box, print_cut, puzzles, ring_bowl, rotary,
                shadow_box, slice_stack,
@@ -1286,6 +1286,150 @@ class LanternDialog(QDialog):
         loc = QLocale()                         # 26,5 in Dutch, like the spin boxes
         self.info.setText(tr("{n} parts, {p} % open")
                           .format(n=made["parts"],
+                                  p=loc.toString(100.0 * made["open_area"], "f", 1)))
+
+
+class NapkinHolderDialog(QDialog):
+    """The "Napkin Holder…" dialog: a holder for paper napkins for the laser, from one
+    sheet.
+
+    The napkins lie flat on the base, a stack up to the stack height high, between the two
+    sides; the pattern of openings of the lantern stands in each side and the weighted arm
+    lies on the napkins with its ends in the guide slots of the sides, so it stays put but
+    can be lifted off with one finger. The dialog draws one side with its pattern and the
+    flat parts on every change, says how many parts there are and how much of the sides is
+    open or what the sizes cannot do, and remembers the last settings.
+    """
+
+    def __init__(self, win):
+        super().__init__(win)
+        self.win = win
+        self.setWindowTitle(tr("Napkin Holder"))
+        s = win.settings
+        lay = QFormLayout(self)
+
+        def spin(lo, hi, value, step=0.5):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(2)
+            sp.setSingleStep(step)
+            sp.setSuffix(" mm")
+            sp.setValue(float(value))
+            return sp
+
+        self.napkin = spin(napkin_holder.NAPKIN_MIN, napkin_holder.NAPKIN_MAX,
+                           s.napkin_size, 5.0)
+        self.napkin.setToolTip(tr("The size of the square a napkin folds to, lying flat on "
+                                  "the base: 165 is the common 33 cm napkin in four"))
+        self.stack = spin(napkin_holder.STACK_MIN, napkin_holder.STACK_MAX,
+                          s.napkin_stack, 5.0)
+        self.stack.setToolTip(tr("How high a stack of napkins the sides hold down"))
+        self.t = spin(napkin_holder.T_MIN, napkin_holder.T_MAX, s.napkin_t, 0.1)
+        self.t.setToolTip(tr("Thickness of the sheet the holder is cut from"))
+        self.wall = spin(0.0, napkin_holder.WALL_MAX, s.napkin_wall, 5.0)
+        self.wall.setToolTip(tr("The height of the sides; 0 takes three fifths of the napkin"))
+        self.pattern = QComboBox()
+        for key in lantern.PATTERNS:
+            self.pattern.addItem(lantern.PATTERN_LABELS[key], key)
+        self.pattern.setCurrentIndex(max(0, self.pattern.findData(str(s.napkin_pattern))))
+        self.pattern.setToolTip(tr("Honeycomb and round holes stand on a triangular grid, "
+                                   "Voronoi cells scatter like a mosaic, slots are the long "
+                                   "holes of a machine guard, stars stand on the grid of the "
+                                   "honeycomb and a word is cut as a stencil"))
+        self.size = spin(1.0, 50.0, s.napkin_hole, 0.5)
+        self.size.setToolTip(tr("Width of one hole: across the flats for a hexagon, the "
+                                "diameter of a circle, the width of a slot, across the "
+                                "points of a star"))
+        self.web = spin(0.5, 20.0, s.napkin_web, 0.5)
+        self.web.setToolTip(tr("Width of the material between two holes; too thin and it "
+                               "warps or tears out"))
+        self.seed = QSpinBox()
+        self.seed.setRange(1, 999999)
+        self.seed.setValue(int(s.napkin_seed))
+        self.seed.setToolTip(tr("The draw of the scatter: the same seed gives the same "
+                                "pattern, so a pattern can be made again exactly"))
+        shuffle = QPushButton(tr("New Pattern"))
+        shuffle.setToolTip(tr("Pick a new seed at random, for a different draw"))
+        shuffle.clicked.connect(lambda: self.seed.setValue(
+            random.randint(self.seed.minimum(), self.seed.maximum())))
+        seedbox = QWidget()
+        seedrow = QHBoxLayout(seedbox)
+        seedrow.setContentsMargins(0, 0, 0, 0)
+        seedrow.addWidget(self.seed, 1)
+        seedrow.addWidget(shuffle)
+        self.word = QLineEdit(str(s.napkin_word))
+        self.word.setToolTip(tr("The word cut as a stencil beside the guide slot; the "
+                                "counters of an O or an A stay attached to the side by "
+                                "bridges"))
+        self.fit = spin(napkin_holder.FIT_MIN, napkin_holder.FIT_MAX, s.napkin_fit, 0.05)
+        self.fit.setToolTip(tr("Clearance between tab and slot: 0 for a press fit, up to "
+                               "half a millimetre for a joint that comes apart by hand"))
+        self.preview = LanternPreview()
+        self.info = QLabel()
+        self.info.setWordWrap(True)
+        self.info.setToolTip(tr("How many parts there are and how much of the sides is open"))
+        lay.addRow(tr("Napkin size"), self.napkin)
+        lay.addRow(tr("Stack height"), self.stack)
+        lay.addRow(tr("Sheet thickness"), self.t)
+        lay.addRow(tr("Wall height"), self.wall)
+        lay.addRow(tr("Pattern"), self.pattern)
+        lay.addRow(tr("Hole size"), self.size)
+        lay.addRow(tr("Web"), self.web)
+        lay.addRow(tr("Seed"), seedbox)
+        lay.addRow(tr("Word"), self.word)
+        lay.addRow(tr("Fit"), self.fit)
+        lay.addRow(tr("Preview"), self.preview)
+        lay.addRow(self.info)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        lay.addRow(bb)
+        self.ok = bb.button(QDialogButtonBox.Ok)
+
+        def sync(_=None):
+            lay.setRowVisible(self.word, str(self.pattern.currentData()) == "word")
+
+        for sp in (self.napkin, self.stack, self.t, self.wall, self.size, self.web, self.fit):
+            sp.valueChanged.connect(self._refresh)
+        self.pattern.currentIndexChanged.connect(sync)
+        self.pattern.currentIndexChanged.connect(self._refresh)
+        self.seed.valueChanged.connect(self._refresh)
+        self.word.textChanged.connect(self._refresh)
+        sync()
+        self._refresh()
+
+    def options(self) -> dict:
+        key = str(self.pattern.currentData())
+        return {"napkin": round(self.napkin.value(), 6),
+                "stack": round(self.stack.value(), 6),
+                "t": round(self.t.value(), 6),
+                "wall_h": round(self.wall.value(), 6),
+                "pattern": key,
+                "size": round(self.size.value(), 6), "web": round(self.web.value(), 6),
+                "seed": int(self.seed.value()),
+                "word": self.word.text().strip() if key == "word" else "",
+                "fit": round(self.fit.value(), 6)}
+
+    def _refresh(self, *_args):
+        """The preview of one side and the flat parts, and the line under it: how many
+        parts and how much is open, or what the sizes cannot do."""
+        o = self.options()
+        try:
+            made = napkin_holder.napkin_holder(o["napkin"], o["stack"], o["t"], o["wall_h"],
+                                               o["pattern"], o["size"], o["web"], o["seed"],
+                                               o["word"], o["fit"])
+        except ValueError as e:                 # sizes that cannot work: say so
+            self.preview.set_parts(None, None)
+            self.info.setStyleSheet(f"color: {theme.color('invalid')};")
+            self.info.setText(str(e))
+            self.ok.setEnabled(False)
+            return
+        self.preview.set_parts(made["side_preview"], made)
+        self.info.setStyleSheet("")
+        self.ok.setEnabled(True)
+        loc = QLocale()                         # 26,5 in Dutch, like the spin boxes
+        self.info.setText(tr("{n} parts, {p} % open")
+                          .format(n=len(made["parts"]),
                                   p=loc.toString(100.0 * made["open_area"], "f", 1)))
 
 

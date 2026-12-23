@@ -31,7 +31,7 @@ from . import (advent, background, bed_photo, birdhouse, bird_feeder, bookend, b
                gears, inlay,
                jigsaw, key_rack, kumiko, lantern, layered_sign, linking, material_test, maze,
                mobile, name_list,
-               name_train,
+               name_train, napkin_holder,
                nesting, ops, ornament, pen_plot, picture_frame, photo_trace, polygon_box,
                print_cut, puzzles, ring_bowl, rotary, shadow_box, sheet3d,
                sheet_image, sheettools, slice_stack, sliceform, speaker_bandpass,
@@ -57,7 +57,7 @@ from .sheet_dialogs import (AlignMarksDialog, AdventCalendarDialog, AutoArrangeD
                             KumikoDialog,
                             LayeredSignDialog, LanternDialog,
                             LivingHingeDialog, MaterialTestDialog, MazeDialog, MobileDialog,
-                            NameListDialog, NameTrainDialog,
+                            NameListDialog, NameTrainDialog, NapkinHolderDialog,
                             OrnamentDialog, PictureFrameDialog,
                             PrintCutMarksDialog, PerpetualCalendarDialog, PolygonBoxDialog,
                             PuzzleDialog, RingBowlDialog,
@@ -662,6 +662,78 @@ class SheetMixin:
                           .format(n=len(groups), w=float(options.get("w", 80.0)),
                                   h=float(options.get("h", 120.0))))
         return groups
+
+    # ------------------------------------------------------------ napkin holder
+    def napkin_dialog(self):
+        """Laser and Mill > Napkin Holder…: the flat parts of a napkin holder on the
+        worksheet."""
+        dlg = NapkinHolderDialog(self)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        self.settings.napkin_size = float(options["napkin"])
+        self.settings.napkin_stack = float(options["stack"])
+        self.settings.napkin_t = float(options["t"])
+        self.settings.napkin_wall = float(options["wall_h"])
+        self.settings.napkin_pattern = str(options["pattern"])
+        self.settings.napkin_hole = float(options["size"])
+        self.settings.napkin_web = float(options["web"])
+        self.settings.napkin_seed = int(options["seed"])
+        self.settings.napkin_word = str(options["word"])
+        self.settings.napkin_fit = float(options["fit"])
+        self.settings.save()
+        made = self.make_napkin_sheet(options)
+        self.setFocus()
+        return made
+
+    def napkin_spec_from(self, options):
+        """The keyword arguments of `napkin_holder.napkin_holder` from an options dict as
+        the dialog gave it, with the defaults of the core for anything missing."""
+        o = dict(options or {})
+        return {"napkin": float(o.get("napkin", 165.0)),
+                "stack": float(o.get("stack", 50.0)), "t": float(o.get("t", 4.0)),
+                "wall_h": float(o.get("wall_h", 0.0)),
+                "pattern": str(o.get("pattern", "hex")),
+                "size": float(o.get("size", 10.0)), "web": float(o.get("web", 3.0)),
+                "seed": int(o.get("seed", 1)), "word": str(o.get("word", "")),
+                "fit": float(o.get("fit", napkin_holder.FIT_DEFAULT))}
+
+    def make_napkin_sheet(self, options):
+        """"OK": the flat parts of the napkin holder on the cut layer, in the free place
+        to the right of the drawing.
+
+        One undo step, the same as the lantern: the parts go on in the same step and come
+        back together when it is undone.
+        """
+        self.set_mode("2d")
+        sheet = self.doc.sheet
+        try:
+            made = napkin_holder.napkin_holder(**self.napkin_spec_from(options))
+        except Exception as e:                      # the generator must never crash
+            return self._box_failure(e, "the napkin holder",
+                                     tr("The napkin holder failed: {error}"))
+        b = sheet.bounds()
+        dx = float(b[2]) + max(0.0, float(sheet.sheet_gap or 0.0)) if b is not None else 0.0
+        dy = float(b[1]) if b is not None else 0.0
+        shift = np.array([dx, dy], dtype=float)
+        cut = sheet.default_layer("cut") or default_layer_names("cut")[0]
+        drawing = Drawing()
+        drawing.ensure_layer(cut, "#ff0000", "cut")
+        for loop in made["cut"]:
+            drawing.add_path(np.asarray(loop, dtype=float) + shift, closed=True, layer=cut,
+                             src=1)
+        self.doc.checkpoint()
+        added = sheet.merge(drawing)
+        self.doc.notify()
+        self.sheet_view.set_selection(added)
+        self.sheet_view.zoom_extents()
+        self.sheet_view._refresh_outside(announce=False)
+        self.hint.setText(tr("{n} parts of the napkin holder on the worksheet "
+                             "({w:g} × {h:g} mm)")
+                          .format(n=len(made["parts"]), w=float(made["size"][0]),
+                                  h=float(made["size"][1])))
+        return added
 
     # ------------------------------------------------------------ birdhouse
     def birdhouse_dialog(self):

@@ -43,7 +43,7 @@ from . import (__version__, advent, background, bag_clip, ball_joint, battery_ho
                lithophane,
                loft,
                material_test, maze, mobile, soap_dish, screw_jar, snap_fit,
-               name_train,
+               name_train, napkin_holder,
                nesting, ops, ornament, part_favourites, pegboard, pen_cup, phone_stand, planetary,
                photo_trace, picture_frame, plant_label, plant_pot, polygon_box, pulley,
                qr,
@@ -1140,6 +1140,28 @@ class Settings:
         except (TypeError, ValueError):
             self.lantern_seed = 1
         self.lantern_word = str(self.q.value("lantern_word", "") or "")
+        # Laser and Mill > Napkin Holder: the pattern and the sizes of the last holder
+        self.napkin_pattern = str(self.q.value("napkin_pattern", "hex"))
+        if self.napkin_pattern not in napkin_holder.PATTERNS:
+            self.napkin_pattern = "hex"
+        for key, default, lo, hi in (
+                ("napkin_size", 165.0, napkin_holder.NAPKIN_MIN, napkin_holder.NAPKIN_MAX),
+                ("napkin_stack", 50.0, napkin_holder.STACK_MIN, napkin_holder.STACK_MAX),
+                ("napkin_t", 4.0, napkin_holder.T_MIN, napkin_holder.T_MAX),
+                ("napkin_wall", 0.0, 0.0, napkin_holder.WALL_MAX),
+                ("napkin_hole", 10.0, 1.0, 50.0),
+                ("napkin_web", 3.0, 0.5, 20.0),
+                ("napkin_fit", napkin_holder.FIT_DEFAULT, napkin_holder.FIT_MIN,
+                 napkin_holder.FIT_MAX)):
+            try:
+                setattr(self, key, max(lo, min(hi, float(self.q.value(key, default)))))
+            except (TypeError, ValueError):
+                setattr(self, key, default)
+        try:
+            self.napkin_seed = max(1, min(999999, int(float(self.q.value("napkin_seed", 1)))))
+        except (TypeError, ValueError):
+            self.napkin_seed = 1
+        self.napkin_word = str(self.q.value("napkin_word", "") or "")
         try:
             self.topo_width = float(self.q.value("topo_width", 200.0))
         except (TypeError, ValueError):
@@ -3697,6 +3719,16 @@ class Settings:
         self.q.setValue("lantern_margin", self.lantern_margin)
         self.q.setValue("lantern_seed", self.lantern_seed)
         self.q.setValue("lantern_word", self.lantern_word)
+        self.q.setValue("napkin_pattern", self.napkin_pattern)
+        self.q.setValue("napkin_size", self.napkin_size)
+        self.q.setValue("napkin_stack", self.napkin_stack)
+        self.q.setValue("napkin_t", self.napkin_t)
+        self.q.setValue("napkin_wall", self.napkin_wall)
+        self.q.setValue("napkin_hole", self.napkin_hole)
+        self.q.setValue("napkin_web", self.napkin_web)
+        self.q.setValue("napkin_seed", self.napkin_seed)
+        self.q.setValue("napkin_word", self.napkin_word)
+        self.q.setValue("napkin_fit", self.napkin_fit)
         self.q.setValue("lantern_tealight", self.lantern_tealight)
         self.q.setValue("lantern_top_hole", self.lantern_top_hole)
         self.q.setValue("spiro_kind", self.spiro_kind)
@@ -5567,6 +5599,12 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                            False,
                            tr("Lantern for a tealight or an LED candle: a box of patterned "
                               "walls that throws light, from one sheet"))
+        self.a_napkin = A(tr("Napkin Holder…"),
+                          lambda checked=False: self.napkin_dialog(), None, "card_holder",
+                          False,
+                          tr("Napkin holder for the laser: a flat stack of napkins between "
+                             "two patterned sides, with a weighted arm that lies on top of "
+                             "them, from one sheet"))
         self.a_birdhouse = A(tr("Birdhouse…"),
                              lambda checked=False: self.birdhouse_dialog(), None, "boxjoint",
                              False,
@@ -6517,6 +6555,7 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                       self.a_material_test, self.a_spiro, self.a_polygon_box, self.a_birdhouse,
                       self.a_bird_feeder,
                       self.a_lantern,
+                      self.a_napkin,
                       None,
                       self.a_holding_tabs, self.a_flatpack, self.a_split_tiles, self.a_stencil,
                       printcut, self.a_stamp, self.a_edge_lit, self.a_dogbone_corners,

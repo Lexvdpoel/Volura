@@ -988,6 +988,8 @@ gets for free.
   strip that bends on living hinges, with walls in a pattern of honeycomb, round holes,
   Voronoi cells, slots, stars or a word cut as a stencil, a holder ring for the candle and
   a hole in the top for the heat
+- **Napkin holders**: a base, two patterned sides that tab into it and a loose weighted arm
+  with a knob that lies on the stack of napkins - from one sheet
 - **Birdhouses**: six flat panels - front with the entrance hole of a blue tit, great tit,
   house sparrow, starling or your own size, a back with a hanging tab, two sides with a sloping
   top, a floor on drip edges with drain holes and a roof with an overhang - with a cleaning door
