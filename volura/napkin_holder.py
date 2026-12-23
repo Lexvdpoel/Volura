@@ -313,7 +313,7 @@ def napkin_holder(napkin=165.0, stack=50.0, t=4.0, wall_h=None, pattern="hex", s
     plate = base_plate(length, depth, t, fit)
     la = inner + 2.0 * (t + ARM_REACH)                 # the arm reaches through both sides
     bar = arm(la, t)
-    parts = [{"name": tr("base"), "cut": [np.asarray(q, dtype=float).copy()
+    parts = [{"name": tr("Floor"), "cut": [np.asarray(q, dtype=float).copy()
                                           for q in plate]},
              {"name": tr("Side"), "cut": [np.asarray(outline, dtype=float).copy()]
               + [np.asarray(q, dtype=float).copy() for q in side_holes]},

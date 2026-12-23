@@ -101,7 +101,7 @@ def guide_slot(made_):
 def test_the_default_holder_is_a_base_two_sides_and_an_arm():
     made_ = made()
     names = [p["name"] for p in made_["parts"]]
-    assert names == [boxgen.PANEL_LABELS["bottom"], "Side", "Side", "Arm"], names
+    assert names == ["Floor", "Side", "Side", "Arm"], names
     # every part: the first loop is the outline, the rest are holes
     for part in made_["parts"]:
         assert part["cut"], f"the part {part['name']} has no cut"
