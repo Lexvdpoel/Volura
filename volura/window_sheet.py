@@ -37,7 +37,8 @@ from . import (advent, background, bat_box, bed_photo, birdhouse, bird_feeder, b
                sheet_image, sheettools, slice_stack, sliceform, speaker_bandpass,
                speaker_bandpass_cab,
                speaker_box, speaker_dialogs, speaker_horn, speaker_hornload,
-               speaker_schematic, speaker_top, spiro, stamp, stencil, svg, tiling, topo_map,
+               speaker_schematic, speaker_top, spice_rack, spiro, stamp, stencil, svg, tiling,
+               topo_map,
                vector_export,
                vinyl, wine_rack)
 from .brep import Entities
@@ -64,7 +65,8 @@ from .sheet_dialogs import (AlignMarksDialog, AdventCalendarDialog, AutoArrangeD
                             PuzzleDialog, RingBowlDialog,
                             RoundCornersDialog, RubberStampDialog, ShadowBoxDialog,
                             SheetExportDialog,
-                            SheetSettingsDialog, SliceformDialog, SliceStackDialog, SpiroDialog,
+                            SheetSettingsDialog, SliceformDialog, SliceStackDialog,
+                            SpiceRackDialog, SpiroDialog,
                             StencilDialog,
                             TilingDialog,
                             TopoMapDialog,
@@ -2690,6 +2692,102 @@ class SheetMixin:
         self.view.zoom_extents()
         self.hint.setText(tr("{n} bottles, {w} x {d} x {h} mm placed in the model")
                           .format(n=made["bottles"], w=f"{w:g}", d=f"{d:g}", h=f"{h:g}"))
+        return groups
+
+    # ------------------------------------------------------------ spice rack
+    def spice_rack_dialog(self):
+        """Laser and Mill > Spice Rack…: a rack for spice jars that stand up."""
+        dlg = SpiceRackDialog(self)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        self.settings.spicerack_cols = int(options["cols"])
+        self.settings.spicerack_rows = int(options["rows"])
+        self.settings.spicerack_jar_d = float(options["jar_d"])
+        self.settings.spicerack_jar_h = float(options["jar_h"])
+        self.settings.spicerack_t = float(options["t"])
+        self.settings.spicerack_rail = float(options["rail"])
+        self.settings.spicerack_style = str(options["style"])
+        self.settings.spicerack_wall = bool(options["wall"])
+        self.settings.save()
+        if options["mode"] == SpiceRackDialog.MODEL:
+            made = self.make_spice_rack_model(options)
+        else:
+            made = self.make_spice_rack_sheet(options)
+        self.setFocus()
+        return made
+
+    def spice_rack_spec_from(self, options):
+        """The keyword arguments of `spice_rack.spice_rack` from an options dict as the dialog
+        gave it, with the defaults of the core for anything missing."""
+        o = dict(options or {})
+        return {"cols": int(o.get("cols", 5)), "rows": int(o.get("rows", 3)),
+                "jar_d": float(o.get("jar_d", 50.0)), "jar_h": float(o.get("jar_h", 100.0)),
+                "t": float(o.get("t", 6.0)), "rail": float(o.get("rail", 25.0)),
+                "style": str(o.get("style", "straight")), "wall": bool(o.get("wall", False))}
+
+    def make_spice_rack_sheet(self, options):
+        """The parts of the rack on the worksheet: one undo step.
+
+        Every part is a contour on the cut layer with its holes, laid out in rows in the
+        free place to the right of the drawing, the same as the wine rack.
+        """
+        self.set_mode("2d")
+        sheet = self.doc.sheet
+        try:
+            made = spice_rack.spice_rack(**self.spice_rack_spec_from(options))
+        except Exception as e:                      # the generator must never crash
+            return self._box_failure(e, "the spice rack",
+                                     tr("The spice rack failed: {error}"))
+        b = sheet.bounds()
+        dx = float(b[2]) + max(0.0, float(sheet.sheet_gap or 0.0)) if b is not None else 0.0
+        dy = float(b[1]) if b is not None else 0.0
+        cut = sheet.default_layer("cut") or default_layer_names("cut")[0]
+        drawing = Drawing()
+        drawing.ensure_layer(cut, "#ff0000", "cut")
+        shift = np.array([dx, dy], dtype=float)
+        for k, part in enumerate(made["parts"]):
+            for loop in [part["loop"]] + list(part["holes"]):
+                drawing.add_path(np.asarray(loop, dtype=float) + shift, closed=True,
+                                 layer=cut, filled=True, src=k + 1)
+        self.doc.checkpoint()
+        added = sheet.merge(drawing)
+        self.doc.notify()
+        self.sheet_view.set_selection(added)
+        self.sheet_view.zoom_extents()
+        self.sheet_view._refresh_outside(announce=False)
+        w, _d, h = made["size"]
+        self.hint.setText(tr("{n} jars, {w} × {h} mm on the worksheet")
+                          .format(n=made["jars"], w=f"{w:g}", h=f"{h:g}"))
+        return added
+
+    def make_spice_rack_model(self, options):
+        """The assembled rack in the model: every part as its own group, in its place in
+        the rack - the way the wine rack command places the panels."""
+        self.set_mode("3d")
+        try:
+            made = spice_rack.spice_rack(**self.spice_rack_spec_from(options))
+            panels = made["panels"]
+            solids = boxgen.panels_to_manifolds(panels)
+        except Exception as e:                      # the generator must never crash
+            return self._box_failure(e, "the spice rack",
+                                     tr("The spice rack failed: {error}"))
+        w, _d, h = made["size"]
+        bx, by, _bz = self.settings.bed_size
+        shift = (bx / 2.0 - w / 2.0, by / 2.0 - _d / 2.0, 0.0)
+        self.doc.checkpoint()
+        groups = []
+        for p, man in zip(panels, solids):
+            g = ops.group_from_manifold(self.doc, man.translate(shift),
+                                        self.settings.current_color,
+                                        tr("Spice rack - {name}").format(name=p.name))
+            groups.append(g)
+        self.doc.set_selection([("g", g.id, g.id) for g in groups])
+        self.doc.notify()
+        self.view.zoom_extents()
+        self.hint.setText(tr("{n} jars, {w} × {h} mm placed in the model")
+                          .format(n=made["jars"], w=f"{w:g}", h=f"{h:g}"))
         return groups
 
     # ------------------------------------------------------------ names from a list

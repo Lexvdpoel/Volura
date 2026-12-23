@@ -1183,6 +1183,11 @@ gets for free.
   for as many bottles across and rows as you choose, from a 75 cl bottle to a magnum, with a
   sheet thickness and a fit of your own, an optional top shelf and two keyholes to hang it on
   the wall; the parts go on the worksheet or the rack is placed in the model
+- **Spice rack**: Laser and Mill > *Spice Rack…* cuts a rack for spice jars that stand up:
+  shelves for the jars of the size you have, held by two side panels with finger joints, a
+  rail in front of every shelf so the jars cannot slide off, straight or stepped so the jars
+  behind show their labels, standing on the counter or hung on the wall by a back board with
+  two keyholes; the parts go on the worksheet or the rack is placed in the model
 - **Slice Model into Layers**: Laser and Mill > *Slice Model into Layers…* cuts the 3D model
   into flat layers of the thickness of your sheet - the whole model or the selected parts, at
   any scale - and lays them out on the worksheet in rows, the bottom layer first: every layer

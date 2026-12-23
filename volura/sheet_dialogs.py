@@ -33,7 +33,7 @@ from . import (advent, bat_box, birdhouse, bird_feeder, bookend, boxgen, calenda
                ops,
                ornament, pen_plot, picture_frame, polygon_box, print_cut, puzzles, ring_bowl, rotary,
                shadow_box, slice_stack,
-               sliceform, spiro,
+               sliceform, spice_rack, spiro,
                stamp,
                stencil, theme, tiling, topo_map, vector_export, wine_rack)
 from .i18n import tr, trn
@@ -4825,6 +4825,259 @@ class WineRackDialog(QDialog):
                           .format(n=made["bottles"],
                                   w=loc.toString(float(w), "f", 1),
                                   d=loc.toString(float(d), "f", 1),
+                                  h=loc.toString(float(h), "f", 1)))
+        self.to_sheet.setEnabled(True)
+        self.to_model.setEnabled(True)
+
+
+class SpiceRackPreview(QWidget):
+    """The spice rack as it comes out, for the "Spice Rack…" dialog.
+
+    The rack seen from the side - the side panel with its staircase, the shelves with
+    their rails and a dotted rectangle for every jar that stands in it - and beside it
+    the parts as they are cut from the sheet.
+    """
+
+    MARGIN = 10
+    GAP = 14.0
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.made = None
+        self.jar_d = 50.0
+        self.jar_h = 100.0
+        self.setMinimumSize(300, 200)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+    def set_view(self, made, jar_d=None, jar_h=None):
+        """What to draw: the result of `spice_rack.spice_rack`, or None when there is none."""
+        self.made = made
+        if jar_d is not None:
+            self.jar_d = float(jar_d)
+        if jar_h is not None:
+            self.jar_h = float(jar_h)
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor("#ffffff"))
+        box = self.rect().adjusted(self.MARGIN, self.MARGIN, -self.MARGIN, -self.MARGIN)
+        p.setPen(QPen(QColor("#c8c8c8")))
+        p.drawRect(box)
+        if not self.made or box.width() <= 0 or box.height() <= 0:
+            p.setPen(QColor("#808080"))
+            p.drawText(box, Qt.AlignCenter, tr("no rack"))
+            return
+        left = QRectF(box.x(), box.y(), 0.5 * (box.width() - self.GAP), box.height())
+        right = QRectF(left.right() + self.GAP, box.y(),
+                       box.width() - left.width() - self.GAP, box.height())
+        self._side(p, left)
+        self._flat(p, right)
+
+    def _side(self, p, box):
+        """The rack seen from the side, with the jars that stand in it."""
+        shelf = spice_rack.PANEL_LABELS["shelf"]
+        pts, jars = [], []
+        for panel in self.made["panels"]:
+            q = np.asarray(panel.placed(), dtype=float)
+            pts.append(q[:, 1:3])
+            if str(panel.name) == shelf:
+                # the jar stands on the top of the shelf, a room from its front edge
+                y0 = float(q[:, 1].min()) + spice_rack.DEPTH_ROOM / 2.0
+                z0 = float(q[:, 2].max())
+                jars.append((y0, z0))
+        arr = np.vstack(pts)
+        lo = arr.min(axis=0)
+        hi = arr.max(axis=0)
+        for y0, z0 in jars:
+            lo = np.minimum(lo, np.array([y0, z0]))
+            hi = np.maximum(hi, np.array([y0 + self.jar_d, z0 + self.jar_h]))
+        span = np.maximum(hi - lo, 1e-6)
+        scale = min(box.width() / float(span[0]), box.height() / float(span[1]))
+        ox = box.x() + 0.5 * (box.width() - float(span[0]) * scale) - float(lo[0]) * scale
+        oy = box.y() + 0.5 * (box.height() - float(span[1]) * scale) + float(hi[1]) * scale
+
+        def point(y, z):
+            return QPointF(ox + (float(y) - float(lo[0])) * scale,
+                           oy - (float(z) - float(lo[1])) * scale)
+
+        p.setPen(QPen(QColor("#6b4a22"), 0.8))
+        p.setBrush(QBrush(QColor("#dcb98a")))
+        for q in pts:
+            p.drawPolygon(QPolygonF([point(qi[0], qi[1]) for qi in q]))
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(QColor("#808080"), 1.0, Qt.DotLine))     # the jars that stand in it
+        for y0, z0 in jars:
+            a = point(y0, z0 + self.jar_h)
+            b = point(y0 + self.jar_d, z0)
+            p.drawRect(QRectF(a.x(), a.y(), b.x() - a.x(), b.y() - a.y()))
+
+    def _flat(self, p, box):
+        """The parts as they are cut from the sheet, laid out in rows."""
+        loops = [np.asarray(loop, dtype=float) for loop in self.made["cut"]]
+        if not loops:
+            return
+        arr = np.vstack(loops)
+        lo, hi = arr.min(axis=0), arr.max(axis=0)
+        scale = min(box.width() / max(float(hi[0] - lo[0]), 1e-6),
+                    box.height() / max(float(hi[1] - lo[1]), 1e-6))
+        ox = box.x() + 0.5 * (box.width() - (float(hi[0] - lo[0])) * scale) - float(lo[0]) * scale
+        oy = box.y() + 0.5 * (box.height() - (float(hi[1] - lo[1])) * scale) + float(hi[1]) * scale
+        p.setPen(QPen(QColor("#6b4a22"), 0.8))
+        p.setBrush(QBrush(QColor("#dcb98a")))
+        for loop in loops:
+            path = QPainterPath()
+            path.addPolygon(QPolygonF([QPointF(ox + float(q[0]) * scale,
+                                               oy - float(q[1]) * scale) for q in loop]))
+            p.drawPath(path)
+
+
+class SpiceRackDialog(QDialog):
+    """The "Spice Rack…" dialog: a rack for spice jars that stand up, for the laser or the mill.
+
+    Shelves for the jars of the size you have, held by two side panels with finger joints,
+    a rail in front of every shelf so the jars cannot fall off, and the choice between
+    straight shelves and shelves that step back so the jars behind show their labels. The
+    preview shows the rack from the side with a jar on every shelf and the parts as they
+    are cut. "On Worksheet" puts the parts on the cut layer in the free place, "In the
+    model" places the assembled rack, and the line under the preview says how many jars it
+    holds and how big it is, or what is wrong.
+    """
+
+    SHEET = "sheet"
+    MODEL = "model"
+
+    def __init__(self, win):
+        super().__init__(win)
+        s = win.settings
+        self.win = win
+        self.mode = self.SHEET
+        self.setWindowTitle(tr("Spice Rack"))
+        lay = QFormLayout(self)
+
+        def millimetres(lo, hi, value, step=1.0, decimals=1):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(decimals)
+            sp.setSingleStep(step)
+            sp.setSuffix(" mm")
+            sp.setValue(float(value))
+            return sp
+
+        self.cols = QSpinBox()
+        self.cols.setRange(spice_rack.COL_MIN, spice_rack.COL_MAX)
+        self.cols.setValue(int(s.spicerack_cols))
+        self.cols.setToolTip(tr("How many jars stand side by side on one shelf"))
+        self.rows = QSpinBox()
+        self.rows.setRange(spice_rack.ROW_MIN, spice_rack.ROW_MAX)
+        self.rows.setValue(int(s.spicerack_rows))
+        self.rows.setToolTip(tr("How many shelves there are, one above the other"))
+
+        self.jar_d = millimetres(spice_rack.JAR_D_MIN, spice_rack.JAR_D_MAX, s.spicerack_jar_d)
+        self.jar_d.setToolTip(tr("The diameter of a spice jar"))
+        self.jar_h = millimetres(spice_rack.JAR_H_MIN, spice_rack.JAR_H_MAX, s.spicerack_jar_h)
+        self.jar_h.setToolTip(tr("The height of a spice jar"))
+        self.thickness = millimetres(spice_rack.T_MIN, spice_rack.T_MAX, s.spicerack_t, 0.5)
+        self.thickness.setToolTip(tr("The thickness of the sheet the rack is cut from"))
+        self.rail = millimetres(spice_rack.RAIL_MIN, 0.5 * float(s.spicerack_jar_h),
+                                s.spicerack_rail)
+        self.rail.setToolTip(tr("The height of the rail in front of every shelf, so the jars "
+                                "cannot fall off"))
+        self.style = QComboBox()
+        self.style.addItem(tr("Straight"), "straight")
+        self.style.addItem(tr("Stepped"), "step")
+        self.style.setToolTip(tr("Stepped puts every shelf half a jar further back, so the "
+                                 "jars behind show their labels"))
+        kind = str(s.spicerack_style or "straight")
+        self.style.setCurrentIndex(1 if kind == "step" else 0)
+
+        self.wall = QCheckBox(tr("For the wall"))
+        self.wall.setChecked(bool(s.spicerack_wall))
+        self.wall.setToolTip(tr("A back board with two keyholes behind the top shelf, so the "
+                                "rack hangs on the wall"))
+
+        self.preview = SpiceRackPreview()
+        self.note = QLabel()
+        self.note.setWordWrap(True)
+        self.note.setTextFormat(Qt.PlainText)
+
+        for widget in (self.cols, self.rows):
+            widget.valueChanged.connect(self.refresh)
+        for widget in (self.jar_d, self.jar_h, self.thickness, self.rail):
+            widget.valueChanged.connect(self.refresh)
+        self.style.currentIndexChanged.connect(self.refresh)
+        self.wall.toggled.connect(self.refresh)
+
+        lay.addRow(tr("Jars per shelf"), self.cols)
+        lay.addRow(tr("Shelves"), self.rows)
+        lay.addRow(tr("Jar diameter"), self.jar_d)
+        lay.addRow(tr("Jar height"), self.jar_h)
+        lay.addRow(tr("Sheet thickness"), self.thickness)
+        lay.addRow(tr("Rail height"), self.rail)
+        lay.addRow(tr("Style"), self.style)
+        lay.addRow("", self.wall)
+        lay.addRow(tr("Preview"), self.preview)
+        lay.addRow("", self.note)
+        bb = QDialogButtonBox(QDialogButtonBox.Cancel)
+        to_sheet = QPushButton(tr("On Worksheet"))
+        to_sheet.setToolTip(tr("Put the parts of the rack on the worksheet, in the free place "
+                               "next to the drawing"))
+        to_model = QPushButton(tr("In the model"))
+        to_model.setToolTip(tr("Place the assembled rack in the model, the way it looks in a "
+                               "cupboard"))
+        bb.addButton(to_sheet, QDialogButtonBox.AcceptRole)
+        bb.addButton(to_model, QDialogButtonBox.AcceptRole)
+        bb.rejected.connect(self.reject)
+        to_sheet.clicked.connect(lambda checked=False: self._choose(self.SHEET))
+        to_model.clicked.connect(lambda checked=False: self._choose(self.MODEL))
+        lay.addRow(bb)
+        self.to_sheet, self.to_model = to_sheet, to_model
+        self.refresh()
+
+    def _choose(self, mode):
+        self.mode = mode
+        self.accept()
+
+    def made(self):
+        """The rack of the fields as they are, or the error the user has to act on."""
+        return spice_rack.spice_rack(
+            cols=int(self.cols.value()), rows=int(self.rows.value()),
+            jar_d=float(self.jar_d.value()), jar_h=float(self.jar_h.value()),
+            t=float(self.thickness.value()), rail=float(self.rail.value()),
+            style=self.style.currentData(), wall=bool(self.wall.isChecked()))
+
+    def options(self) -> dict:
+        """What the dialog gives back: the choices the rack is cut with."""
+        return {"cols": int(self.cols.value()), "rows": int(self.rows.value()),
+                "jar_d": round(float(self.jar_d.value()), 3),
+                "jar_h": round(float(self.jar_h.value()), 3),
+                "t": round(float(self.thickness.value()), 3),
+                "rail": round(float(self.rail.value()), 3),
+                "style": str(self.style.currentData()),
+                "wall": bool(self.wall.isChecked()), "mode": self.mode}
+
+    def refresh(self, *_):
+        """The preview and the line under it: how many jars, or what is wrong."""
+        hi = 0.5 * float(self.jar_h.value())     # the rail is at most half a jar high
+        if self.rail.maximum() != hi:
+            self.rail.setRange(spice_rack.RAIL_MIN, hi)
+        try:
+            made = self.made()
+        except ValueError as e:                 # a jar too fat, a rack too wide
+            self.preview.set_view(None)
+            self.note.setStyleSheet(f"color: {theme.color('invalid')};")
+            self.note.setText(str(e))
+            self.to_sheet.setEnabled(False)
+            self.to_model.setEnabled(False)
+            return
+        self.preview.set_view(made, float(self.jar_d.value()), float(self.jar_h.value()))
+        self.note.setStyleSheet("")
+        w, _d, h = made["size"]
+        loc = QLocale()                         # 49,5 in Dutch, like the spin boxes
+        self.note.setText(tr("{n} jars, {w} × {h} mm")
+                          .format(n=made["jars"],
+                                  w=loc.toString(float(w), "f", 1),
                                   h=loc.toString(float(h), "f", 1)))
         self.to_sheet.setEnabled(True)
         self.to_model.setEnabled(True)

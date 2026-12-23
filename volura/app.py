@@ -50,7 +50,8 @@ from . import (__version__, advent, background, bag_clip, ball_joint, battery_ho
                plates, printer_link, print_cut, print_history, print_queue, print_watch, puzzles,
                rotary,
                shadow_box,
-               sheet3d, sheet_image, sheettools, slice_presets, sliceform, stamp, stencil, svg,
+               sheet3d, sheet_image, sheettools, slice_presets, sliceform, spice_rack, stamp,
+               stencil, svg,
                tiling,
                topo_map,
                spacemouse, spiro, spool_adapter, spools, spring, standoff, storage_bin, text3d, theme, threads, tie_mount,
@@ -944,6 +945,23 @@ class Settings:
         self.winerack_fit = self._number("winerack_fit", 0.1, 0.0, 1.0)
         self.winerack_top = self._bool("winerack_top", False)
         self.winerack_wall = self._bool("winerack_wall", False)
+        # the spice rack (volura.spice_rack): the jars that stand in it, the rack and the
+        # sheet it is cut from
+        self.spicerack_cols = int(self._number("spicerack_cols", 5.0, spice_rack.COL_MIN,
+                                               spice_rack.COL_MAX))
+        self.spicerack_rows = int(self._number("spicerack_rows", 3.0, spice_rack.ROW_MIN,
+                                               spice_rack.ROW_MAX))
+        self.spicerack_jar_d = self._number("spicerack_jar_d", 50.0, spice_rack.JAR_D_MIN,
+                                            spice_rack.JAR_D_MAX)
+        self.spicerack_jar_h = self._number("spicerack_jar_h", 100.0, spice_rack.JAR_H_MIN,
+                                            spice_rack.JAR_H_MAX)
+        self.spicerack_t = self._number("spicerack_t", 6.0, spice_rack.T_MIN, spice_rack.T_MAX)
+        self.spicerack_rail = self._number("spicerack_rail", 25.0, spice_rack.RAIL_MIN,
+                                           0.5 * spice_rack.JAR_H_MAX)
+        self.spicerack_style = str(self.q.value("spicerack_style", "straight") or "straight")
+        if self.spicerack_style not in spice_rack.STYLES:
+            self.spicerack_style = "straight"
+        self.spicerack_wall = self._bool("spicerack_wall", False)
         try:
             self.spiro_copies = int(float(self.q.value("spiro_copies", 1)))
         except (TypeError, ValueError):
@@ -3678,6 +3696,14 @@ class Settings:
         self.q.setValue("winerack_fit", self.winerack_fit)
         self.q.setValue("winerack_top", self.winerack_top)
         self.q.setValue("winerack_wall", self.winerack_wall)
+        self.q.setValue("spicerack_cols", self.spicerack_cols)
+        self.q.setValue("spicerack_rows", self.spicerack_rows)
+        self.q.setValue("spicerack_jar_d", self.spicerack_jar_d)
+        self.q.setValue("spicerack_jar_h", self.spicerack_jar_h)
+        self.q.setValue("spicerack_t", self.spicerack_t)
+        self.q.setValue("spicerack_rail", self.spicerack_rail)
+        self.q.setValue("spicerack_style", self.spicerack_style)
+        self.q.setValue("spicerack_wall", self.spicerack_wall)
         self.q.setValue("screw_hole_kind", self.screw_hole_kind)
         self.q.setValue("screw_hole_clearance", self.screw_hole_clearance)
         self.q.setValue("screw_hole_teardrop", self.screw_hole_teardrop)
@@ -5790,6 +5816,13 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                                 "board with neck holes and a back board with body holes, held "
                                 "apart by two side panels with finger joints, stacked in rows "
                                 "for a cupboard shelf or for the wall"))
+        # ---- spice rack
+        self.a_spice_rack = A(tr("Spice Rack…"),
+                              lambda checked=False: self.spice_rack_dialog(), None, None, False,
+                              tr("A rack for spice jars that stand up: shelves for the jars of "
+                                 "the size you have, a rail in front of every shelf so they "
+                                 "cannot fall off, straight or stepped, standing on the counter "
+                                 "or hung on the wall"))
         # ---- game board
         self.a_game_board = A(tr("Game Board…"),
                               lambda checked=False: self.game_board_dialog(), None,
@@ -6573,6 +6606,7 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                       self.a_topo_map,
                       self.a_slice_stack, self.a_ring_bowl,
                       self.a_sliceform, self.a_drawer_dividers, self.a_wine_rack,
+                      self.a_spice_rack,
                       self.a_name_list,
                       self.a_layered_sign, self.a_bookends, self.a_key_rack, self.a_name_train,
                       self.a_picture_frame,
