@@ -496,3 +496,28 @@ def test_the_dialog_says_what_it_cuts_and_hangs_it_where(win):
 def test_the_bat_box_follows_the_bird_feeder_in_the_laser_and_mill_menu(win):
     labels = menu_labels(win, "Laser and Mill")
     assert labels.index("Bat Box") == labels.index("Bird Feeder") + 1
+
+
+def test_every_pilot_hole_screws_into_another_panel():
+    """Review: a screw through a pilot hole lands in the panel behind it - the roof's
+    holes once ran over the whole roof, and one of them sat in the front overhang."""
+    import manifold3d as mf
+    from volura import boxgen
+    for gap in (bat_box.GAP_MIN, 20.0, bat_box.GAP_MAX):
+        for t in (bat_box.THICKNESS_MIN, T, bat_box.THICKNESS_MAX):
+            panels = bat_box.bat_box(gap=gap, t=t)["panels"]
+            mans = boxgen.panels_to_manifolds(panels)
+            for pi, centre, _d in bat_box._pilot_marks(panels, t, 3.0):
+                M = np.asarray(panels[pi].matrix(), dtype=float)
+                n = M[:3, 2] / np.linalg.norm(M[:3, 2])
+                p0 = np.asarray(panels[pi].placed([centre])[0], dtype=float)
+                hit = False
+                for probe in (p0 + n * (t + 3.0), p0 - n * 3.0, p0 - n * (t + 3.0),
+                              p0 + n * 3.0):
+                    cube = mf.Manifold.cube([0.4, 0.4, 0.4], True).translate(list(probe))
+                    if any(j != pi and (m ^ cube).volume() > 1e-4
+                           for j, m in enumerate(mans)):
+                        hit = True
+                        break
+                assert hit, f"gap {gap}, t {t}: the pilot hole {centre} of panel {pi} " \
+                            "screws into nothing"

@@ -258,10 +258,16 @@ def _pilot_marks(panels, t, pilot_d) -> list:
     for p in (3, 4):
         for s in _pilot_run(float(panels[p].points[:, 1].max()), pilot_d):
             out += [(p, (0.5 * t, s), pilot_d), (p, (W - 0.5 * t, s), pilot_d)]
-    # roof ↔ the sides: through the roof onto the centre line of the top edge of a side
+    # roof ↔ the sides: through the roof onto the centre line of the top edge of a side,
+    # only where the side is under it - behind the front overhang and the front plate,
+    # over the `gap` of the side, measured along the slope of the roof
+    gap = float(_left.points[:, 0].max())
+    co = (gap + 2.0 * t + ROOF_FRONT_OVERHANG) / roof_len
+    s0 = (ROOF_FRONT_OVERHANG + t) / co
     u = ROOF_SIDE_OVERHANG + 0.5 * t
-    out += [(5, (u, s), pilot_d) for s in _pilot_run(roof_len, pilot_d)]
-    out += [(5, (roof_w - u, s), pilot_d) for s in _pilot_run(roof_len, pilot_d)]
+    run = [s0 + s for s in _pilot_run(gap / co, pilot_d)]
+    out += [(5, (u, s), pilot_d) for s in run]
+    out += [(5, (roof_w - u, s), pilot_d) for s in run]
     return out
 
 
