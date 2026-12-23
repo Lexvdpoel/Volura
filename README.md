@@ -1229,6 +1229,12 @@ gets for free.
   it on two tabs, two side plates tabbed into the base and four wheels on 4 mm dowels, with a
   hook at the back and an eye at the front so a twist tie links the wagons, all laid out side
   by side on the cut layer
+- **Marble Run**: Laser and Mill > *Marble Run…* draws a marble run for the wall from one
+  sheet: a back board with two keyhole hangers, a zigzag of ramps that stand out of it on
+  tabs through slots - each with a guard strip along its front edge and an end wall after
+  the first - a funnel above the first ramp and a catch cup under the last. The ramps stand
+  as far apart as the marble needs to fall from the end of one onto the next, so the spacing
+  follows from the slope and the size of the marble unless you set it yourself
 - **Picture frame**: Laser and Mill > *Picture Frame…* draws a layered picture frame for a
   photo of a size you choose - the front with the window for it (rectangle, rounded or
   oval), a passe-partout, a spacer with a pocket the photo slides into from the top and a

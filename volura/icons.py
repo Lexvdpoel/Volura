@@ -411,6 +411,12 @@ SVG = {
             f'{S(color="#8a6a3a", w=1.2)}/>'
             f'<path d="M9 22.5 L9 17 L15 17 L15 11 L9 11 L9 6 L15 6 L15 1.5" {N} stroke="#fff" '
             f'stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>',
+    # marble run: a plywood board with a zigzag of ramps down it and a marble above the top
+    "marble_run": f'<rect x="3" y="2.5" width="18" height="19" rx="1.2" fill="#e8c897" '
+                  f'{S(color="#8a6a3a", w=1.2)}/>'
+                  f'<path d="M5.5 8.5 L18.5 12 M18.5 15 L5.5 18.5" {N} stroke="#8a6a3a" '
+                  f'stroke-width="1.8" stroke-linecap="round"/>'
+                  f'<circle cx="7.2" cy="5.3" r="2.1" fill="#d23b3b" {S(w=1)}/>',
     # bearing block: a pillow block seen from the front, a ring on a web over a base with two bolts
     "bearing_block": f'<rect x="8.5" y="10" width="7" height="8" fill="#cfe0f5" {S()}/>'
                      f'<circle cx="12" cy="10.5" r="6.4" fill="#cfe0f5" {S()}/>'

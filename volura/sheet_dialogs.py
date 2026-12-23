@@ -28,7 +28,8 @@ from . import (advent, bat_box, birdhouse, bird_feeder, bookend, boxgen, calenda
                clock_face,
                edge_lit, egg_crate, flatpack, fold_box, fonts,
                game_board, inlay, jigsaw,
-               key_rack, kumiko, lantern, layered_sign, material_test, maze, mobile, name_list,
+               key_rack, kumiko, lantern, layered_sign, material_test, marble_run, maze,
+               mobile, name_list,
                name_train, napkin_holder, nesting,
                ops,
                ornament, pen_plot, picture_frame, polygon_box, print_cut, puzzles, ring_bowl, rotary,
@@ -6703,6 +6704,259 @@ class NameTrainDialog(QDialog):
         self.info.setStyleSheet("")
         self.info.setText(tr("{n} wagons, {k} parts")
                           .format(n=made["wagons"], k=len(made["parts"])))
+        self.ok.setEnabled(True)
+
+
+class MarbleRunPreview(QWidget):
+    """The board of a marble run from the front and its flat parts, for the "Marble Run…"
+    dialog.
+
+    On the left the run as it hangs on the wall: the board with its slots and the two
+    keyholes, the zigzag of ramps standing out of it with their guards and end walls, the
+    funnel above the first ramp and the catch cup under the last, and the way of the marble
+    down through all of it. On the right every part as it is cut, side by side in the row
+    they are laid out in.
+    """
+
+    MARGIN = 10
+    SPLIT = 0.5                    # the part of the preview the front view takes
+    LIGHT = np.array([228.0, 208.0, 172.0])     # the board: light plywood
+    MID = np.array([205.0, 178.0, 134.0])       # the ramps: a shade darker
+    DARK = np.array([168.0, 136.0, 98.0])       # the guards, walls, funnel and cup: darkest
+    BLUE = QColor("#2244cc")
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.made = None
+        self.setMinimumSize(320, 200)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+    def set_made(self, made):
+        """What to draw: the `marble_run` of `volura.marble_run`, or None."""
+        self.made = made
+        self.update()
+
+    @staticmethod
+    def _fit(box, lo, hi) -> tuple:
+        """The scale and the offset that put the box (lo, hi) of millimetres in `box`."""
+        w = max(float(hi[0] - lo[0]), 1e-6)
+        h = max(float(hi[1] - lo[1]), 1e-6)
+        scale = min(box.width() / w, box.height() / h)
+        ox = box.x() + 0.5 * (box.width() - w * scale)
+        oy = box.bottom() - 0.5 * (box.height() - h * scale)
+        return scale, ox, oy
+
+    @staticmethod
+    def _point(ox, oy, scale, lo, xy) -> QPointF:
+        """A point of millimetres to a point of the widget."""
+        return QPointF(ox + (float(xy[0]) - float(lo[0])) * scale,
+                       oy - (float(xy[1]) - float(lo[1])) * scale)
+
+    def _draw_path(self, p, loops, lo, scale, ox, oy, colour) -> None:
+        """One part as a path of millimetres: every loop, the holes as holes."""
+        path = QPainterPath()
+        path.setFillRule(Qt.OddEvenFill)
+        for q in loops:
+            q = np.asarray(q, dtype=float)
+            if len(q) < 3:
+                continue
+            path.moveTo(self._point(ox, oy, scale, lo, q[0]))
+            for xy in q[1:]:
+                path.lineTo(self._point(ox, oy, scale, lo, xy))
+            path.closeSubpath()
+        p.setBrush(colour)
+        p.setPen(QPen(colour.darker(140)))
+        p.drawPath(path)
+
+    def _draw_band(self, p, lo, scale, ox, oy, a, b, width, colour) -> None:
+        """A stroke of `width` millimetres from `a` to `b`: how a ramp, a guard, a wall or
+        a plate of the funnel looks from the front, where it stands on its edge."""
+        pen = QPen(colour.darker(140))
+        pen.setWidthF(max(1.0, float(width) * scale))
+        pen.setCapStyle(Qt.FlatCap)
+        p.setPen(pen)
+        p.drawLine(self._point(ox, oy, scale, lo, a), self._point(ox, oy, scale, lo, b))
+
+    def _draw_front(self, p, box, made) -> None:
+        """The run from the front: the board with its slots and keyholes, the ramps with
+        their guards and end walls, the funnel, the cup and the way of the marble."""
+        board = made["parts"][0]["cut"]
+        pts = np.vstack([np.asarray(q, dtype=float) for q in board])
+        lo, hi = pts.min(axis=0), pts.max(axis=0)
+        scale, ox, oy = self._fit(box, lo, hi)
+        self._draw_path(p, board, lo, scale, ox, oy, QColor(*[int(c) for c in self.LIGHT]))
+        t = float(made["t"])
+        marble = float(made["marble"])
+        channel = float(made["channel"])
+        mid = QColor(*[int(c) for c in self.MID])
+        dark = QColor(*[int(c) for c in self.DARK])
+        for k, info in enumerate(made["ramps"]):
+            top = np.array([info["x0"], info["y0"]], dtype=float)
+            low = np.array([info["x1"], info["y1"]], dtype=float)
+            run = low - top
+            run /= max(float(np.hypot(run[0], run[1])), 1e-9)
+            side = float(info["dir"]) * np.array([-run[1], run[0]])   # the side of the marble
+            back = top - t * side                                    # the ramp's back edge
+            over = (0.5 * channel - t) * side                        # its middle
+            self._draw_band(p, lo, scale, ox, oy, back + over, low + over, channel, mid)
+            if k:                                    # the end wall across its upper end
+                self._draw_band(p, lo, scale, ox, oy, back, top + marble * side, t, dark)
+        for (x0, y0), (x1, y1) in made["funnel"]["plates"]:          # the two plates
+            self._draw_band(p, lo, scale, ox, oy, [x0, y0], [x1, y1], t, dark)
+        x_left, x_right, y_floor, y_top = made["cup"]                # the catch cup
+        self._draw_band(p, lo, scale, ox, oy, [x_left, y_floor - 0.5 * t],
+                        [x_right, y_floor - 0.5 * t], t, dark)
+        for x in (x_left + 0.5 * t, x_right - 0.5 * t):
+            self._draw_band(p, lo, scale, ox, oy, [x, y_floor - t], [x, y_top], t, dark)
+        path = np.asarray(made["path"], dtype=float)                 # and the way down
+        pen = QPen(self.BLUE)
+        pen.setWidthF(2.0)
+        pen.setCapStyle(Qt.RoundCap)
+        pen.setJoinStyle(Qt.RoundJoin)
+        p.setPen(pen)
+        p.setBrush(Qt.NoBrush)
+        p.drawPolyline(QPolygonF([self._point(ox, oy, scale, lo, xy)
+                                  for xy in path[:, :2]]))
+
+    def _draw_flat(self, p, box, made) -> None:
+        """The parts as they are cut, side by side: the board, the ramps and the rest."""
+        laid = marble_run.layout(made)
+        cut = laid["cut"]
+        if not cut:
+            return
+        pts = np.vstack([np.asarray(q, dtype=float) for q in cut])
+        lo, hi = pts.min(axis=0), pts.max(axis=0)
+        scale, ox, oy = self._fit(box, lo, hi)
+        ramps = len(made["ramps"])
+        i = 0
+        for k, part in enumerate(made["parts"]):
+            loops = cut[i:i + len(part["cut"])]
+            i += len(part["cut"])
+            if not loops:
+                continue
+            shade = self.LIGHT if k == 0 else self.MID if k <= ramps else self.DARK
+            self._draw_path(p, loops, lo, scale, ox, oy, QColor(*[int(c) for c in shade]))
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor("#ffffff"))
+        box = self.rect().adjusted(self.MARGIN, self.MARGIN, -self.MARGIN, -self.MARGIN)
+        p.setPen(QPen(QColor("#c8c8c8")))
+        p.drawRect(box)
+        made = self.made
+        if not made or box.width() <= 40 or box.height() <= 40:
+            p.setPen(QColor("#808080"))
+            p.drawText(box, Qt.AlignCenter, tr("no cut lines"))
+            return
+        split = box.x() + int(self.SPLIT * box.width())
+        self._draw_front(p, QRectF(box.x(), box.y(), split - box.x(), box.height()), made)
+        flat = QRectF(split + 8, box.y(), box.right() - split - 8, box.height())
+        if flat.width() > 20:
+            self._draw_flat(p, flat, made)
+
+
+class MarbleRunDialog(QDialog):
+    """The "Marble Run…" dialog: a marble run for the wall, for the laser or the mill.
+
+    A rounded back board with the two keyhole hangers, a zigzag of ramps that stand out of
+    it on tabs through slots - every ramp with a guard strip along its front edge and, after
+    the first, an end wall so a marble that drops on it does not bounce off backwards - a V
+    shaped funnel above the first ramp to drop the marbles in and a catch cup under the last
+    to collect them. The ramps stand as far apart as the marble needs to fall from the end
+    of one onto the next, so the spacing follows from the slope and the marble unless the
+    user sets it; the preview shows the board from the front with the way of the marble and
+    the flat parts, and the dialog starts where the user left the numbers (Settings) and
+    remembers the new ones.
+    """
+
+    def __init__(self, win):
+        super().__init__(win)
+        s = win.settings
+        self.setWindowTitle(tr("Marble Run"))
+        lay = QFormLayout(self)
+
+        def spin(lo, hi, value, step=1.0, decimals=1, suffix=" mm"):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(decimals)
+            sp.setSingleStep(step)
+            sp.setSuffix(suffix)
+            sp.setValue(float(value))
+            sp.valueChanged.connect(self.refresh)
+            return sp
+
+        self.width = spin(marble_run.W_MIN, marble_run.W_MAX, s.marblerun_w, 10.0)
+        self.width.setToolTip(tr("The width of the board"))
+        self.ramps = QSpinBox()
+        self.ramps.setRange(marble_run.RAMPS_MIN, marble_run.RAMPS_MAX)
+        self.ramps.setValue(int(s.marblerun_ramps))
+        self.ramps.setToolTip(tr("How many ramps the run has"))
+        self.ramps.valueChanged.connect(self.refresh)
+        self.marble = spin(marble_run.MARBLE_MIN, marble_run.MARBLE_MAX,
+                           s.marblerun_marble, 2.0)
+        self.marble.setToolTip(tr("The diameter of the marble"))
+        self.slope = spin(marble_run.SLOPE_MIN, marble_run.SLOPE_MAX, s.marblerun_slope,
+                          0.5, suffix="°")
+        self.slope.setToolTip(tr("How steep the ramps are"))
+        self.spacing = spin(0.0, marble_run.W_MAX, s.marblerun_spacing, 5.0, 0)
+        self.spacing.setToolTip(tr("The space between two ramps, measured down the board; "
+                                   "0 takes it from the slope and the marble"))
+        self.thickness = spin(marble_run.T_MIN, marble_run.T_MAX, s.marblerun_t, 0.5)
+        self.thickness.setToolTip(tr("The thickness of the sheet"))
+        self.fit = spin(bookend.FIT_MIN, bookend.FIT_MAX, s.marblerun_fit, 0.05, 2)
+        self.fit.setToolTip(tr("The clearance between a tab and its slot"))
+        self.preview = MarbleRunPreview()
+        self.info = QLabel()
+        self.info.setWordWrap(True)
+        lay.addRow(tr("Width"), self.width)
+        lay.addRow(tr("Ramps"), self.ramps)
+        lay.addRow(tr("Marble diameter"), self.marble)
+        lay.addRow(tr("Slope"), self.slope)
+        lay.addRow(tr("Ramp spacing"), self.spacing)
+        lay.addRow(tr("Sheet thickness"), self.thickness)
+        lay.addRow(tr("Fit"), self.fit)
+        lay.addRow(tr("Preview"), self.preview)
+        lay.addRow(self.info)
+        self.bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        self.bb.accepted.connect(self.accept)
+        self.bb.rejected.connect(self.reject)
+        lay.addRow(self.bb)
+        self.ok = self.bb.button(QDialogButtonBox.Ok)
+        self.refresh()
+
+    def options(self) -> dict:
+        return {"w": round(self.width.value(), 3),
+                "ramps": int(self.ramps.value()),
+                "marble": round(self.marble.value(), 3),
+                "slope": round(self.slope.value(), 3),
+                "spacing": round(self.spacing.value(), 3) or None,
+                "t": round(self.thickness.value(), 3),
+                "fit": round(self.fit.value(), 3)}
+
+    def _made(self):
+        """The run of the current settings, or the ValueError that says why there is none."""
+        o = self.options()
+        return marble_run.marble_run(w=o["w"], ramps=o["ramps"], marble=o["marble"],
+                                     slope=o["slope"], spacing=o["spacing"], t=o["t"],
+                                     fit=o["fit"])
+
+    def refresh(self, *_):
+        """The preview and the line under the dials: what the run comes out at."""
+        try:
+            made = self._made()
+        except ValueError as e:                 # a dial out of range: say so
+            self.preview.set_made(None)
+            self.info.setStyleSheet(f"color: {theme.color('invalid')};")
+            self.info.setText(str(e))
+            self.ok.setEnabled(False)
+            return
+        self.preview.set_made(made)
+        self.info.setStyleSheet("")
+        w, h = made["size"]
+        self.info.setText(tr("{n} ramps, {k} parts, board {w} x {h} mm")
+                          .format(n=len(made["ramps"]), k=len(made["parts"]),
+                                  w=_mm1(w), h=_mm1(h)))
         self.ok.setEnabled(True)
 
 

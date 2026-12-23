@@ -42,7 +42,7 @@ from . import (__version__, advent, background, bag_clip, ball_joint, battery_ho
                keyschemes, knob, kumiko, lantern, label_plate, lamp_shade, lattice, linking,
                lithophane,
                loft,
-               material_test, maze, mobile, soap_dish, screw_jar, snap_fit,
+               material_test, marble_run, maze, mobile, soap_dish, screw_jar, snap_fit,
                name_train, napkin_holder,
                nesting, ops, ornament, part_favourites, pegboard, pen_cup, phone_stand, planetary,
                photo_trace, picture_frame, plant_label, plant_pot, polygon_box, pulley,
@@ -1526,6 +1526,47 @@ class Settings:
         except (TypeError, ValueError):
             self.mobile_size = 60.0
         self.mobile_size = max(mobile.SIZE_MIN, min(mobile.SIZE_MAX, self.mobile_size))
+        try:
+            self.marblerun_w = float(self.q.value("marblerun_w", marble_run.W_DEFAULT))
+        except (TypeError, ValueError):
+            self.marblerun_w = marble_run.W_DEFAULT
+        self.marblerun_w = max(marble_run.W_MIN, min(marble_run.W_MAX, self.marblerun_w))
+        try:
+            self.marblerun_ramps = int(float(self.q.value("marblerun_ramps",
+                                                          marble_run.RAMPS_DEFAULT)))
+        except (TypeError, ValueError):
+            self.marblerun_ramps = marble_run.RAMPS_DEFAULT
+        self.marblerun_ramps = max(marble_run.RAMPS_MIN, min(marble_run.RAMPS_MAX,
+                                                             self.marblerun_ramps))
+        try:
+            self.marblerun_marble = float(self.q.value("marblerun_marble",
+                                                       marble_run.MARBLE_DEFAULT))
+        except (TypeError, ValueError):
+            self.marblerun_marble = marble_run.MARBLE_DEFAULT
+        self.marblerun_marble = max(marble_run.MARBLE_MIN, min(marble_run.MARBLE_MAX,
+                                                               self.marblerun_marble))
+        try:
+            self.marblerun_slope = float(self.q.value("marblerun_slope",
+                                                      marble_run.SLOPE_DEFAULT))
+        except (TypeError, ValueError):
+            self.marblerun_slope = marble_run.SLOPE_DEFAULT
+        self.marblerun_slope = max(marble_run.SLOPE_MIN, min(marble_run.SLOPE_MAX,
+                                                             self.marblerun_slope))
+        try:
+            self.marblerun_spacing = float(self.q.value("marblerun_spacing", 0.0))
+        except (TypeError, ValueError):
+            self.marblerun_spacing = 0.0
+        self.marblerun_spacing = max(0.0, min(marble_run.W_MAX, self.marblerun_spacing))
+        try:
+            self.marblerun_t = float(self.q.value("marblerun_t", marble_run.T_DEFAULT))
+        except (TypeError, ValueError):
+            self.marblerun_t = marble_run.T_DEFAULT
+        self.marblerun_t = max(marble_run.T_MIN, min(marble_run.T_MAX, self.marblerun_t))
+        try:
+            self.marblerun_fit = float(self.q.value("marblerun_fit", bookend.FIT_DEFAULT))
+        except (TypeError, ValueError):
+            self.marblerun_fit = bookend.FIT_DEFAULT
+        self.marblerun_fit = max(bookend.FIT_MIN, min(bookend.FIT_MAX, self.marblerun_fit))
         self.mobile_vary = self._bool("mobile_vary", True)
         try:
             self.mobile_seed = int(float(self.q.value("mobile_seed", 1)))
@@ -3721,6 +3762,13 @@ class Settings:
         self.q.setValue("celtic_kind", self.celtic_kind)
         self.q.setValue("celtic_w", self.celtic_w)
         self.q.setValue("celtic_h", self.celtic_h)
+        self.q.setValue("marblerun_w", self.marblerun_w)
+        self.q.setValue("marblerun_ramps", self.marblerun_ramps)
+        self.q.setValue("marblerun_marble", self.marblerun_marble)
+        self.q.setValue("marblerun_slope", self.marblerun_slope)
+        self.q.setValue("marblerun_spacing", self.marblerun_spacing)
+        self.q.setValue("marblerun_t", self.marblerun_t)
+        self.q.setValue("marblerun_fit", self.marblerun_fit)
         self.q.setValue("celtic_cols", self.celtic_cols)
         self.q.setValue("celtic_rows", self.celtic_rows)
         self.q.setValue("celtic_band", self.celtic_band)
@@ -5743,6 +5791,15 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                                  "on 4 mm dowels, with a hook at the back and an eye at the "
                                  "front so a twist tie links the wagons, all cut flat from one "
                                  "sheet"))
+        # ---- marble runs
+        self.a_marble_run = A(tr("Marble Run…"),
+                              lambda checked=False: self.marble_run_dialog(), None,
+                              "marble_run", False,
+                              tr("A marble run for the wall for the laser or the mill: a back "
+                                 "board with two keyhole hangers, a zigzag of ramps that stand "
+                                 "out of it on tabs through slots, each with a guard strip and "
+                                 "an end wall, a funnel to drop the marbles in and a catch cup "
+                                 "under the last ramp, cut flat from one sheet"))
         # ---- jigsaw puzzle
         self.a_jigsaw = A(tr("Jigsaw Puzzle…"),
                           lambda checked=False: self.jigsaw_dialog(), None, "jigsaw", False,
@@ -6609,7 +6666,7 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                       self.a_spice_rack,
                       self.a_name_list,
                       self.a_layered_sign, self.a_bookends, self.a_key_rack, self.a_name_train,
-                      self.a_picture_frame,
+                      self.a_marble_run, self.a_picture_frame,
                       self.a_shadow_box,
                       self.a_ornament,
                       self.a_mobile,

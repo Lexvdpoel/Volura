@@ -29,7 +29,8 @@ from . import (advent, background, bat_box, bed_photo, birdhouse, bird_feeder, b
                clock_face, collisions,
                dxf, edge_lit, egg_crate, errors, flatpack, fold_box, fonts, game_board, gcode, gcode_mill,
                gears, inlay,
-               jigsaw, key_rack, kumiko, lantern, layered_sign, linking, material_test, maze,
+               jigsaw, key_rack, kumiko, lantern, layered_sign, linking, material_test,
+               marble_run, maze,
                mobile, name_list,
                name_train, napkin_holder,
                nesting, ops, ornament, pen_plot, picture_frame, photo_trace, polygon_box,
@@ -58,7 +59,8 @@ from .sheet_dialogs import (AlignMarksDialog, AdventCalendarDialog, AutoArrangeD
                             HoldingTabsDialog, InlayDialog, JigsawDialog, KeyRackDialog,
                             KumikoDialog,
                             LayeredSignDialog, LanternDialog,
-                            LivingHingeDialog, MaterialTestDialog, MazeDialog, MobileDialog,
+                            LivingHingeDialog, MarbleRunDialog, MaterialTestDialog, MazeDialog,
+                            MobileDialog,
                             NameListDialog, NameTrainDialog, NapkinHolderDialog,
                             OrnamentDialog, PictureFrameDialog,
                             PrintCutMarksDialog, PerpetualCalendarDialog, PolygonBoxDialog,
@@ -3310,6 +3312,75 @@ class SheetMixin:
         self.sheet_view._refresh_outside(announce=False)
         self.hint.setText(tr("{n} wagons, {k} parts on the worksheet")
                           .format(n=made["wagons"], k=len(made["parts"])))
+        return added
+
+    def marble_run_dialog(self):
+        """Laser and Mill > Marble Run…: a marble run for the wall for the laser or the
+        mill."""
+        dlg = MarbleRunDialog(self)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        self.settings.marblerun_w = float(options["w"])
+        self.settings.marblerun_ramps = int(options["ramps"])
+        self.settings.marblerun_marble = float(options["marble"])
+        self.settings.marblerun_slope = float(options["slope"])
+        self.settings.marblerun_spacing = float(options["spacing"] or 0.0)
+        self.settings.marblerun_t = float(options["t"])
+        self.settings.marblerun_fit = float(options["fit"])
+        self.settings.save()
+        made = self.make_marble_run(options)
+        self.setFocus()
+        return made
+
+    def make_marble_run(self, options):
+        """The parts of a marble run on the worksheet: one undo step.
+
+        Every part - the board with its slots and keyholes, the ramps with their guards and
+        end walls, the two plates of the funnel and the four of the catch cup - goes on the
+        cut layer, side by side in the free place to the right of the drawing, the way the
+        bookends and the key racks lay their parts out.
+        """
+        self.set_mode("2d")
+        sheet = self.doc.sheet
+        try:
+            o = options or {}
+            spacing = o.get("spacing")
+            made = marble_run.marble_run(w=float(o.get("w", marble_run.W_DEFAULT)),
+                                         ramps=int(o.get("ramps",
+                                                         marble_run.RAMPS_DEFAULT)),
+                                         marble=float(o.get("marble",
+                                                            marble_run.MARBLE_DEFAULT)),
+                                         slope=float(o.get("slope",
+                                                           marble_run.SLOPE_DEFAULT)),
+                                         spacing=float(spacing) if spacing else None,
+                                         t=float(o.get("t", marble_run.T_DEFAULT)),
+                                         fit=float(o.get("fit", bookend.FIT_DEFAULT)))
+            laid = marble_run.layout(made)
+        except ValueError as e:                 # a dial out of range: say so
+            self.hint.setText(str(e))
+            return None
+        b = sheet.bounds()
+        dx = float(b[2]) + max(0.0, float(sheet.sheet_gap or 0.0)) if b is not None else 0.0
+        dy = float(b[1]) if b is not None else 0.0
+        cut = sheet.default_layer("cut") or default_layer_names("cut")[0]
+        drawing = Drawing()
+        drawing.ensure_layer(cut, "#ff0000", "cut")
+        shift = np.array([dx, dy], dtype=float)
+        for loop in laid["cut"]:
+            drawing.add_path(np.asarray(loop, dtype=float) + shift, closed=True, layer=cut,
+                             filled=True, src=1)
+        self.doc.checkpoint()
+        added = sheet.merge(drawing)
+        self.doc.notify()
+        self.sheet_view.set_selection(added)
+        self.sheet_view.zoom_extents()
+        self.sheet_view._refresh_outside(announce=False)
+        w, h = made["size"]
+        self.hint.setText(tr("{n} parts, board {w} x {h} mm on the worksheet")
+                          .format(n=len(made["parts"]), w=f"{round(w, 1):g}",
+                                  h=f"{round(h, 1):g}"))
         return added
 
     # ------------------------------------------------------------ christmas ornaments

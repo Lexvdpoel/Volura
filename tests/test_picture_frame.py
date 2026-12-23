@@ -375,9 +375,9 @@ def test_the_plates_are_laid_out_side_by_side():
 
 # ------------------------------------------------------------------ in the window
 
-def test_the_picture_frame_follows_the_layered_sign_in_the_laser_menu(win):
+def test_the_picture_frame_follows_the_marble_run_in_the_laser_menu(win):
     labels = menu_labels(win, "Laser and Mill")
-    assert labels.index("Picture Frame") == labels.index("Name Train") + 1
+    assert labels.index("Picture Frame") == labels.index("Marble Run") + 1
 
 
 def accept_with(**kw):
