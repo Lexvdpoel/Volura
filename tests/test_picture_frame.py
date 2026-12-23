@@ -377,7 +377,7 @@ def test_the_plates_are_laid_out_side_by_side():
 
 def test_the_picture_frame_follows_the_layered_sign_in_the_laser_menu(win):
     labels = menu_labels(win, "Laser and Mill")
-    assert labels.index("Picture Frame") == labels.index("Key Rack") + 1
+    assert labels.index("Picture Frame") == labels.index("Name Train") + 1
 
 
 def accept_with(**kw):

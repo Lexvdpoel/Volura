@@ -43,6 +43,7 @@ from . import (__version__, advent, background, bag_clip, ball_joint, battery_ho
                lithophane,
                loft,
                material_test, maze, mobile, soap_dish, screw_jar, snap_fit,
+               name_train,
                nesting, ops, ornament, part_favourites, pegboard, pen_cup, phone_stand, planetary,
                photo_trace, picture_frame, plant_label, plant_pot, polygon_box, pulley,
                qr,
@@ -1573,6 +1574,40 @@ class Settings:
         except (TypeError, ValueError):
             self.keyrack_fit = key_rack.FIT_DEFAULT
         self.keyrack_fit = max(bookend.FIT_MIN, min(bookend.FIT_MAX, self.keyrack_fit))
+        self.nametrain_name = str(self.q.value("nametrain_name", "Volura") or "")[:200]
+        self.nametrain_family = str(self.q.value("nametrain_family", "") or "")
+        self.nametrain_bold = bool(self.q.value("nametrain_bold", False))
+        try:
+            self.nametrain_h = float(self.q.value("nametrain_h", name_train.LETTER_H_DEFAULT))
+        except (TypeError, ValueError):
+            self.nametrain_h = name_train.LETTER_H_DEFAULT
+        self.nametrain_h = max(name_train.LETTER_H_MIN,
+                               min(name_train.LETTER_H_MAX, self.nametrain_h))
+        try:
+            self.nametrain_t = float(self.q.value("nametrain_t", name_train.T_DEFAULT))
+        except (TypeError, ValueError):
+            self.nametrain_t = name_train.T_DEFAULT
+        self.nametrain_t = max(name_train.T_MIN, min(name_train.T_MAX, self.nametrain_t))
+        try:
+            self.nametrain_wheel = float(self.q.value("nametrain_wheel",
+                                                      name_train.WHEEL_D_DEFAULT))
+        except (TypeError, ValueError):
+            self.nametrain_wheel = name_train.WHEEL_D_DEFAULT
+        self.nametrain_wheel = max(name_train.WHEEL_D_MIN,
+                                   min(name_train.WHEEL_D_MAX, self.nametrain_wheel))
+        try:
+            self.nametrain_axle = float(self.q.value("nametrain_axle",
+                                                     name_train.AXLE_D_DEFAULT))
+        except (TypeError, ValueError):
+            self.nametrain_axle = name_train.AXLE_D_DEFAULT
+        self.nametrain_axle = max(name_train.AXLE_D_MIN,
+                                  min(name_train.AXLE_D_MAX, self.nametrain_axle))
+        try:
+            self.nametrain_fit = float(self.q.value("nametrain_fit",
+                                                    name_train.FIT_DEFAULT))
+        except (TypeError, ValueError):
+            self.nametrain_fit = name_train.FIT_DEFAULT
+        self.nametrain_fit = max(bookend.FIT_MIN, min(bookend.FIT_MAX, self.nametrain_fit))
         self.lsign_h = max(10.0, min(300.0, self.lsign_h))
         try:
             self.lsign_count = int(float(self.q.value("lsign_count", 3)))
@@ -3768,6 +3803,14 @@ class Settings:
         self.q.setValue("keyrack_shelf", self.keyrack_shelf)
         self.q.setValue("keyrack_shelf_d", self.keyrack_shelf_d)
         self.q.setValue("keyrack_fit", self.keyrack_fit)
+        self.q.setValue("nametrain_name", self.nametrain_name)
+        self.q.setValue("nametrain_family", self.nametrain_family)
+        self.q.setValue("nametrain_bold", self.nametrain_bold)
+        self.q.setValue("nametrain_h", self.nametrain_h)
+        self.q.setValue("nametrain_t", self.nametrain_t)
+        self.q.setValue("nametrain_wheel", self.nametrain_wheel)
+        self.q.setValue("nametrain_axle", self.nametrain_axle)
+        self.q.setValue("nametrain_fit", self.nametrain_fit)
         self.q.setValue("foldbox_dust", self.foldbox_dust)
         self.q.setValue("foldbox_card_w", self.foldbox_card_w)
         self.q.setValue("foldbox_card_h", self.foldbox_card_h)
@@ -5559,6 +5602,16 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                                "hooks on tabs through slots, an optional shelf for letters "
                                "on two brackets and two keyhole hangers, cut flat from one "
                                "sheet"))
+        # ---- name trains
+        self.a_name_train = A(tr("Name Train…"),
+                              lambda checked=False: self.name_train_dialog(), None,
+                              "text", False,
+                              tr("A toy train of a name for the laser or the mill: a locomotive "
+                                 "and one wagon per letter, every wagon a base with the letter "
+                                 "standing in it on two tabs, two side plates and four wheels "
+                                 "on 4 mm dowels, with a hook at the back and an eye at the "
+                                 "front so a twist tie links the wagons, all cut flat from one "
+                                 "sheet"))
         # ---- jigsaw puzzle
         self.a_jigsaw = A(tr("Jigsaw Puzzle…"),
                           lambda checked=False: self.jigsaw_dialog(), None, "jigsaw", False,
@@ -6409,7 +6462,7 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                       self.a_slice_stack, self.a_ring_bowl,
                       self.a_sliceform, self.a_drawer_dividers, self.a_wine_rack,
                       self.a_name_list,
-                      self.a_layered_sign, self.a_bookends, self.a_key_rack,
+                      self.a_layered_sign, self.a_bookends, self.a_key_rack, self.a_name_train,
                       self.a_picture_frame,
                       self.a_shadow_box,
                       self.a_ornament,

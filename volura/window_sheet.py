@@ -31,6 +31,7 @@ from . import (advent, background, bed_photo, birdhouse, bird_feeder, bookend, b
                gears, inlay,
                jigsaw, key_rack, kumiko, lantern, layered_sign, linking, material_test, maze,
                mobile, name_list,
+               name_train,
                nesting, ops, ornament, pen_plot, picture_frame, photo_trace, polygon_box,
                print_cut, ring_bowl, rotary, shadow_box, sheet3d,
                sheet_image, sheettools, slice_stack, sliceform, speaker_bandpass,
@@ -56,7 +57,7 @@ from .sheet_dialogs import (AlignMarksDialog, AdventCalendarDialog, AutoArrangeD
                             KumikoDialog,
                             LayeredSignDialog, LanternDialog,
                             LivingHingeDialog, MaterialTestDialog, MazeDialog, MobileDialog,
-                            NameListDialog,
+                            NameListDialog, NameTrainDialog,
                             OrnamentDialog, PictureFrameDialog,
                             PrintCutMarksDialog, PerpetualCalendarDialog, PolygonBoxDialog,
                             RingBowlDialog,
@@ -67,7 +68,8 @@ from .sheet_dialogs import (AlignMarksDialog, AdventCalendarDialog, AutoArrangeD
                             TilingDialog,
                             TopoMapDialog,
                             VectorExportDialog, VentPatternDialog, bookend_loops,
-                            key_rack_letters, sign_loops, spiro_pattern, WineRackDialog)
+                            key_rack_letters, name_train_letters, sign_loops, spiro_pattern,
+                            WineRackDialog)
 from .sheettools import joined_paths
 from .tools import format_length
 from .vector2d import (SHEET_SPACING, Drawing, LASER_OPS, MILL_OPS, OP_LABELS, VPath,
@@ -2888,6 +2890,73 @@ class SheetMixin:
         self.hint.setText(tr("{n} parts, {w} x {h} mm on the worksheet")
                           .format(n=len(made["parts"]), w=f"{round(w, 1):g}",
                                   h=f"{round(h, 1):g}"))
+        return added
+
+    # ------------------------------------------------------------ name trains
+    def name_train_dialog(self):
+        """Laser and Mill > Name Train…: a toy train of a name for the laser or the mill."""
+        dlg = NameTrainDialog(self)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        self.settings.nametrain_name = str(options["name"])[:200]
+        self.settings.nametrain_family = str(options["family"])
+        self.settings.nametrain_bold = bool(options["bold"])
+        self.settings.nametrain_h = float(options["h"])
+        self.settings.nametrain_t = float(options["t"])
+        self.settings.nametrain_wheel = float(options["wheel"])
+        self.settings.nametrain_axle = float(options["axle"])
+        self.settings.nametrain_fit = float(options["fit"])
+        self.settings.save()
+        made = self.make_name_train(options)
+        self.setFocus()
+        return made
+
+    def make_name_train(self, options):
+        """The parts of a name train on the worksheet: one undo step.
+
+        Every part - the letter or the boiler, the base, the two side plates and the four
+        wheels of every wagon - goes on the cut layer, side by side in the free place to the
+        right of the drawing, the way the bookends lay their parts out; the drawing itself
+        stays as it is.
+        """
+        self.set_mode("2d")
+        sheet = self.doc.sheet
+        try:
+            o = options or {}
+            made = name_train.name_train(name=str(o.get("name") or ""),
+                                         letter_h=float(o.get("h",
+                                                              name_train.LETTER_H_DEFAULT)),
+                                         t=float(o.get("t", name_train.T_DEFAULT)),
+                                         wheel_d=float(o.get("wheel",
+                                                             name_train.WHEEL_D_DEFAULT)),
+                                         axle_d=float(o.get("axle",
+                                                            name_train.AXLE_D_DEFAULT)),
+                                         fit=float(o.get("fit", name_train.FIT_DEFAULT)),
+                                         letters=name_train_letters(o))
+            laid = name_train.layout(made)
+        except ValueError as e:                 # no name or a dial out of range: say so
+            self.hint.setText(str(e))
+            return None
+        b = sheet.bounds()
+        dx = float(b[2]) + max(0.0, float(sheet.sheet_gap or 0.0)) if b is not None else 0.0
+        dy = float(b[1]) if b is not None else 0.0
+        cut = sheet.default_layer("cut") or default_layer_names("cut")[0]
+        drawing = Drawing()
+        drawing.ensure_layer(cut, "#ff0000", "cut")
+        shift = np.array([dx, dy], dtype=float)
+        for loop in laid["cut"]:
+            drawing.add_path(np.asarray(loop, dtype=float) + shift, closed=True, layer=cut,
+                             filled=True, src=1)
+        self.doc.checkpoint()
+        added = sheet.merge(drawing)
+        self.doc.notify()
+        self.sheet_view.set_selection(added)
+        self.sheet_view.zoom_extents()
+        self.sheet_view._refresh_outside(announce=False)
+        self.hint.setText(tr("{n} wagons, {k} parts on the worksheet")
+                          .format(n=made["wagons"], k=len(made["parts"])))
         return added
 
     # ------------------------------------------------------------ christmas ornaments

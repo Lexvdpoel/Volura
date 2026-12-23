@@ -28,7 +28,7 @@ from . import (advent, birdhouse, bird_feeder, bookend, boxgen, calendar_discs, 
                edge_lit, egg_crate, flatpack, fold_box, fonts,
                game_board, inlay, jigsaw,
                key_rack, kumiko, lantern, layered_sign, material_test, maze, mobile, name_list,
-               nesting,
+               name_train, nesting,
                ops,
                ornament, pen_plot, picture_frame, polygon_box, print_cut, ring_bowl, rotary,
                shadow_box, slice_stack,
@@ -5678,6 +5678,266 @@ class KeyRackDialog(QDialog):
         w, h = laid["size"]
         self.info.setText(tr("{n} parts, {w} x {h} mm")
                           .format(n=len(made["parts"]), w=_mm1(w), h=_mm1(h)))
+        self.ok.setEnabled(True)
+
+
+def name_train_letters(options):
+    """The `letters` callable of `name_train.name_train`: the character in the font of the
+    dialog, drawn at the height the train asks for."""
+    family = str(options.get("family") or "") or None
+    bold = bool(options.get("bold"))
+
+    def letters(text, height):
+        return fonts.text_loops(str(text or ""), family, float(height), bold)
+
+    return letters
+
+
+class NameTrainPreview(QWidget):
+    """The assembled train from the side and its flat parts, for the "Name Train…" dialog.
+
+    On the left the train as it stands on the table: the locomotive and the wagons of the
+    name, seen from the side - the silhouette of every part on the XZ plane. On the right
+    every part as it is cut, side by side in the row it is laid out in.
+    """
+
+    MARGIN = 10
+    SPLIT = 0.6                    # the part of the preview the side view takes
+    LIGHT = np.array([228.0, 208.0, 172.0])     # the letters: light plywood
+    MID = np.array([205.0, 178.0, 134.0])       # the bases: a shade darker
+    DARK = np.array([168.0, 136.0, 98.0])       # the side plates and the wheels: the darkest
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.made = None
+        self.setMinimumSize(320, 200)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+    def set_made(self, made):
+        """What to draw: the `name_train` of `volura.name_train`, or None."""
+        self.made = made
+        self.update()
+
+    @staticmethod
+    def _silhouette(man) -> np.ndarray:
+        """The outline of a manifold from the side: its hull, on the XZ plane, in order - the
+        length of the train (x) across and the height (z) up, so the train stands up in the
+        preview instead of lying on its side."""
+        pts = np.asarray(man.hull().to_mesh().vert_properties, dtype=float)[:, [0, 2]]
+        if len(pts) < 3:
+            return np.zeros((0, 2), dtype=float)
+        centre = pts.mean(axis=0)
+        order = np.argsort(np.arctan2(pts[:, 1] - centre[1], pts[:, 0] - centre[0]))
+        return pts[order]
+
+    @staticmethod
+    def _colour(shade) -> QColor:
+        """The wood of one part: the shade of it, a shade darker for its edge."""
+        return QColor(int(shade[0]), int(shade[1]), int(shade[2]))
+
+    @staticmethod
+    def _fit(box, lo, hi) -> tuple:
+        """The scale and the offset that put the box (lo, hi) of millimetres in `box`."""
+        w = max(float(hi[0] - lo[0]), 1e-6)
+        h = max(float(hi[1] - lo[1]), 1e-6)
+        scale = min(box.width() / w, box.height() / h)
+        ox = box.x() + 0.5 * (box.width() - w * scale)
+        oy = box.bottom() - 0.5 * (box.height() - h * scale)
+        return scale, ox, oy
+
+    @staticmethod
+    def _point(ox, oy, scale, lo, xy) -> QPointF:
+        """A point of millimetres to a point of the widget."""
+        return QPointF(ox + (float(xy[0]) - float(lo[0])) * scale,
+                       oy - (float(xy[1]) - float(lo[1])) * scale)
+
+    @staticmethod
+    def _kind(i, per_unit) -> np.ndarray:
+        """The wood of part `i` of the train: the letter of a wagon, its base, or the side
+        plates and the wheels."""
+        k = i % per_unit
+        return NameTrainPreview.LIGHT if k == 0 else NameTrainPreview.MID if k == 1 \
+            else NameTrainPreview.DARK
+
+    def _draw_side(self, p, box, made) -> None:
+        """The side view: every panel of the train on the XZ plane."""
+        shapes = [self._silhouette(m) for m in boxgen.panels_to_manifolds(made["panels"])]
+        shapes = [q for q in shapes if len(q) >= 3]
+        if not shapes:
+            return
+        pts = np.vstack(shapes)
+        lo, hi = pts.min(axis=0), pts.max(axis=0)
+        scale, ox, oy = self._fit(box, lo, hi)
+        for i, q in enumerate(shapes):
+            colour = self._colour(self._kind(i, self._per_unit(made)))
+            p.setPen(QPen(colour.darker(140)))
+            p.setBrush(colour)
+            path = QPainterPath()
+            path.moveTo(self._point(ox, oy, scale, lo, q[0]))
+            for xy in q[1:]:
+                path.lineTo(self._point(ox, oy, scale, lo, xy))
+            path.closeSubpath()
+            p.drawPath(path)
+
+    def _draw_flat(self, p, box, made) -> None:
+        """The parts as they are cut, side by side, their slots as holes of their part."""
+        cut = name_train.layout(made)["cut"]
+        if not cut:
+            return
+        pts = np.vstack([np.asarray(q, dtype=float) for q in cut])
+        lo, hi = pts.min(axis=0), pts.max(axis=0)
+        scale, ox, oy = self._fit(box, lo, hi)
+        i = 0
+        for k, part in enumerate(made["parts"]):
+            loops = cut[i:i + len(part["cut"])]
+            i += len(part["cut"])
+            if not loops:
+                continue
+            colour = self._colour(self._kind(k, self._per_unit(made)))
+            p.setPen(QPen(colour.darker(140)))
+            p.setBrush(colour)
+            path = QPainterPath()
+            path.setFillRule(Qt.OddEvenFill)
+            for q in loops:
+                q = np.asarray(q, dtype=float)
+                if len(q) < 3:
+                    continue
+                path.moveTo(self._point(ox, oy, scale, lo, q[0]))
+                for xy in q[1:]:
+                    path.lineTo(self._point(ox, oy, scale, lo, xy))
+                path.closeSubpath()
+            p.drawPath(path)
+
+    @staticmethod
+    def _per_unit(made) -> int:
+        """How many parts one wagon or the locomotive has: the letter or the boiler, the base,
+        two side plates and four wheels."""
+        units = made["wagons"] + 1
+        return max(1, len(made["parts"]) // units) if units else 1
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor("#ffffff"))
+        box = self.rect().adjusted(self.MARGIN, self.MARGIN, -self.MARGIN, -self.MARGIN)
+        p.setPen(QPen(QColor("#c8c8c8")))
+        p.drawRect(box)
+        made = self.made
+        if not made or box.width() <= 40 or box.height() <= 40:
+            p.setPen(QColor("#808080"))
+            p.drawText(box, Qt.AlignCenter, tr("no cut lines"))
+            return
+        split = box.x() + int(self.SPLIT * box.width())
+        self._draw_side(p, QRectF(box.x(), box.y(), split - box.x(), box.height()), made)
+        flat = QRectF(split + 8, box.y(), box.right() - split - 8, box.height())
+        if flat.width() > 20:
+            self._draw_flat(p, flat, made)
+
+
+class NameTrainDialog(QDialog):
+    """The "Name Train…" dialog: a toy train of a name for the laser or the mill.
+
+    The name gives one wagon per letter and a locomotive in front of them: every wagon is a
+    base plate with the letter standing in it on two tabs, two side plates with the axle
+    holes and four wheels on 4 mm dowels, and a hook at the back and an eye at the front, so
+    a twist tie links the wagons. The preview shows the train from the side and its flat parts,
+    and the line under the fields says how many wagons and parts come out, or why there are
+    none; the dialog starts where the user left the numbers (Settings) and remembers the new
+    ones.
+    """
+
+    def __init__(self, win):
+        super().__init__(win)
+        s = win.settings
+        self.setWindowTitle(tr("Name Train"))
+        lay = QFormLayout(self)
+
+        def spin(lo, hi, value, step=1.0, decimals=1):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(decimals)
+            sp.setSingleStep(step)
+            sp.setSuffix(" mm")
+            sp.setValue(float(value))
+            sp.valueChanged.connect(self.refresh)
+            return sp
+
+        self.name = QLineEdit(str(s.nametrain_name or "Volura"))
+        self.name.setToolTip(tr("The name the train rides on: one wagon per letter"))
+        self.name.textChanged.connect(self.refresh)
+        self.family = QFontComboBox()
+        self.family.setCurrentFont(QFont(s.nametrain_family or fonts.default_family()))
+        self.family.setToolTip(tr("The font of the letters"))
+        self.family.currentFontChanged.connect(self.refresh)
+        self.bold = QCheckBox(tr("Bold"))
+        self.bold.setChecked(bool(s.nametrain_bold))
+        self.bold.setToolTip(tr("The letters in bold"))
+        self.bold.toggled.connect(self.refresh)
+        self.height = spin(name_train.LETTER_H_MIN, name_train.LETTER_H_MAX, s.nametrain_h)
+        self.height.setToolTip(tr("The height of a letter"))
+        self.thickness = spin(name_train.T_MIN, name_train.T_MAX, s.nametrain_t, 0.5)
+        self.thickness.setToolTip(tr("The thickness of the sheet"))
+        self.wheel = spin(name_train.WHEEL_D_MIN, name_train.WHEEL_D_MAX, s.nametrain_wheel)
+        self.wheel.setToolTip(tr("The diameter of the wheels"))
+        self.axle = spin(name_train.AXLE_D_MIN, name_train.AXLE_D_MAX, s.nametrain_axle, 0.2)
+        self.axle.setToolTip(tr("The diameter of the axle: the dowel the wheels turn on"))
+        self.fit = spin(bookend.FIT_MIN, bookend.FIT_MAX, s.nametrain_fit, 0.05, 2)
+        self.fit.setToolTip(tr("The clearance between a tab and its slot"))
+        self.preview = NameTrainPreview()
+        self.info = QLabel()
+        self.info.setWordWrap(True)
+        self.note = QLabel(tr("Wheels turn on 4 mm dowels; a twist tie through the hook and the "
+                              "eye links the wagons; sand the letters' edges for little hands."))
+        self.note.setWordWrap(True)
+        lay.addRow(tr("Name"), self.name)
+        lay.addRow(tr("Font"), self.family)
+        lay.addRow("", self.bold)
+        lay.addRow(tr("Letter height"), self.height)
+        lay.addRow(tr("Sheet thickness"), self.thickness)
+        lay.addRow(tr("Wheel diameter"), self.wheel)
+        lay.addRow(tr("Axle diameter"), self.axle)
+        lay.addRow(tr("Fit"), self.fit)
+        lay.addRow(tr("Preview"), self.preview)
+        lay.addRow(self.info)
+        lay.addRow(self.note)
+        self.bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        self.bb.accepted.connect(self.accept)
+        self.bb.rejected.connect(self.reject)
+        lay.addRow(self.bb)
+        self.ok = self.bb.button(QDialogButtonBox.Ok)
+        self.refresh()
+
+    def options(self) -> dict:
+        return {"name": self.name.text(),
+                "family": self.family.currentFont().family(),
+                "bold": bool(self.bold.isChecked()),
+                "h": round(self.height.value(), 3),
+                "t": round(self.thickness.value(), 3),
+                "wheel": round(self.wheel.value(), 3),
+                "axle": round(self.axle.value(), 3),
+                "fit": round(self.fit.value(), 3)}
+
+    def _made(self):
+        """The train of the current settings, or the ValueError that says why there is none."""
+        o = self.options()
+        return name_train.name_train(name=o["name"], letter_h=o["h"], t=o["t"],
+                                     wheel_d=o["wheel"], axle_d=o["axle"], fit=o["fit"],
+                                     letters=name_train_letters(o))
+
+    def refresh(self, *_):
+        """The preview and the line under the dials: what the train comes out at."""
+        try:
+            made = self._made()
+        except ValueError as e:                 # no name or a dial out of range: say so
+            self.preview.set_made(None)
+            self.info.setStyleSheet(f"color: {theme.color('invalid')};")
+            self.info.setText(str(e))
+            self.ok.setEnabled(False)
+            return
+        self.preview.set_made(made)
+        self.info.setStyleSheet("")
+        self.info.setText(tr("{n} wagons, {k} parts")
+                          .format(n=made["wagons"], k=len(made["parts"])))
         self.ok.setEnabled(True)
 
 

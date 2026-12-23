@@ -1208,6 +1208,11 @@ gets for free.
   back board (rounded or a house) with the name or house number engraved, two keyhole
   hangers, a row of flat hooks on tabs through slots and an optional shelf for letters on
   two brackets, all laid out side by side on the cut layer
+- **Name Train**: Laser and Mill > *Name Train…* draws a toy train of a name from one sheet:
+  a locomotive and one wagon per letter, every wagon a base plate with the letter standing in
+  it on two tabs, two side plates tabbed into the base and four wheels on 4 mm dowels, with a
+  hook at the back and an eye at the front so a twist tie links the wagons, all laid out side
+  by side on the cut layer
 - **Picture frame**: Laser and Mill > *Picture Frame…* draws a layered picture frame for a
   photo of a size you choose - the front with the window for it (rectangle, rounded or
   oval), a passe-partout, a spacer with a pocket the photo slides into from the top and a
