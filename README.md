@@ -1177,6 +1177,12 @@ gets for free.
   any scale - and lays them out on the worksheet in rows, the bottom layer first: every layer
   a closed outline to cut, its number engraved inside it and two alignment holes through the
   layers that have material there, so the stack glues up into the shape again
+- **Ring bowls**: Laser and Mill > *Ring Bowl…* turns a bowl profile - a bowl, dish, vase,
+  cylinder, cone or points of your own - into a stack of rings of one sheet thickness: every
+  ring contains the bowl wall over its whole height so the glued stack sanded smooth reaches
+  the profile, the bottom layers are solid discs, the number of every ring and a registration
+  tick are engraved, and the smaller rings nest inside the cut-outs of the larger ones to
+  save material
 - **Names from a list**: paste a list of names - one per line - and get one tag per name on
   the worksheet (Laser and Mill > *Names from a List…*): the same outline for each, a
   rounded rectangle, an ellipse or a selected closed shape, with the name fitted inside it

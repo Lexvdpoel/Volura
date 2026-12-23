@@ -32,7 +32,7 @@ from . import (advent, background, bed_photo, birdhouse, bird_feeder, bookend, b
                jigsaw, key_rack, kumiko, lantern, layered_sign, linking, material_test, maze,
                mobile, name_list,
                nesting, ops, ornament, pen_plot, picture_frame, photo_trace, polygon_box,
-               print_cut, rotary, shadow_box, sheet3d,
+               print_cut, ring_bowl, rotary, shadow_box, sheet3d,
                sheet_image, sheettools, slice_stack, sliceform, speaker_bandpass,
                speaker_bandpass_cab,
                speaker_box, speaker_dialogs, speaker_horn, speaker_hornload,
@@ -59,6 +59,7 @@ from .sheet_dialogs import (AlignMarksDialog, AdventCalendarDialog, AutoArrangeD
                             NameListDialog,
                             OrnamentDialog, PictureFrameDialog,
                             PrintCutMarksDialog, PerpetualCalendarDialog, PolygonBoxDialog,
+                            RingBowlDialog,
                             RoundCornersDialog, RubberStampDialog, ShadowBoxDialog,
                             SheetExportDialog,
                             SheetSettingsDialog, SliceformDialog, SliceStackDialog, SpiroDialog,
@@ -2093,6 +2094,93 @@ class SheetMixin:
                               "{n} layers of {t} mm, {h} mm high, {w} x {d} mm", n)
                           .format(n=n, t=f"{float(options['sheet']):g}",
                                   h=f"{made['height']:g}", w=f"{w:g}", d=f"{d:g}"))
+        return added
+
+    # ------------------------------------------------------------ stacked-ring bowls
+    def ring_bowl_dialog(self):
+        """Laser and Mill > Ring Bowl…: a bowl profile as a stack of rings of one sheet."""
+        dlg = RingBowlDialog(self)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        self.settings.ringbowl_shape = str(options["shape"])
+        self.settings.ringbowl_diameter = float(options["diameter"])
+        self.settings.ringbowl_height = float(options["height"])
+        self.settings.ringbowl_t = float(options["t"])
+        self.settings.ringbowl_wall = float(options["wall"])
+        self.settings.ringbowl_sand = float(options["sand"])
+        self.settings.ringbowl_base = int(options["base"])
+        self.settings.ringbowl_faceted = bool(options["faceted"])
+        self.settings.ringbowl_sides = int(options["sides"])
+        self.settings.ringbowl_nest = bool(options["nest"])
+        self.settings.ringbowl_gap = float(options["gap"])
+        self.settings.ringbowl_label = bool(options["label"])
+        self.settings.ringbowl_family = str(options["family"])
+        self.settings.save()
+        made = self.make_ring_bowl_sheet(options)
+        self.setFocus()
+        return made
+
+    def _ring_bowl_letters(self, options):
+        """The `letters` callable of the ring bowl: the numbers in the font of the dialog."""
+        family = str((options or {}).get("family") or "") or None
+
+        def letters(text, height):
+            return fonts.text_loops(str(text or ""), family, float(height), False)
+
+        return letters
+
+    def make_ring_bowl_sheet(self, options):
+        """The rings of the bowl in the free place on the worksheet: one undo step.
+
+        Every ring goes on the cut layer with its number and its registration tick on the
+        engrave layer, the rings nested inside the cut-outs of the larger ones where they
+        fit, in the free place to the right of the drawing, like the stack of layers.
+        """
+        self.set_mode("2d")
+        sheet = self.doc.sheet
+        try:
+            made = ring_bowl.ring_bowl(shape=str(options.get("shape", "bowl")),
+                                       diameter=float(options.get("diameter", 180.0)),
+                                       height=float(options.get("height", 80.0)),
+                                       t=float(options.get("t", 6.0)),
+                                       wall=float(options.get("wall", 8.0)),
+                                       sand=float(options.get("sand", 1.0)),
+                                       base=int(options.get("base", 1)),
+                                       sides=int(options.get("sides", 0)),
+                                       nest=bool(options.get("nest", True)),
+                                       gap=float(options.get("gap", 3.0)),
+                                       label=bool(options.get("label", True)),
+                                       letters=self._ring_bowl_letters(options))
+        except Exception as e:                      # the generator must never crash
+            return self._box_failure(e, "the ring bowl",
+                                     tr("The ring bowl failed: {error}"))
+        b = sheet.bounds()
+        dx = float(b[2]) + max(0.0, float(sheet.sheet_gap or 0.0)) if b is not None else 0.0
+        dy = float(b[1]) if b is not None else 0.0
+        cut = sheet.default_layer("cut") or default_layer_names("cut")[0]
+        engrave = sheet.default_layer("engrave") or sheet.free_layer_name()
+        drawing = Drawing()
+        drawing.ensure_layer(cut, "#ff0000", "cut")
+        drawing.ensure_layer(engrave, "#0000ff", "engrave")
+        shift = np.array([dx, dy], dtype=float)
+        for loop in made["cut"]:
+            drawing.add_path(np.asarray(loop, dtype=float) + shift, closed=True, layer=cut,
+                             filled=True, src=1)
+        for loop in made["engrave"]:
+            drawing.add_path(np.asarray(loop, dtype=float) + shift, closed=True,
+                             layer=engrave, filled=True, src=1)
+        self.doc.checkpoint()
+        added = sheet.merge(drawing)
+        self.doc.notify()
+        self.sheet_view.set_selection(added)
+        self.sheet_view.zoom_extents()
+        self.sheet_view._refresh_outside(announce=False)
+        n = len(made["rings"])
+        self.hint.setText(trn("{n} ring, {s} % material saved",
+                              "{n} rings, {s} % material saved", n)
+                          .format(n=n, s=f"{100.0 * made['saved']:g}"))
         return added
 
     # ------------------------------------------------------------ interlocking slices

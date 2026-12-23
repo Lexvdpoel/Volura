@@ -1154,6 +1154,53 @@ class Settings:
         except (TypeError, ValueError):
             self.slicestack_hole = 3.0
         self.slicestack_hole = max(0.0, min(10.0, self.slicestack_hole))
+        self.ringbowl_shape = str(self.q.value("ringbowl_shape", "bowl"))
+        self.ringbowl_shape = self.ringbowl_shape if self.ringbowl_shape in \
+            ("bowl", "dish", "vase", "cylinder", "cone") else "bowl"
+        try:
+            self.ringbowl_diameter = float(self.q.value("ringbowl_diameter", 180.0))
+        except (TypeError, ValueError):
+            self.ringbowl_diameter = 180.0
+        self.ringbowl_diameter = max(40.0, min(600.0, self.ringbowl_diameter))
+        try:
+            self.ringbowl_height = float(self.q.value("ringbowl_height", 80.0))
+        except (TypeError, ValueError):
+            self.ringbowl_height = 80.0
+        self.ringbowl_height = max(10.0, min(400.0, self.ringbowl_height))
+        try:
+            self.ringbowl_t = float(self.q.value("ringbowl_t", 6.0))
+        except (TypeError, ValueError):
+            self.ringbowl_t = 6.0
+        self.ringbowl_t = max(2.0, min(25.0, self.ringbowl_t))
+        try:
+            self.ringbowl_wall = float(self.q.value("ringbowl_wall", 8.0))
+        except (TypeError, ValueError):
+            self.ringbowl_wall = 8.0
+        self.ringbowl_wall = max(3.0, min(50.0, self.ringbowl_wall))
+        try:
+            self.ringbowl_sand = float(self.q.value("ringbowl_sand", 1.0))
+        except (TypeError, ValueError):
+            self.ringbowl_sand = 1.0
+        self.ringbowl_sand = max(0.0, min(10.0, self.ringbowl_sand))
+        try:
+            self.ringbowl_base = int(float(self.q.value("ringbowl_base", 1)))
+        except (TypeError, ValueError):
+            self.ringbowl_base = 1
+        self.ringbowl_base = max(0, min(12, self.ringbowl_base))
+        self.ringbowl_faceted = self._bool("ringbowl_faceted", False)
+        try:
+            self.ringbowl_sides = int(float(self.q.value("ringbowl_sides", 12)))
+        except (TypeError, ValueError):
+            self.ringbowl_sides = 12
+        self.ringbowl_sides = max(6, min(24, self.ringbowl_sides))
+        self.ringbowl_nest = self._bool("ringbowl_nest", True)
+        try:
+            self.ringbowl_gap = float(self.q.value("ringbowl_gap", 3.0))
+        except (TypeError, ValueError):
+            self.ringbowl_gap = 3.0
+        self.ringbowl_gap = max(0.0, min(20.0, self.ringbowl_gap))
+        self.ringbowl_label = self._bool("ringbowl_label", True)
+        self.ringbowl_family = str(self.q.value("ringbowl_family", "") or "")
         self.clock_face_shape = str(self.q.value("clock_face_shape", "round"))
         self.clock_face_shape = self.clock_face_shape if self.clock_face_shape in ("round",
                                                                                     "square") \
@@ -3747,6 +3794,19 @@ class Settings:
         self.q.setValue("slicestack_row", self.slicestack_row)
         self.q.setValue("slicestack_numbers", self.slicestack_numbers)
         self.q.setValue("slicestack_hole", self.slicestack_hole)
+        self.q.setValue("ringbowl_shape", self.ringbowl_shape)
+        self.q.setValue("ringbowl_diameter", self.ringbowl_diameter)
+        self.q.setValue("ringbowl_height", self.ringbowl_height)
+        self.q.setValue("ringbowl_t", self.ringbowl_t)
+        self.q.setValue("ringbowl_wall", self.ringbowl_wall)
+        self.q.setValue("ringbowl_sand", self.ringbowl_sand)
+        self.q.setValue("ringbowl_base", self.ringbowl_base)
+        self.q.setValue("ringbowl_faceted", self.ringbowl_faceted)
+        self.q.setValue("ringbowl_sides", self.ringbowl_sides)
+        self.q.setValue("ringbowl_nest", self.ringbowl_nest)
+        self.q.setValue("ringbowl_gap", self.ringbowl_gap)
+        self.q.setValue("ringbowl_label", self.ringbowl_label)
+        self.q.setValue("ringbowl_family", self.ringbowl_family)
         self.q.setValue("clock_face_shape", self.clock_face_shape)
         self.q.setValue("clock_face_size", self.clock_face_size)
         self.q.setValue("clock_face_radius", self.clock_face_radius)
@@ -5527,6 +5587,14 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                                tr("The 3D model cut into flat layers of one sheet thickness: "
                                   "every layer an outline to cut, numbered, with alignment "
                                   "holes, so the layers glue up into the shape again"))
+        # ---- a bowl as a stack of rings of one sheet
+        self.a_ring_bowl = A(tr("Ring Bowl…"),
+                             lambda checked=False: self.ring_bowl_dialog(), None, "ring_bowl",
+                             False,
+                             tr("A bowl cut as a stack of rings of one sheet thickness: every "
+                                "ring an outline to cut, numbered, with a registration tick, "
+                                "the rings nested in each other on the sheet to save material, "
+                                "glued on top of each other and sanded smooth"))
         # ---- topographic map
         self.a_topo_map = A(tr("Topographic Map…"),
                             lambda checked=False: self.topo_map_dialog(), None, "topo_map",
@@ -6338,7 +6406,7 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                                                 self.a_printcut_align))
         self.fill(m, (self.a_sheet_plaat, self.a_sheet_nest, None,
                       self.a_fit_test, self.a_jigsaw, self.a_fold_box, self.a_topo_map,
-                      self.a_slice_stack,
+                      self.a_slice_stack, self.a_ring_bowl,
                       self.a_sliceform, self.a_drawer_dividers, self.a_wine_rack,
                       self.a_name_list,
                       self.a_layered_sign, self.a_bookends, self.a_key_rack,

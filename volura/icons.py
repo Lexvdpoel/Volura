@@ -358,6 +358,12 @@ SVG = {
                 f'<ellipse cx="12" cy="12.5" rx="6.6" ry="5.5" fill="#b98c52" {S(w=1.0)}/>'
                 f'<ellipse cx="12" cy="12.5" rx="3.8" ry="3.1" fill="#d9b98a" {S(w=1.0)}/>'
                 f'<ellipse cx="12" cy="12.5" rx="1.3" ry="1.1" fill="#f0dfc0" {S(w=0.8)}/>',
+    # ring bowl: a bowl of stacked rings seen from above - a wide ring with a hole, a
+    # smaller ring nested in its cut-out and the solid foot at the bottom
+    "ring_bowl": f'<ellipse cx="12" cy="12" rx="9.5" ry="8" fill="#d9b98a" {S(w=1.2)}/>'
+                 f'<ellipse cx="12" cy="12" rx="6.9" ry="5.7" fill="#eef2f7" {S(w=1.0)}/>'
+                 f'<ellipse cx="12" cy="12" rx="4.7" ry="3.8" fill="#b98c52" {S(w=1.0)}/>'
+                 f'<ellipse cx="12" cy="12" rx="2.3" ry="1.8" fill="#eef2f7" {S(w=0.8)}/>',
     # interlocking slices: two sets of slotted slices crossing at right angles, the
     # vertical ones slotted where the horizontal ones pass through
     "sliceform": f'<rect x="3" y="3" width="18" height="18" rx="1.2" fill="#eef2f7" {S(w=1.3)}/>'

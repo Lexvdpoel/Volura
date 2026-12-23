@@ -30,7 +30,7 @@ from . import (advent, birdhouse, bird_feeder, bookend, boxgen, calendar_discs, 
                key_rack, kumiko, lantern, layered_sign, material_test, maze, mobile, name_list,
                nesting,
                ops,
-               ornament, pen_plot, picture_frame, polygon_box, print_cut, rotary,
+               ornament, pen_plot, picture_frame, polygon_box, print_cut, ring_bowl, rotary,
                shadow_box, slice_stack,
                sliceform, spiro,
                stamp,
@@ -3317,6 +3317,291 @@ class SliceStackDialog(QDialog):
             enough = False
         if enough:
             super().accept()
+
+
+class RingBowlPreview(QWidget):
+    """The half-section of a ring bowl with its rings as steps around the profile, and the
+    flat nested rings, for the "Ring Bowl…" dialog."""
+
+    MARGIN = 10
+    SPLIT = 0.5                    # the part of the preview the half-section takes
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.made = None
+        self.setMinimumSize(300, 200)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+    def set_made(self, made):
+        """What to draw: the rings of the bowl (None when there are none)."""
+        self.made = made
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor("#ffffff"))
+        box = self.rect().adjusted(self.MARGIN, self.MARGIN, -self.MARGIN, -self.MARGIN)
+        p.setPen(QPen(QColor("#c8c8c8")))
+        p.drawRect(box)
+        made = self.made
+        if not made or box.width() <= 0 or box.height() <= 0:
+            p.setPen(QColor("#808080"))
+            p.drawText(box, Qt.AlignCenter, tr("no bowl"))
+            return
+        sect = QRectF(box.x(), box.y(), box.width() * self.SPLIT - 2.0, box.height())
+        flat = QRectF(box.x() + box.width() * self.SPLIT + 2.0, box.y(),
+                      box.width() * (1.0 - self.SPLIT) - 2.0, box.height())
+        self._section(p, sect, made)
+        self._flat(p, flat, made)
+
+    def _section(self, p, sect, made):
+        """The profile cut in half - z up, r to the sides - with the rings as steps around
+        it: every ring a band of wall over its height of the bowl."""
+        prof = made["profile"]["outer"]
+        zs = [float(z) for _r, z in prof]
+        big = max((float(r) for r, _z in prof), default=0.0)
+        z0, z1 = min(zs), max(zs)
+        if z1 <= z0 or big <= 0.0:
+            return
+        s = min((sect.width() * 0.5 - 6.0) / big, (sect.height() - 12.0) / (z1 - z0))
+        cx = sect.center().x()
+
+        def point(r, z, side):
+            return QPointF(cx + side * float(r) * s, sect.bottom() - 6.0 - (float(z) - z0) * s)
+
+        for ring in made["rings"]:
+            za, zb = ring["span"]
+            inner = ring["inner"] or 0.0
+            for side in (1.0, -1.0):
+                x = min(point(inner, zb, side).x(), point(ring["outer"], zb, side).x())
+                y = point(0.0, zb, side).y()
+                p.fillRect(QRectF(x, y, (ring["outer"] - inner) * s, (zb - za) * s),
+                           QColor("#e6d3ae"))
+        p.setPen(QPen(QColor("#b0b0b0"), 1.0, Qt.DashLine))
+        for side in (1.0, -1.0):
+            path = QPainterPath(point(float(made["profile"]["inner"][0][0]),
+                                      float(made["profile"]["inner"][0][1]), side))
+            for r, z in made["profile"]["inner"][1:]:
+                path.lineTo(point(float(r), float(z), side))
+            p.drawPath(path)
+        p.setPen(QPen(QColor("#606060"), 1.4))
+        for side in (1.0, -1.0):
+            path = QPainterPath(point(float(prof[0][0]), float(prof[0][1]), side))
+            for r, z in prof[1:]:
+                path.lineTo(point(float(r), float(z), side))
+            p.drawPath(path)
+        p.setPen(QPen(QColor("#c8c8c8"), 1.0))
+        p.drawLine(sect.bottomLeft(), sect.bottomRight())
+
+    def _flat(self, p, flat, made):
+        """The rings as they are cut, nested in each other: the cut red, the engrave blue."""
+        loops = [np.asarray(q, dtype=float) for q in made["cut"]]
+        if not loops or flat.width() <= 0 or flat.height() <= 0:
+            return
+        pts = np.vstack(loops)
+        x0, y0 = pts.min(axis=0)
+        x1, y1 = pts.max(axis=0)
+        w, h = max(float(x1 - x0), 1e-6), max(float(y1 - y0), 1e-6)
+        s = min((flat.width() - 8.0) / w, (flat.height() - 8.0) / h)
+        ox = flat.x() + 0.5 * (flat.width() - w * s) - float(x0) * s
+        oy = flat.y() + 0.5 * (flat.height() - h * s) + float(y1) * s
+
+        def draw(loops, color):
+            p.setPen(QPen(QColor(color), 1.0))
+            for loop in loops:
+                path = QPainterPath()
+                for i, pt in enumerate(loop):
+                    at = QPointF(ox + float(pt[0]) * s, oy - float(pt[1]) * s)
+                    if i == 0:
+                        path.moveTo(at)
+                    else:
+                        path.lineTo(at)
+                path.closeSubpath()
+                p.drawPath(path)
+
+        draw(made["cut"], "#d23b3b")
+        draw(made["engrave"], "#2f6fd6")
+
+
+class RingBowlDialog(QDialog):
+    """The "Ring Bowl…" dialog: a bowl profile as a stack of rings of one sheet.
+
+    The outer profile of the bowl - a preset or points of your own - is cut into rings of
+    the sheet thickness you pick: every ring contains the bowl wall over its whole height,
+    so the glued stack sanded smooth reaches the profile from both sides, the bottom layers
+    are solid discs, every ring gets its number and a registration tick engraved, and the
+    smaller rings nest inside the cut-outs of the larger ones. The preview shows the
+    profile cut in half with the rings as steps around it and the flat nested rings while
+    the fields are turned, the line under them says how many rings and how much material
+    the nesting saves or what is wrong, and the settings are remembered in the window.
+    """
+
+    SHAPES = ((tr("Bowl"), "bowl"), (tr("Dish"), "dish"), (tr("Vase"), "vase"),
+              (tr("Cylinder"), "cylinder"), (tr("Cone"), "cone"))
+
+    def __init__(self, win):
+        super().__init__(win)
+        s = win.settings
+        self.win = win
+        self.setWindowTitle(tr("Ring Bowl"))
+        lay = QFormLayout(self)
+
+        def spin(lo, hi, value, step=1.0, decimals=1):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(decimals)
+            sp.setSingleStep(step)
+            sp.setSuffix(" mm")
+            sp.setValue(float(value))
+            sp.valueChanged.connect(self.refresh)
+            return sp
+
+        self.shape = QComboBox()
+        for label, key in self.SHAPES:
+            self.shape.addItem(label, key)
+        self.shape.setCurrentIndex(max(0, self.shape.findData(str(s.ringbowl_shape))))
+        self.shape.setToolTip(tr("The shape of the bowl: a round bowl, a shallow dish, a "
+                                 "vase, a cylinder or a cone"))
+        self.shape.currentIndexChanged.connect(self.refresh)
+
+        self.diameter = spin(40.0, 600.0, s.ringbowl_diameter, 10.0)
+        self.diameter.setToolTip(tr("The diameter over the rim of the bowl"))
+        self.height = spin(10.0, 400.0, s.ringbowl_height, 5.0)
+        self.height.setToolTip(tr("How high the bowl is; a dish is always shallow"))
+        self.sheet = spin(2.0, 25.0, s.ringbowl_t, 0.5)
+        self.sheet.setToolTip(tr("The thickness of the board every ring is cut from"))
+        self.wall = spin(3.0, 50.0, s.ringbowl_wall, 0.5)
+        self.wall.setToolTip(tr("The thickness of the bowl wall, measured horizontally"))
+        self.sand = spin(0.0, 10.0, s.ringbowl_sand, 0.25, 2)
+        self.sand.setToolTip(tr("The wood extra on every ring, to sand the glued stack "
+                                "smooth to the profile"))
+        self.base = QSpinBox()
+        self.base.setRange(0, 12)
+        self.base.setValue(int(s.ringbowl_base))
+        self.base.setToolTip(tr("How many solid discs the bottom of the bowl is"))
+        self.base.valueChanged.connect(self.refresh)
+
+        self.faceted = QCheckBox(tr("Faceted"))
+        self.faceted.setChecked(bool(s.ringbowl_faceted))
+        self.faceted.setToolTip(tr("Cut the rings as polygons instead of circles"))
+        self.faceted.toggled.connect(self.refresh)
+        self.sides = QSpinBox()
+        self.sides.setRange(6, 24)
+        self.sides.setValue(int(s.ringbowl_sides))
+        self.sides.setToolTip(tr("How many sides the faceted rings have"))
+        self.sides.valueChanged.connect(self.refresh)
+
+        self.nest = QCheckBox(tr("Nest the rings"))
+        self.nest.setChecked(bool(s.ringbowl_nest))
+        self.nest.setToolTip(tr("Lay the smaller rings inside the cut-outs of the larger "
+                                "ones to save material"))
+        self.nest.toggled.connect(self.refresh)
+        self.gap = spin(0.0, 20.0, s.ringbowl_gap, 0.5)
+        self.gap.setToolTip(tr("The clearance between a nested ring and the ring that "
+                               "holds it"))
+
+        self.numbers = QCheckBox(tr("Engrave the layer numbers"))
+        self.numbers.setChecked(bool(s.ringbowl_label))
+        self.numbers.setToolTip(tr("The number of every ring near its outer edge, so the "
+                                   "stack can be put back in order"))
+        self.numbers.toggled.connect(self.refresh)
+
+        self.family = QFontComboBox()
+        self.family.setCurrentFont(QFont(s.ringbowl_family or fonts.default_family()))
+        self.family.setToolTip(tr("The font of the numbers"))
+        self.family.currentFontChanged.connect(self.refresh)
+
+        self.preview = RingBowlPreview()
+        self.note = QLabel()
+        self.note.setWordWrap(True)
+        self.note.setTextFormat(Qt.PlainText)
+
+        lay.addRow(tr("Shape"), self.shape)
+        lay.addRow(tr("Diameter"), self.diameter)
+        lay.addRow(tr("Height"), self.height)
+        lay.addRow(tr("Sheet thickness"), self.sheet)
+        lay.addRow(tr("Wall thickness"), self.wall)
+        lay.addRow(tr("Sanding allowance"), self.sand)
+        lay.addRow(tr("Base layers"), self.base)
+        lay.addRow("", self.faceted)
+        lay.addRow(tr("Sides"), self.sides)
+        lay.addRow("", self.nest)
+        lay.addRow(tr("Gap"), self.gap)
+        lay.addRow("", self.numbers)
+        lay.addRow(tr("Font"), self.family)
+        lay.addRow(tr("Preview"), self.preview)
+        lay.addRow("", self.note)
+        self.buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        self.buttons.accepted.connect(self.accept)
+        self.buttons.rejected.connect(self.reject)
+        lay.addRow(self.buttons)
+        self.ok = self.buttons.button(QDialogButtonBox.Ok)
+        self.refresh()
+
+    def options(self) -> dict:
+        """What the dialog gives back: the choices the bowl is cut with."""
+        return {"shape": str(self.shape.currentData()),
+                "diameter": round(float(self.diameter.value()), 3),
+                "height": round(float(self.height.value()), 3),
+                "t": round(float(self.sheet.value()), 3),
+                "wall": round(float(self.wall.value()), 3),
+                "sand": round(float(self.sand.value()), 3),
+                "base": int(self.base.value()),
+                "faceted": bool(self.faceted.isChecked()),
+                "sides": int(self.sides.value()) if self.faceted.isChecked() else 0,
+                "nest": bool(self.nest.isChecked()),
+                "gap": round(float(self.gap.value()), 3),
+                "label": bool(self.numbers.isChecked()),
+                "family": self.family.currentFont().family()}
+
+    def letters(self):
+        """The `letters` callable of `ring_bowl.ring_bowl`: the numbers in this font."""
+        family = str(self.family.currentFont().family()) or None
+
+        def letters(text, height):
+            return fonts.text_loops(str(text or ""), family, float(height), False)
+
+        return letters
+
+    def made(self):
+        """The rings of the choices as they are, or the ValueError that says why there are
+        none."""
+        o = self.options()
+        return ring_bowl.ring_bowl(shape=o["shape"], diameter=o["diameter"],
+                                   height=o["height"], t=o["t"], wall=o["wall"],
+                                   sand=o["sand"], base=o["base"], sides=o["sides"],
+                                   nest=o["nest"], gap=o["gap"], label=o["label"],
+                                   letters=self.letters())
+
+    def refresh(self, *_):
+        """The preview and the line under it: how many rings come out, or what is wrong."""
+        self.height.setEnabled(str(self.shape.currentData()) != "dish")
+        self.sides.setEnabled(self.faceted.isChecked())
+        self.gap.setEnabled(self.nest.isChecked())
+        try:
+            made = self.made()
+        except ValueError as e:
+            self.note.setStyleSheet(f"color: {theme.color('invalid')};")
+            self.note.setText(str(e))
+            self.preview.set_made(None)
+            self.ok.setEnabled(False)
+            return
+        self.note.setStyleSheet("")
+        n = len(made["rings"])
+        loc = QLocale()                         # 49,5 in Dutch, like the spin boxes
+        self.note.setText(trn("{n} ring, {s} % material saved",
+                              "{n} rings, {s} % material saved", n)
+                          .format(n=n, s=loc.toString(100.0 * made["saved"], "f", 0)))
+        self.preview.set_made(made)
+        self.ok.setEnabled(True)
+
+    def accept(self):
+        try:
+            self.made()
+        except ValueError:
+            return
+        super().accept()
 
 
 class SliceformPreview(QWidget):

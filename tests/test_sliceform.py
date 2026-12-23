@@ -254,7 +254,7 @@ def test_the_sliceform_lays_the_slices_out_in_rows():
 
 def test_the_interlocking_slices_follow_the_topographic_map_in_the_laser_menu(win):
     labels = menu_labels(win, "Laser and Mill")
-    assert labels.index("Interlocking Slices") == labels.index("Slice Model into Layers") + 1
+    assert labels.index("Interlocking Slices") == labels.index("Ring Bowl") + 1
 
 
 def test_the_command_puts_the_slices_on_the_worksheet_in_one_undo_step(win, monkeypatch):
