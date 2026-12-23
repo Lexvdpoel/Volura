@@ -3,6 +3,26 @@
 What changed in each version of Volura. Downloads are on the
 [releases page](https://github.com/Lexvdpoel/Volura/releases).
 
+## 0.2.112 — 2026-12-23
+
+### New
+- **Shadow boxes.** *Laser and Mill > Shadow Box…* draws a scene in stacked silhouette layers -
+  hills, mountains, a forest, a city skyline with windows, waves or a mix - with spacers
+  between them, a front frame and a back with a slot for an LED strip.
+- **Wine racks.** *Laser and Mill > Wine Rack…* draws a rack that holds bottles lying down in
+  rows: boards with holes for the necks and the bodies, finger-jointed into two sides, with an
+  optional top shelf and keyholes for the wall.
+- **Mobiles.** *Laser and Mill > Mobile…* draws shapes hanging from arms, balanced or as a
+  cascade; Volura works out where every arm hangs so it stays level and makes each arm long
+  enough for its two sides to hang free.
+- **Puzzles.** *Laser and Mill > Puzzle…* draws a tangram, the twelve pentominoes with a tray
+  and a solution, and a name puzzle whose letters fit back into a tray of their own shape.
+- **Stacked-ring bowls.** *Laser and Mill > Ring Bowl…* cuts a bowl, a dish, a vase, a cylinder
+  or a cone as rings of one sheet thickness to glue up and sand smooth, with a solid base and
+  the rings nested inside each other to save material.
+- **Name trains.** *Laser and Mill > Name Train…* draws a toy train with a wagon for every
+  letter of a name, wheels on dowels and hooks and eyes between the wagons.
+
 ## 0.2.111 — 2026-12-21
 
 ### New
