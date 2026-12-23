@@ -32,7 +32,7 @@ FIT = 0.1
 JAR_D = 50.0
 JAR_H = 100.0
 RAIL = 25.0
-PITCH = JAR_H + 15.0 + T               # one shelf, with room to lift a jar over the rail
+PITCH = JAR_H + 25.0 + 10.0 + T        # one shelf, with room to lift a jar over the rail
 INNER = 5 * (JAR_D + 4.0)              # the shelves between the two side panels
 SHELF_D = JAR_D + 6.0                  # the shelf of a jar with room around it
 SIDE_D = SHELF_D + 2 * T                # the side panels: the rail, the shelf, a sheet
@@ -428,3 +428,32 @@ def test_the_preview_draws_the_rack_and_the_parts(win):
     assert few > 200, "the preview drew nothing after a change"
     assert few != ink, "the preview did not change with the rack"
     dlg.close()
+
+
+def test_a_jar_can_be_lifted_over_the_rail_under_the_shelf_above():
+    """Review: the shelf above once stood 15 mm over a jar, less than the 25 mm rail the
+    jar has to be lifted over to come off its shelf."""
+    for rail in (spice_rack.RAIL_MIN, 25.0, 50.0):
+        made = spice_rack.spice_rack(rows=3, jar_h=100.0, rail=rail, t=T)
+        shelves = sorted(of_kind(made, spice_rack.PANEL_LABELS["shelf"]),
+                         key=lambda p: float(placed(p)[:, 2].min()))
+        tops = [float(placed(p)[:, 2].min()) + T for p in shelves]
+        bottoms = [float(placed(p)[:, 2].min()) for p in shelves]
+        for k in range(len(shelves) - 1):
+            room = bottoms[k + 1] - (tops[k] + 100.0)
+            assert room >= rail + 5.0, f"rail {rail}: only {room:.1f} mm over a jar"
+
+
+def test_the_part_names_follow_the_language_picked_after_import():
+    """Review: the names were translated once, when the module was imported."""
+    from volura import i18n
+    old = i18n.language()
+    try:
+        i18n.set_language("en")
+        assert [p.name for p in spice_rack.spice_rack()["panels"]][:3] == \
+            ["Side", "Side", "Shelf"]
+        i18n.set_language("nl")
+        assert [p.name for p in spice_rack.spice_rack()["panels"]][:3] == \
+            ["Zijkant", "Zijkant", "Plankje"]
+    finally:
+        i18n.set_language(old or "en")

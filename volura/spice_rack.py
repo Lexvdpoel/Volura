@@ -57,8 +57,9 @@ MAX_W = 900.0
 JAR_ROOM = 4.0
 #: mm, the room a jar keeps in depth, so the shelf does not stick out
 DEPTH_ROOM = 6.0
-#: mm, the room to lift a jar over the rail of its shelf, beyond the jar and the sheet
-LIFT_ROOM = 15.0
+#: mm above a jar beyond the height of the rail: a jar comes off its shelf by being
+#: lifted over the rail, so the shelf above stands rail + LIFT_ROOM higher than the jar
+LIFT_ROOM = 10.0
 
 #: the styles of a rack: every shelf in line, or every one a step further back
 STYLES = ("straight", "step")
@@ -68,9 +69,22 @@ CUT_GAP = 5.0
 #: the parts per row of the layout on the worksheet
 CUT_ROW = 4
 
+class _Labels:
+    """The names of the parts, as the 3D model shows them - translated when they are
+    asked for, so they follow the language the user picks after start-up."""
+
+    _TEXT = {"shelf": lambda: tr("Shelf"), "rail": lambda: tr("Rail"),
+             "side": lambda: tr("Side"), "back": lambda: tr("Back")}
+
+    def __getitem__(self, kind) -> str:
+        return self._TEXT[kind]()
+
+    def keys(self):
+        return self._TEXT.keys()
+
+
 #: the names of the parts, as the 3D model shows them
-PANEL_LABELS = {"shelf": tr("Shelf"), "rail": tr("Rail"), "side": tr("Side"),
-                "back": tr("Back")}
+PANEL_LABELS = _Labels()
 
 
 # --------------------------------------------------------------------------
@@ -191,7 +205,7 @@ def spice_rack(cols=5, rows=3, jar_d=50.0, jar_h=100.0, t=6.0, rail=25.0, style=
     if kind not in STYLES:
         raise ValueError(tr("The style of a spice rack is straight or stepped."))
 
-    pitch = jar_h + LIFT_ROOM + t                # one shelf, with room to lift a jar over
+    pitch = jar_h + rail + LIFT_ROOM + t         # one shelf, with room to lift a jar over
     inner_w = cols * (jar_d + JAR_ROOM)          # the shelves between the side panels
     shelf_depth = jar_d + DEPTH_ROOM             # the shelf of a jar with room around it
     step = 0.5 * jar_d if kind == "step" else 0.0
