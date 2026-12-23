@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QColorDialog, QComboBox,
                                QToolBar, QToolButton, QVBoxLayout)
 
 from . import (__version__, advent, background, bag_clip, ball_joint, battery_holder,
-               bed_photo, bearing_block, bird_feeder, birdhouse,
+               bat_box, bed_photo, bearing_block, bird_feeder, birdhouse,
                bin_rack, bit_holder, bookend, boxgen, bracket, braille, calendar_discs,
                cable_chain, cable_clip, cable_comb, cable_gland, cable_winder, calibrations, cam,
                card_holder, cabinet, celtic,
@@ -1115,6 +1115,22 @@ class Settings:
         self.feeder_hopper = self._bool("feeder_hopper", True)
         self.feeder_marks = self._bool("feeder_marks", True)
         self.birdhouse_marks = self._bool("birdhouse_marks", True)
+        # Laser and Mill > Bat Box: the sizes of the last bat box
+        for key, default, lo, hi in (
+                ("batbox_w", bat_box.DEFAULT_W, bat_box.WIDTH_MIN, bat_box.WIDTH_MAX),
+                ("batbox_h", bat_box.DEFAULT_H, bat_box.HEIGHT_MIN, bat_box.HEIGHT_MAX),
+                ("batbox_gap", bat_box.DEFAULT_GAP, bat_box.GAP_MIN, bat_box.GAP_MAX),
+                ("batbox_t", bat_box.DEFAULT_T, bat_box.THICKNESS_MIN, bat_box.THICKNESS_MAX),
+                ("batbox_landing", bat_box.DEFAULT_LANDING, bat_box.LANDING_MIN,
+                 bat_box.LANDING_MAX),
+                ("batbox_vent", bat_box.DEFAULT_VENT, bat_box.VENT_MIN, bat_box.VENT_MAX),
+                ("batbox_pitch", bat_box.DEFAULT_PITCH, bat_box.PITCH_MIN,
+                 bat_box.PITCH_MAX)):
+            try:
+                setattr(self, key, max(lo, min(hi, float(self.q.value(key, default)))))
+            except (TypeError, ValueError):
+                setattr(self, key, default)
+        self.batbox_marks = self._bool("batbox_marks", True)
         # Laser and Mill > Lantern: the pattern and the sizes of the last lantern
         self.lantern_sides = int(float(self.q.value("lantern_sides", 4)))
         if self.lantern_sides not in lantern.SIDES:
@@ -3709,6 +3725,14 @@ class Settings:
         self.q.setValue("birdhouse_slope", self.birdhouse_slope)
         self.q.setValue("birdhouse_drain", self.birdhouse_drain)
         self.q.setValue("birdhouse_marks", self.birdhouse_marks)
+        self.q.setValue("batbox_w", self.batbox_w)
+        self.q.setValue("batbox_h", self.batbox_h)
+        self.q.setValue("batbox_gap", self.batbox_gap)
+        self.q.setValue("batbox_t", self.batbox_t)
+        self.q.setValue("batbox_landing", self.batbox_landing)
+        self.q.setValue("batbox_vent", self.batbox_vent)
+        self.q.setValue("batbox_pitch", self.batbox_pitch)
+        self.q.setValue("batbox_marks", self.batbox_marks)
         self.q.setValue("lantern_sides", self.lantern_sides)
         self.q.setValue("lantern_w", self.lantern_w)
         self.q.setValue("lantern_h", self.lantern_h)
@@ -5616,6 +5640,12 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                                "boxjoint", False,
                                tr("Bird feeder for the garden: the flat parts of a seed feeder "
                                   "with a hopper and perches, on the worksheet or in the model"))
+        self.a_bat_box = A(tr("Bat Box…"),
+                           lambda checked=False: self.bat_box_dialog(), None,
+                           "boxjoint", False,
+                           tr("Bat box: a tall crevice box open at the bottom, with a landing "
+                              "board, grooves for the bats to grip and a sloping roof - on the "
+                              "worksheet or in the model"))
         self.a_cabinet = A(tr("Cabinet…"),
                            lambda checked=False: self.cabinet_dialog(), None, None,
                            False,
@@ -6553,7 +6583,7 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                       self.a_game_board,
                       self.a_kumiko, self.a_celtic, self.a_maze,
                       self.a_material_test, self.a_spiro, self.a_polygon_box, self.a_birdhouse,
-                      self.a_bird_feeder,
+                      self.a_bird_feeder, self.a_bat_box,
                       self.a_lantern,
                       self.a_napkin,
                       None,

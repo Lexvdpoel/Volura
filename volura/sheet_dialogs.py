@@ -23,7 +23,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
                                QPushButton, QRadioButton, QSizePolicy, QSpinBox, QTableWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
-from . import (advent, birdhouse, bird_feeder, bookend, boxgen, calendar_discs, cabinet, celtic,
+from . import (advent, bat_box, birdhouse, bird_feeder, bookend, boxgen, calendar_discs,
+               cabinet, celtic,
                clock_face,
                edge_lit, egg_crate, flatpack, fold_box, fonts,
                game_board, inlay, jigsaw,
@@ -1790,6 +1791,132 @@ class BirdFeederDialog(QDialog):
         self.to_sheet.setEnabled(True)
         self.to_model.setEnabled(True)
         self.info.setText(tr("{n} parts").format(n=len(made["panels"])))
+
+
+class BatBoxDialog(QDialog):
+    """The "Bat Box…" dialog: the sizes of a crevice box for bats.
+
+    The box is tall and narrow and open at the bottom: a back that reaches below the box
+    as the landing board, two sides, a front in two plates with a ventilation slot between
+    them and a roof that slopes to the front. The inside of the back carries the grooves
+    the bats grip. The preview shows the flat parts as they will be cut — the outlines in
+    red, the grooves and the pilot-hole marks in blue — and the line under it says how
+    many parts there are and how wide the chamber is, or why the sizes cannot work. "On
+    Worksheet" puts the parts on the cut layer (the grooves and the marks on the engrave
+    layer) in the free place, "In the model" places the assembled box.
+    """
+
+    SHEET = "sheet"
+    MODEL = "model"
+
+    def __init__(self, win):
+        super().__init__(win)
+        self.win = win
+        self.mode = self.SHEET
+        self.setWindowTitle(tr("Bat Box"))
+        s = win.settings
+        lay = QFormLayout(self)
+        self.form = lay
+
+        def spin(lo, hi, value, step=0.5):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(1)
+            sp.setSingleStep(step)
+            sp.setSuffix(" mm")
+            sp.setValue(float(value))
+            return sp
+
+        self.w = spin(bat_box.WIDTH_MIN, bat_box.WIDTH_MAX, s.batbox_w, 5.0)
+        self.w.setToolTip(tr("The width of the chamber between the back and the front"))
+        self.h = spin(bat_box.HEIGHT_MIN, bat_box.HEIGHT_MAX, s.batbox_h, 5.0)
+        self.h.setToolTip(tr("The height of the back at the top of the sides"))
+        self.gap = spin(bat_box.GAP_MIN, bat_box.GAP_MAX, s.batbox_gap, 1.0)
+        self.gap.setToolTip(tr("The crevice the bats cling in; they like 15 to 25 mm"))
+        self.t = spin(bat_box.THICKNESS_MIN, bat_box.THICKNESS_MAX, s.batbox_t)
+        self.t.setToolTip(tr("Board thickness: thin plywood for the laser, thicker boards "
+                             "for the mill"))
+        self.landing = spin(bat_box.LANDING_MIN, bat_box.LANDING_MAX, s.batbox_landing, 5.0)
+        self.landing.setToolTip(tr("How far the back reaches below the box as the landing "
+                                   "board the bats climb down over"))
+        self.vent = spin(bat_box.VENT_MIN, bat_box.VENT_MAX, s.batbox_vent, 1.0)
+        self.vent.setToolTip(tr("The slot between the two front plates, for the air"))
+        self.pitch = spin(bat_box.PITCH_MIN, bat_box.PITCH_MAX, s.batbox_pitch, 1.0)
+        self.pitch.setToolTip(tr("The distance of the grooves on the inside of the back and "
+                                 "of the landing board"))
+        self.marks = QCheckBox(tr("Mark the pilot holes"))
+        self.marks.setToolTip(tr("Put the pilot holes for the screws or nails on the engrave "
+                                 "layer, so you can drill them or let the laser mark them"))
+        self.marks.setChecked(bool(s.batbox_marks))
+        self.preview = BirdhousePreview()
+        self.info = QLabel()
+        self.info.setWordWrap(True)
+        self.info.setToolTip(tr("How many parts there are and how wide the chamber is"))
+        self.note = QLabel(tr("Use rough-sawn, untreated wood; hang it 3 to 5 m high in the "
+                              "sun, facing south to west, with a free flight path below it."))
+        self.note.setWordWrap(True)
+        lay.addRow(tr("Inner width"), self.w)
+        lay.addRow(tr("Height"), self.h)
+        lay.addRow(tr("Chamber gap"), self.gap)
+        lay.addRow(tr("Board thickness"), self.t)
+        lay.addRow(tr("Landing board"), self.landing)
+        lay.addRow(tr("Ventilation slot"), self.vent)
+        lay.addRow(tr("Groove pitch"), self.pitch)
+        lay.addRow("", self.marks)
+        lay.addRow(tr("Preview"), self.preview)
+        lay.addRow(self.info)
+        lay.addRow(self.note)
+        bb = QDialogButtonBox(QDialogButtonBox.Cancel)
+        to_sheet = QPushButton(tr("On Worksheet"))
+        to_sheet.setToolTip(tr("Put the flat parts on the worksheet and the grooves and the "
+                               "pilot marks on the engrave layer, in the free place"))
+        to_model = QPushButton(tr("In the model"))
+        to_model.setToolTip(tr("Place the assembled box in the model, the way it hangs on "
+                               "the wall"))
+        bb.addButton(to_sheet, QDialogButtonBox.AcceptRole)
+        bb.addButton(to_model, QDialogButtonBox.AcceptRole)
+        bb.rejected.connect(self.reject)
+        to_sheet.clicked.connect(lambda checked=False: self._choose(self.SHEET))
+        to_model.clicked.connect(lambda checked=False: self._choose(self.MODEL))
+        lay.addRow(bb)
+        self.bb = bb
+        self.to_sheet, self.to_model = to_sheet, to_model
+        for sp in (self.w, self.h, self.gap, self.t, self.landing, self.vent, self.pitch):
+            sp.valueChanged.connect(self._refresh)
+        self._refresh()
+
+    def _choose(self, mode):
+        self.mode = mode
+        self.accept()
+
+    def options(self) -> dict:
+        return {"w": round(self.w.value(), 3), "h": round(self.h.value(), 3),
+                "gap": round(self.gap.value(), 3), "t": round(self.t.value(), 3),
+                "landing": round(self.landing.value(), 3),
+                "vent": round(self.vent.value(), 3), "pitch": round(self.pitch.value(), 3),
+                "marks": bool(self.marks.isChecked()), "mode": self.mode}
+
+    def _refresh(self, *_args):
+        """The preview of the flat parts and the line under it."""
+        o = self.options()
+        try:
+            made = bat_box.bat_box(o["w"], o["h"], o["gap"], o["t"], o["landing"], o["vent"],
+                                   o["pitch"])
+        except ValueError as e:                 # sizes that cannot work: say so
+            self.preview.set_parts([], [])
+            self.info.setStyleSheet(f"color: {theme.color('invalid')};")
+            self.info.setText(str(e))
+            self.to_sheet.setEnabled(False)
+            self.to_model.setEnabled(False)
+            return
+        self.preview.set_parts([m["loop"] for m in made["cut"]],
+                               [m["loop"] for m in made["engrave"]]
+                               + [m["loop"] for m in made["marks"]])
+        self.info.setStyleSheet("")
+        self.to_sheet.setEnabled(True)
+        self.to_model.setEnabled(True)
+        self.info.setText(tr("{n} parts, chamber {g} mm")
+                          .format(n=len(made["panels"]), g=f"{o['gap']:g}"))
 
 
 class CabinetDialog(QDialog):

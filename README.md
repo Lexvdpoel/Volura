@@ -997,6 +997,10 @@ gets for free.
 - **Bird feeders**: a tray with drain holes, a rim that holds the seed with perch rails on the
   long sides, two gables under a pitched roof of two plates and a seed hopper of two walls -
   with holes for the hanging cord and pilot marks for the screws
+- **Bat boxes**: a tall crevice box that is open at the bottom - a back that reaches below the
+  box as the landing board, two sides, a front in two plates with a ventilation slot between
+  them and a roof that slopes to the front - with grooves engraved across the inside of the
+  back for the bats to grip, two keyholes to hang it and pilot marks for the screws
 - **Polygon boxes** for the laser: five to twelve sides, an N-gon bottom and lid and the walls
   as one strip that bends at every corner on a living hinge, with a tab into every slot of the
   bottom plate and a lid with a centring lip

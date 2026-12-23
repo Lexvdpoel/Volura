@@ -23,7 +23,7 @@ from PySide6.QtGui import (QBrush, QColor, QPainter, QPainterPath, QPageLayout, 
                            QPdfWriter, QPen, QPolygonF)
 from PySide6.QtWidgets import QDialog
 
-from . import (advent, background, bed_photo, birdhouse, bird_feeder, bookend, boxgen,
+from . import (advent, background, bat_box, bed_photo, birdhouse, bird_feeder, bookend, boxgen,
                calendar_discs,
                cam, cabinet, celtic,
                clock_face, collisions,
@@ -47,7 +47,8 @@ from .model import ROOT
 from .panels import swatch
 from .part_dialogs import SpurGearDialog
 from .sheet_dialogs import (AlignMarksDialog, AdventCalendarDialog, AutoArrangeDialog,
-                            BirdhouseDialog, BirdFeederDialog, BookendDialog, BoxJointDialog,
+                            BatBoxDialog, BirdhouseDialog, BirdFeederDialog, BookendDialog,
+                            BoxJointDialog,
                             CabinetDialog,
                             CelticKnotDialog, ClockFaceDialog, DogboneCornersDialog,
                             DrawerDividersDialog, EdgeLitDialog,
@@ -956,6 +957,120 @@ class SheetMixin:
         self.view.zoom_extents()
         self.hint.setText(tr("{n} panels of the bird feeder placed in the model ({w:g} × {d:g} × {h:g} mm)")
                           .format(n=len(groups), w=W, d=D, h=H))
+        return groups
+
+    # ------------------------------------------------------------ bat box
+    def bat_box_dialog(self):
+        """Laser and Mill > Bat Box…: the flat parts of a crevice box for bats on the
+        worksheet or the assembled box in the model."""
+        dlg = BatBoxDialog(self)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        self.settings.batbox_w = float(options["w"])
+        self.settings.batbox_h = float(options["h"])
+        self.settings.batbox_gap = float(options["gap"])
+        self.settings.batbox_t = float(options["t"])
+        self.settings.batbox_landing = float(options["landing"])
+        self.settings.batbox_vent = float(options["vent"])
+        self.settings.batbox_pitch = float(options["pitch"])
+        self.settings.batbox_marks = bool(options["marks"])
+        self.settings.save()
+        if options["mode"] == BatBoxDialog.MODEL:
+            made = self.make_bat_box_model(options)
+        else:
+            made = self.make_bat_box_sheet(options)
+        self.setFocus()
+        return made
+
+    def bat_box_spec_from(self, options):
+        """The keyword arguments of `bat_box.bat_box` from an options dict as the dialog
+        gave it, with the defaults of the core for anything missing."""
+        o = dict(options or {})
+        return {"w": float(o.get("w", bat_box.DEFAULT_W)),
+                "h": float(o.get("h", bat_box.DEFAULT_H)),
+                "gap": float(o.get("gap", bat_box.DEFAULT_GAP)),
+                "t": float(o.get("t", bat_box.DEFAULT_T)),
+                "landing": float(o.get("landing", bat_box.DEFAULT_LANDING)),
+                "vent": float(o.get("vent", bat_box.DEFAULT_VENT)),
+                "groove_pitch": float(o.get("pitch", bat_box.DEFAULT_PITCH))}
+
+    def make_bat_box_sheet(self, options):
+        """"On Worksheet": the flat parts on the cut layer and the grooves and the pilot
+        marks on the engrave layer, in the free place to the right of the drawing.
+
+        One undo step, the same as the box: the parts go on in the same step and come
+        back together when it is undone. The grooves of the back are engraved whatever the
+        checkbox says — without them the box has nothing for the bats to grip — and only
+        the pilot marks follow it.
+        """
+        self.set_mode("2d")
+        sheet = self.doc.sheet
+        try:
+            made = bat_box.bat_box(**self.bat_box_spec_from(options))
+        except Exception as e:                      # the generator must never crash
+            return self._box_failure(e, "the bat box", tr("The bat box failed: {error}"))
+        b = sheet.bounds()
+        dx = float(b[2]) + max(0.0, float(sheet.sheet_gap or 0.0)) if b is not None else 0.0
+        dy = float(b[1]) if b is not None else 0.0
+        off = np.array([dx, dy])
+        cut = sheet.default_layer("cut") or default_layer_names("cut")[0]
+        engrave = sheet.default_layer("engrave") or default_layer_names("engrave")[0]
+        marks = bool(options.get("marks", True))
+        drawing = Drawing()
+        drawing.ensure_layer(cut, "#ff0000", "cut")
+        drawing.ensure_layer(engrave, "#0000ff", "engrave")
+        for part in made["cut"]:
+            drawing.add_path(np.asarray(part["loop"], dtype=float) + off, closed=True,
+                             layer=cut, filled=True, src=int(part["panel"]) + 1)
+        for groove in made["engrave"]:
+            drawing.add_path(np.asarray(groove["loop"], dtype=float) + off, closed=True,
+                             layer=engrave, filled=True, src=int(groove["panel"]) + 1)
+        if marks:
+            for part in made["marks"]:
+                drawing.add_path(np.asarray(part["loop"], dtype=float) + off, closed=True,
+                                 layer=engrave, filled=True, src=int(part["panel"]) + 1)
+        self.doc.checkpoint()
+        added = sheet.merge(drawing)
+        self.doc.notify()
+        self.sheet_view.set_selection(added)
+        self.sheet_view.zoom_extents()
+        self.sheet_view._refresh_outside(announce=False)
+        W, D, H = made["size"]
+        self.hint.setText(tr("{n} parts of the bat box on the worksheet ({w:g} × {d:g} × {h:g} mm)")
+                          .format(n=len(made["panels"]), w=W, d=D, h=H))
+        return added
+
+    def make_bat_box_model(self, options):
+        """"In the model": the assembled box, every panel as its own group, the way
+        `make_box_model` places the panels of the box."""
+        self.set_mode("3d")
+        try:
+            made = bat_box.bat_box(**self.bat_box_spec_from(options))
+            panels = made["panels"]
+            solids = boxgen.panels_to_manifolds(panels)
+        except Exception as e:                      # the generator must never crash
+            return self._box_failure(e, "the bat box", tr("The bat box failed: {error}"))
+        pts = np.vstack([np.asarray(p.placed(), dtype=float) for p in panels])
+        lo, hi = pts.min(axis=0), pts.max(axis=0)
+        bx, by, _bz = self.settings.bed_size
+        shift = (bx / 2.0 - 0.5 * (lo[0] + hi[0]), by / 2.0 - 0.5 * (lo[1] + hi[1]),
+                 -float(lo[2]))
+        self.doc.checkpoint()
+        groups = []
+        for p, man in zip(panels, solids):
+            g = ops.group_from_manifold(self.doc, man.translate(shift),
+                                        self.settings.current_color,
+                                        tr("Bat Box - {name}").format(name=p.name))
+            groups.append(g)
+        self.doc.set_selection([("g", g.id, g.id) for g in groups])
+        self.doc.notify()
+        self.view.zoom_extents()
+        self.hint.setText(tr("{n} panels of the bat box placed in the model "
+                             "({w:g} × {d:g} × {h:g} mm)")
+                          .format(n=len(groups), w=float(made["size"][0]),
+                                  d=float(made["size"][1]), h=float(made["size"][2])))
         return groups
 
     # ------------------------------------------------------------ cabinet from sheet material
