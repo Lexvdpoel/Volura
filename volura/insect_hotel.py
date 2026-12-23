@@ -43,12 +43,15 @@ import math
 
 import numpy as np
 
-from .bird_feeder import _lay_out
 from .birdhouse import _circle, _pilot_run
 from .boxgen import HoledPanel, Panel, _matrix
 from .egg_crate import _strip_loop
 from .i18n import tr
 from .vector2d import VPath
+
+#: the parts lie in rows on the worksheet, a row no wider than this many house widths
+#: (or the widest part): one row of 34 parts would be metres long
+ROW_WIDTH_PART = 2.5
 
 #: the sizes of the hotel and the ranges the dialog and the core allow (mm, degrees)
 WIDTH_MIN, WIDTH_MAX = 150.0, 600.0
@@ -408,7 +411,7 @@ def insect_hotel(w=DEFAULT_W, h=DEFAULT_H, d=DEFAULT_D, t=DEFAULT_T,
                     tr("Insect hotel: house {w:g} × {h:g} mm, {r} × {c} compartments, "
                        "roof {p:g} degrees.").format(w=w, h=h, r=rows, c=cols,
                                                      p=roof_pitch),
-                    float(gap))
+                    float(gap), ROW_WIDTH_PART * w)
     made["cells"] = [(c["x"], c["z"], c["w"], c["h"]) for c in cells]
     made["shelves"] = shelves
     made["dividers"] = dividers
@@ -442,3 +445,51 @@ def _pilot_marks(w, d, t, eave, overhang, roof_pitch, pilot_d) -> list:
     for v in _pilot_run(eave, pilot_d):
         out += [(6, (0.5 * t, v), pilot_d), (6, (w - 0.5 * t, v), pilot_d)]
     return out
+
+
+def _lay_out(panels, marks, size, note, gap, row_w) -> dict:
+    """Lay the panels out in rows on the worksheet, with the cut loops and the marks of
+    every panel: a part goes on the row while the row stays within `row_w` (or the
+    widest part), else it starts a new row below; the rows stand `gap` apart and the
+    whole layout has its bottom-left corner at the origin."""
+    gap = max(0.0, float(gap))
+    boxes = [(p.points.min(axis=0), p.points.max(axis=0)) for p in panels]
+    limit = max([float(row_w)] + [float(hi[0] - lo[0]) for lo, hi in boxes])
+    rows, row, width = [], [], 0.0
+    for i, (lo, hi) in enumerate(boxes):
+        size_x = float(hi[0] - lo[0])
+        need = size_x if not row else width + gap + size_x
+        if row and need > limit + 1e-9:
+            rows.append(row)
+            row, need = [], size_x
+        row.append(i)
+        width = need
+    if row:
+        rows.append(row)
+    shift = [None] * len(panels)
+    top = 0.0
+    for row in rows:
+        band = max(float(boxes[i][1][1] - boxes[i][0][1]) for i in row)
+        x = 0.0
+        for i in row:
+            lo, hi = boxes[i]
+            shift[i] = np.array([x - float(lo[0]), top - band - float(lo[1])], dtype=float)
+            x += float(hi[0] - lo[0]) + gap
+        top -= band + gap
+    bottom = top + gap
+    for i in range(len(shift)):
+        shift[i] = shift[i] - np.array([0.0, bottom])
+    holes_by_panel: dict[int, list] = {}
+    for (pi, centre, dia) in marks:
+        holes_by_panel.setdefault(pi, []).append((centre, dia))
+    cut, mark_loops = [], []
+    for i, p in enumerate(panels):
+        off = shift[i]
+        loops = [p.points] + [np.asarray(q, dtype=float) for q in getattr(p, "holes", ())]
+        for q in loops:
+            cut.append({"panel": i, "loop": np.ascontiguousarray(q + off)})
+        for (centre, dia) in holes_by_panel.get(i, ()):
+            c = np.asarray(centre, dtype=float) + off
+            mark_loops.append({"panel": i, "loop": _circle(c, 0.5 * float(dia)),
+                               "centre": c, "d": float(dia)})
+    return {"panels": panels, "cut": cut, "marks": mark_loops, "size": size, "note": note}

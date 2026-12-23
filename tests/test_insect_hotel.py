@@ -429,7 +429,9 @@ def test_the_sizes_out_of_range_are_refused(kwargs):
 
 # ------------------------------------------------------------------ the parts
 
-def test_parts_lays_the_panels_out_in_a_row_with_the_gap():
+def test_parts_lays_the_panels_out_in_rows_with_the_gap():
+    """Review: the parts once stood in one row 4.6 m long; they lie in rows now, no wider
+    than 2.5 house widths, never overlapping and at least the gap apart."""
     made = insect_hotel.insect_hotel(gap=5.0)
     assert set(made) >= {"panels", "cut", "marks", "size", "cells"}
     spans = []
@@ -437,8 +439,22 @@ def test_parts_lays_the_panels_out_in_a_row_with_the_gap():
         pts = np.vstack([np.asarray(part["loop"], dtype=float)
                          for part in made["cut"] if part["panel"] == i])
         spans.append((float(pts[:, 0].min()), float(pts[:, 0].max())))
-    for (_x0, x1), (nx0, _nx1) in zip(spans, spans[1:]):
-        assert nx0 - x1 == pytest.approx(5.0, abs=1e-6), "the parts stand in a row with a gap"
+    boxes = []
+    for i in range(len(made["panels"])):
+        pts = np.vstack([np.asarray(part["loop"], dtype=float)
+                         for part in made["cut"] if part["panel"] == i])
+        boxes.append((pts.min(axis=0), pts.max(axis=0)))
+    every = np.vstack([b for box in boxes for b in box])
+    assert float(every[:, 0].max() - every[:, 0].min()) <= \
+        insect_hotel.ROW_WIDTH_PART * insect_hotel.DEFAULT_W + 1e-6
+    assert float(every[:, 0].min()) == pytest.approx(0.0, abs=1e-6)
+    assert float(every[:, 1].min()) == pytest.approx(0.0, abs=1e-6)
+    for i in range(len(boxes)):
+        for j in range(i + 1, len(boxes)):
+            (a0, a1), (b0, b1) = boxes[i], boxes[j]
+            apart = max(float(b0[0] - a1[0]), float(a0[0] - b1[0]),
+                        float(b0[1] - a1[1]), float(a0[1] - b1[1]))
+            assert apart >= 5.0 - 1e-6, f"parts {i} and {j} closer than the gap"
     for part in made["marks"]:
         x0, x1 = spans[part["panel"]]
         centre = np.asarray(part["loop"], dtype=float)
