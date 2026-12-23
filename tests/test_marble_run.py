@@ -342,9 +342,9 @@ def test_the_layout_lays_every_part_side_by_side_on_one_sheet():
 
 # ------------------------------------------------------------------ in the window
 
-def test_the_marble_run_follows_the_key_rack_in_the_laser_menu(win):
+def test_the_marble_run_follows_the_toy_car_in_the_laser_menu(win):
     labels = menu_labels(win, "Laser and Mill")
-    assert labels.index("Marble Run") == labels.index("Name Train") + 1
+    assert labels.index("Marble Run") == labels.index("Toy Car") + 1
 
 
 def accept_with(**kw):

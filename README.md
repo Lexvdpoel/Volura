@@ -1238,6 +1238,11 @@ gets for free.
   the first - a funnel above the first ramp and a catch cup under the last. The ramps stand
   as far apart as the marble needs to fall from the end of one onto the next, so the spacing
   follows from the slope and the size of the marble unless you set it yourself
+- **Toy Car**: Laser and Mill > *Toy Car…* draws a little toy car or truck from stacked
+  layers: the side profile of a car, a pickup, a bus or a truck cut as many times as the
+  layers you ask for and glued as a stack, with the windows in the outer two layers only,
+  four wheels on two dowels and four washers that keep them off the body, all laid out on
+  the cut layer with the hub rings on the engrave layer
 - **Picture frame**: Laser and Mill > *Picture Frame…* draws a layered picture frame for a
   photo of a size you choose - the front with the window for it (rectangle, rounded or
   oval), a passe-partout, a spacer with a pocket the photo slides into from the top and a

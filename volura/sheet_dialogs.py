@@ -36,7 +36,7 @@ from . import (advent, bat_box, birdhouse, bird_feeder, bookend, boxgen, calenda
                shadow_box, slice_stack,
                sliceform, spice_rack, spiro,
                stamp,
-               stencil, theme, tiling, topo_map, vector_export, wine_rack)
+               stencil, theme, tiling, topo_map, toy_car, vector_export, wine_rack)
 from .i18n import tr, trn
 from .panels import note, swatch
 from .settings import qsettings
@@ -7178,6 +7178,258 @@ class MarbleRunDialog(QDialog):
         self.info.setText(tr("{n} ramps, {k} parts, board {w} x {h} mm")
                           .format(n=len(made["ramps"]), k=len(made["parts"]),
                                   w=_mm1(w), h=_mm1(h)))
+        self.ok.setEnabled(True)
+
+
+class ToyCarPreview(QWidget):
+    """The toy car from the side and its flat parts, for the "Toy Car…" dialog.
+
+    On the left the car as it stands: the profile of the kind with its windows as holes and
+    the wheels drawn in grey in their arches. On the right every part as it is cut, side by
+    side in the row it is laid out in, the rings of hub engraving in blue on the wheels.
+    """
+
+    MARGIN = 10
+    SPLIT = 0.55                    # the part of the preview the side view takes
+    BODY = np.array([228.0, 208.0, 172.0])     # the body: light plywood
+    WHEEL = np.array([150.0, 150.0, 150.0])    # the wheels: grey
+    PART = np.array([205.0, 178.0, 134.0])     # the flat parts: a shade darker
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.made = None
+        self.wheels = ()
+        self.setMinimumSize(320, 200)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+    def set_car(self, made, wheels):
+        """What to draw: the `toy_car` of `volura.toy_car` or None, and the (centre x, centre
+        y, radius) of the wheels drawn in their arches."""
+        self.made = made
+        self.wheels = tuple(wheels)
+        self.update()
+
+    @staticmethod
+    def _fit(box, lo, hi) -> tuple:
+        """The scale and the offset that put the box (lo, hi) of millimetres in `box`."""
+        w = max(float(hi[0] - lo[0]), 1e-6)
+        h = max(float(hi[1] - lo[1]), 1e-6)
+        scale = min(box.width() / w, box.height() / h)
+        ox = box.x() + 0.5 * (box.width() - w * scale)
+        oy = box.bottom() - 0.5 * (box.height() - h * scale)
+        return scale, ox, oy
+
+    @staticmethod
+    def _point(ox, oy, scale, lo, xy) -> QPointF:
+        """A point of millimetres to a point of the widget."""
+        return QPointF(ox + (float(xy[0]) - float(lo[0])) * scale,
+                       oy - (float(xy[1]) - float(lo[1])) * scale)
+
+    @staticmethod
+    def _loops(path, ox, oy, scale, lo, loop) -> None:
+        """One closed loop of millimetres added to a path."""
+        q = np.asarray(loop, dtype=float)
+        if len(q) < 3:
+            return
+        path.moveTo(ToyCarPreview._point(ox, oy, scale, lo, q[0]))
+        for xy in q[1:]:
+            path.lineTo(ToyCarPreview._point(ox, oy, scale, lo, xy))
+        path.closeSubpath()
+
+    def _draw_side(self, p, box, made) -> None:
+        """The side view: the wheels in grey first, then the profile with its windows."""
+        wheels = [self._circle(cx, cy, r) for cx, cy, r in self.wheels]
+        shapes = [np.asarray(made["profile"], dtype=float)] + wheels
+        pts = np.vstack(shapes)
+        lo, hi = pts.min(axis=0), pts.max(axis=0)
+        scale, ox, oy = self._fit(box, lo, hi)
+        for q in wheels:
+            colour = QColor(int(self.WHEEL[0]), int(self.WHEEL[1]), int(self.WHEEL[2]))
+            p.setPen(QPen(colour.darker(140)))
+            p.setBrush(colour)
+            path = QPainterPath()
+            self._loops(path, ox, oy, scale, lo, q)
+            p.drawPath(path)
+        colour = QColor(int(self.BODY[0]), int(self.BODY[1]), int(self.BODY[2]))
+        p.setPen(QPen(colour.darker(140)))
+        p.setBrush(colour)
+        path = QPainterPath()
+        path.setFillRule(Qt.OddEvenFill)
+        for loop in made["parts"][0]["cut"]:
+            self._loops(path, ox, oy, scale, lo, loop)
+        p.drawPath(path)
+
+    @staticmethod
+    def _circle(cx, cy, r) -> np.ndarray:
+        """A circle of radius `r` about (cx, cy) as a closed loop."""
+        a = np.linspace(0.0, 2.0 * np.pi, 49)[:-1]
+        return np.column_stack([float(cx) + float(r) * np.cos(a),
+                                float(cy) + float(r) * np.sin(a)])
+
+    def _draw_flat(self, p, box, made) -> None:
+        """The parts as they are cut, side by side, their holes as holes of their part, and
+        the rings of hub engraving in blue on the wheels."""
+        cut = made["cut"]
+        if not cut:
+            return
+        pts = np.vstack([np.asarray(q, dtype=float) for q in cut])
+        lo, hi = pts.min(axis=0), pts.max(axis=0)
+        scale, ox, oy = self._fit(box, lo, hi)
+        i = 0
+        for part in made["parts"]:
+            loops = cut[i:i + len(part["cut"])]
+            i += len(part["cut"])
+            if not loops:
+                continue
+            colour = QColor(int(self.PART[0]), int(self.PART[1]), int(self.PART[2]))
+            p.setPen(QPen(colour.darker(140)))
+            p.setBrush(colour)
+            path = QPainterPath()
+            path.setFillRule(Qt.OddEvenFill)
+            for q in loops:
+                self._loops(path, ox, oy, scale, lo, q)
+            p.drawPath(path)
+        blue = QColor("#0000ff")
+        p.setPen(QPen(blue))
+        p.setBrush(Qt.NoBrush)
+        for ring in made["engrave"]:
+            path = QPainterPath()
+            self._loops(path, ox, oy, scale, lo, ring)
+            p.drawPath(path)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor("#ffffff"))
+        box = self.rect().adjusted(self.MARGIN, self.MARGIN, -self.MARGIN, -self.MARGIN)
+        p.setPen(QPen(QColor("#c8c8c8")))
+        p.drawRect(box)
+        made = self.made
+        if not made or box.width() <= 40 or box.height() <= 40:
+            p.setPen(QColor("#808080"))
+            p.drawText(box, Qt.AlignCenter, tr("no cut lines"))
+            return
+        split = box.x() + int(self.SPLIT * box.width())
+        self._draw_side(p, QRectF(box.x(), box.y(), split - box.x(), box.height()), made)
+        flat = QRectF(split + 8, box.y(), box.right() - split - 8, box.height())
+        if flat.width() > 20:
+            self._draw_flat(p, flat, made)
+
+
+class ToyCarDialog(QDialog):
+    """The "Toy Car…" dialog: a little toy car or truck for the laser or the mill.
+
+    The body is the profile of the kind - a car, a pickup, a bus or a truck, seen from the
+    side - cut as many times as the layers you ask for and glued as a stack, with the
+    windows in the outer two layers only, four wheels on two dowels and four washers that
+    keep them off the body. The preview shows the car from the side and its flat parts, and
+    the line under the fields says how many parts and which dowel come out, or why there are
+    none; the dialog starts where the user left the numbers (Settings) and remembers the new
+    ones.
+    """
+
+    KINDS = ((tr("Car"), "car"), (tr("Pickup"), "pickup"), (tr("Bus"), "bus"),
+             (tr("Truck"), "truck"))
+
+    def __init__(self, win):
+        super().__init__(win)
+        s = win.settings
+        self.setWindowTitle(tr("Toy Car"))
+        lay = QFormLayout(self)
+
+        def spin(lo, hi, value, step=1.0, decimals=1):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(decimals)
+            sp.setSingleStep(step)
+            sp.setSuffix(" mm")
+            sp.setValue(float(value))
+            sp.valueChanged.connect(self.refresh)
+            return sp
+
+        self.kind = QComboBox()
+        for label, key in self.KINDS:
+            self.kind.addItem(label, key)
+        self.kind.setCurrentIndex(max(0, self.kind.findData(str(s.toycar_kind or "car"))))
+        self.kind.setToolTip(tr("The kind of the toy car"))
+        self.kind.currentIndexChanged.connect(self.refresh)
+        self.length = spin(toy_car.LENGTH_MIN, toy_car.LENGTH_MAX, s.toycar_length)
+        self.length.setToolTip(tr("The length of the car, from its nose to its tail"))
+        self.height = spin(toy_car.HEIGHT_MIN, 200.0, s.toycar_height)
+        self.height.setToolTip(tr("The height of the car: at most a length of 1.5 times it"))
+        self.layers = QSpinBox()
+        self.layers.setRange(toy_car.LAYERS_MIN, toy_car.LAYERS_MAX)
+        self.layers.setValue(int(s.toycar_layers))
+        self.layers.setToolTip(tr("How many layers of the profile the body is cut from"))
+        self.layers.valueChanged.connect(self.refresh)
+        self.thickness = spin(toy_car.T_MIN, toy_car.T_MAX, s.toycar_t, 0.5)
+        self.thickness.setToolTip(tr("The thickness of the sheet"))
+        self.wheel = spin(toy_car.WHEEL_D_MIN, 100.0, s.toycar_wheel)
+        self.wheel.setToolTip(tr("The diameter of the wheels: at most the height of the car"))
+        self.axle = spin(toy_car.AXLE_D_MIN, toy_car.AXLE_D_MAX, s.toycar_axle, 0.2)
+        self.axle.setToolTip(tr("The diameter of the dowel hole: the dowel the wheels stand on"))
+        self.hubs = QCheckBox(tr("Hub circles on the wheels"))
+        self.hubs.setChecked(bool(s.toycar_hubs))
+        self.hubs.setToolTip(tr("A ring engraved on every wheel, at 0.6 of its radius"))
+        self.hubs.toggled.connect(self.refresh)
+        self.preview = ToyCarPreview()
+        self.info = QLabel()
+        self.info.setWordWrap(True)
+        self.note = QLabel()
+        self.note.setWordWrap(True)
+        lay.addRow(tr("Kind"), self.kind)
+        lay.addRow(tr("Length"), self.length)
+        lay.addRow(tr("Height"), self.height)
+        lay.addRow(tr("Layers"), self.layers)
+        lay.addRow(tr("Sheet thickness"), self.thickness)
+        lay.addRow(tr("Wheel diameter"), self.wheel)
+        lay.addRow(tr("Dowel hole"), self.axle)
+        lay.addRow("", self.hubs)
+        lay.addRow(tr("Preview"), self.preview)
+        lay.addRow(self.info)
+        lay.addRow(self.note)
+        self.bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        self.bb.accepted.connect(self.accept)
+        self.bb.rejected.connect(self.reject)
+        lay.addRow(self.bb)
+        self.ok = self.bb.button(QDialogButtonBox.Ok)
+        self.refresh()
+
+    def options(self) -> dict:
+        return {"kind": str(self.kind.currentData()),
+                "length": round(self.length.value(), 3),
+                "height": round(self.height.value(), 3),
+                "layers": int(self.layers.value()),
+                "t": round(self.thickness.value(), 3),
+                "wheel": round(self.wheel.value(), 3),
+                "axle": round(self.axle.value(), 3),
+                "hubs": bool(self.hubs.isChecked())}
+
+    def _made(self):
+        """The car of the current settings, or the ValueError that says why there is none."""
+        o = self.options()
+        return toy_car.toy_car(kind=o["kind"], length=o["length"], height=o["height"],
+                               layers=o["layers"], t=o["t"], wheel_d=o["wheel"],
+                               axle_d=o["axle"], hubs=o["hubs"])
+
+    def refresh(self, *_):
+        """The preview and the line under the dials: what the car comes out at."""
+        try:
+            made = self._made()
+        except ValueError as e:                 # a dial out of range or no room: say so
+            self.preview.set_car(None, ())
+            self.info.setStyleSheet(f"color: {theme.color('invalid')};")
+            self.info.setText(str(e))
+            self.note.setText("")
+            self.ok.setEnabled(False)
+            return
+        o = self.options()
+        arches = toy_car.arches(o["kind"], o["length"], o["wheel"])
+        self.preview.set_car(made, [(cx, cy, 0.5 * o["wheel"]) for cx, cy, _r in arches])
+        self.info.setStyleSheet("")
+        self.info.setText(tr("{n} parts, a dowel of {d} mm twice")
+                          .format(n=len(made["parts"]), d=f"{made['dowel']:g}"))
+        self.note.setText(made["note"])
         self.ok.setEnabled(True)
 
 

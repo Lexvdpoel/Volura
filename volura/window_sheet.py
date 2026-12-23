@@ -39,7 +39,7 @@ from . import (advent, background, bat_box, bed_photo, birdhouse, bird_feeder, b
                speaker_bandpass_cab,
                speaker_box, speaker_dialogs, speaker_horn, speaker_hornload,
                speaker_schematic, speaker_top, spice_rack, spiro, stamp, stencil, svg, tiling,
-               topo_map,
+               topo_map, toy_car,
                vector_export,
                vinyl, wine_rack)
 from .brep import Entities
@@ -72,7 +72,7 @@ from .sheet_dialogs import (AlignMarksDialog, AdventCalendarDialog, AutoArrangeD
                             SpiceRackDialog, SpiroDialog,
                             StencilDialog,
                             TilingDialog,
-                            TopoMapDialog,
+                            TopoMapDialog, ToyCarDialog,
                             VectorExportDialog, VentPatternDialog, bookend_loops,
                             key_rack_letters, name_train_letters, sign_loops, spiro_pattern,
                             WineRackDialog)
@@ -3499,6 +3499,75 @@ class SheetMixin:
         self.hint.setText(tr("{n} parts, board {w} x {h} mm on the worksheet")
                           .format(n=len(made["parts"]), w=f"{round(w, 1):g}",
                                   h=f"{round(h, 1):g}"))
+        return added
+
+    # ------------------------------------------------------------ toy cars
+    def toy_car_dialog(self):
+        """Laser and Mill > Toy Car…: a little toy car or truck for the laser or the mill."""
+        dlg = ToyCarDialog(self)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        self.settings.toycar_kind = str(options["kind"])
+        self.settings.toycar_length = float(options["length"])
+        self.settings.toycar_height = float(options["height"])
+        self.settings.toycar_layers = int(options["layers"])
+        self.settings.toycar_t = float(options["t"])
+        self.settings.toycar_wheel = float(options["wheel"])
+        self.settings.toycar_axle = float(options["axle"])
+        self.settings.toycar_hubs = bool(options["hubs"])
+        self.settings.save()
+        made = self.make_toy_car(options)
+        self.setFocus()
+        return made
+
+    def make_toy_car(self, options):
+        """The parts of a toy car on the worksheet: one undo step.
+
+        The body layers, the four wheels and the four washers go on the cut layer, side by
+        side in the free place to the right of the drawing, the way the name train lays its
+        parts out; the rings of hub engraving go on the engrave layer, in the middle of the
+        wheels they belong to; the drawing itself stays as it is.
+        """
+        self.set_mode("2d")
+        sheet = self.doc.sheet
+        try:
+            o = options or {}
+            made = toy_car.toy_car(kind=str(o.get("kind") or "car"),
+                                   length=float(o.get("length", toy_car.LENGTH_DEFAULT)),
+                                   height=float(o.get("height", toy_car.HEIGHT_DEFAULT)),
+                                   layers=int(o.get("layers", toy_car.LAYERS_DEFAULT)),
+                                   t=float(o.get("t", toy_car.T_DEFAULT)),
+                                   wheel_d=float(o.get("wheel", toy_car.WHEEL_D_DEFAULT)),
+                                   axle_d=float(o.get("axle", toy_car.AXLE_D_DEFAULT)),
+                                   hubs=bool(o.get("hubs", True)))
+        except ValueError as e:                 # a dial out of range or no room: say so
+            self.hint.setText(str(e))
+            return None
+        b = sheet.bounds()
+        dx = float(b[2]) + max(0.0, float(sheet.sheet_gap or 0.0)) if b is not None else 0.0
+        dy = float(b[1]) if b is not None else 0.0
+        cut = sheet.default_layer("cut") or default_layer_names("cut")[0]
+        engrave = sheet.default_layer("engrave") or sheet.free_layer_name()
+        drawing = Drawing()
+        drawing.ensure_layer(cut, "#ff0000", "cut")
+        drawing.ensure_layer(engrave, "#0000ff", "engrave")
+        shift = np.array([dx, dy], dtype=float)
+        for loop in made["cut"]:
+            drawing.add_path(np.asarray(loop, dtype=float) + shift, closed=True, layer=cut,
+                             filled=True, src=1)
+        for loop in made["engrave"]:
+            drawing.add_path(np.asarray(loop, dtype=float) + shift, closed=True,
+                             layer=engrave, filled=True, src=1)
+        self.doc.checkpoint()
+        added = sheet.merge(drawing)
+        self.doc.notify()
+        self.sheet_view.set_selection(added)
+        self.sheet_view.zoom_extents()
+        self.sheet_view._refresh_outside(announce=False)
+        self.hint.setText(tr("{n} parts, a dowel of {d} mm twice on the worksheet")
+                          .format(n=len(made["parts"]), d=f"{made['dowel']:g}"))
         return added
 
     # ------------------------------------------------------------ christmas ornaments

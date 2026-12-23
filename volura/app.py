@@ -54,7 +54,7 @@ from . import (__version__, advent, background, bag_clip, ball_joint, battery_ho
                sheet3d, sheet_image, sheettools, slice_presets, sliceform, spice_rack, stamp,
                stencil, svg,
                tiling,
-               topo_map,
+               topo_map, toy_car,
                spacemouse, spiro, spool_adapter, spools, spring, standoff, storage_bin, text3d, theme, threads, tie_mount,
                tool_insert,
                vector_export, vector_import, wall_hook, workers, workspaces, wrap_text,
@@ -1764,6 +1764,43 @@ class Settings:
         except (TypeError, ValueError):
             self.nametrain_fit = name_train.FIT_DEFAULT
         self.nametrain_fit = max(bookend.FIT_MIN, min(bookend.FIT_MAX, self.nametrain_fit))
+        self.toycar_kind = str(self.q.value("toycar_kind", "car") or "car")
+        self.toycar_kind = self.toycar_kind if self.toycar_kind in toy_car.KINDS else "car"
+        try:
+            self.toycar_length = float(self.q.value("toycar_length", toy_car.LENGTH_DEFAULT))
+        except (TypeError, ValueError):
+            self.toycar_length = toy_car.LENGTH_DEFAULT
+        self.toycar_length = max(toy_car.LENGTH_MIN,
+                                 min(toy_car.LENGTH_MAX, self.toycar_length))
+        try:
+            self.toycar_height = float(self.q.value("toycar_height", toy_car.HEIGHT_DEFAULT))
+        except (TypeError, ValueError):
+            self.toycar_height = toy_car.HEIGHT_DEFAULT
+        self.toycar_height = max(toy_car.HEIGHT_MIN, min(200.0, self.toycar_height))
+        try:
+            self.toycar_layers = int(float(self.q.value("toycar_layers",
+                                                        toy_car.LAYERS_DEFAULT)))
+        except (TypeError, ValueError):
+            self.toycar_layers = toy_car.LAYERS_DEFAULT
+        self.toycar_layers = max(toy_car.LAYERS_MIN,
+                                 min(toy_car.LAYERS_MAX, self.toycar_layers))
+        try:
+            self.toycar_t = float(self.q.value("toycar_t", toy_car.T_DEFAULT))
+        except (TypeError, ValueError):
+            self.toycar_t = toy_car.T_DEFAULT
+        self.toycar_t = max(toy_car.T_MIN, min(toy_car.T_MAX, self.toycar_t))
+        try:
+            self.toycar_wheel = float(self.q.value("toycar_wheel", toy_car.WHEEL_D_DEFAULT))
+        except (TypeError, ValueError):
+            self.toycar_wheel = toy_car.WHEEL_D_DEFAULT
+        self.toycar_wheel = max(toy_car.WHEEL_D_MIN, min(100.0, self.toycar_wheel))
+        try:
+            self.toycar_axle = float(self.q.value("toycar_axle", toy_car.AXLE_D_DEFAULT))
+        except (TypeError, ValueError):
+            self.toycar_axle = toy_car.AXLE_D_DEFAULT
+        self.toycar_axle = max(toy_car.AXLE_D_MIN,
+                               min(toy_car.AXLE_D_MAX, self.toycar_axle))
+        self.toycar_hubs = bool(self.q.value("toycar_hubs", True))
         self.lsign_h = max(10.0, min(300.0, self.lsign_h))
         try:
             self.lsign_count = int(float(self.q.value("lsign_count", 3)))
@@ -4020,6 +4057,14 @@ class Settings:
         self.q.setValue("nametrain_wheel", self.nametrain_wheel)
         self.q.setValue("nametrain_axle", self.nametrain_axle)
         self.q.setValue("nametrain_fit", self.nametrain_fit)
+        self.q.setValue("toycar_kind", self.toycar_kind)
+        self.q.setValue("toycar_length", self.toycar_length)
+        self.q.setValue("toycar_height", self.toycar_height)
+        self.q.setValue("toycar_layers", self.toycar_layers)
+        self.q.setValue("toycar_t", self.toycar_t)
+        self.q.setValue("toycar_wheel", self.toycar_wheel)
+        self.q.setValue("toycar_axle", self.toycar_axle)
+        self.q.setValue("toycar_hubs", self.toycar_hubs)
         self.q.setValue("foldbox_dust", self.foldbox_dust)
         self.q.setValue("foldbox_card_w", self.foldbox_card_w)
         self.q.setValue("foldbox_card_h", self.foldbox_card_h)
@@ -5848,6 +5893,15 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                                 tr("Insect hotel for the garden: a house-shaped frame with "
                                    "compartments, a bar grille and drilled-hole bee blocks, on "
                                    "the worksheet or in the model"))
+        # ---- toy cars
+        self.a_toy_car = A(tr("Toy Car…"),
+                           lambda checked=False: self.toy_car_dialog(), None,
+                           "text", False,
+                           tr("A little toy car or truck for the laser or the mill: the profile "
+                              "of a car, a pickup, a bus or a truck cut as many times as the "
+                              "layers you ask for and glued as a stack, with the windows in the "
+                              "outer two layers, four wheels on two dowels and four washers "
+                              "that keep them off the body"))
         # ---- jigsaw puzzle
         self.a_jigsaw = A(tr("Jigsaw Puzzle…"),
                           lambda checked=False: self.jigsaw_dialog(), None, "jigsaw", False,
@@ -6714,6 +6768,7 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                       self.a_spice_rack,
                       self.a_name_list,
                       self.a_layered_sign, self.a_bookends, self.a_key_rack, self.a_name_train,
+                      self.a_toy_car,
                       self.a_marble_run, self.a_picture_frame,
                       self.a_shadow_box,
                       self.a_ornament,
