@@ -177,9 +177,12 @@ def test_the_body_is_layers_parts_with_the_windows_in_the_outer_two_only(kind):
         loops = part["cut"]
         outer = i == 0 or i == 4
         n_windows = len(toy_car._windows(kind, L, H, WHEEL, profile))
-        assert len(loops) == 3 + (n_windows if outer else 0), \
-            "the outline, the two axle holes and the windows of the outer layers"
-        assert np.allclose(loops[0], profile), "every layer shares the same outline"
+        if outer:
+            assert len(loops) == 1 + n_windows, "the outline with its arches and the windows"
+            assert np.allclose(loops[0], profile), "the outer layers have the arched outline"
+            continue
+        assert len(loops) == 3, "the outline with its lugs and the two axle holes"
+        assert np.allclose(loops[0], made["middle"]), "the middle layers share one outline"
         # the two axle holes stand at the centres of the arches
         for loop, (cx, cy, _r) in zip(loops[1:3], toy_car.arches(kind, L, WHEEL)):
             lo, hi = bbox([loop])
@@ -263,7 +266,8 @@ def test_the_hub_rings_are_engraved_only_when_the_hubs_are_asked_for():
 
 def test_the_dowel_reaches_across_the_stack_the_wheels_and_the_washers():
     made = car(layers=5, t=7.0)
-    assert made["dowel"] == pytest.approx(5 * 7.0 + 2 * (7.0 + 7.0) + 2.0)
+    # through the three middle layers, then a washer and a wheel on either side
+    assert made["dowel"] == pytest.approx(3 * 7.0 + 2 * (7.0 + 7.0) + 2.0)
     assert f"{made['dowel']:g}" in made["note"], "the note reports the dowel"
 
 
@@ -280,8 +284,8 @@ def test_the_cut_row_carries_every_loop_of_every_part():
     ({"length": 40.0}, "between 60 and 300"),
     ({"length": 400.0}, "between 60 and 300"),
     ({"wheel_d": 80.0, "height": 80.0}, "touch"),
-    ({"layers": 1}, "between 2 and 8"),
-    ({"layers": 9}, "between 2 and 8"),
+    ({"layers": 2}, "between 3 and 8"),
+    ({"layers": 9}, "between 3 and 8"),
     ({"t": 2.0}, "between 3 and 12"),
     ({"axle_d": 11.0}, "between 3 and 10"),
     ({"height": 20.0}, "between 25 and 80"),
@@ -318,24 +322,24 @@ def test_the_command_lays_every_part_on_the_cut_layer_and_the_hubs_on_the_engrav
     assert len(engr_paths) == len(made["engrave"]) == 4, "the hub rings on the engrave layer"
     assert all(p.closed and p.filled for p in added)
     assert all(p in win.sheet_view.selected_paths() for p in added)
-    assert "12 parts" in win.hint.text() and "50 mm" in win.hint.text()
+    assert "12 parts" in win.hint.text() and "38 mm" in win.hint.text()
     win.doc.undo()
     assert win.doc.sheet.paths == before, "the car is one undo step"
 
 
 def test_the_dialog_counts_the_parts_and_says_what_comes_out(win):
     dlg = ToyCarDialog(win)
-    assert dlg.info.text() == "12 parts, a dowel of 50 mm twice"
+    assert dlg.info.text() == "12 parts, a dowel of 38 mm twice"
     assert dlg.bb.button(QDialogButtonBox.Ok).isEnabled()
     dlg.layers.setValue(6)
-    assert dlg.info.text() == "14 parts, a dowel of 62 mm twice"
+    assert dlg.info.text() == "14 parts, a dowel of 50 mm twice"
     dlg.wheel.setValue(80.0)
     assert "between 15 and 50" in dlg.info.text()
     assert not dlg.bb.button(QDialogButtonBox.Ok).isEnabled()
     dlg.wheel.setValue(WHEEL)
     dlg.layers.setValue(LAYERS)
     dlg.kind.setCurrentIndex(dlg.kind.findData("truck"))
-    assert dlg.info.text() == "12 parts, a dowel of 50 mm twice"
+    assert dlg.info.text() == "12 parts, a dowel of 38 mm twice"
     assert dlg.bb.button(QDialogButtonBox.Ok).isEnabled()
 
 
@@ -384,3 +388,32 @@ def test_the_dialog_starts_at_the_last_values_and_remembers_the_new_ones(win, mo
     assert dlg.length.value() == pytest.approx(200.0)
     assert dlg.layers.value() == 3
     assert not dlg.hubs.isChecked()
+
+
+@pytest.mark.parametrize("kind", list(toy_car.KINDS))
+@pytest.mark.parametrize("axle", [3.0, 6.2, 10.0])
+def test_every_dowel_hole_goes_through_wood(kind, axle):
+    """Review: the axle hole once sat at the centre of the wheel arch, in the air the arch
+    cuts away, so the dowel went through nothing. Every hole now has wood all round it in
+    the layer it is cut in, and no layer has a hole in its arch."""
+    import manifold3d as mf
+    made = car(kind=kind, axle_d=axle, wheel_d=40.0, height=60.0)
+    bodies = [p for p in made["parts"] if p["name"] == tr("Body")]
+    middles = 0
+    for part in bodies:
+        outline = mf.CrossSection([np.asarray(part["cut"][0], dtype=float)],
+                                  mf.FillRule.NonZero)
+        for cx, cy, _r in toy_car.arches(kind, L, 40.0):
+            ring = mf.CrossSection.circle(0.5 * axle + toy_car.AXLE_WALL - 0.05, 64) \
+                .translate((cx, cy))
+            inside = (ring - outline).area() < 1e-3
+            holes = [q for q in part["cut"][1:]
+                     if abs(diameter(q) - axle) < 1e-6
+                     and np.allclose(np.asarray(q, dtype=float).mean(axis=0), (cx, cy),
+                                     atol=0.2)]
+            if holes:
+                assert inside, f"{kind}: a dowel hole without wood all round it"
+            else:
+                assert not inside, "an outer layer keeps its arch"
+        middles += any(abs(diameter(q) - axle) < 1e-6 for q in part["cut"][1:])
+    assert middles == len(bodies) - 2, "every middle layer carries the dowels"

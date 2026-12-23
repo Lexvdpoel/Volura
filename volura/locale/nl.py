@@ -8605,6 +8605,7 @@ TRANSLATIONS = {
     'The length of a toy car must be between {lo} and {hi} mm.': 'De lengte van een autootje moet tussen {lo} en {hi} mm zijn.',
     'The height of a toy car must be between {lo} and {hi} mm.': 'De hoogte van een autootje moet tussen {lo} en {hi} mm zijn.',
     'The body of a toy car must have between {lo} and {hi} layers.': 'De carrosserie van een autootje moet tussen {lo} en {hi} lagen hebben.',
+    'A wheel of {w} mm is too small for a dowel hole of {a} mm: it would not hide the wood round the dowel. Take a bigger wheel or a thinner dowel.': 'Een wiel van {w} mm is te klein voor een deuvelgat van {a} mm: het verstopt het hout rond de deuvel niet. Neem een groter wiel of een dunnere deuvel.',
     'The dowel hole must be between {lo} and {hi} mm.': 'Het gat voor de deuvel moet tussen {lo} en {hi} mm zijn.',
     'A toy car is a car, a pickup, a bus or a truck.': 'Een autootje is een auto, een pick-up, een bus of een vrachtwagen.',
     'Wheels of {w} mm touch under a car of {l} mm: leave 4 mm between them, so a smaller wheel or a longer car.': 'Wielen van {w} mm elkaar raken onder een autootje van {l} mm: laat er 4 mm tussen, dus een kleiner wiel of een langere auto.',

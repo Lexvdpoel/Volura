@@ -36,8 +36,9 @@ LENGTH_DEFAULT = 120.0
 HEIGHT_MIN = 25.0
 #: mm, the height of the car until the user says otherwise
 HEIGHT_DEFAULT = 50.0
-#: how many layers of the profile the body is: at least two, so there are outer layers
-LAYERS_MIN, LAYERS_MAX = 2, 8
+#: how many layers of the profile the body is: at least three - two outer layers with
+#: the arches and the windows, and a middle one that carries the dowels
+LAYERS_MIN, LAYERS_MAX = 3, 8
 #: how many layers the body has until the user says otherwise
 LAYERS_DEFAULT = 4
 #: mm, the thickness of the sheet: from a thin board to a board of 12 mm
@@ -61,6 +62,10 @@ ARCH_PARTS = {"car": (0.2, 0.8), "pickup": (0.2, 0.8),
               "bus": (0.18, 0.82), "truck": (0.18, 0.82)}
 #: mm, the centre of the wheel stands at the centre of its arch, this far above the bottom
 AXLE_UP = 0.0
+#: mm of wood round the axle hole in the lug of a middle layer: the axle stands at the
+#: centre of the arch, on the line of the bottom edge, so the middle layers get a round lug
+#: under each axle - hidden behind the wheel - for the dowel to go through wood
+AXLE_WALL = 4.0
 #: mm, a window stays this far from every edge of the profile and from the arches
 WINDOW_MARGIN = 4.0
 #: mm, the hole of a wheel is this much smaller than the dowel: a press fit on it
@@ -206,6 +211,21 @@ def arches(kind, length, wheel_d) -> list:
     `wheel_d/2 + ARCH_CLEAR` in the bottom edge, at the parts of the length of `ARCH_PARTS`."""
     r = 0.5 * float(wheel_d) + ARCH_CLEAR
     return [(part * float(length), AXLE_UP, r) for part in ARCH_PARTS[kind]]
+
+
+def _middle(kind, length, height, wheel_d, axle_d) -> np.ndarray:
+    """The outline of a middle layer: the profile of the kind with its corners rounded, no
+    arches, and a round lug of the axle hole's radius plus `AXLE_WALL` under every axle, so
+    the dowel goes through wood all round."""
+    pts = _round_corners(np.asarray(_outline_points(kind, length, height), dtype=float),
+                         min(CORNER_R, float(height) / 8.0))
+    cs = mf.CrossSection([pts], mf.FillRule.NonZero)
+    for cx, cy, _r in arches(kind, length, wheel_d):
+        cs = cs + mf.CrossSection([_circle(cx, cy, 0.5 * float(axle_d) + AXLE_WALL)],
+                                  mf.FillRule.NonZero)
+    out = [np.asarray(q, dtype=float) for q in cs.to_polygons() if len(q) >= 3]
+    assert len(out) == 1
+    return _dedupe(out[0])
 
 
 def _profile(kind, length, height, wheel_d) -> np.ndarray:
@@ -377,15 +397,21 @@ def toy_car(kind="car", length=LENGTH_DEFAULT, height=HEIGHT_DEFAULT, layers=LAY
     wheel_d = _check_wheel_d(wheel_d, height)
     axle_d = _check_axle_d(axle_d)
     _check_wheels(length, wheel_d)
+    if 0.5 * wheel_d < 0.5 * axle_d + AXLE_WALL + 2.0:
+        raise ValueError(tr("A wheel of {w} mm is too small for a dowel hole of {a} mm: it "
+                            "would not hide the wood round the dowel. Take a bigger wheel or "
+                            "a thinner dowel.").format(w=f"{wheel_d:g}", a=f"{axle_d:g}"))
     profile = _profile(k, length, height, wheel_d)
+    middle = _middle(k, length, height, wheel_d, axle_d)
     windows = _windows(k, length, height, wheel_d, profile)
     _check_windows(windows, profile, k)
     holes = [_circle(cx, cy, 0.5 * axle_d) for cx, cy, _r in arches(k, length, wheel_d)]
     parts = []
     for i in range(layers):
-        cut = [profile.copy()] + [q.copy() for q in holes]
-        if i == 0 or i == layers - 1:           # the outer layers are the ones with windows
-            cut += [q.copy() for q in windows]
+        if i == 0 or i == layers - 1:   # the outer layers: the arches and the windows
+            cut = [profile.copy()] + [q.copy() for q in windows]
+        else:                           # the middle ones: the lugs and the dowel holes
+            cut = [middle.copy()] + [q.copy() for q in holes]
         parts.append({"name": tr("Body"), "cut": cut, "engrave": []})
     wheel_cut = [_circle(0.0, 0.0, 0.5 * wheel_d), _circle(0.0, 0.0, 0.5 * (axle_d - PRESS))]
     wheel_eng = [_circle(0.0, 0.0, HUB_FRAC * 0.5 * wheel_d)] if hubs else []
@@ -399,10 +425,12 @@ def toy_car(kind="car", length=LENGTH_DEFAULT, height=HEIGHT_DEFAULT, layers=LAY
         parts.append({"name": tr("Washer"), "cut": [q.copy() for q in washer_cut],
                       "engrave": []})
     cut, engrave = _layout(parts)
-    dowel = float(layers) * float(t) + 4.0 * float(t) + DOWEL_END
+    # the dowel runs through the middle layers; in the arch of an outer layer a washer
+    # sits against the middle layer and the wheel outside it
+    dowel = float(layers - 2) * float(t) + 4.0 * float(t) + DOWEL_END
     note = tr("The body is cut {n} times from the sheet and glued as a stack of {w} mm; the "
               "wheels are a press fit on the dowels and the washers keep them off the body; "
               "cut two dowels of {d} mm.") \
         .format(n=layers, w=f"{layers * float(t):g}", d=f"{dowel:g}")
-    return {"profile": profile, "parts": parts, "cut": cut, "engrave": engrave,
+    return {"profile": profile, "middle": middle, "parts": parts, "cut": cut, "engrave": engrave,
             "dowel": float(dowel), "note": note}
