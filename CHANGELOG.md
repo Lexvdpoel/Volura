@@ -3,6 +3,25 @@
 What changed in each version of Volura. Downloads are on the
 [releases page](https://github.com/Lexvdpoel/Volura/releases).
 
+## 0.2.113 — 2026-12-24
+
+### New
+- **Napkin holders.** *Laser and Mill > Napkin Holder…* draws a holder for paper napkins: two
+  sides with a pattern cut in them on a base, tabs through slots, and a loose weighted arm in
+  guide slots that keeps the napkins down.
+- **Bat boxes.** *Laser and Mill > Bat Box…* draws a narrow box open at the bottom with a
+  landing board below it, grooves on the inside for the bats to cling to, a ventilation slot
+  in the front and a sloping roof, with the pilot holes marked.
+- **Spice racks.** *Laser and Mill > Spice Rack…* draws a rack for spice jars of the size you
+  have: shelves and rails tenoned through two sides, straight or stepped so the jars behind
+  show their labels, standing or with a back board for the wall.
+- **Marble runs.** *Laser and Mill > Marble Run…* draws a board for the wall with ramps that
+  zigzag down, a funnel at the top and a cup at the bottom; Volura works out how far apart
+  the ramps stand so the marble falls from one onto the next.
+- **Insect hotels.** *Laser and Mill > Insect Hotel…* draws a house of compartments for the
+  garden with a grille that keeps the filling in and stacks of drilled plates for solitary
+  bees.
+
 ## 0.2.112 — 2026-12-23
 
 ### New
