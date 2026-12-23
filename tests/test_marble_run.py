@@ -462,3 +462,15 @@ def test_an_auto_spacing_comes_back_as_zero_and_not_as_a_dial(win, monkeypatch):
     assert win.settings.marblerun_spacing == pytest.approx(0.0)
     made = run(spacing=None)
     assert made["spacing"] > 0.0
+
+
+def test_the_spacing_dial_says_automatic_at_zero(win):
+    """Review: 0 takes the spacing from the slope and the marble, and the dial says so
+    instead of showing 0 mm."""
+    from volura.sheet_dialogs import MarbleRunDialog
+    dlg = MarbleRunDialog(win)
+    dlg.spacing.setValue(0.0)
+    assert dlg.spacing.text() == "Automatic"
+    dlg.spacing.setValue(60.0)
+    assert dlg.spacing.text() != "Automatic"
+    dlg.close()

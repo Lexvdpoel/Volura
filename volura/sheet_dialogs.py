@@ -6900,6 +6900,7 @@ class MarbleRunDialog(QDialog):
                           0.5, suffix="°")
         self.slope.setToolTip(tr("How steep the ramps are"))
         self.spacing = spin(0.0, marble_run.W_MAX, s.marblerun_spacing, 5.0, 0)
+        self.spacing.setSpecialValueText(tr("Automatic"))
         self.spacing.setToolTip(tr("The space between two ramps, measured down the board; "
                                    "0 takes it from the slope and the marble"))
         self.thickness = spin(marble_run.T_MIN, marble_run.T_MAX, s.marblerun_t, 0.5)
