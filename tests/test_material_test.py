@@ -360,8 +360,8 @@ def test_the_kind_of_the_dialog_comes_from_the_settings(win):
 def test_the_material_test_follows_the_clock_face_in_the_laser_menu(win):
     labels = menu_labels(win, "Laser and Mill")
     # the jigsaw, the puzzle, the folding box or card, the topographic map, the slice
-    # command, the ring bowl, the drawer dividers, the names from a list, the layered sign,
-    # the Christmas ornament, the clock face, then the test
+    # command, the ring bowl, the drawer dividers, the dice tower, the names from a
+    # list, the layered sign, the Christmas ornament, the clock face, then the test
     assert labels.index("Puzzle") == labels.index("Jigsaw Puzzle") + 1
     assert labels.index("Folding Box or Card") == labels.index("Puzzle") + 1
     assert labels.index("Topographic Map") == labels.index("Folding Box or Card") + 1
@@ -372,7 +372,8 @@ def test_the_material_test_follows_the_clock_face_in_the_laser_menu(win):
     assert labels.index("Wine Rack") == labels.index("Drawer Dividers") + 1
     assert labels.index("Spice Rack") == labels.index("Wine Rack") + 1
     assert labels.index("Dollhouse Furniture") == labels.index("Spice Rack") + 1
-    assert labels.index("Names from a List") == labels.index("Dollhouse Furniture") + 1
+    assert labels.index("Dice Tower") == labels.index("Dollhouse Furniture") + 1
+    assert labels.index("Names from a List") == labels.index("Dice Tower") + 1
     assert labels.index("Layered Sign") == labels.index("Names from a List") + 1
     assert labels.index("Bookends") == labels.index("Layered Sign") + 1
     assert labels.index("Key Rack") == labels.index("Bookends") + 1

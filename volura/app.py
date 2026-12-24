@@ -32,7 +32,7 @@ from . import (__version__, advent, background, bag_clip, ball_joint, battery_ho
                card_holder, cabinet, celtic,
                coaster, cookie_cutter,
                desk_hook, doll_furniture, door_wedge, drawer_organizer,
-               dxf, edge_lit, egg_crate, enclosure, errors, face_text, face_texture, fan_guard,
+               dice_tower, dxf, edge_lit, egg_crate, enclosure, errors, face_text, face_texture, fan_guard,
                filament_clip,
                fileio, french_cleat, flatpack, fold_box, game_board, gcode, gcode_mill,
                gcode_thumbnail, gears,
@@ -978,6 +978,23 @@ class Settings:
                                             doll_furniture.T_MAX)
         self.dollfurniture_fit = self._number("dollfurniture_fit", 0.1, doll_furniture.FIT_MIN,
                                               doll_furniture.FIT_MAX)
+        # the dice tower (volura.dice_tower): the tower, the baffles that tumble the dice
+        # down and the tray that catches them
+        self.dicetower_w = self._number("dicetower_w", 70.0, dice_tower.W_MIN, dice_tower.W_MAX)
+        self.dicetower_d = self._number("dicetower_d", 70.0, dice_tower.D_MIN, dice_tower.D_MAX)
+        self.dicetower_h = self._number("dicetower_h", 220.0, dice_tower.H_MIN, dice_tower.H_MAX)
+        self.dicetower_t = self._number("dicetower_t", 3.0, dice_tower.T_MIN, dice_tower.T_MAX)
+        self.dicetower_baffles = int(self._number("dicetower_baffles", 3.0, dice_tower.BAF_MIN,
+                                                  dice_tower.BAF_MAX))
+        self.dicetower_angle = self._number("dicetower_angle", 30.0, dice_tower.ANG_MIN,
+                                            dice_tower.ANG_MAX)
+        self.dicetower_exit_h = self._number("dicetower_exit_h", 40.0, dice_tower.EXIT_MIN,
+                                             dice_tower.H_MAX / 3.0)
+        self.dicetower_tray = self._bool("dicetower_tray", True)
+        self.dicetower_tray_d = self._number("dicetower_tray_d", 90.0, dice_tower.TRAY_MIN,
+                                             dice_tower.TRAY_MAX)
+        self.dicetower_rim = self._number("dicetower_rim", 15.0, dice_tower.RIM_MIN,
+                                          dice_tower.RIM_MAX)
         try:
             self.spiro_copies = int(float(self.q.value("spiro_copies", 1)))
         except (TypeError, ValueError):
@@ -3832,6 +3849,16 @@ class Settings:
         self.q.setValue("dollfurniture_scale", self.dollfurniture_scale)
         self.q.setValue("dollfurniture_t", self.dollfurniture_t)
         self.q.setValue("dollfurniture_fit", self.dollfurniture_fit)
+        self.q.setValue("dicetower_w", self.dicetower_w)
+        self.q.setValue("dicetower_d", self.dicetower_d)
+        self.q.setValue("dicetower_h", self.dicetower_h)
+        self.q.setValue("dicetower_t", self.dicetower_t)
+        self.q.setValue("dicetower_baffles", self.dicetower_baffles)
+        self.q.setValue("dicetower_angle", self.dicetower_angle)
+        self.q.setValue("dicetower_exit_h", self.dicetower_exit_h)
+        self.q.setValue("dicetower_tray", self.dicetower_tray)
+        self.q.setValue("dicetower_tray_d", self.dicetower_tray_d)
+        self.q.setValue("dicetower_rim", self.dicetower_rim)
         self.q.setValue("screw_hole_kind", self.screw_hole_kind)
         self.q.setValue("screw_hole_clearance", self.screw_hole_clearance)
         self.q.setValue("screw_hole_teardrop", self.screw_hole_teardrop)
@@ -6008,6 +6035,13 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                                   tr("A table, a chair, a bed or a cupboard for the dollhouse, "
                                      "cut from sheet at the scale of the dollhouse and slotted "
                                      "together with tabs - no glue"))
+        # ---- dice tower
+        self.a_dice_tower = A(tr("Dice Tower…"),
+                              lambda checked=False: self.dice_tower_dialog(), None, None, False,
+                              tr("A tower that tumbles dice down to a tray: two side panels hold "
+                                 "the baffles with finger joints, every baffle slopes down to the "
+                                 "other side so the dice change side at every plate, and a tray "
+                                 "in front of the exit catches them"))
         # ---- game board
         self.a_game_board = A(tr("Game Board…"),
                               lambda checked=False: self.game_board_dialog(), None,
@@ -6793,6 +6827,7 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                       self.a_sliceform, self.a_drawer_dividers, self.a_wine_rack,
                       self.a_spice_rack,
                       self.a_doll_furniture,
+                      self.a_dice_tower,
                       self.a_name_list,
                       self.a_layered_sign, self.a_bookends, self.a_key_rack, self.a_name_train,
                       self.a_toy_car,

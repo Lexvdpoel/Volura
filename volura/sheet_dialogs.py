@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
 
 from . import (advent, bat_box, birdhouse, bird_feeder, bookend, boxgen, calendar_discs,
                cabinet, celtic,
-               clock_face,
+               clock_face, dice_tower,
                doll_furniture, edge_lit, egg_crate, flatpack, fold_box, fonts,
                game_board, inlay, insect_hotel, jigsaw,
                key_rack, kumiko, lantern, layered_sign, material_test, marble_run, maze,
@@ -4863,8 +4863,9 @@ class WineRackPreview(QWidget):
             hi = np.maximum(hi, np.array([centre[0] + radius, centre[1], centre[2] + radius]))
         span = np.maximum(hi[[0, 2]] - lo[[0, 2]], 1e-6)
         scale = min(box.width() / float(span[0]), box.height() / float(span[1]))
-        ox = box.x() + 0.5 * (box.width() - float(span[0]) * scale) - float(lo[0]) * scale
-        oy = box.y() + 0.5 * (box.height() - float(span[1]) * scale) + float(hi[2]) * scale
+        # point() measures from the corner lo, so the corner is all ox and oy hold
+        ox = box.x() + 0.5 * (box.width() - float(span[0]) * scale)
+        oy = box.y() + 0.5 * (box.height() + float(span[1]) * scale)
 
         def point(x, z):
             return QPointF(ox + (float(x) - float(lo[0])) * scale,
@@ -5116,8 +5117,9 @@ class SpiceRackPreview(QWidget):
             hi = np.maximum(hi, np.array([y0 + self.jar_d, z0 + self.jar_h]))
         span = np.maximum(hi - lo, 1e-6)
         scale = min(box.width() / float(span[0]), box.height() / float(span[1]))
-        ox = box.x() + 0.5 * (box.width() - float(span[0]) * scale) - float(lo[0]) * scale
-        oy = box.y() + 0.5 * (box.height() - float(span[1]) * scale) + float(hi[1]) * scale
+        # point() measures from the corner lo, so the corner is all ox and oy hold
+        ox = box.x() + 0.5 * (box.width() - float(span[0]) * scale)
+        oy = box.y() + 0.5 * (box.height() + float(span[1]) * scale)
 
         def point(y, z):
             return QPointF(ox + (float(y) - float(lo[0])) * scale,
@@ -5516,6 +5518,272 @@ class DollFurnitureDialog(QDialog):
                                   n=len(made["panels"]), note=made["note"]))
         self.to_sheet.setEnabled(True)
         self.to_model.setEnabled(True)
+
+
+class DiceTowerPreview(QWidget):
+    """The dice tower as it comes out, for the "Dice Tower…" dialog.
+
+    The tower seen from the side - the side panel with the baffles and the ramp, the
+    exit under the front and the tray in front of it, with the dotted path a die takes
+    down it - and beside it the parts as they are cut from the sheet.
+    """
+
+    MARGIN = 10
+    GAP = 14.0
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.made = None
+        self.path = None
+        self.setMinimumSize(300, 200)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+    def set_view(self, made, path=None):
+        """What to draw: the result of `dice_tower.dice_tower`, the points of the path a
+        die takes from `dice_tower.die_path`, or None when there is none."""
+        self.made = made
+        self.path = None if path is None else [(float(y), float(z)) for y, z in path]
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor("#ffffff"))
+        box = self.rect().adjusted(self.MARGIN, self.MARGIN, -self.MARGIN, -self.MARGIN)
+        p.setPen(QPen(QColor("#c8c8c8")))
+        p.drawRect(box)
+        if not self.made or box.width() <= 0 or box.height() <= 0:
+            p.setPen(QColor("#808080"))
+            p.drawText(box, Qt.AlignCenter, tr("no tower"))
+            return
+        left = QRectF(box.x(), box.y(), 0.5 * (box.width() - self.GAP), box.height())
+        right = QRectF(left.right() + self.GAP, box.y(),
+                       box.width() - left.width() - self.GAP, box.height())
+        self._side(p, left)
+        self._flat(p, right)
+
+    def _side(self, p, box):
+        """The tower seen from the side, with the path a die takes down it."""
+        pts = [np.asarray(panel.placed(), dtype=float)[:, 1:3]
+               for panel in self.made["panels"]]
+        arr = np.vstack(pts)
+        lo, hi = arr.min(axis=0), arr.max(axis=0)
+        if self.path:
+            on = np.asarray(self.path, dtype=float)
+            r = 0.5 * dice_tower.DIE                     # the die drawn round both ends
+            ends = np.vstack([on[[0, -1]] - r, on[[0, -1]] + r])
+            lo = np.minimum(lo, np.vstack([on, ends]).min(axis=0))
+            hi = np.maximum(hi, np.vstack([on, ends]).max(axis=0))
+        span = np.maximum(hi - lo, 1e-6)
+        scale = min(box.width() / float(span[0]), box.height() / float(span[1]))
+        # point() measures from the corner lo, so the corner is all ox and oy hold
+        ox = box.x() + 0.5 * (box.width() - float(span[0]) * scale)
+        oy = box.y() + 0.5 * (box.height() + float(span[1]) * scale)
+
+        def point(y, z):
+            return QPointF(ox + (float(y) - float(lo[0])) * scale,
+                           oy - (float(z) - float(lo[1])) * scale)
+
+        p.setPen(QPen(QColor("#6b4a22"), 0.8))
+        p.setBrush(QBrush(QColor("#dcb98a")))
+        for q in pts:
+            p.drawPolygon(QPolygonF([point(qi[0], qi[1]) for qi in q]))
+        p.setBrush(Qt.NoBrush)
+        if self.path:
+            p.setPen(QPen(QColor("#808080"), 1.0, Qt.DotLine))     # the path of a die
+            p.drawPolyline(QPolygonF([point(y, z) for y, z in self.path]))
+            r = 0.5 * dice_tower.DIE * scale                       # the die itself
+            for y, z in (self.path[0], self.path[-1]):
+                c = point(y, z)
+                p.drawEllipse(c, r, r)
+
+    def _flat(self, p, box):
+        """The parts as they are cut from the sheet, laid out in rows."""
+        loops = [np.asarray(loop, dtype=float) for loop in self.made["cut"]]
+        if not loops:
+            return
+        arr = np.vstack(loops)
+        lo, hi = arr.min(axis=0), arr.max(axis=0)
+        scale = min(box.width() / max(float(hi[0] - lo[0]), 1e-6),
+                    box.height() / max(float(hi[1] - lo[1]), 1e-6))
+        ox = box.x() + 0.5 * (box.width() - (float(hi[0] - lo[0])) * scale) - float(lo[0]) * scale
+        oy = box.y() + 0.5 * (box.height() - (float(hi[1] - lo[1])) * scale) + float(hi[1]) * scale
+        p.setPen(QPen(QColor("#6b4a22"), 0.8))
+        p.setBrush(QBrush(QColor("#dcb98a")))
+        for loop in loops:
+            path = QPainterPath()
+            path.addPolygon(QPolygonF([QPointF(ox + float(q[0]) * scale,
+                                               oy - float(q[1]) * scale) for q in loop]))
+            p.drawPath(path)
+
+
+class DiceTowerDialog(QDialog):
+    """The "Dice Tower…" dialog: a tower that tumbles dice down to a tray.
+
+    A tall box open at the top: two side panels hold the front, the back and the
+    baffles with finger joints, every baffle slopes down to the other side so the dice
+    change side at every plate, the front starts above the exit where the dice come
+    out, and a ramp at the bottom rolls them into the tray in front. The preview shows
+    the tower from the side with the path a die takes and the parts as they are cut.
+    "On Worksheet" puts the parts on the cut layer in the free place, "In the model"
+    places the assembled tower, and the line under the preview says how big it is or
+    what is wrong.
+    """
+
+    SHEET = "sheet"
+    MODEL = "model"
+
+    def __init__(self, win):
+        super().__init__(win)
+        s = win.settings
+        self.win = win
+        self.mode = self.SHEET
+        self.setWindowTitle(tr("Dice Tower"))
+        lay = QFormLayout(self)
+
+        def millimetres(lo, hi, value, step=1.0, decimals=1):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(decimals)
+            sp.setSingleStep(step)
+            sp.setSuffix(" mm")
+            sp.setValue(float(value))
+            return sp
+
+        self.width = millimetres(dice_tower.W_MIN, dice_tower.W_MAX, s.dicetower_w)
+        self.width.setToolTip(tr("The width of the tower from the inside, the room for the dice"))
+        self.depth = millimetres(dice_tower.D_MIN, dice_tower.D_MAX, s.dicetower_d)
+        self.depth.setToolTip(tr("The depth of the tower from the inside, front to back"))
+        self.height = millimetres(dice_tower.H_MIN, dice_tower.H_MAX, s.dicetower_h)
+        self.height.setToolTip(tr("How tall the tower is"))
+        self.thickness = millimetres(dice_tower.T_MIN, dice_tower.T_MAX, s.dicetower_t, 0.5)
+        self.thickness.setToolTip(tr("The thickness of the sheet the tower is cut from"))
+        self.baffles = QSpinBox()
+        self.baffles.setRange(dice_tower.BAF_MIN, dice_tower.BAF_MAX)
+        self.baffles.setValue(int(s.dicetower_baffles))
+        self.baffles.setToolTip(tr("How many plates the dice tumble over, one below the other"))
+        self.angle = QDoubleSpinBox()
+        self.angle.setRange(dice_tower.ANG_MIN, dice_tower.ANG_MAX)
+        self.angle.setDecimals(0)
+        self.angle.setSingleStep(5.0)
+        self.angle.setSuffix(" °")
+        self.angle.setValue(float(s.dicetower_angle))
+        self.angle.setToolTip(tr("The degrees a baffle slopes down"))
+        self.exit = millimetres(dice_tower.EXIT_MIN, dice_tower.H_MAX / 3.0, s.dicetower_exit_h)
+        self.exit.setToolTip(tr("The opening under the front where the dice come out"))
+        self.tray = QCheckBox(tr("With a tray"))
+        self.tray.setChecked(bool(s.dicetower_tray))
+        self.tray.setToolTip(tr("A tray in front of the tower that catches the dice"))
+        self.tray_d = millimetres(dice_tower.TRAY_MIN, dice_tower.TRAY_MAX, s.dicetower_tray_d)
+        self.tray_d.setToolTip(tr("How deep the tray is, front to back"))
+        self.rim = millimetres(dice_tower.RIM_MIN, dice_tower.RIM_MAX, s.dicetower_rim)
+        self.rim.setToolTip(tr("The height of the rim around the tray, so the dice stay in it"))
+
+        self.preview = DiceTowerPreview()
+        self.note = QLabel()
+        self.note.setWordWrap(True)
+        self.note.setTextFormat(Qt.PlainText)
+
+        for widget in (self.width, self.depth, self.height, self.thickness, self.angle,
+                       self.exit):
+            widget.valueChanged.connect(self.refresh)
+        self.baffles.valueChanged.connect(self.refresh)
+        self.tray.toggled.connect(self.refresh)
+        self.tray_d.valueChanged.connect(self.refresh)
+        self.rim.valueChanged.connect(self.refresh)
+
+        lay.addRow(tr("Inner width"), self.width)
+        lay.addRow(tr("Inner depth"), self.depth)
+        lay.addRow(tr("Height"), self.height)
+        lay.addRow(tr("Sheet thickness"), self.thickness)
+        lay.addRow(tr("Baffles"), self.baffles)
+        lay.addRow(tr("Baffle angle"), self.angle)
+        lay.addRow(tr("Exit height"), self.exit)
+        lay.addRow("", self.tray)
+        lay.addRow(tr("Tray depth"), self.tray_d)
+        lay.addRow(tr("Rim height"), self.rim)
+        lay.addRow(tr("Preview"), self.preview)
+        lay.addRow("", self.note)
+        bb = QDialogButtonBox(QDialogButtonBox.Cancel)
+        to_sheet = QPushButton(tr("On Worksheet"))
+        to_sheet.setToolTip(tr("Put the parts of the tower on the worksheet, in the free place "
+                               "next to the drawing"))
+        to_model = QPushButton(tr("In the model"))
+        to_model.setToolTip(tr("Place the assembled tower in the model, the way it stands on a "
+                               "table"))
+        bb.addButton(to_sheet, QDialogButtonBox.AcceptRole)
+        bb.addButton(to_model, QDialogButtonBox.AcceptRole)
+        bb.rejected.connect(self.reject)
+        to_sheet.clicked.connect(lambda checked=False: self._choose(self.SHEET))
+        to_model.clicked.connect(lambda checked=False: self._choose(self.MODEL))
+        lay.addRow(bb)
+        self.to_sheet, self.to_model = to_sheet, to_model
+        self.refresh()
+
+    def _choose(self, mode):
+        self.mode = mode
+        self.accept()
+
+    def made(self):
+        """The tower of the fields as they are, or the error the user has to act on."""
+        return dice_tower.dice_tower(
+            w=float(self.width.value()), d=float(self.depth.value()),
+            h=float(self.height.value()), t=float(self.thickness.value()),
+            baffles=int(self.baffles.value()), angle=float(self.angle.value()),
+            exit_h=float(self.exit.value()), tray=bool(self.tray.isChecked()),
+            d_tray=float(self.tray_d.value()), rim=float(self.rim.value()))
+
+    def options(self) -> dict:
+        """What the dialog gives back: the choices the tower is cut with."""
+        return {"w": round(float(self.width.value()), 3),
+                "d": round(float(self.depth.value()), 3),
+                "h": round(float(self.height.value()), 3),
+                "t": round(float(self.thickness.value()), 3),
+                "baffles": int(self.baffles.value()),
+                "angle": round(float(self.angle.value()), 3),
+                "exit_h": round(float(self.exit.value()), 3),
+                "tray": bool(self.tray.isChecked()),
+                "d_tray": round(float(self.tray_d.value()), 3),
+                "rim": round(float(self.rim.value()), 3), "mode": self.mode}
+
+    def refresh(self, *_):
+        """The preview and the line under it: how big the tower is, or what is wrong."""
+        self.tray_d.setEnabled(self.tray.isChecked())
+        self.rim.setEnabled(self.tray.isChecked())
+        hi = float(self.height.value()) / 3.0      # the exit is at most a third of the height
+        if self.exit.maximum() != hi:
+            self.exit.setRange(dice_tower.EXIT_MIN, hi)
+        try:
+            made = self.made()
+        except ValueError as e:                 # a die that gets stuck, a tower too small
+            self.preview.set_view(None)
+            self.note.setStyleSheet(f"color: {theme.color('invalid')};")
+            self.note.setText(str(e))
+            self.to_sheet.setEnabled(False)
+            self.to_model.setEnabled(False)
+            return
+        w, d, h = made["size"]
+        loc = QLocale()                         # 49,5 in Dutch, like the spin boxes
+        size = tr("{w} × {d} × {h} mm")
+        size = size.format(w=loc.toString(float(w), "f", 1),
+                           d=loc.toString(float(d), "f", 1),
+                           h=loc.toString(float(h), "f", 1))
+        self.preview.set_view(made, dice_tower.die_path(
+            w=float(self.width.value()), d=float(self.depth.value()),
+            h=float(self.height.value()), t=float(self.thickness.value()),
+            baffles=int(self.baffles.value()), angle=float(self.angle.value()),
+            exit_h=float(self.exit.value()), tray=bool(self.tray.isChecked()),
+            d_tray=float(self.tray_d.value())) if made["path_ok"] else None)
+        self.to_sheet.setEnabled(True)
+        self.to_model.setEnabled(True)
+        if made["path_ok"]:
+            self.note.setStyleSheet("")
+            self.note.setText(size + "\n" + made["note"])
+        else:                                   # a die that barely fits gets stuck on the ramp
+            self.note.setStyleSheet(f"color: {theme.color('invalid')};")
+            self.note.setText(size + "\n"
+                              + tr("A d20 would get stuck: make the tower deeper or use "
+                                   "fewer baffles."))
 
 
 class NameListDialog(QDialog):
