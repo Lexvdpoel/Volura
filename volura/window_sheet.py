@@ -39,7 +39,7 @@ from . import (advent, background, bat_box, bed_photo, birdhouse, bird_feeder, b
                speaker_bandpass_cab,
                speaker_box, speaker_dialogs, speaker_horn, speaker_hornload,
                speaker_schematic, speaker_top, spice_rack, spiro, stamp, stencil, svg, tiling,
-               topo_map, toy_car,
+               tissue_box, topo_map, toy_car,
                vector_export,
                vinyl, wine_rack)
 from .brep import Entities
@@ -72,7 +72,7 @@ from .sheet_dialogs import (AlignMarksDialog, AdventCalendarDialog, AutoArrangeD
                             SheetSettingsDialog, SliceformDialog, SliceStackDialog,
                             SpiceRackDialog, SpiroDialog,
                             StencilDialog,
-                            TilingDialog,
+                            TilingDialog, TissueBoxDialog,
                             TopoMapDialog, ToyCarDialog,
                             VectorExportDialog, VentPatternDialog, bookend_loops,
                             key_rack_letters, name_train_letters, sign_loops, spiro_pattern,
@@ -740,6 +740,83 @@ class SheetMixin:
                              "({w:g} × {h:g} mm)")
                           .format(n=len(made["parts"]), w=float(made["size"][0]),
                                   h=float(made["size"][1])))
+        return added
+
+    # ------------------------------------------------------------ tissue box cover
+    def tissuebox_dialog(self):
+        """Laser and Mill > Tissue Box Cover…: the flat parts of a tissue box cover on
+        the worksheet."""
+        dlg = TissueBoxDialog(self)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        self.settings.tissuebox_w = float(options["box_w"])
+        self.settings.tissuebox_d = float(options["box_d"])
+        self.settings.tissuebox_h = float(options["box_h"])
+        self.settings.tissuebox_play = float(options["play"])
+        self.settings.tissuebox_t = float(options["t"])
+        self.settings.tissuebox_slot_w = float(options["slot_w"])
+        self.settings.tissuebox_slot_l = float(options["slot_l"] or 0.0)
+        self.settings.tissuebox_round = bool(options["round_top"])
+        self.settings.tissuebox_pattern = str(options["pattern"])
+        self.settings.tissuebox_size = float(options["size"])
+        self.settings.tissuebox_web = float(options["web"])
+        self.settings.tissuebox_word = str(options["word"])
+        self.settings.tissuebox_notch = bool(options["notch"])
+        self.settings.save()
+        made = self.make_tissuebox_sheet(options)
+        self.setFocus()
+        return made
+
+    def tissuebox_spec_from(self, options):
+        """The keyword arguments of `tissue_box.tissue_box` from an options dict as the
+        dialog gave it, with the defaults of the core for anything missing."""
+        o = dict(options or {})
+        return {"box_w": float(o.get("box_w", 240.0)), "box_d": float(o.get("box_d", 120.0)),
+                "box_h": float(o.get("box_h", 90.0)), "play": float(o.get("play", 3.0)),
+                "t": float(o.get("t", 3.0)), "slot_w": float(o.get("slot_w", 30.0)),
+                "slot_l": None if not o.get("slot_l") else float(o["slot_l"]),
+                "round_top": bool(o.get("round_top", False)),
+                "pattern": str(o.get("pattern", "hex")),
+                "size": float(o.get("size", 12.0)), "web": float(o.get("web", 3.0)),
+                "seed": int(o.get("seed", 1)), "word": str(o.get("word", "")),
+                "notch": bool(o.get("notch", True))}
+
+    def make_tissuebox_sheet(self, options):
+        """"OK": the flat parts of the tissue box cover on the cut layer, in the free
+        place to the right of the drawing.
+
+        One undo step, the same as the napkin holder: the parts go on in the same step
+        and come back together when it is undone.
+        """
+        self.set_mode("2d")
+        sheet = self.doc.sheet
+        try:
+            made = tissue_box.tissue_box(**self.tissuebox_spec_from(options))
+        except Exception as e:                      # the generator must never crash
+            return self._box_failure(e, "the tissue box cover",
+                                     tr("The tissue box cover failed: {error}"))
+        b = sheet.bounds()
+        dx = float(b[2]) + max(0.0, float(sheet.sheet_gap or 0.0)) if b is not None else 0.0
+        dy = float(b[1]) if b is not None else 0.0
+        shift = np.array([dx, dy], dtype=float)
+        cut = sheet.default_layer("cut") or default_layer_names("cut")[0]
+        drawing = Drawing()
+        drawing.ensure_layer(cut, "#ff0000", "cut")
+        for loop in made["cut"]:
+            drawing.add_path(np.asarray(loop, dtype=float) + shift, closed=True, layer=cut,
+                             src=1)
+        self.doc.checkpoint()
+        added = sheet.merge(drawing)
+        self.doc.notify()
+        self.sheet_view.set_selection(added)
+        self.sheet_view.zoom_extents()
+        self.sheet_view._refresh_outside(announce=False)
+        W, D, H = made["size"]
+        self.hint.setText(tr("{n} parts of the tissue box cover on the worksheet "
+                             "({w:g} × {d:g} × {h:g} mm)")
+                          .format(n=len(made["parts"]), w=W, d=D, h=H))
         return added
 
     # ------------------------------------------------------------ birdhouse

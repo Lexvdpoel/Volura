@@ -36,7 +36,8 @@ from . import (advent, bat_box, birdhouse, bird_feeder, bookend, boxgen, calenda
                shadow_box, slice_stack,
                sliceform, spice_rack, spiro,
                stamp,
-               stencil, theme, tiling, topo_map, toy_car, vector_export, wine_rack)
+               stencil, theme, tiling, tissue_box, topo_map, toy_car, vector_export,
+               wine_rack)
 from .i18n import tr, trn
 from .panels import note, swatch
 from .settings import qsettings
@@ -1433,6 +1434,154 @@ class NapkinHolderDialog(QDialog):
         self.info.setText(tr("{n} parts, {p} % open")
                           .format(n=len(made["parts"]),
                                   p=loc.toString(100.0 * made["open_area"], "f", 1)))
+
+
+class TissueBoxDialog(QDialog):
+    """The "Tissue Box Cover…" dialog: a sleeve that slides down over a box of tissues.
+
+    The cover is the sleeve of a box with finger joints with its bottom dropped: the top
+    carries the slot the tissue is pulled through - a stadium or, for the cube boxes, a
+    round opening - the four walls carry the pattern of openings of the lantern and the
+    short walls a half-round finger notch to lift the cover off. The dialog draws the
+    flat parts on every change, says how many parts there are and how big the cover is
+    or what the sizes cannot do, and remembers the last settings.
+    """
+
+    def __init__(self, win):
+        super().__init__(win)
+        self.win = win
+        self.setWindowTitle(tr("Tissue Box Cover"))
+        s = win.settings
+        lay = QFormLayout(self)
+
+        def spin(lo, hi, value, step=0.5):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(2)
+            sp.setSingleStep(step)
+            sp.setSuffix(" mm")
+            sp.setValue(float(value))
+            return sp
+
+        self.box_w = spin(tissue_box.BOX_MIN, tissue_box.BOX_MAX, s.tissuebox_w, 5.0)
+        self.box_w.setToolTip(tr("The width of the box of tissues the cover goes over"))
+        self.box_d = spin(tissue_box.BOX_MIN, tissue_box.BOX_MAX, s.tissuebox_d, 5.0)
+        self.box_d.setToolTip(tr("The depth of that box"))
+        self.box_h = spin(tissue_box.HEIGHT_MIN, tissue_box.HEIGHT_MAX, s.tissuebox_h, 5.0)
+        self.box_h.setToolTip(tr("The height of that box"))
+        self.play = spin(tissue_box.PLAY_MIN, tissue_box.PLAY_MAX, s.tissuebox_play, 0.5)
+        self.play.setToolTip(tr("The room the cover leaves around the box, on every side and "
+                                "on top, so it slides over it"))
+        self.t = spin(tissue_box.T_MIN, tissue_box.T_MAX, s.tissuebox_t, 0.1)
+        self.t.setToolTip(tr("Thickness of the sheet the cover is cut from"))
+        self.slot_w = spin(tissue_box.SLOT_W_MIN, 200.0, s.tissuebox_slot_w, 1.0)
+        self.slot_w.setToolTip(tr("The width of the slot the tissue is pulled through"))
+        self.slot_l = spin(0.0, 400.0, s.tissuebox_slot_l, 5.0)
+        self.slot_l.setSpecialValueText(tr("Automatic"))
+        self.slot_l.setToolTip(tr("The length of the slot along the long side of the box; "
+                                  "Automatic takes 55 % of the top"))
+        self.round = QCheckBox()
+        self.round.setChecked(bool(s.tissuebox_round))
+        self.round.setToolTip(tr("A round opening instead of the slot, for the cube boxes"))
+        self.pattern = QComboBox()
+        self.pattern.addItem(tr("None"), "none")
+        for key in lantern.PATTERNS:
+            self.pattern.addItem(lantern.PATTERN_LABELS[key], key)
+        self.pattern.setCurrentIndex(max(0, self.pattern.findData(str(s.tissuebox_pattern))))
+        self.pattern.setToolTip(tr("Honeycomb and round holes stand on a triangular grid, "
+                                   "Voronoi cells scatter like a mosaic, slots are the long "
+                                   "holes of a machine guard, stars stand on the grid of the "
+                                   "honeycomb and a word is cut as a stencil"))
+        self.size = spin(tissue_box.SIZE_MIN, tissue_box.SIZE_MAX, s.tissuebox_size, 0.5)
+        self.size.setToolTip(tr("Width of one hole: across the flats for a hexagon, the "
+                                "diameter of a circle, the width of a slot, across the "
+                                "points of a star"))
+        self.web = spin(0.5, 20.0, s.tissuebox_web, 0.5)
+        self.web.setToolTip(tr("Width of the material between two holes; too thin and it "
+                               "warps or tears out"))
+        self.word = QLineEdit(str(s.tissuebox_word))
+        self.word.setToolTip(tr("The word cut as a stencil; the counters of an O or an A stay "
+                                "attached to the wall by bridges"))
+        self.notch = QCheckBox()
+        self.notch.setChecked(bool(s.tissuebox_notch))
+        self.notch.setToolTip(tr("A half-round notch in the bottom edge of both short walls, "
+                                 "to lift the cover off the box"))
+        self.preview = LanternPreview()
+        self.info = QLabel()
+        self.info.setWordWrap(True)
+        self.info.setToolTip(tr("How many parts there are and how big the cover is"))
+        lay.addRow(tr("Box width"), self.box_w)
+        lay.addRow(tr("Box depth"), self.box_d)
+        lay.addRow(tr("Box height"), self.box_h)
+        lay.addRow(tr("Clearance"), self.play)
+        lay.addRow(tr("Sheet thickness"), self.t)
+        lay.addRow(tr("Slot width"), self.slot_w)
+        lay.addRow(tr("Slot length"), self.slot_l)
+        lay.addRow(tr("Round opening"), self.round)
+        lay.addRow(tr("Pattern"), self.pattern)
+        lay.addRow(tr("Hole size"), self.size)
+        lay.addRow(tr("Web"), self.web)
+        lay.addRow(tr("Word"), self.word)
+        lay.addRow(tr("Finger notch"), self.notch)
+        lay.addRow(tr("Preview"), self.preview)
+        lay.addRow(self.info)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        lay.addRow(bb)
+        self.ok = bb.button(QDialogButtonBox.Ok)
+
+        def sync(_=None):
+            self.word.setEnabled(str(self.pattern.currentData()) == "word")
+
+        for sp in (self.box_w, self.box_d, self.box_h, self.play, self.t,
+                   self.slot_w, self.slot_l, self.size, self.web):
+            sp.valueChanged.connect(self._refresh)
+        self.round.toggled.connect(self._refresh)
+        self.notch.toggled.connect(self._refresh)
+        self.pattern.currentIndexChanged.connect(sync)
+        self.pattern.currentIndexChanged.connect(self._refresh)
+        self.word.textChanged.connect(self._refresh)
+        sync()
+        self._refresh()
+
+    def options(self) -> dict:
+        key = str(self.pattern.currentData())
+        return {"box_w": round(self.box_w.value(), 6),
+                "box_d": round(self.box_d.value(), 6),
+                "box_h": round(self.box_h.value(), 6),
+                "play": round(self.play.value(), 6),
+                "t": round(self.t.value(), 6),
+                "slot_w": round(self.slot_w.value(), 6),
+                "slot_l": round(self.slot_l.value(), 6) or None,
+                "round_top": bool(self.round.isChecked()),
+                "pattern": key,
+                "size": round(self.size.value(), 6),
+                "web": round(self.web.value(), 6),
+                "word": self.word.text().strip() if key == "word" else "",
+                "notch": bool(self.notch.isChecked())}
+
+    def _refresh(self, *_args):
+        """The preview of the flat parts and the line under it: how many parts and how
+        big the cover is, or what the sizes cannot do."""
+        o = self.options()
+        try:
+            made = tissue_box.tissue_box(**o)
+        except ValueError as e:                 # sizes that cannot work: say so
+            self.preview.set_parts(None, None)
+            self.info.setStyleSheet(f"color: {theme.color('invalid')};")
+            self.info.setText(str(e))
+            self.ok.setEnabled(False)
+            return
+        # one long wall with its pattern on the left, all the flat parts on the right
+        wall = next((part["cut"] for part in made["parts"]
+                     if part["name"] == tr("Long wall")), made["parts"][-1]["cut"])
+        self.preview.set_parts((wall[0], wall[1:]), {"cut": made["cut"], "slits": []})
+        self.info.setStyleSheet("")
+        self.ok.setEnabled(True)
+        W, D, H = made["size"]
+        self.info.setText(tr("{n} parts, {w} × {d} × {h} mm")
+                          .format(n=len(made["parts"]), w=f"{W:g}", d=f"{D:g}", h=f"{H:g}"))
 
 
 class BirdhousePreview(QWidget):

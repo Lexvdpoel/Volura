@@ -53,7 +53,7 @@ from . import (__version__, advent, background, bag_clip, ball_joint, battery_ho
                shadow_box,
                sheet3d, sheet_image, sheettools, slice_presets, sliceform, spice_rack, stamp,
                stencil, svg,
-               tiling,
+               tiling, tissue_box,
                topo_map, toy_car,
                spacemouse, spiro, spool_adapter, spools, spring, standoff, storage_bin, text3d, theme, threads, tie_mount,
                tool_insert,
@@ -1259,6 +1259,27 @@ class Settings:
         except (TypeError, ValueError):
             self.napkin_seed = 1
         self.napkin_word = str(self.q.value("napkin_word", "") or "")
+        # Laser and Mill > Tissue Box Cover: the pattern and the sizes of the last cover
+        self.tissuebox_pattern = str(self.q.value("tissuebox_pattern", "hex"))
+        if self.tissuebox_pattern not in tissue_box.PATTERNS:
+            self.tissuebox_pattern = "hex"
+        for key, default, lo, hi in (
+                ("tissuebox_w", 240.0, tissue_box.BOX_MIN, tissue_box.BOX_MAX),
+                ("tissuebox_d", 120.0, tissue_box.BOX_MIN, tissue_box.BOX_MAX),
+                ("tissuebox_h", 90.0, tissue_box.HEIGHT_MIN, tissue_box.HEIGHT_MAX),
+                ("tissuebox_play", 3.0, tissue_box.PLAY_MIN, tissue_box.PLAY_MAX),
+                ("tissuebox_t", 3.0, tissue_box.T_MIN, tissue_box.T_MAX),
+                ("tissuebox_slot_w", 30.0, tissue_box.SLOT_W_MIN, 200.0),
+                ("tissuebox_slot_l", 0.0, 0.0, 400.0),
+                ("tissuebox_size", 12.0, tissue_box.SIZE_MIN, tissue_box.SIZE_MAX),
+                ("tissuebox_web", 3.0, 0.5, 20.0)):
+            try:
+                setattr(self, key, max(lo, min(hi, float(self.q.value(key, default)))))
+            except (TypeError, ValueError):
+                setattr(self, key, default)
+        self.tissuebox_round = self._bool("tissuebox_round", False)
+        self.tissuebox_word = str(self.q.value("tissuebox_word", "") or "")
+        self.tissuebox_notch = self._bool("tissuebox_notch", True)
         try:
             self.topo_width = float(self.q.value("topo_width", 200.0))
         except (TypeError, ValueError):
@@ -3952,6 +3973,19 @@ class Settings:
         self.q.setValue("napkin_seed", self.napkin_seed)
         self.q.setValue("napkin_word", self.napkin_word)
         self.q.setValue("napkin_fit", self.napkin_fit)
+        self.q.setValue("tissuebox_w", self.tissuebox_w)
+        self.q.setValue("tissuebox_d", self.tissuebox_d)
+        self.q.setValue("tissuebox_h", self.tissuebox_h)
+        self.q.setValue("tissuebox_play", self.tissuebox_play)
+        self.q.setValue("tissuebox_t", self.tissuebox_t)
+        self.q.setValue("tissuebox_slot_w", self.tissuebox_slot_w)
+        self.q.setValue("tissuebox_slot_l", self.tissuebox_slot_l)
+        self.q.setValue("tissuebox_round", self.tissuebox_round)
+        self.q.setValue("tissuebox_pattern", self.tissuebox_pattern)
+        self.q.setValue("tissuebox_size", self.tissuebox_size)
+        self.q.setValue("tissuebox_web", self.tissuebox_web)
+        self.q.setValue("tissuebox_word", self.tissuebox_word)
+        self.q.setValue("tissuebox_notch", self.tissuebox_notch)
         self.q.setValue("lantern_tealight", self.lantern_tealight)
         self.q.setValue("lantern_top_hole", self.lantern_top_hole)
         self.q.setValue("spiro_kind", self.spiro_kind)
@@ -5836,6 +5870,12 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                           tr("Napkin holder for the laser: a flat stack of napkins between "
                              "two patterned sides, with a weighted arm that lies on top of "
                              "them, from one sheet"))
+        self.a_tissuebox = A(tr("Tissue Box Cover…"),
+                             lambda checked=False: self.tissuebox_dialog(), None,
+                             "card_holder", False,
+                             tr("Tissue box cover for the laser: a finger-jointed sleeve that "
+                                "slides down over a box of tissues, with a slot in the top "
+                                "for the tissue and a pattern of openings in the walls"))
         self.a_birdhouse = A(tr("Birdhouse…"),
                              lambda checked=False: self.birdhouse_dialog(), None, "boxjoint",
                              False,
@@ -6842,6 +6882,7 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                       self.a_bird_feeder, self.a_insect_hotel, self.a_bat_box,
                       self.a_lantern,
                       self.a_napkin,
+                      self.a_tissuebox,
                       None,
                       self.a_holding_tabs, self.a_flatpack, self.a_split_tiles, self.a_stencil,
                       printcut, self.a_stamp, self.a_edge_lit, self.a_dogbone_corners,
