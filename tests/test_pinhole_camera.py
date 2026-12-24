@@ -451,7 +451,7 @@ def accept_with(**kw):
 def test_the_pinhole_camera_follows_the_picture_frame_in_the_laser_menu(win):
     labels = menu_labels(win, "Laser and Mill")
     assert labels.index("Pinhole Camera") == labels.index("Picture Frame") + 1
-    assert labels.index("Shadow Box") == labels.index("Pinhole Camera") + 1
+    assert labels.index("Periscope") == labels.index("Pinhole Camera") + 1
 
 
 def test_the_dialog_shows_the_optics_and_the_size_of_the_camera(win):

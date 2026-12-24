@@ -371,10 +371,11 @@ def test_the_generators_give_a_polyline_across_the_window():
 
 # ------------------------------------------------------------------ in the window
 
-def test_the_shadow_box_follows_the_pinhole_camera_in_the_laser_menu(win):
+def test_the_shadow_box_follows_the_periscope_in_the_laser_menu(win):
     labels = menu_labels(win, "Laser and Mill")
     assert labels.index("Pinhole Camera") == labels.index("Picture Frame") + 1
-    assert labels.index("Shadow Box") == labels.index("Pinhole Camera") + 1
+    assert labels.index("Periscope") == labels.index("Pinhole Camera") + 1
+    assert labels.index("Shadow Box") == labels.index("Periscope") + 1
     assert labels.index("Christmas Ornament") == labels.index("Shadow Box") + 1
 
 

@@ -33,7 +33,8 @@ from . import (abacus, advent, automaton, bat_box, birdhouse, bird_feeder, booke
                mobile, name_list,
                name_train, napkin_holder, nesting,
                ops,
-               ornament, pen_plot, picture_frame, pinhole_camera, polygon_box, print_cut,
+               ornament, pen_plot, picture_frame, pinhole_camera, periscope, polygon_box,
+               print_cut,
                puzzles, ring_bowl, rotary,
                shadow_box, slice_stack,
                sliceform, spice_rack, spiro, sundial,
@@ -1774,6 +1775,193 @@ class PinholeCameraDialog(QDialog):
         self.info.setText(f"{made['note']}\n" + tr("{n} parts, {w} × {h} × {d} mm")
                           .format(n=len(made["parts"]), w=f"{round(W, 1):g}",
                                   h=f"{round(H, 1):g}", d=f"{round(D, 1):g}"))
+
+
+class PeriscopePreview(QWidget):
+    """The periscope from the side, cut open, for the "Periscope…" dialog.
+
+    The tube in grey, the two mirrors at 45° in blue, and the light ray - in at the top
+    window on the front, down the tube, out at the bottom window on the back - as a
+    dashed line.
+    """
+
+    MARGIN = 12
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.made = None
+        self.setMinimumSize(200, 280)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+    def set_made(self, made):
+        """What to draw: `periscope.periscope`, or none."""
+        self.made = made
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor("#ffffff"))
+        box = self.rect().adjusted(self.MARGIN, self.MARGIN, -self.MARGIN, -self.MARGIN)
+        p.setPen(QPen(QColor("#c8c8c8")))
+        p.drawRect(box)
+        made = self.made
+        if not made or box.width() <= 0 or box.height() <= 0:
+            p.setPen(QColor("#808080"))
+            p.drawText(box, Qt.AlignCenter, tr("no parts yet"))
+            return
+        D, H = float(made["size"][1]), float(made["size"][2])
+        scale = min(box.width() / D, box.height() / H)
+        ox = box.x() + 0.5 * (box.width() - D * scale)
+        oy = box.bottom() - 0.5 * (box.height() - H * scale)
+
+        def point(y, z):
+            return QPointF(ox + float(y) * scale, oy - float(z) * scale)
+
+        front = next(pp for pp in made["panels"] if pp.name == tr("Front"))
+        back = next(pp for pp in made["panels"] if pp.name == tr("Back"))
+
+        def window(pp):
+            q = np.asarray(pp.placed(np.asarray(pp.holes[0])), dtype=float)
+            return float(q[:, 2].min()), float(q[:, 2].max())
+
+        # the tube, cut open: its outline in grey
+        p.setPen(QPen(QColor("#808080"), 2))
+        tube = QPainterPath(point(0.0, 0.0))
+        for y, z in ((D, 0.0), (D, H), (0.0, H), (0.0, 0.0)):
+            tube.lineTo(point(y, z))
+        p.drawPath(tube)
+        # the windows: gaps in the front (left) near the top and the back (right) near
+        # the bottom, painted white over the tube
+        p.setPen(QPen(QColor("#ffffff"), 3))
+        for pp, y in ((front, 0.0), (back, D)):
+            z0, z1 = window(pp)
+            p.drawLine(point(y, z0), point(y, z1))
+        # the two mirrors at 45°, in blue: their middle and their ends along the slope
+        p.setPen(QPen(QColor("#0000ff"), 3))
+        for pp in made["panels"]:
+            if pp.name != tr("Mirror"):
+                continue
+            M = np.asarray(pp.matrix(), dtype=float)
+            q = np.asarray(pp.placed(), dtype=float)
+            c = q.mean(axis=0) + 0.5 * float(pp.thickness) * M[:3, 2]
+            half = 0.5 * (q[3] - q[0])
+            a, b = c + half, c - half
+            p.drawLine(point(a[1], a[2]), point(b[1], b[2]))
+        # the light ray: in at the top window, down the tube, out at the bottom window
+        pen = QPen(QColor("#404040"))
+        pen.setStyle(Qt.DashLine)
+        p.setPen(pen)
+        zt = window(front)
+        zb = window(back)
+        ray = QPainterPath(point(0.0, 0.5 * (zt[0] + zt[1])))
+        ray.lineTo(point(0.5 * D, 0.5 * (zt[0] + zt[1])))
+        ray.lineTo(point(0.5 * D, 0.5 * (zb[0] + zb[1])))
+        ray.lineTo(point(D, 0.5 * (zb[0] + zb[1])))
+        p.drawPath(ray)
+
+
+class PeriscopeDialog(QDialog):
+    """The "Periscope…" dialog: a tall tube that lets you look over a wall.
+
+    The periscope is a box with finger joints with a window near the top at the front
+    and the same window near the bottom at the back, and two mirrors at 45° inside
+    that carry the view over a wall; the mirror holders are cut from the same sheet.
+    The dialog draws the periscope from the side, cut open, with the light ray, and the
+    line under it what the periscope is or why there is none; it starts where the user
+    left the numbers (Settings) and remembers the new ones.
+    """
+
+    def __init__(self, win):
+        super().__init__(win)
+        self.win = win
+        self.setWindowTitle(tr("Periscope"))
+        s = win.settings
+        lay = QFormLayout(self)
+
+        def spin(lo, hi, value, step=0.5):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(2)
+            sp.setSingleStep(step)
+            sp.setSuffix(" mm")
+            sp.setValue(float(value))
+            sp.valueChanged.connect(self.refresh)
+            return sp
+
+        self.mirror_w = spin(periscope.MIRROR_MIN, periscope.MIRROR_MAX,
+                             s.periscope_mirror_w, 5.0)
+        self.mirror_w.setToolTip(tr("The width of one of the two mirrors"))
+        self.mirror_h = spin(periscope.MIRROR_MIN, periscope.MIRROR_MAX,
+                             s.periscope_mirror_h, 5.0)
+        self.mirror_h.setToolTip(tr("The height of one of the two mirrors, the side that "
+                                    "lies along the slope of 45°"))
+        self.mirror_t = spin(periscope.MIRROR_T_MIN, periscope.MIRROR_T_MAX,
+                             s.periscope_mirror_t, 0.1)
+        self.mirror_t.setToolTip(tr("The thickness of the mirror glass or acrylic"))
+        self.length = spin(periscope.LENGTH_MIN, periscope.LENGTH_MAX,
+                           s.periscope_length, 10.0)
+        self.length.setToolTip(tr("The outer height of the tube"))
+        self.t = spin(periscope.T_MIN, periscope.T_MAX, s.periscope_t, 0.1)
+        self.t.setToolTip(tr("The thickness of the sheet the periscope is cut from"))
+        self.fit = spin(periscope.FIT_MIN, periscope.FIT_MAX, s.periscope_fit, 0.05)
+        self.fit.setToolTip(tr("The play of the mirrors in the tube"))
+        self.cut_mirrors = QCheckBox(tr("Cut the mirrors too"))
+        self.cut_mirrors.setChecked(bool(s.periscope_mirrors))
+        self.cut_mirrors.setToolTip(tr("Two mirror-sized rectangles on a layer of their "
+                                       "own, for those who laser their mirrors from "
+                                       "acrylic"))
+        self.cut_mirrors.toggled.connect(self.refresh)
+        self.preview = PeriscopePreview()
+        self.info = QLabel()
+        self.info.setWordWrap(True)
+        self.info.setToolTip(tr("What the periscope comes out at, or why there is none"))
+        lay.addRow(tr("Mirror width"), self.mirror_w)
+        lay.addRow(tr("Mirror height"), self.mirror_h)
+        lay.addRow(tr("Mirror thickness"), self.mirror_t)
+        lay.addRow(tr("Length"), self.length)
+        lay.addRow(tr("Sheet thickness"), self.t)
+        lay.addRow(tr("Fit"), self.fit)
+        lay.addRow("", self.cut_mirrors)
+        lay.addRow(tr("Preview"), self.preview)
+        lay.addRow(self.info)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        lay.addRow(bb)
+        self.ok = bb.button(QDialogButtonBox.Ok)
+        self.refresh()
+
+    def options(self) -> dict:
+        return {"mirror_w": round(self.mirror_w.value(), 3),
+                "mirror_h": round(self.mirror_h.value(), 3),
+                "mirror_t": round(self.mirror_t.value(), 3),
+                "length": round(self.length.value(), 3),
+                "t": round(self.t.value(), 3),
+                "fit": round(self.fit.value(), 3),
+                "cut_mirrors": bool(self.cut_mirrors.isChecked())}
+
+    def refresh(self, *_):
+        """The preview and the line under it: what the periscope comes out at, or why
+        there is none."""
+        try:
+            made = periscope.periscope(**self.options())
+        except ValueError as e:                 # a dial out of range: say so
+            self.preview.set_made(None)
+            self.info.setStyleSheet(f"color: {theme.color('invalid')};")
+            self.info.setText(str(e))
+            self.ok.setEnabled(False)
+            return
+        self.preview.set_made(made)
+        self.info.setStyleSheet("")
+        self.ok.setEnabled(True)
+        W, D, H = made["size"]
+        self.info.setText(f"{made['note']}\n" + tr("{n} parts, {w} × {d} × {h} mm, "
+                                                   "the view rises {o} mm")
+                          .format(n=len(made["parts"]) + len(made["mirrors"]),
+                                  w=f"{round(W, 1):g}", d=f"{round(D, 1):g}",
+                                  h=f"{round(H, 1):g}",
+                                  o=f"{round(made['offset']):g}"))
 
 
 class BirdhousePreview(QWidget):

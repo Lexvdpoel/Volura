@@ -1300,6 +1300,11 @@ gets for free.
   open and close it and a back plate that holds the paper at the focal depth against a stop
   frame (two rubber bands round the box keep it in), with a table of exposure times for the
   f-number that comes out
+- **Periscope**: Laser and Mill > *Periscope…* draws a periscope for the laser: a tall
+  finger-jointed tube with a window near the top at the front and the same window near the
+  bottom at the back, and two mirrors at 45° inside that carry the view over a wall - the
+  mirror holders are cut from the same sheet and the mirrors themselves are bought or cut
+  from acrylic, or laser-cut with the command's check box
 - **Shadow box**: Laser and Mill > *Shadow Box…* draws a layered shadow box for the laser:
   a scene in depth - rolling hills, jagged mountains, a forest of fir trees, a city
   skyline, rolling waves or a mix - on 3 to 8 scene plates that get lower and more

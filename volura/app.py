@@ -46,7 +46,8 @@ from . import (__version__, abacus, advent, automaton, background, bag_clip, bal
                material_test, marble_run, maze, mobile, soap_dish, screw_jar, snap_fit,
                name_train, napkin_holder,
                nesting, ops, ornament, part_favourites, pegboard, pen_cup, phone_stand, planetary,
-               photo_trace, picture_frame, pinhole_camera, plant_label, plant_pot, polygon_box,
+               photo_trace, picture_frame, pinhole_camera, periscope, plant_label, plant_pot,
+               polygon_box,
                pulley,
                qr,
                plates, printer_link, print_cut, print_history, print_queue, print_watch, puzzles,
@@ -1387,6 +1388,20 @@ class Settings:
             except (TypeError, ValueError):
                 setattr(self, key, default)
         self.pinhole_tripod = self._bool("pinhole_tripod", True)
+        # Laser and Mill > Periscope: the mirrors, the tube and the sheet of the last
+        # periscope
+        for key, default, lo, hi in (
+                ("periscope_mirror_w", 50.0, periscope.MIRROR_MIN, periscope.MIRROR_MAX),
+                ("periscope_mirror_h", 70.0, periscope.MIRROR_MIN, periscope.MIRROR_MAX),
+                ("periscope_mirror_t", 2.0, periscope.MIRROR_T_MIN, periscope.MIRROR_T_MAX),
+                ("periscope_length", 400.0, periscope.LENGTH_MIN, periscope.LENGTH_MAX),
+                ("periscope_t", 3.0, periscope.T_MIN, periscope.T_MAX),
+                ("periscope_fit", 0.2, periscope.FIT_MIN, periscope.FIT_MAX)):
+            try:
+                setattr(self, key, max(lo, min(hi, float(self.q.value(key, default)))))
+            except (TypeError, ValueError):
+                setattr(self, key, default)
+        self.periscope_mirrors = self._bool("periscope_mirrors", False)
         try:
             self.topo_width = float(self.q.value("topo_width", 200.0))
         except (TypeError, ValueError):
@@ -4204,6 +4219,13 @@ class Settings:
         self.q.setValue("pinhole_t", self.pinhole_t)
         self.q.setValue("pinhole_fit", self.pinhole_fit)
         self.q.setValue("pinhole_tripod", self.pinhole_tripod)
+        self.q.setValue("periscope_mirror_w", self.periscope_mirror_w)
+        self.q.setValue("periscope_mirror_h", self.periscope_mirror_h)
+        self.q.setValue("periscope_mirror_t", self.periscope_mirror_t)
+        self.q.setValue("periscope_length", self.periscope_length)
+        self.q.setValue("periscope_t", self.periscope_t)
+        self.q.setValue("periscope_fit", self.periscope_fit)
+        self.q.setValue("periscope_mirrors", self.periscope_mirrors)
         self.q.setValue("lantern_tealight", self.lantern_tealight)
         self.q.setValue("lantern_top_hole", self.lantern_top_hole)
         self.q.setValue("spiro_kind", self.spiro_kind)
@@ -6474,6 +6496,15 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                                      "opening in the front, a shutter that slides on rails "
                                      "outside it and a back plate that holds the paper at the "
                                      "focal depth, with a table of exposure times"))
+        # ---- periscope
+        self.a_periscope = A(tr("Periscope…"),
+                             lambda checked=False: self.periscope_dialog(), None,
+                             "text", False,
+                             tr("A periscope for the laser: a tall tube with a window "
+                                "near the top at the front and near the bottom at the "
+                                "back, two mirrors at 45° inside that carry the view "
+                                "over a wall, and the mirror holders cut from the same "
+                                "sheet"))
         # ---- shadow box
         self.a_shadow_box = A(tr("Shadow Box…"),
                               lambda checked=False: self.shadow_box_dialog(), None,
@@ -7179,6 +7210,7 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                       self.a_marble_run, self.a_trebuchet, self.a_sundial,
                       self.a_picture_frame,
                       self.a_pinhole_camera,
+                      self.a_periscope,
                       self.a_shadow_box,
                       self.a_ornament,
                       self.a_mobile,
