@@ -39,7 +39,7 @@ from . import (advent, background, bat_box, bed_photo, birdhouse, bird_feeder, b
                speaker_bandpass_cab,
                speaker_box, speaker_dialogs, speaker_horn, speaker_hornload,
                speaker_schematic, speaker_top, spice_rack, spiro, stamp, stencil, svg, tiling,
-               tissue_box, topo_map, toy_car, truss_bridge,
+               tissue_box, topo_map, toy_car, trebuchet, truss_bridge,
                vector_export,
                vinyl, wine_rack)
 from .brep import Entities
@@ -72,7 +72,7 @@ from .sheet_dialogs import (AlignMarksDialog, AdventCalendarDialog, AutoArrangeD
                             SheetSettingsDialog, SliceformDialog, SliceStackDialog,
                             SpiceRackDialog, SpiroDialog,
                             StencilDialog,
-                            TilingDialog, TissueBoxDialog,
+                            TilingDialog, TissueBoxDialog, TrebuchetDialog,
                             TopoMapDialog, ToyCarDialog,
                             TrussBridgeDialog, VectorExportDialog, VentPatternDialog, bookend_loops,
                             key_rack_letters, name_train_letters, sign_loops, spiro_pattern,
@@ -3868,6 +3868,108 @@ class SheetMixin:
                           .format(n=len(made["parts"]), w=f"{round(w, 1):g}",
                                   h=f"{round(h, 1):g}"))
         return added
+
+    # ------------------------------------------------------------ trebuchet
+    def trebuchet_dialog(self):
+        """Laser and Mill > Trebuchet…: a desk trebuchet for the laser or the mill."""
+        dlg = TrebuchetDialog(self)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        self.settings.trebuchet_arm = float(options["arm"])
+        self.settings.trebuchet_ratio = float(options["ratio"])
+        self.settings.trebuchet_width = float(options["width"])
+        self.settings.trebuchet_t = float(options["t"])
+        self.settings.trebuchet_axle = float(options["axle_d"])
+        self.settings.trebuchet_fit = float(options["fit"])
+        self.settings.save()
+        if options["mode"] == TrebuchetDialog.MODEL:
+            made = self.make_trebuchet_model(options)
+        else:
+            made = self.make_trebuchet_sheet(options)
+        self.setFocus()
+        return made
+
+    def trebuchet_spec_from(self, options):
+        """The keyword arguments of `trebuchet.trebuchet` from an options dict as the dialog
+        gave it, with the defaults of the core for anything missing."""
+        o = dict(options or {})
+        return {"arm": float(o.get("arm", trebuchet.ARM_DEFAULT)),
+                "ratio": float(o.get("ratio", trebuchet.RATIO_DEFAULT)),
+                "width": float(o.get("width", trebuchet.WIDTH_DEFAULT)),
+                "t": float(o.get("t", trebuchet.T_DEFAULT)),
+                "axle_d": float(o.get("axle_d", trebuchet.AXLE_DEFAULT)),
+                "fit": float(o.get("fit", trebuchet.FIT_DEFAULT))}
+
+    def make_trebuchet_sheet(self, options):
+        """The parts of the trebuchet on the worksheet: one undo step.
+
+        Every part is a contour on the cut layer with its holes, laid out in rows in the
+        free place to the right of the drawing, the same as the spice rack.
+        """
+        self.set_mode("2d")
+        sheet = self.doc.sheet
+        try:
+            made = trebuchet.trebuchet(**self.trebuchet_spec_from(options))
+        except Exception as e:                      # the generator must never crash
+            return self._box_failure(e, "the trebuchet",
+                                     tr("The trebuchet failed: {error}"))
+        b = sheet.bounds()
+        dx = float(b[2]) + max(0.0, float(sheet.sheet_gap or 0.0)) if b is not None else 0.0
+        dy = float(b[1]) if b is not None else 0.0
+        cut = sheet.default_layer("cut") or default_layer_names("cut")[0]
+        drawing = Drawing()
+        drawing.ensure_layer(cut, "#ff0000", "cut")
+        shift = np.array([dx, dy], dtype=float)
+        for k, part in enumerate(made["parts"]):
+            for loop in [part["loop"]] + list(part["holes"]):
+                drawing.add_path(np.asarray(loop, dtype=float) + shift, closed=True,
+                                 layer=cut, filled=True, src=k + 1)
+        self.doc.checkpoint()
+        added = sheet.merge(drawing)
+        self.doc.notify()
+        self.sheet_view.set_selection(added)
+        self.sheet_view.zoom_extents()
+        self.sheet_view._refresh_outside(announce=False)
+        w, d, h = made["size"]
+        dowels = made["dowels"]
+        self.hint.setText(tr("{n} parts, {w} × {d} × {h} mm, {a} and {b} on the worksheet")
+                          .format(n=len(made["parts"]), w=f"{w:g}", d=f"{d:g}", h=f"{h:g}",
+                                  a=f"{dowels[0][0]} {dowels[0][1]:g} mm",
+                                  b=f"{dowels[1][0]} {dowels[1][1]:g} mm"))
+        return added
+
+    def make_trebuchet_model(self, options):
+        """The assembled trebuchet in the model: every part as its own group, in its place
+        in the trebuchet - the way the spice rack command places the panels."""
+        self.set_mode("3d")
+        try:
+            made = trebuchet.trebuchet(**self.trebuchet_spec_from(options))
+            panels = made["panels"]
+            solids = boxgen.panels_to_manifolds(panels)
+        except Exception as e:                      # the generator must never crash
+            return self._box_failure(e, "the trebuchet",
+                                     tr("The trebuchet failed: {error}"))
+        w, d, h = made["size"]
+        bx, by, _bz = self.settings.bed_size
+        shift = (bx / 2.0 - w / 2.0, by / 2.0 - d / 2.0, 0.0)
+        self.doc.checkpoint()
+        groups = []
+        for p, man in zip(panels, solids):
+            g = ops.group_from_manifold(self.doc, man.translate(shift),
+                                        self.settings.current_color,
+                                        tr("Trebuchet - {name}").format(name=p.name))
+            groups.append(g)
+        self.doc.set_selection([("g", g.id, g.id) for g in groups])
+        self.doc.notify()
+        self.view.zoom_extents()
+        dowels = made["dowels"]
+        self.hint.setText(tr("{n} parts, {w} × {d} × {h} mm, {a} and {b} placed in the model")
+                          .format(n=len(made["parts"]), w=f"{w:g}", d=f"{d:g}", h=f"{h:g}",
+                                  a=f"{dowels[0][0]} {dowels[0][1]:g} mm",
+                                  b=f"{dowels[1][0]} {dowels[1][1]:g} mm"))
+        return groups
 
     # ------------------------------------------------------------ toy cars
     def toy_car_dialog(self):

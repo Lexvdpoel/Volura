@@ -1264,6 +1264,11 @@ gets for free.
   layers you ask for and glued as a stack, with the windows in the outer two layers only,
   four wheels on two dowels and four washers that keep them off the body, all laid out on
   the cut layer with the hub rings on the engrave layer
+- **Trebuchet**: Laser and Mill > *Trebuchet…* assembles a desk trebuchet from one sheet:
+  two side beams with three crossbars for the base, two A-frames standing on tabs through
+  notches in the beams, a long arm that turns on a dowel axle between them, a counterweight
+  box hanging on a second dowel that swings freely below the arm and stacks of washers that
+  fill the axle and keep the arm centred, all laid out side by side on the cut layer
 - **Picture frame**: Laser and Mill > *Picture Frame…* draws a layered picture frame for a
   photo of a size you choose - the front with the window for it (rectangle, rounded or
   oval), a passe-partout, a spacer with a pocket the photo slides into from the top and a

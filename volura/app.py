@@ -54,7 +54,7 @@ from . import (__version__, advent, background, bag_clip, ball_joint, battery_ho
                sheet3d, sheet_image, sheettools, slice_presets, sliceform, spice_rack, stamp,
                stencil, svg,
                tiling, tissue_box,
-               topo_map, toy_car, truss_bridge,
+               topo_map, toy_car, trebuchet, truss_bridge,
                spacemouse, spiro, spool_adapter, spools, spring, standoff, storage_bin, text3d, theme, threads, tie_mount,
                tool_insert,
                vector_export, vector_import, wall_hook, workers, workspaces, wrap_text,
@@ -963,6 +963,20 @@ class Settings:
         if self.spicerack_style not in spice_rack.STYLES:
             self.spicerack_style = "straight"
         self.spicerack_wall = self._bool("spicerack_wall", False)
+        # the trebuchet (volura.trebuchet): the arm, where it turns, the base and the
+        # sheet it is cut from
+        self.trebuchet_arm = self._number("trebuchet_arm", trebuchet.ARM_DEFAULT,
+                                          trebuchet.ARM_MIN, trebuchet.ARM_MAX)
+        self.trebuchet_ratio = self._number("trebuchet_ratio", trebuchet.RATIO_DEFAULT,
+                                            trebuchet.RATIO_MIN, trebuchet.RATIO_MAX)
+        self.trebuchet_width = self._number("trebuchet_width", trebuchet.WIDTH_DEFAULT,
+                                            trebuchet.WIDTH_MIN, trebuchet.WIDTH_MAX)
+        self.trebuchet_t = self._number("trebuchet_t", trebuchet.T_DEFAULT,
+                                        trebuchet.T_MIN, trebuchet.T_MAX)
+        self.trebuchet_axle = self._number("trebuchet_axle", trebuchet.AXLE_DEFAULT,
+                                           trebuchet.AXLE_MIN, trebuchet.AXLE_MAX)
+        self.trebuchet_fit = self._number("trebuchet_fit", trebuchet.FIT_DEFAULT,
+                                          trebuchet.FIT_MIN, trebuchet.FIT_MAX)
         # the dollhouse furniture (volura.doll_furniture): the piece, the scale of the
         # dollhouse, the sheet it is cut from and the room on a slot
         self.dollfurniture_kind = str(self.q.value("dollfurniture_kind", "table") or "table")
@@ -3884,6 +3898,12 @@ class Settings:
         self.q.setValue("spicerack_rail", self.spicerack_rail)
         self.q.setValue("spicerack_style", self.spicerack_style)
         self.q.setValue("spicerack_wall", self.spicerack_wall)
+        self.q.setValue("trebuchet_arm", self.trebuchet_arm)
+        self.q.setValue("trebuchet_ratio", self.trebuchet_ratio)
+        self.q.setValue("trebuchet_width", self.trebuchet_width)
+        self.q.setValue("trebuchet_t", self.trebuchet_t)
+        self.q.setValue("trebuchet_axle", self.trebuchet_axle)
+        self.q.setValue("trebuchet_fit", self.trebuchet_fit)
         self.q.setValue("dollfurniture_kind", self.dollfurniture_kind)
         self.q.setValue("dollfurniture_scale", self.dollfurniture_scale)
         self.q.setValue("dollfurniture_t", self.dollfurniture_t)
@@ -5998,6 +6018,17 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                                  "out of it on tabs through slots, each with a guard strip and "
                                  "an end wall, a funnel to drop the marbles in and a catch cup "
                                  "under the last ramp, cut flat from one sheet"))
+        # ---- trebuchets
+        self.a_trebuchet = A(tr("Trebuchet…"),
+                             lambda checked=False: self.trebuchet_dialog(), None,
+                             "text", False,
+                             tr("A desk trebuchet for the laser or the mill: two side rails "
+                                "with three crossbars for the base, two A-frames standing on "
+                                "tabs through notches in the rails, a long arm turning on a "
+                                "dowel axle between them, a counterweight box hanging on a "
+                                "second dowel that swings freely below the arm, washers that "
+                                "keep the arm centred and a release pin at the long end, all "
+                                "cut flat from one sheet"))
         self.a_insect_hotel = A(tr("Insect Hotel…"),
                                 lambda checked=False: self.insect_hotel_dialog(), None,
                                 "boxjoint", False,
@@ -6905,7 +6936,7 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                       self.a_name_list,
                       self.a_layered_sign, self.a_bookends, self.a_key_rack, self.a_name_train,
                       self.a_toy_car,
-                      self.a_marble_run, self.a_picture_frame,
+                      self.a_marble_run, self.a_trebuchet, self.a_picture_frame,
                       self.a_shadow_box,
                       self.a_ornament,
                       self.a_mobile,

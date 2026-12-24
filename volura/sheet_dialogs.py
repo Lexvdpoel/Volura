@@ -9,6 +9,7 @@ corners and the job estimate. `volura/app.py` builds the actions that open them.
 """
 from __future__ import annotations
 
+import math
 import os
 import random
 
@@ -36,7 +37,8 @@ from . import (advent, bat_box, birdhouse, bird_feeder, bookend, boxgen, calenda
                shadow_box, slice_stack,
                sliceform, spice_rack, spiro,
                stamp,
-               stencil, theme, tiling, tissue_box, topo_map, toy_car, truss_bridge, vector_export,
+               stencil, theme, tiling, tissue_box, topo_map, toy_car, trebuchet, truss_bridge,
+               vector_export,
                wine_rack)
 from .i18n import tr, trn
 from .panels import note, swatch
@@ -5451,6 +5453,246 @@ class SpiceRackDialog(QDialog):
                           .format(n=made["jars"],
                                   w=loc.toString(float(w), "f", 1),
                                   h=loc.toString(float(h), "f", 1)))
+        self.to_sheet.setEnabled(True)
+        self.to_model.setEnabled(True)
+
+
+class TrebuchetPreview(QWidget):
+    """The trebuchet as it comes out, for the "Trebuchet…" dialog.
+
+    The trebuchet seen from the side - the base with its crossbars, the two A-frames, the
+    arm on the axle and the counterweight box hanging below it, with the arm in grey at
+    the moment of the throw - and beside it the parts as they are cut from the sheet.
+    """
+
+    MARGIN = 10
+    GAP = 14.0
+    #: degrees past horizontal the grey arm shows: the throw itself
+    THROW = 45.0
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.made = None
+        self.setMinimumSize(300, 200)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+    def set_view(self, made):
+        """What to draw: the result of `trebuchet.trebuchet`, or None when there is none."""
+        self.made = made
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor("#ffffff"))
+        box = self.rect().adjusted(self.MARGIN, self.MARGIN, -self.MARGIN, -self.MARGIN)
+        p.setPen(QPen(QColor("#c8c8c8")))
+        p.drawRect(box)
+        if not self.made or box.width() <= 0 or box.height() <= 0:
+            p.setPen(QColor("#808080"))
+            p.drawText(box, Qt.AlignCenter, tr("no trebuchet"))
+            return
+        left = QRectF(box.x(), box.y(), 0.5 * (box.width() - self.GAP), box.height())
+        right = QRectF(left.right() + self.GAP, box.y(),
+                       box.width() - left.width() - self.GAP, box.height())
+        self._side(p, left)
+        self._flat(p, right)
+
+    def _axle(self):
+        """The axle of the arm, as (y, z) in the world: the centre of the hole in the top
+        of an A-frame."""
+        frame = trebuchet.PANEL_LABELS["frame"]
+        best = None
+        for panel in self.made["panels"]:
+            if str(panel.name) != frame:
+                continue
+            M = np.asarray(panel.matrix(), dtype=float)
+            for hole in getattr(panel, "holes", ()):
+                q = np.asarray(hole, dtype=float)
+                w = (np.column_stack([q, np.zeros(len(q)), np.ones(len(q))]) @ M.T)[:, :3]
+                z = float(w[:, 2].mean())
+                if best is None or z > best[1]:
+                    best = (float(w[:, 1].mean()), z)
+        return best
+
+    def _side(self, p, box):
+        """The trebuchet seen from the side, with the arm grey at the throw."""
+        pts = [np.asarray(panel.placed(), dtype=float)[:, 1:3]
+               for panel in self.made["panels"]]
+        arr = np.vstack(pts)
+        lo = arr.min(axis=0)
+        hi = arr.max(axis=0)
+        axle = self._axle()
+        if axle is not None:
+            lo = np.minimum(lo, np.array(axle))
+            hi = np.maximum(hi, np.array(axle))
+        span = np.maximum(hi - lo, 1e-6)
+        scale = min(box.width() / float(span[0]), box.height() / float(span[1]))
+        ox = box.x() + 0.5 * (box.width() - float(span[0]) * scale)
+        oy = box.y() + 0.5 * (box.height() - float(span[1]) * scale)
+
+        def point(y, z):
+            return QPointF(ox + (float(y) - float(lo[0])) * scale,
+                           oy + (float(hi[1]) - float(z)) * scale)
+
+        arm = trebuchet.PANEL_LABELS["arm"]
+        if axle is not None:                       # the arm grey at the moment of the throw
+            th = math.radians(self.THROW)
+            co, si = math.cos(th), math.sin(th)
+            p.setPen(QPen(QColor("#b4b4b4"), 0.8))
+            p.setBrush(QBrush(QColor("#e2e2e2")))
+            for panel, q in zip(self.made["panels"], pts):
+                if str(panel.name) == arm:
+                    rot = np.column_stack([q[:, 0] * co - (q[:, 1] - axle[1]) * si,
+                                           axle[1] + q[:, 0] * si + (q[:, 1] - axle[1]) * co])
+                    p.drawPolygon(QPolygonF([point(qi[0], qi[1]) for qi in rot]))
+        p.setPen(QPen(QColor("#6b4a22"), 0.8))
+        p.setBrush(QBrush(QColor("#dcb98a")))
+        for q in pts:
+            p.drawPolygon(QPolygonF([point(qi[0], qi[1]) for qi in q]))
+
+    def _flat(self, p, box):
+        """The parts as they are cut from the sheet, laid out in rows."""
+        loops = [np.asarray(loop, dtype=float) for loop in self.made["cut"]]
+        if not loops:
+            return
+        arr = np.vstack(loops)
+        lo, hi = arr.min(axis=0), arr.max(axis=0)
+        scale = min(box.width() / max(float(hi[0] - lo[0]), 1e-6),
+                    box.height() / max(float(hi[1] - lo[1]), 1e-6))
+        ox = box.x() + 0.5 * (box.width() - (float(hi[0] - lo[0])) * scale) - float(lo[0]) * scale
+        oy = box.y() + 0.5 * (box.height() - (float(hi[1] - lo[1])) * scale) + float(hi[1]) * scale
+        p.setPen(QPen(QColor("#6b4a22"), 0.8))
+        p.setBrush(QBrush(QColor("#dcb98a")))
+        for loop in loops:
+            path = QPainterPath()
+            path.addPolygon(QPolygonF([QPointF(ox + float(q[0]) * scale,
+                                               oy - float(q[1]) * scale) for q in loop]))
+            p.drawPath(path)
+
+
+class TrebuchetDialog(QDialog):
+    """The "Trebuchet…" dialog: a desk trebuchet for the laser or the mill.
+
+    The length of the arm and where it turns, the width of the base, the sheet, the axle
+    and the fit on the mortises; the preview shows the trebuchet from the side with the arm
+    grey at the throw and the parts as they are cut. "On Worksheet" puts the parts on the
+    cut layer in the free place, "In the model" places the assembled trebuchet, and the
+    line under the preview says how many parts it has, how big it is and which dowels it
+    needs, or what is wrong.
+    """
+
+    SHEET = "sheet"
+    MODEL = "model"
+
+    def __init__(self, win):
+        super().__init__(win)
+        s = win.settings
+        self.win = win
+        self.mode = self.SHEET
+        self.setWindowTitle(tr("Trebuchet"))
+        lay = QFormLayout(self)
+
+        def millimetres(lo, hi, value, step=1.0, decimals=1):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(decimals)
+            sp.setSingleStep(step)
+            sp.setSuffix(" mm")
+            sp.setValue(float(value))
+            return sp
+
+        self.arm = millimetres(trebuchet.ARM_MIN, trebuchet.ARM_MAX, s.trebuchet_arm, 10.0)
+        self.arm.setToolTip(tr("The length of the throwing arm"))
+        self.ratio = QDoubleSpinBox()
+        self.ratio.setRange(trebuchet.RATIO_MIN, trebuchet.RATIO_MAX)
+        self.ratio.setDecimals(2)
+        self.ratio.setSingleStep(0.05)
+        self.ratio.setValue(float(s.trebuchet_ratio))
+        self.ratio.setToolTip(tr("The part of the arm the axle stands from the "
+                                 "counterweight end"))
+        self.width = millimetres(trebuchet.WIDTH_MIN, trebuchet.WIDTH_MAX,
+                                 s.trebuchet_width, 5.0)
+        self.width.setToolTip(tr("The width between the two side beams of the base"))
+        self.thickness = millimetres(trebuchet.T_MIN, trebuchet.T_MAX, s.trebuchet_t, 0.5)
+        self.thickness.setToolTip(tr("The thickness of the sheet the trebuchet is cut from"))
+        self.axle = millimetres(trebuchet.AXLE_MIN, trebuchet.AXLE_MAX, s.trebuchet_axle, 0.5)
+        self.axle.setToolTip(tr("The diameter of the axle dowel the arm turns on"))
+        self.fit = millimetres(trebuchet.FIT_MIN, trebuchet.FIT_MAX, s.trebuchet_fit, 0.05, 2)
+        self.fit.setToolTip(tr("The room on every mortise, so the parts slide in"))
+
+        self.preview = TrebuchetPreview()
+        self.note = QLabel()
+        self.note.setWordWrap(True)
+        self.note.setTextFormat(Qt.PlainText)
+
+        for widget in (self.arm, self.ratio, self.width, self.thickness, self.axle, self.fit):
+            widget.valueChanged.connect(self.refresh)
+
+        lay.addRow(tr("Arm length"), self.arm)
+        lay.addRow(tr("Axle position"), self.ratio)
+        lay.addRow(tr("Inner width"), self.width)
+        lay.addRow(tr("Sheet thickness"), self.thickness)
+        lay.addRow(tr("Axle diameter"), self.axle)
+        lay.addRow(tr("Fit"), self.fit)
+        lay.addRow(tr("Preview"), self.preview)
+        lay.addRow("", self.note)
+        bb = QDialogButtonBox(QDialogButtonBox.Cancel)
+        to_sheet = QPushButton(tr("On Worksheet"))
+        to_sheet.setToolTip(tr("Put the parts of the trebuchet on the worksheet, in the "
+                               "free place next to the drawing"))
+        to_model = QPushButton(tr("In the model"))
+        to_model.setToolTip(tr("Place the assembled trebuchet in the model"))
+        bb.addButton(to_sheet, QDialogButtonBox.AcceptRole)
+        bb.addButton(to_model, QDialogButtonBox.AcceptRole)
+        bb.rejected.connect(self.reject)
+        to_sheet.clicked.connect(lambda checked=False: self._choose(self.SHEET))
+        to_model.clicked.connect(lambda checked=False: self._choose(self.MODEL))
+        lay.addRow(bb)
+        self.to_sheet, self.to_model = to_sheet, to_model
+        self.refresh()
+
+    def _choose(self, mode):
+        self.mode = mode
+        self.accept()
+
+    def made(self):
+        """The trebuchet of the fields as they are, or the error the user has to act on."""
+        return trebuchet.trebuchet(
+            arm=float(self.arm.value()), ratio=float(self.ratio.value()),
+            width=float(self.width.value()), t=float(self.thickness.value()),
+            axle_d=float(self.axle.value()), fit=float(self.fit.value()))
+
+    def options(self) -> dict:
+        """What the dialog gives back: the choices the trebuchet is cut with."""
+        return {"arm": round(float(self.arm.value()), 3),
+                "ratio": round(float(self.ratio.value()), 3),
+                "width": round(float(self.width.value()), 3),
+                "t": round(float(self.thickness.value()), 3),
+                "axle_d": round(float(self.axle.value()), 3),
+                "fit": round(float(self.fit.value()), 3), "mode": self.mode}
+
+    def refresh(self, *_):
+        """The preview and the line under it: how many parts, or what is wrong."""
+        try:
+            made = self.made()
+        except ValueError as e:                 # a base too narrow for the box
+            self.preview.set_view(None)
+            self.note.setStyleSheet(f"color: {theme.color('invalid')};")
+            self.note.setText(str(e))
+            self.to_sheet.setEnabled(False)
+            self.to_model.setEnabled(False)
+            return
+        self.preview.set_view(made)
+        self.note.setStyleSheet("")
+        w, d, h = made["size"]
+        dowels = made["dowels"]
+        self.note.setText(
+            tr("{n} parts, {w} × {d} × {h} mm, {a} and {b}\n{note}").format(
+                n=len(made["parts"]), w=_mm1(w), d=_mm1(d), h=_mm1(h),
+                a=f"{dowels[0][0]} {_mm1(dowels[0][1])} mm",
+                b=f"{dowels[1][0]} {_mm1(dowels[1][1])} mm",
+                note=made["note"]))
         self.to_sheet.setEnabled(True)
         self.to_model.setEnabled(True)
 
