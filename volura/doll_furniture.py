@@ -393,11 +393,10 @@ def _bed(scale, t, fit):
 
     # the base: a board between the two side rails, with a tab on every long edge, into
     # the slots of the rails
+    # the far edge is walked back from right to left, so the loop goes round once
     base = _loop(_cut_out((t, y0), (t + base_len, y0), base_spans, (0.0, -1.0), t)
-                 + [(t + base_len, y1)]
-                 + _cut_out((t, y1), (t + base_len, y1), _from_end(base_spans, base_len),
-                            (0.0, 1.0), t)[1:]
-                 + [(t, y0)])
+                 + _cut_out((t + base_len, y1), (t, y1), _from_end(base_spans, base_len),
+                            (0.0, 1.0), t))
     panels = [
         boxgen.HoledPanel(PANEL_LABELS["headboard"], VPath(_rect(d, head_h), True, filled=True),
                           boxgen._matrix(boxgen.Y, boxgen.Z, boxgen.X, (0.0, 0.0, 0.0)),
@@ -464,8 +463,7 @@ def _cupboard(scale, t, fit):
     side = _loop(_cut_out((0.0, 0.0), (d, 0.0), notches, (0.0, 1.0), t + fit)
                  + [(d, h)]
                  + _cut_out((d, h), (0.0, h), [(d - b, d - a) for a, b in notches],
-                            (0.0, -1.0), t + fit)[1:-1]
-                 + [(0.0, 0.0)])
+                            (0.0, -1.0), t + fit)[1:])
     panels = [
         boxgen.HoledPanel(PANEL_LABELS["side"], VPath(side, True, filled=True),
                           boxgen._matrix(boxgen.Y, boxgen.Z, boxgen.X, (0.0, 0.0, 0.0)),

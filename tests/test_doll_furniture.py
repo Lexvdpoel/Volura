@@ -374,3 +374,40 @@ def test_the_settings_come_back(win, monkeypatch):
     monkeypatch.setattr(app_module.QDialog, "exec", look)
     win.doll_furniture_dialog()
     assert seen["start"] == ("bed", 16, 3.0, 0.25)
+
+def _shoelace(q):
+    x, y = q[:, 0], q[:, 1]
+    return 0.5 * abs(float(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1))))
+
+
+@pytest.mark.parametrize("kind", list(doll_furniture.KINDS))
+@pytest.mark.parametrize("scale", list(doll_furniture.SCALES))
+def test_every_outline_goes_round_once(kind, scale):
+    """Review: the far edge of the bed's base was walked the same way as the near one, so
+    its outline crossed itself into a bow tie and the laser cut a diagonal through the
+    board. Every outline now goes round once: the area it encloses is the area of its
+    loop, whichever way round it runs."""
+    import manifold3d as mf
+    for part in piece(kind, scale)["panels"]:
+        q = np.asarray(part.points, dtype=float)
+        filled = sum(mf.CrossSection([loop], mf.FillRule.Positive).area()
+                     for loop in (q, q[::-1]))
+        assert filled == pytest.approx(_shoelace(q), abs=1e-3), (kind, scale, part.name)
+
+
+@pytest.mark.parametrize("scale", list(doll_furniture.SCALES))
+def test_the_sides_of_the_cupboard_are_square_at_every_corner(scale):
+    """Review: the top edge of a cupboard side lost its last point, the top front corner,
+    so the front edge ran slanted from the last notch down to the floor and the side
+    tapered by a sheet and more. Both sides now reach all four corners of their box, and
+    the front edge stands upright."""
+    made = piece("cupboard", scale)
+    w, d, h = (float(v) for v in made["size"])
+    sides = [p for p in made["panels"] if p.name == doll_furniture.PANEL_LABELS["side"]]
+    assert len(sides) == 2
+    for side in sides:
+        q = np.asarray(side.points, dtype=float)
+        for corner in ((0.0, 0.0), (d, 0.0), (d, h), (0.0, h)):
+            assert np.min(np.hypot(*(q - corner).T)) < 1e-6, (scale, corner)
+        front = q[np.isclose(q[:, 0], 0.0, atol=1e-6)]
+        assert float(np.ptp(front[:, 1])) == pytest.approx(h), "the front edge is upright"

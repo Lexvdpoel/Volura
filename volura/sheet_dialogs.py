@@ -5457,7 +5457,7 @@ class DollFurnitureDialog(QDialog):
         self.fit.valueChanged.connect(self.refresh)
 
         lay.addRow(tr("Piece"), self.kind)
-        lay.addRow(tr("Scale"), self.scale)
+        lay.addRow(tr("Dollhouse scale"), self.scale)
         lay.addRow(tr("Sheet thickness"), self.thickness)
         lay.addRow(tr("Fit"), self.fit)
         lay.addRow(tr("Preview"), self.preview)

@@ -8618,6 +8618,7 @@ TRANSLATIONS = {
     '{n} parts, a dowel of {d} mm twice': '{n} delen, twee keer een deuvel van {d} mm',
     '{n} parts, a dowel of {d} mm twice on the worksheet': '{n} delen, twee keer een deuvel van {d} mm op het werkblad',
     'Dollhouse Furniture…': 'Poppenhuismeubilair…',
+    'Dollhouse scale': 'Schaal van het poppenhuis',
     'Dollhouse Furniture': 'Poppenhuismeubilair',
     'A table, a chair, a bed or a cupboard for the dollhouse, cut from sheet at the scale of the dollhouse and slotted together with tabs - no glue': 'Een tafel, stoel, bed of kast voor het poppenhuis, uit blad gesneden op de schaal van het poppenhuis en in elkaar gestoken met tongen - zonder lijm',
     'Dollhouse furniture is a table, a chair, a bed or a cupboard.': 'Dollhouse-meubilair is een tafel, een stoel, een bed of een kast.',
