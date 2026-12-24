@@ -36,7 +36,7 @@ from . import (advent, bat_box, birdhouse, bird_feeder, bookend, boxgen, calenda
                shadow_box, slice_stack,
                sliceform, spice_rack, spiro,
                stamp,
-               stencil, theme, tiling, tissue_box, topo_map, toy_car, vector_export,
+               stencil, theme, tiling, tissue_box, topo_map, toy_car, truss_bridge, vector_export,
                wine_rack)
 from .i18n import tr, trn
 from .panels import note, swatch
@@ -5933,6 +5933,261 @@ class DiceTowerDialog(QDialog):
             self.note.setText(size + "\n"
                               + tr("A d20 would get stuck: make the tower deeper or use "
                                    "fewer baffles."))
+
+
+class TrussBridgePreview(QWidget):
+    """The truss bridge as it comes out, for the "Truss Bridge…" dialog.
+
+    The bridge seen from the side - a side frame with the triangles of its truss as
+    openings, the cross beams at the nodes and the deck that lies on them - and beside it
+    the parts as they are cut from the sheet.
+    """
+
+    MARGIN = 10
+    GAP = 14.0
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.made = None
+        self.setMinimumSize(300, 200)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+    def set_view(self, made):
+        """What to draw: the result of `truss_bridge.truss_bridge`, or None when there is none."""
+        self.made = made
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor("#ffffff"))
+        box = self.rect().adjusted(self.MARGIN, self.MARGIN, -self.MARGIN, -self.MARGIN)
+        p.setPen(QPen(QColor("#c8c8c8")))
+        p.drawRect(box)
+        if not self.made or box.width() <= 0 or box.height() <= 0:
+            p.setPen(QColor("#808080"))
+            p.drawText(box, Qt.AlignCenter, tr("no bridge"))
+            return
+        left = QRectF(box.x(), box.y(), 0.5 * (box.width() - self.GAP), box.height())
+        right = QRectF(left.right() + self.GAP, box.y(),
+                       box.width() - left.width() - self.GAP, box.height())
+        self._side(p, left)
+        self._flat(p, right)
+
+    def _side(self, p, box):
+        """The bridge seen from the side: x to the right and z up. The frame comes from its
+        own contour, with the triangles of the truss as openings; the beams and the deck
+        are the silhouettes of the panels in their place - a panel seen edge-on is a line
+        from the side, so its silhouette grows by the sheet thickness."""
+        truss = truss_bridge.PANEL_LABELS["truss"]
+        frames = [panel for panel in self.made["panels"] if str(panel.name) == truss]
+        sil = []
+        for panel in self.made["panels"]:
+            q = np.asarray(panel.placed(), dtype=float)
+            n = np.asarray(panel.matrix(), dtype=float)[:3, 2] * float(panel.thickness)
+            xlo, xhi = float(q[:, 0].min()), float(q[:, 0].max())
+            zlo, zhi = float(q[:, 2].min()), float(q[:, 2].max())
+            if xhi - xlo < 1e-6:
+                xlo, xhi = (xlo + n[0], xhi) if n[0] < 0.0 else (xlo, xhi + n[0])
+            if zhi - zlo < 1e-6:
+                zlo, zhi = (zlo + n[2], zhi) if n[2] < 0.0 else (zlo, zhi + n[2])
+            sil.append((panel, xlo, xhi, zlo, zhi))
+        corners = np.array([[s[1], s[3]] for s in sil] + [[s[2], s[4]] for s in sil])
+        for panel in frames:
+            corners = np.vstack([corners, np.asarray(panel.points, dtype=float)])
+        lo, hi = corners.min(axis=0), corners.max(axis=0)
+        scale = min(box.width() / max(float(hi[0] - lo[0]), 1e-6),
+                    box.height() / max(float(hi[1] - lo[1]), 1e-6))
+        ox = box.x() + 0.5 * (box.width() - float(hi[0] - lo[0]) * scale) - float(lo[0]) * scale
+        oy = box.y() + 0.5 * (box.height() - float(hi[1] - lo[1]) * scale) + float(hi[1]) * scale
+
+        def point(x, z):
+            return QPointF(ox + (float(x) - float(lo[0])) * scale,
+                           oy - (float(z) - float(lo[1])) * scale)
+
+        wood, line = QBrush(QColor("#dcb98a")), QPen(QColor("#6b4a22"), 0.8)
+        for panel in frames:
+            p.setPen(line)
+            p.setBrush(wood)
+            p.drawPolygon(QPolygonF([point(qi[0], qi[1])
+                                     for qi in np.asarray(panel.points, dtype=float)]))
+            p.setBrush(QBrush(QColor("#ffffff")))     # the triangles of the truss
+            for hole in getattr(panel, "holes", ()):
+                p.drawPolygon(QPolygonF([point(qi[0], qi[1])
+                                         for qi in np.asarray(hole, dtype=float)]))
+        for panel, xlo, xhi, zlo, zhi in sil:         # the beams and the deck
+            if str(panel.name) == truss:
+                continue
+            p.setPen(Qt.NoPen)
+            p.setBrush(wood)
+            p.drawPolygon(QPolygonF([point(xlo, zlo), point(xhi, zlo),
+                                     point(xhi, zhi), point(xlo, zhi)]))
+
+    def _flat(self, p, box):
+        """The parts as they are cut from the sheet, laid out in rows."""
+        parts = self.made["parts"]
+        if not parts:
+            return
+        loops = [np.asarray(loop, dtype=float)
+                 for part in parts for loop in [part["loop"]] + list(part["holes"])]
+        arr = np.vstack(loops)
+        lo, hi = arr.min(axis=0), arr.max(axis=0)
+        scale = min(box.width() / max(float(hi[0] - lo[0]), 1e-6),
+                    box.height() / max(float(hi[1] - lo[1]), 1e-6))
+        ox = box.x() + 0.5 * (box.width() - (float(hi[0] - lo[0])) * scale) - float(lo[0]) * scale
+        oy = box.y() + 0.5 * (box.height() - (float(hi[1] - lo[1])) * scale) + float(hi[1]) * scale
+        p.setPen(QPen(QColor("#6b4a22"), 0.8))
+        for part in parts:
+            p.setBrush(QBrush(QColor("#dcb98a")))
+            p.drawPolygon(QPolygonF([QPointF(ox + float(q[0]) * scale, oy - float(q[1]) * scale)
+                                     for q in np.asarray(part["loop"], dtype=float)]))
+            p.setBrush(QBrush(QColor("#ffffff")))       # the holes of the frame
+            for hole in part["holes"]:
+                p.drawPolygon(QPolygonF([QPointF(ox + float(q[0]) * scale, oy - float(q[1]) * scale)
+                                         for q in np.asarray(hole, dtype=float)]))
+
+
+class TrussBridgeDialog(QDialog):
+    """The "Truss Bridge…" dialog: a bridge of flat plywood parts, for the laser or the mill.
+
+    Two side frames hold the bridge apart: the bars of the truss - Warren, Pratt or Howe -
+    with the triangles of the truss as openings, cross beams that slide into slots of the
+    chords and a deck that lies on the bottom beams. The preview shows the bridge from the
+    side and the parts as they are cut. "On Worksheet" puts the parts on the cut layer in
+    the free place, "In the model" places the assembled bridge, and the line under the
+    preview says how much plywood the bridge weighs and how big it is, or what is wrong.
+    """
+
+    SHEET = "sheet"
+    MODEL = "model"
+
+    def __init__(self, win):
+        super().__init__(win)
+        s = win.settings
+        self.win = win
+        self.mode = self.SHEET
+        self.setWindowTitle(tr("Truss Bridge"))
+        lay = QFormLayout(self)
+
+        def millimetres(lo, hi, value, step=1.0, decimals=1):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(decimals)
+            sp.setSingleStep(step)
+            sp.setSuffix(" mm")
+            sp.setValue(float(value))
+            return sp
+
+        self.kind = QComboBox()
+        for label, key in ((tr("Warren"), "warren"), (tr("Pratt"), "pratt"),
+                           (tr("Howe"), "howe")):
+            self.kind.addItem(label, key)
+        self.kind.setToolTip(tr("The kind of truss: Warren, Pratt or Howe"))
+        kind = str(s.trussbridge_kind or "warren")
+        self.kind.setCurrentIndex(truss_bridge.KINDS.index(kind) if kind in
+                                  truss_bridge.KINDS else 0)
+
+        self.span = millimetres(truss_bridge.SPAN_MIN, truss_bridge.SPAN_MAX,
+                                s.trussbridge_span, 10.0, 0)
+        self.span.setToolTip(tr("The distance the bridge spans between its two supports"))
+        self.height = millimetres(truss_bridge.HEIGHT_MIN, 0.5 * truss_bridge.SPAN_MAX,
+                                  s.trussbridge_height, 5.0, 0)
+        self.height.setToolTip(tr("How high the truss is at its middle"))
+        self.bays = QSpinBox()
+        self.bays.setRange(truss_bridge.BAYS_MIN, truss_bridge.BAYS_MAX)
+        self.bays.setValue(int(s.trussbridge_bays))
+        self.bays.setToolTip(tr("How many bays the truss has along its length"))
+        self.member = millimetres(truss_bridge.MEMBER_MIN, truss_bridge.MEMBER_MAX,
+                                  s.trussbridge_member, 0.5)
+        self.member.setToolTip(tr("The width of the bars of the truss"))
+        self.width = millimetres(truss_bridge.WIDTH_MIN, truss_bridge.WIDTH_MAX,
+                                 s.trussbridge_width, 5.0, 0)
+        self.width.setToolTip(tr("The clear width between the two frames"))
+        self.thickness = millimetres(truss_bridge.T_MIN, truss_bridge.T_MAX,
+                                     s.trussbridge_t, 0.5)
+        self.thickness.setToolTip(tr("The thickness of the sheet the bridge is cut from"))
+
+        self.preview = TrussBridgePreview()
+        self.note = QLabel()
+        self.note.setWordWrap(True)
+        self.note.setTextFormat(Qt.PlainText)
+
+        for widget in (self.span, self.height, self.bays, self.member, self.width,
+                       self.thickness):
+            widget.valueChanged.connect(self.refresh)
+        self.kind.currentIndexChanged.connect(self.refresh)
+
+        lay.addRow(tr("Kind"), self.kind)
+        lay.addRow(tr("Span"), self.span)
+        lay.addRow(tr("Height"), self.height)
+        lay.addRow(tr("Bays"), self.bays)
+        lay.addRow(tr("Bar width"), self.member)
+        lay.addRow(tr("Width"), self.width)
+        lay.addRow(tr("Sheet thickness"), self.thickness)
+        lay.addRow(tr("Preview"), self.preview)
+        lay.addRow("", self.note)
+        bb = QDialogButtonBox(QDialogButtonBox.Cancel)
+        to_sheet = QPushButton(tr("On Worksheet"))
+        to_sheet.setToolTip(tr("Put the parts of the bridge on the worksheet, in the free "
+                               "place next to the drawing"))
+        to_model = QPushButton(tr("In the model"))
+        to_model.setToolTip(tr("Place the assembled bridge in the model, the way it stands"))
+        bb.addButton(to_sheet, QDialogButtonBox.AcceptRole)
+        bb.addButton(to_model, QDialogButtonBox.AcceptRole)
+        bb.rejected.connect(self.reject)
+        to_sheet.clicked.connect(lambda checked=False: self._choose(self.SHEET))
+        to_model.clicked.connect(lambda checked=False: self._choose(self.MODEL))
+        lay.addRow(bb)
+        self.to_sheet, self.to_model = to_sheet, to_model
+        self.refresh()
+
+    def _choose(self, mode):
+        self.mode = mode
+        self.accept()
+
+    def made(self):
+        """The bridge of the fields as they are, or the error the user has to act on."""
+        return truss_bridge.truss_bridge(
+            kind=str(self.kind.currentData()), span=float(self.span.value()),
+            height=float(self.height.value()), bays=int(self.bays.value()),
+            member=float(self.member.value()), width=float(self.width.value()),
+            t=float(self.thickness.value()))
+
+    def options(self) -> dict:
+        """What the dialog gives back: the choices the bridge is cut with."""
+        return {"kind": str(self.kind.currentData()),
+                "span": round(float(self.span.value()), 3),
+                "height": round(float(self.height.value()), 3),
+                "bays": int(self.bays.value()),
+                "member": round(float(self.member.value()), 3),
+                "width": round(float(self.width.value()), 3),
+                "t": round(float(self.thickness.value()), 3), "mode": self.mode}
+
+    def refresh(self, *_):
+        """The preview and the line under it: how much plywood, or what is wrong."""
+        hi = 0.5 * float(self.span.value())     # the truss is at most half the span high
+        if self.height.maximum() != hi:
+            self.height.setRange(truss_bridge.HEIGHT_MIN, hi)
+        try:
+            made = self.made()
+        except ValueError as e:                 # odd bays, bays too short for the bars
+            self.preview.set_view(None)
+            self.note.setStyleSheet(f"color: {theme.color('invalid')};")
+            self.note.setText(str(e))
+            self.to_sheet.setEnabled(False)
+            self.to_model.setEnabled(False)
+            return
+        self.preview.set_view(made)
+        self.note.setStyleSheet("")
+        w, d, h = made["size"]
+        loc = QLocale()                         # 49,5 in Dutch, like the spin boxes
+        self.note.setText(tr("{note}, {w} × {d} × {h} mm")
+                          .format(note=made["note"],
+                                  w=loc.toString(float(w), "f", 1),
+                                  d=loc.toString(float(d), "f", 1),
+                                  h=loc.toString(float(h), "f", 1)))
+        self.to_sheet.setEnabled(True)
+        self.to_model.setEnabled(True)
 
 
 class NameListDialog(QDialog):

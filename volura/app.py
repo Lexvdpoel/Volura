@@ -54,7 +54,7 @@ from . import (__version__, advent, background, bag_clip, ball_joint, battery_ho
                sheet3d, sheet_image, sheettools, slice_presets, sliceform, spice_rack, stamp,
                stencil, svg,
                tiling, tissue_box,
-               topo_map, toy_car,
+               topo_map, toy_car, truss_bridge,
                spacemouse, spiro, spool_adapter, spools, spring, standoff, storage_bin, text3d, theme, threads, tie_mount,
                tool_insert,
                vector_export, vector_import, wall_hook, workers, workspaces, wrap_text,
@@ -995,6 +995,24 @@ class Settings:
                                              dice_tower.TRAY_MAX)
         self.dicetower_rim = self._number("dicetower_rim", 15.0, dice_tower.RIM_MIN,
                                           dice_tower.RIM_MAX)
+        # the truss bridge (volura.truss_bridge): the span, the truss and the sheet it is
+        # cut from
+        self.trussbridge_kind = str(self.q.value("trussbridge_kind", "warren") or "warren")
+        if self.trussbridge_kind not in truss_bridge.KINDS:
+            self.trussbridge_kind = "warren"
+        self.trussbridge_span = self._number("trussbridge_span", 300.0, truss_bridge.SPAN_MIN,
+                                             truss_bridge.SPAN_MAX)
+        self.trussbridge_height = self._number("trussbridge_height", 60.0,
+                                               truss_bridge.HEIGHT_MIN,
+                                               0.5 * truss_bridge.SPAN_MAX)
+        self.trussbridge_bays = int(self._number("trussbridge_bays", 6.0, truss_bridge.BAYS_MIN,
+                                                 truss_bridge.BAYS_MAX))
+        self.trussbridge_member = self._number("trussbridge_member", 6.0,
+                                               truss_bridge.MEMBER_MIN, truss_bridge.MEMBER_MAX)
+        self.trussbridge_width = self._number("trussbridge_width", 80.0, truss_bridge.WIDTH_MIN,
+                                              truss_bridge.WIDTH_MAX)
+        self.trussbridge_t = self._number("trussbridge_t", 3.0, truss_bridge.T_MIN,
+                                          truss_bridge.T_MAX)
         try:
             self.spiro_copies = int(float(self.q.value("spiro_copies", 1)))
         except (TypeError, ValueError):
@@ -3880,6 +3898,13 @@ class Settings:
         self.q.setValue("dicetower_tray", self.dicetower_tray)
         self.q.setValue("dicetower_tray_d", self.dicetower_tray_d)
         self.q.setValue("dicetower_rim", self.dicetower_rim)
+        self.q.setValue("trussbridge_kind", self.trussbridge_kind)
+        self.q.setValue("trussbridge_span", self.trussbridge_span)
+        self.q.setValue("trussbridge_height", self.trussbridge_height)
+        self.q.setValue("trussbridge_bays", self.trussbridge_bays)
+        self.q.setValue("trussbridge_member", self.trussbridge_member)
+        self.q.setValue("trussbridge_width", self.trussbridge_width)
+        self.q.setValue("trussbridge_t", self.trussbridge_t)
         self.q.setValue("screw_hole_kind", self.screw_hole_kind)
         self.q.setValue("screw_hole_clearance", self.screw_hole_clearance)
         self.q.setValue("screw_hole_teardrop", self.screw_hole_teardrop)
@@ -6082,6 +6107,14 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                                  "the baffles with finger joints, every baffle slopes down to the "
                                  "other side so the dice change side at every plate, and a tray "
                                  "in front of the exit catches them"))
+        # ---- truss bridge
+        self.a_truss_bridge = A(tr("Truss Bridge…"),
+                                lambda checked=False: self.truss_bridge_dialog(), None, None,
+                                False,
+                                tr("A bridge to build and load-test: two side frames with the "
+                                   "bars of a Warren, Pratt or Howe truss and its triangles as "
+                                   "openings, cross beams that slide into slots of the chords "
+                                   "and a deck, all cut from one sheet"))
         # ---- game board
         self.a_game_board = A(tr("Game Board…"),
                               lambda checked=False: self.game_board_dialog(), None,
@@ -6868,6 +6901,7 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                       self.a_spice_rack,
                       self.a_doll_furniture,
                       self.a_dice_tower,
+                      self.a_truss_bridge,
                       self.a_name_list,
                       self.a_layered_sign, self.a_bookends, self.a_key_rack, self.a_name_train,
                       self.a_toy_car,

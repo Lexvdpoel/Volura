@@ -1207,6 +1207,11 @@ gets for free.
   bottom rolls them out of the exit under the front, and a tray with a rim on three sides
   catches them - the preview shows the path a die takes and warns when a d20 would get
   stuck; the parts go on the worksheet or the tower is placed in the model
+- **Truss bridge**: Laser and Mill > *Truss Bridge…* cuts a bridge to build and load-test:
+  two side frames of bars - Warren, Pratt or Howe - with the openings of the truss cut clean
+  through, cross beams that slide into slots of the chords and a deck that lies on the bottom
+  beams, all from one sheet; the parts go on the worksheet or the bridge is placed in the
+  model
 - **Slice Model into Layers**: Laser and Mill > *Slice Model into Layers…* cuts the 3D model
   into flat layers of the thickness of your sheet - the whole model or the selected parts, at
   any scale - and lays them out on the worksheet in rows, the bottom layer first: every layer
