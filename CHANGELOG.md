@@ -3,6 +3,26 @@
 What changed in each version of Volura. Downloads are on the
 [releases page](https://github.com/Lexvdpoel/Volura/releases).
 
+## 0.2.115 — 2026-12-24
+
+### New
+- **Trebuchet models.** *Laser and Mill > Trebuchet…* draws a desk trebuchet slotted together
+  from flat parts: two A-frames on a base, a throwing arm on a dowel, a counterweight box that
+  swings freely below the arm and stacks of washers that keep the arm centred.
+- **Chess pieces.** *Laser and Mill > Chess Pieces…* draws a full standing set to go with the
+  chess board of *Game Board…*: every piece two flat halves that slot into each other at right
+  angles, with a band engraved across the foot of the dark side.
+- **Xylophones.** *Laser and Mill > Xylophone…* draws wooden bars cut to the length that rings
+  at each note of a major, pentatonic or chromatic scale, for the material you pick or a speed
+  of sound you measured, on two rails with pins at the nodes.
+- **Sundials.** *Laser and Mill > Sundial…* draws a horizontal garden sundial with the hour
+  lines engraved for your latitude, north or south of the equator, and a gnomon that slots
+  upright into the plate at the latitude angle.
+
+### Fixed
+- The preview of the pentomino tray of *Puzzle…* could come out empty for the 5 × 12 tray on
+  some runs; it now packs the same way every time.
+
 ## 0.2.114 — 2026-12-24
 
 ### New
