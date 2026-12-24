@@ -1274,6 +1274,11 @@ gets for free.
   notches in the beams, a long arm that turns on a dowel axle between them, a counterweight
   box hanging on a second dowel that swings freely below the arm and stacks of washers that
   fill the axle and keep the arm centred, all laid out side by side on the cut layer
+- **Sundial**: Laser and Mill > *Sundial…* draws a horizontal garden sundial for the
+  latitude: a round or square dial plate with the hour lines engraved for the hour angle
+  (tan θ = sin φ × tan H), the hour numbers, the latitude mark and two slots for the
+  joint, and a triangular gnomon that slots upright into the plate at the latitude angle,
+  all cut from one sheet
 - **Picture frame**: Laser and Mill > *Picture Frame…* draws a layered picture frame for a
   photo of a size you choose - the front with the window for it (rectangle, rounded or
   oval), a passe-partout, a spacer with a pocket the photo slides into from the top and a

@@ -38,7 +38,8 @@ from . import (advent, background, bat_box, bed_photo, birdhouse, bird_feeder, b
                sheet_image, sheettools, slice_stack, sliceform, speaker_bandpass,
                speaker_bandpass_cab,
                speaker_box, speaker_dialogs, speaker_horn, speaker_hornload,
-               speaker_schematic, speaker_top, spice_rack, spiro, stamp, stencil, svg, tiling,
+               speaker_schematic, speaker_top, spice_rack, spiro, sundial, stamp, stencil, svg,
+               tiling,
                tissue_box, topo_map, toy_car, trebuchet, truss_bridge,
                vector_export,
                vinyl, wine_rack, xylophone)
@@ -70,7 +71,7 @@ from .sheet_dialogs import (AlignMarksDialog, AdventCalendarDialog, AutoArrangeD
                             RoundCornersDialog, RubberStampDialog, ShadowBoxDialog,
                             SheetExportDialog,
                             SheetSettingsDialog, SliceformDialog, SliceStackDialog,
-                            SpiceRackDialog, SpiroDialog,
+                            SpiceRackDialog, SpiroDialog, SundialDialog,
                             StencilDialog,
                             TilingDialog, TissueBoxDialog, TrebuchetDialog,
                             TopoMapDialog, ToyCarDialog,
@@ -4079,6 +4080,79 @@ class SheetMixin:
                                   a=f"{dowels[0][0]} {dowels[0][1]:g} mm",
                                   b=f"{dowels[1][0]} {dowels[1][1]:g} mm"))
         return groups
+
+    # ------------------------------------------------------------ sundials
+    def sundial_dialog(self):
+        """Laser and Mill > Sundial…: a horizontal garden sundial for the laser."""
+        dlg = SundialDialog(self)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        self.settings.sundial_latitude = float(options["latitude"])
+        self.settings.sundial_longitude = float(options["longitude_offset"])
+        self.settings.sundial_shape = str(options["shape"])
+        self.settings.sundial_size = float(options["size"])
+        self.settings.sundial_t = float(options["t"])
+        self.settings.sundial_first = int(options["first"])
+        self.settings.sundial_last = int(options["last"])
+        self.settings.sundial_roman = bool(options["roman"])
+        self.settings.save()
+        made = self.make_sundial(options)
+        self.setFocus()
+        return made
+
+    def make_sundial(self, options):
+        """The sundial on the worksheet: one undo step.
+
+        The plate and the gnomon are contours on the cut layer with the slots of the
+        joint in the plate, laid out side by side in the free place to the right of the
+        drawing; the hour lines, the hour numbers and the latitude mark go on the engrave
+        layer with the plate they belong to.
+        """
+        self.set_mode("2d")
+        sheet = self.doc.sheet
+        o = dict(options or {})
+        try:
+            made = sundial.sundial(
+                latitude=float(o.get("latitude", sundial.LATITUDE_DEFAULT)),
+                longitude_offset=float(o.get("longitude_offset",
+                                             sundial.LON_OFFSET_DEFAULT)),
+                shape=str(o.get("shape", "round")),
+                size=float(o.get("size", sundial.SIZE_DEFAULT)),
+                t=float(o.get("t", sundial.T_DEFAULT)),
+                first=int(o.get("first", sundial.FIRST_DEFAULT)),
+                last=int(o.get("last", sundial.LAST_DEFAULT)),
+                roman=bool(o.get("roman", False)))
+        except Exception as e:                      # the generator must never crash
+            return self._box_failure(e, "the sundial", tr("The sundial failed: {error}"))
+        b = sheet.bounds()
+        dx = float(b[2]) + max(0.0, float(sheet.sheet_gap or 0.0)) if b is not None else 0.0
+        dy = float(b[1]) if b is not None else 0.0
+        cut = sheet.default_layer("cut") or default_layer_names("cut")[0]
+        engrave = sheet.default_layer("engrave") or default_layer_names("engrave")[0]
+        drawing = Drawing()
+        drawing.ensure_layer(cut, "#ff0000", "cut")
+        drawing.ensure_layer(engrave, "#0000ff", "engrave")
+        shift = np.array([dx, dy], dtype=float)
+        for k, part in enumerate(made["parts"]):
+            for loop in [part["loop"]] + list(part["holes"]):
+                drawing.add_path(np.asarray(loop, dtype=float) + shift, closed=True,
+                                 layer=cut, filled=True, src=k + 1)
+            for loop in part["engrave"]:
+                drawing.add_path(np.asarray(loop, dtype=float) + shift, closed=True,
+                                 layer=engrave, filled=True, src=k + 1)
+        self.doc.checkpoint()
+        added = sheet.merge(drawing)
+        self.doc.notify()
+        self.sheet_view.set_selection(added)
+        self.sheet_view.zoom_extents()
+        self.sheet_view._refresh_outside(announce=False)
+        w, d = made["size"]
+        lat = abs(float(o.get("latitude", sundial.LATITUDE_DEFAULT)))
+        self.hint.setText(tr("{n} hour lines, gnomon {a}° high, {w} × {d} mm on the worksheet")
+                          .format(n=len(made["hours"]), a=f"{lat:g}", w=f"{w:g}", d=f"{d:g}"))
+        return added
 
     # ------------------------------------------------------------ toy cars
     def toy_car_dialog(self):

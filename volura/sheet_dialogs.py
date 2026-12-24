@@ -35,7 +35,7 @@ from . import (advent, bat_box, birdhouse, bird_feeder, bookend, boxgen, calenda
                ops,
                ornament, pen_plot, picture_frame, polygon_box, print_cut, puzzles, ring_bowl, rotary,
                shadow_box, slice_stack,
-               sliceform, spice_rack, spiro,
+               sliceform, spice_rack, spiro, sundial,
                stamp,
                stencil, theme, tiling, tissue_box, topo_map, toy_car, trebuchet, truss_bridge,
                vector_export,
@@ -5695,6 +5695,216 @@ class TrebuchetDialog(QDialog):
                 note=made["note"]))
         self.to_sheet.setEnabled(True)
         self.to_model.setEnabled(True)
+
+
+class SundialPreview(QWidget):
+    """The sundial as it comes out, for the "Sundial…" dialog.
+
+    The plate from above - the outline and the slots in red, the hour lines, the numbers
+    and the latitude mark in blue - with the footprint of the gnomon in grey where it
+    stands on the noon line.
+    """
+
+    MARGIN = 10
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.made = None
+        self.setMinimumSize(240, 220)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+    def set_view(self, made):
+        """What to draw: the result of `sundial.sundial`, or None when there is none."""
+        self.made = made
+        self.update()
+
+    def _footprint(self):
+        """The rectangle the gnomon stands in, as (x0, y0, x1, y1) on the plate."""
+        gnomon = sundial.PANEL_LABELS["gnomon"]
+        for panel in self.made["panels"]:
+            if str(panel.name) != gnomon:
+                continue
+            q = np.asarray(panel.placed(), dtype=float)[:, :2]
+            lo, hi = q.min(axis=0), q.max(axis=0)
+            return (float(lo[0]), float(lo[1]), float(hi[0]), float(hi[1]))
+        return None
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor("#ffffff"))
+        box = self.rect().adjusted(self.MARGIN, self.MARGIN, -self.MARGIN, -self.MARGIN)
+        p.setPen(QPen(QColor("#c8c8c8")))
+        p.drawRect(box)
+        loops = [] if self.made is None else list(self.made["cut"]) + list(self.made["engrave"])
+        if not loops or box.width() <= 0 or box.height() <= 0:
+            p.setPen(QColor("#808080"))
+            p.drawText(box, Qt.AlignCenter, tr("no sundial"))
+            return
+        pts = np.vstack([np.asarray(q, dtype=float) for q in loops])
+        lo, hi = pts.min(axis=0), pts.max(axis=0)
+        w = max(float(hi[0] - lo[0]), 1e-6)
+        h = max(float(hi[1] - lo[1]), 1e-6)
+        scale = min(box.width() / w, box.height() / h)
+        ox = box.x() + 0.5 * (box.width() - w * scale)
+        oy = box.bottom() - 0.5 * (box.height() - h * scale)
+
+        def point(xy):
+            return QPointF(ox + (float(xy[0]) - float(lo[0])) * scale,
+                           oy - (float(xy[1]) - float(lo[1])) * scale)
+
+        foot = self._footprint()
+        if foot is not None:
+            p.setPen(Qt.NoPen)
+            p.setBrush(QBrush(QColor("#d8d8d8")))
+            p.drawRect(QRectF(point((foot[0], foot[1])), point((foot[2], foot[3]))))
+        for q, colour in ([(q, "#d23b3b") for q in self.made["cut"]]
+                          + [(q, "#2f6fd6") for q in self.made["engrave"]]):
+            q = np.asarray(q, dtype=float)
+            if len(q) < 2:
+                continue
+            pen = QPen(QColor(colour))
+            pen.setWidthF(1.2)
+            p.setPen(pen)
+            path = QPainterPath(point(q[0]))
+            for xy in q[1:]:
+                path.lineTo(point(xy))
+            path.closeSubpath()                 # the loops are closed: draw the last edge
+            p.drawPath(path)
+
+
+class SundialDialog(QDialog):
+    """The "Sundial…" dialog: a horizontal garden sundial for the laser or the mill.
+
+    The latitude with its N/S sign and the longitude correction, the shape and the size
+    of the plate, the sheet, the hours from and to and the Roman numerals; the preview
+    shows the plate from above with the hour lines and the numbers and the footprint of
+    the gnomon, and the line under it says how many hour lines there are, how high the
+    gnomon stands and how big the plate is, or what is wrong.
+    """
+
+    SHAPES = ((tr("Round"), "round"), (tr("Square"), "square"))
+
+    def __init__(self, win):
+        super().__init__(win)
+        s = win.settings
+        self.win = win
+        self.setWindowTitle(tr("Sundial"))
+        lay = QFormLayout(self)
+
+        def millimetres(lo, hi, value, step=1.0):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(1)
+            sp.setSingleStep(step)
+            sp.setSuffix(" mm")
+            sp.setValue(float(value))
+            return sp
+
+        self.latitude = QDoubleSpinBox()
+        self.latitude.setRange(-sundial.LAT_MAX, sundial.LAT_MAX)
+        self.latitude.setDecimals(1)
+        self.latitude.setSingleStep(1.0)
+        self.latitude.setSuffix(" °")
+        self.latitude.setValue(float(s.sundial_latitude))
+        self.latitude.setToolTip(tr("Degrees of latitude; negative = southern hemisphere"))
+        self.longitude = QDoubleSpinBox()
+        self.longitude.setRange(sundial.LON_MIN, sundial.LON_MAX)
+        self.longitude.setDecimals(1)
+        self.longitude.setSingleStep(1.0)
+        self.longitude.setSuffix(" °")
+        self.longitude.setValue(float(s.sundial_longitude))
+        self.longitude.setToolTip(tr("The difference between your longitude and your time "
+                                     "zone meridian, in degrees; the dial reads the clock "
+                                     "time of your zone with it"))
+        self.shape = QComboBox()
+        for label, key in self.SHAPES:
+            self.shape.addItem(label, key)
+        self.shape.setCurrentIndex(max(0, self.shape.findData(str(s.sundial_shape))))
+        self.shape.setToolTip(tr("The outline of the plate"))
+        self.size = millimetres(sundial.SIZE_MIN, sundial.SIZE_MAX, s.sundial_size, 10.0)
+        self.size.setToolTip(tr("The diameter of the plate, or the side of a square plate"))
+        self.thickness = millimetres(sundial.T_MIN, sundial.T_MAX, s.sundial_t, 0.5)
+        self.thickness.setToolTip(tr("The thickness of the sheet the sundial is cut from"))
+        self.first = QSpinBox()
+        self.first.setRange(sundial.HOUR_MIN, sundial.HOUR_MAX)
+        self.first.setValue(int(s.sundial_first))
+        self.first.setToolTip(tr("The first hour the dial shows"))
+        self.last = QSpinBox()
+        self.last.setRange(sundial.HOUR_MIN, sundial.HOUR_MAX)
+        self.last.setValue(int(s.sundial_last))
+        self.last.setToolTip(tr("The last hour the dial shows"))
+        self.roman = QCheckBox(tr("Roman numerals"))
+        self.roman.setToolTip(tr("The hour numbers as Roman numerals, 13 as I"))
+        self.roman.setChecked(bool(s.sundial_roman))
+        self.preview = SundialPreview()
+        self.note = QLabel()
+        self.note.setWordWrap(True)
+        self.note.setTextFormat(Qt.PlainText)
+
+        for widget in (self.latitude, self.longitude, self.size, self.thickness,
+                       self.first, self.last):
+            widget.valueChanged.connect(self.refresh)
+        self.shape.currentIndexChanged.connect(self.refresh)
+        self.roman.toggled.connect(self.refresh)
+
+        lay.addRow(tr("Latitude"), self.latitude)
+        lay.addRow(tr("Longitude correction"), self.longitude)
+        lay.addRow(tr("Shape"), self.shape)
+        lay.addRow(tr("Size"), self.size)
+        lay.addRow(tr("Sheet thickness"), self.thickness)
+        lay.addRow(tr("First hour"), self.first)
+        lay.addRow(tr("Last hour"), self.last)
+        lay.addRow("", self.roman)
+        lay.addRow(tr("Preview"), self.preview)
+        lay.addRow("", self.note)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        lay.addRow(bb)
+        self.ok = bb.button(QDialogButtonBox.Ok)
+        self.refresh()
+
+    def made(self):
+        """The sundial of the fields as they are, or the error the user has to act on."""
+        return sundial.sundial(
+            latitude=float(self.latitude.value()),
+            longitude_offset=float(self.longitude.value()),
+            shape=str(self.shape.currentData()), size=float(self.size.value()),
+            t=float(self.thickness.value()), first=int(self.first.value()),
+            last=int(self.last.value()), roman=bool(self.roman.isChecked()))
+
+    def options(self) -> dict:
+        """What the dialog gives back: the choices the sundial is cut with."""
+        return {"latitude": round(float(self.latitude.value()), 3),
+                "longitude_offset": round(float(self.longitude.value()), 3),
+                "shape": str(self.shape.currentData()),
+                "size": round(float(self.size.value()), 3),
+                "t": round(float(self.thickness.value()), 3),
+                "first": int(self.first.value()), "last": int(self.last.value()),
+                "roman": bool(self.roman.isChecked())}
+
+    def stats_line(self, made) -> str:
+        """The line under the preview: how many hour lines, how high the gnomon and how
+        big the plate."""
+        return tr("{n} hour lines, gnomon {a}° high, {w} × {d} mm").format(
+            n=len(made["hours"]), a=f"{abs(float(self.latitude.value())):g}",
+            w=f"{float(self.size.value()):g}", d=f"{float(self.size.value()):g}")
+
+    def refresh(self, *_):
+        """The preview and the line under it: the numbers, or what is wrong."""
+        try:
+            made = self.made()
+        except ValueError as e:                 # a latitude too close to the equator
+            self.preview.set_view(None)
+            self.note.setStyleSheet(f"color: {theme.color('invalid')};")
+            self.note.setText(str(e))
+            self.ok.setEnabled(False)
+            return
+        self.preview.set_view(made)
+        self.note.setStyleSheet("")
+        self.note.setText(f"{self.stats_line(made)}\n{made['note']}")
+        self.ok.setEnabled(True)
 
 
 class DollFurniturePreview(QWidget):

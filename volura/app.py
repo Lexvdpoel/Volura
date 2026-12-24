@@ -51,7 +51,8 @@ from . import (__version__, advent, background, bag_clip, ball_joint, battery_ho
                plates, printer_link, print_cut, print_history, print_queue, print_watch, puzzles,
                rotary,
                shadow_box,
-               sheet3d, sheet_image, sheettools, slice_presets, sliceform, spice_rack, stamp,
+               sheet3d, sheet_image, sheettools, slice_presets, sliceform, spice_rack, sundial,
+               stamp,
                stencil, svg,
                tiling, tissue_box,
                topo_map, toy_car, trebuchet, truss_bridge,
@@ -977,6 +978,24 @@ class Settings:
                                            trebuchet.AXLE_MIN, trebuchet.AXLE_MAX)
         self.trebuchet_fit = self._number("trebuchet_fit", trebuchet.FIT_DEFAULT,
                                           trebuchet.FIT_MIN, trebuchet.FIT_MAX)
+        # the sundial (volura.sundial): the latitude, the longitude correction, the
+        # plate and the hours it shows
+        self.sundial_latitude = self._number("sundial_latitude", sundial.LATITUDE_DEFAULT,
+                                             -sundial.LAT_MAX, sundial.LAT_MAX)
+        self.sundial_longitude = self._number("sundial_longitude", sundial.LON_OFFSET_DEFAULT,
+                                              sundial.LON_MIN, sundial.LON_MAX)
+        self.sundial_shape = str(self.q.value("sundial_shape", "round") or "round")
+        if self.sundial_shape not in sundial.SHAPES:
+            self.sundial_shape = "round"
+        self.sundial_size = self._number("sundial_size", sundial.SIZE_DEFAULT,
+                                         sundial.SIZE_MIN, sundial.SIZE_MAX)
+        self.sundial_t = self._number("sundial_t", sundial.T_DEFAULT,
+                                      sundial.T_MIN, sundial.T_MAX)
+        self.sundial_first = int(self._number("sundial_first", sundial.FIRST_DEFAULT,
+                                              sundial.HOUR_MIN, sundial.HOUR_MAX))
+        self.sundial_last = int(self._number("sundial_last", sundial.LAST_DEFAULT,
+                                             sundial.HOUR_MIN, sundial.HOUR_MAX))
+        self.sundial_roman = self._bool("sundial_roman", False)
         # the dollhouse furniture (volura.doll_furniture): the piece, the scale of the
         # dollhouse, the sheet it is cut from and the room on a slot
         self.dollfurniture_kind = str(self.q.value("dollfurniture_kind", "table") or "table")
@@ -3952,6 +3971,14 @@ class Settings:
         self.q.setValue("trebuchet_t", self.trebuchet_t)
         self.q.setValue("trebuchet_axle", self.trebuchet_axle)
         self.q.setValue("trebuchet_fit", self.trebuchet_fit)
+        self.q.setValue("sundial_latitude", self.sundial_latitude)
+        self.q.setValue("sundial_longitude", self.sundial_longitude)
+        self.q.setValue("sundial_shape", self.sundial_shape)
+        self.q.setValue("sundial_size", self.sundial_size)
+        self.q.setValue("sundial_t", self.sundial_t)
+        self.q.setValue("sundial_first", self.sundial_first)
+        self.q.setValue("sundial_last", self.sundial_last)
+        self.q.setValue("sundial_roman", self.sundial_roman)
         self.q.setValue("dollfurniture_kind", self.dollfurniture_kind)
         self.q.setValue("dollfurniture_scale", self.dollfurniture_scale)
         self.q.setValue("dollfurniture_t", self.dollfurniture_t)
@@ -6090,6 +6117,15 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                                 "second dowel that swings freely below the arm, washers that "
                                 "keep the arm centred and a release pin at the long end, all "
                                 "cut flat from one sheet"))
+        # ---- sundials
+        self.a_sundial = A(tr("Sundial…"),
+                           lambda checked=False: self.sundial_dialog(), None,
+                           "text", False,
+                           tr("A horizontal garden sundial for the laser or the mill: a "
+                              "round or square dial plate with the hour lines engraved "
+                              "for the latitude, the hour numbers and the latitude mark "
+                              "engraved, and a triangular gnomon that slots upright into "
+                              "the plate at the latitude angle, cut flat from one sheet"))
         self.a_insect_hotel = A(tr("Insect Hotel…"),
                                 lambda checked=False: self.insect_hotel_dialog(), None,
                                 "boxjoint", False,
@@ -7012,7 +7048,8 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                       self.a_name_list,
                       self.a_layered_sign, self.a_bookends, self.a_key_rack, self.a_name_train,
                       self.a_toy_car,
-                      self.a_marble_run, self.a_trebuchet, self.a_picture_frame,
+                      self.a_marble_run, self.a_trebuchet, self.a_sundial,
+                      self.a_picture_frame,
                       self.a_shadow_box,
                       self.a_ornament,
                       self.a_mobile,
