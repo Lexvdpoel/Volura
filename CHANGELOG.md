@@ -3,6 +3,27 @@
 What changed in each version of Volura. Downloads are on the
 [releases page](https://github.com/Lexvdpoel/Volura/releases).
 
+## 0.2.114 — 2026-12-24
+
+### New
+- **Toy cars.** *Laser and Mill > Toy Car…* draws a little car, pickup, bus or truck from
+  stacked layers of the side profile, with the windows in the outer layers, four wheels on two
+  dowels and washers that keep them off the body.
+- **Dollhouse furniture.** *Laser and Mill > Dollhouse Furniture…* draws a table, a chair, a
+  bed or a cupboard at 1:12, 1:16 or 1:24, slotted together from flat parts.
+- **Dice towers.** *Laser and Mill > Dice Tower…* draws a tower with baffles inside that
+  tumble the dice, a ramp out of the exit and a tray in front to catch them.
+- **Tissue box covers.** *Laser and Mill > Tissue Box Cover…* draws a finger-jointed sleeve that
+  slides down over a box of tissues, with a slot or a round opening on top and a pattern cut
+  in its walls.
+- **Truss bridges.** *Laser and Mill > Truss Bridge…* draws a Warren, Pratt or Howe bridge to
+  build and load-test: two side frames with the openings of the truss cut through, cross
+  beams that slot into the chords and a deck, with the weight of the bridge worked out.
+
+### Fixed
+- The previews of the wine rack and the spice rack sat off-centre in their half of the
+  preview; they are centred now.
+
 ## 0.2.113 — 2026-12-24
 
 ### New
