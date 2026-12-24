@@ -71,8 +71,9 @@ _PENTOMINO_CELLS = {
 
 #: the packing of a preview, so turning the fields does not pack it twice
 _PACK_CACHE: dict = {}
-#: the search of the packer gives up after this many steps: a preview is worth no hang
-_PACK_BUDGET = 20000
+#: the search of the packer gives up after this many steps: a preview is worth no hang.
+#: The search is the same on every run, and each of the TRAY_SIZES packs well within it.
+_PACK_BUDGET = 50000
 
 
 def _bbox(loop):
@@ -319,7 +320,7 @@ def _pack_cells(rows, cols) -> list:
                 cands.append((len(lst), name, lst))
         if not cands:
             return False
-        cands.sort(key=lambda c: c[0])
+        cands.sort(key=lambda c: (c[0], c[1]))     # by name on a tie: the same search every run
         for _n, name, lst in cands:
             for mask, cells, ox, oy in lst:
                 if mask & taken:

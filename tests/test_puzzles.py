@@ -169,6 +169,23 @@ def test_the_tray_opening_fits_the_field_of_cells():
     assert np.allclose(made["base"], frame), "the base plate is the frame without the opening"
 
 
+def test_the_pack_is_the_same_whatever_the_hash_seed():
+    # the packer may not depend on the order a set of names iterates in, which changes
+    # with the hash seed of every Python run: then a tray packs on one run and not on
+    # the next
+    import subprocess
+    code = ("import sys; sys.path.insert(0, {root!r}); from volura import puzzles; "
+            "print([[(n, x, y) for n, _c, x, y in puzzles._pack_cells(r, c)] "
+            "for r, c in puzzles.TRAY_SIZES])").format(
+        root=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    outs = set()
+    for seed in ("0", "1", "2", "3", "4"):
+        env = dict(os.environ, PYTHONHASHSEED=seed)
+        outs.add(subprocess.run([sys.executable, "-c", code], env=env, capture_output=True,
+                                text=True, check=True, timeout=300).stdout)
+    assert len(outs) == 1
+
+
 def test_the_pack_fills_every_tray():
     for rows, cols in puzzles.TRAY_SIZES:
         pack = puzzles.pentomino_pack(rows, cols, 20.0)
