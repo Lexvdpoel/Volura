@@ -39,7 +39,7 @@ from . import (advent, bat_box, birdhouse, bird_feeder, bookend, boxgen, calenda
                stamp,
                stencil, theme, tiling, tissue_box, topo_map, toy_car, trebuchet, truss_bridge,
                vector_export,
-               wine_rack)
+               wine_rack, xylophone)
 from .i18n import tr, trn
 from .panels import note, swatch
 from .settings import qsettings
@@ -6428,6 +6428,277 @@ class TrussBridgeDialog(QDialog):
                                   w=loc.toString(float(w), "f", 1),
                                   d=loc.toString(float(d), "f", 1),
                                   h=loc.toString(float(h), "f", 1)))
+        self.to_sheet.setEnabled(True)
+        self.to_model.setEnabled(True)
+
+
+class XylophonePreview(QWidget):
+    """The xylophone as it comes out, for the "Xylophone…" dialog.
+
+    The xylophone seen from above - the bars with their note names, the two rails under
+    them and the spacers at the ends - and beside it the parts as they are cut from the
+    sheet, the engraving in blue.
+    """
+
+    MARGIN = 10
+    GAP = 14.0
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.made = None
+        self.setMinimumSize(300, 200)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+    def set_view(self, made):
+        """What to draw: the result of `xylophone.xylophone`, or None when there is none."""
+        self.made = made
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor("#ffffff"))
+        box = self.rect().adjusted(self.MARGIN, self.MARGIN, -self.MARGIN, -self.MARGIN)
+        p.setPen(QPen(QColor("#c8c8c8")))
+        p.drawRect(box)
+        if not self.made or box.width() <= 0 or box.height() <= 0:
+            p.setPen(QColor("#808080"))
+            p.drawText(box, Qt.AlignCenter, tr("no xylophone"))
+            return
+        left = QRectF(box.x(), box.y(), 0.5 * (box.width() - self.GAP), box.height())
+        right = QRectF(left.right() + self.GAP, box.y(),
+                       box.width() - left.width() - self.GAP, box.height())
+        self._top(p, left)
+        self._flat(p, right)
+
+    def _top(self, p, box):
+        """The xylophone seen from above: x to the right and y up. The rails and the
+        spacers come first and the bars lie on top of them, with the note name of every
+        bar in the middle of the bar."""
+        bar = xylophone.PANEL_LABELS["bar"]
+        below, bars = [], []
+        for panel in self.made["panels"]:
+            q = np.asarray(panel.placed(), dtype=float)
+            (bars if str(panel.name) == bar else below).append((panel, q))
+        arr = np.vstack([q[:, :2] for _panel, q in below + bars])
+        lo, hi = arr.min(axis=0), arr.max(axis=0)
+        span = np.maximum(hi - lo, 1e-6)
+        scale = min(box.width() / float(span[0]), box.height() / float(span[1]))
+        ox = box.x() + 0.5 * (box.width() - float(span[0]) * scale)
+        oy = box.y() + 0.5 * (box.height() + float(span[1]) * scale)
+
+        def point(x, y):
+            return QPointF(ox + (float(x) - float(lo[0])) * scale,
+                           oy - (float(y) - float(lo[1])) * scale)
+
+        for panel, q in below:
+            p.setPen(QPen(QColor("#6b4a22"), 0.8))
+            p.setBrush(QBrush(QColor("#dcb98a")))
+            p.drawPolygon(QPolygonF([point(qi[0], qi[1]) for qi in q]))
+            self._holes(p, panel, point)
+        for (panel, q), note in zip(bars, self.made["bars"]):
+            p.setPen(QPen(QColor("#6b4a22"), 0.8))
+            p.setBrush(QBrush(QColor("#dcb98a")))
+            p.drawPolygon(QPolygonF([point(qi[0], qi[1]) for qi in q]))
+            self._holes(p, panel, point)
+            w = float(q[:, 0].max() - q[:, 0].min()) * scale
+            a = point(float(q[:, 0].min()), float(q[:, 1].max()))
+            f = QFont()
+            f.setPixelSize(max(7, int(0.4 * w)))
+            p.setFont(f)
+            p.setPen(QPen(QColor("#6b4a22")))
+            p.drawText(QRectF(a.x(), a.y(), w,
+                              float(q[:, 1].max() - q[:, 1].min()) * scale),
+                       Qt.AlignCenter, str(note["note"]))
+
+    def _holes(self, p, panel, point):
+        """The holes of one panel, in its place in the instrument."""
+        p.setPen(QPen(QColor("#6b4a22"), 0.8))
+        p.setBrush(QBrush(QColor("#ffffff")))
+        for hole in getattr(panel, "holes", ()):
+            q = np.asarray(panel.placed(np.asarray(hole, dtype=float)), dtype=float)
+            p.drawPolygon(QPolygonF([point(qi[0], qi[1]) for qi in q]))
+
+    def _flat(self, p, box):
+        """The parts as they are cut from the sheet, laid out in rows: the contours in
+        wood, the holes white and the engraving in blue."""
+        parts = self.made["parts"]
+        if not parts:
+            return
+        loops = [np.asarray(loop, dtype=float)
+                 for part in parts for loop in [part["loop"]] + list(part["holes"])]
+        arr = np.vstack(loops)
+        lo, hi = arr.min(axis=0), arr.max(axis=0)
+        scale = min(box.width() / max(float(hi[0] - lo[0]), 1e-6),
+                    box.height() / max(float(hi[1] - lo[1]), 1e-6))
+        ox = box.x() + 0.5 * (box.width() - (float(hi[0] - lo[0])) * scale) - float(lo[0]) * scale
+        oy = box.y() + 0.5 * (box.height() - (float(hi[1] - lo[1])) * scale) + float(hi[1]) * scale
+
+        def point(q):
+            return QPointF(ox + float(q[0]) * scale, oy - float(q[1]) * scale)
+
+        for part in parts:
+            p.setPen(QPen(QColor("#6b4a22"), 0.8))
+            p.setBrush(QBrush(QColor("#dcb98a")))
+            p.drawPolygon(QPolygonF([point(q) for q in np.asarray(part["loop"], dtype=float)]))
+            p.setBrush(QBrush(QColor("#ffffff")))       # the holes of the parts
+            for hole in part["holes"]:
+                p.drawPolygon(QPolygonF([point(q) for q in np.asarray(hole, dtype=float)]))
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(QColor("#0000ff"), 0.8))          # the engraving of the bars
+        for part in parts:
+            for loop in part["engrave"]:
+                p.drawPolygon(QPolygonF([point(q) for q in np.asarray(loop, dtype=float)]))
+
+
+class XylophoneDialog(QDialog):
+    """The "Xylophone…" dialog: a xylophone of flat wooden bars, for the laser or the mill.
+
+    The bars run from the lowest note you pick up over a major, pentatonic or chromatic
+    scale; their lengths follow the thickness of the sheet and the speed of sound in the
+    material - measured, or taken from the table of materials. The preview shows the
+    xylophone from above with the note names and the parts as they are cut. "On Worksheet"
+    puts the parts on the cut layer in the free place, "In the model" places the assembled
+    xylophone, and the line under the preview says how many bars there are and how long
+    they are, or what is wrong.
+    """
+
+    SHEET = "sheet"
+    MODEL = "model"
+
+    def __init__(self, win):
+        super().__init__(win)
+        s = win.settings
+        self.win = win
+        self.mode = self.SHEET
+        self.setWindowTitle(tr("Xylophone"))
+        lay = QFormLayout(self)
+
+        def millimetres(lo, hi, value, step=1.0, decimals=1):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(decimals)
+            sp.setSingleStep(step)
+            sp.setSuffix(" mm")
+            sp.setValue(float(value))
+            return sp
+
+        self.low = QComboBox()
+        self.low.setEditable(True)
+        self.low.addItems(xylophone.all_notes())
+        self.low.setCurrentText(str(s.xylophone_low or "C5"))
+        self.low.setToolTip(tr("The lowest bar of the xylophone, from C3 to B7"))
+        self.count = QSpinBox()
+        self.count.setRange(xylophone.COUNT_MIN, xylophone.COUNT_MAX)
+        self.count.setValue(int(s.xylophone_count))
+        self.count.setToolTip(tr("How many bars the xylophone has"))
+        self.scale = QComboBox()
+        for label, key in ((tr("Major"), "major"), (tr("Pentatonic"), "pentatonic"),
+                           (tr("Chromatic"), "chromatic")):
+            self.scale.addItem(label, key)
+        self.scale.setToolTip(tr("The steps between the bars: major, pentatonic or chromatic"))
+        kind = str(s.xylophone_scale or "major")
+        self.scale.setCurrentIndex(xylophone.SCALES.index(kind) if kind in
+                                  xylophone.SCALES else 0)
+        self.material = QComboBox()
+        for key in xylophone.MATERIALS:
+            self.material.addItem(tr(key), key)
+        self.material.setToolTip(tr("The material the bars are cut from"))
+        mat = str(s.xylophone_material or "birch plywood")
+        self.material.setCurrentIndex(list(xylophone.MATERIALS).index(mat)
+                                      if mat in xylophone.MATERIALS else 0)
+        self.speed = QDoubleSpinBox()
+        self.speed.setRange(0.0, xylophone.SPEED_MAX)
+        self.speed.setDecimals(0)
+        self.speed.setSingleStep(10.0)
+        self.speed.setSuffix(" m/s")
+        self.speed.setValue(float(s.xylophone_speed))
+        self.speed.setToolTip(tr("The speed of sound measured in your material, or 0 to take "
+                                 "the material above"))
+        self.thickness = millimetres(xylophone.T_MIN, xylophone.T_MAX, s.xylophone_t, 0.5)
+        self.thickness.setToolTip(tr("The thickness of the sheet the xylophone is cut from"))
+        self.width = millimetres(xylophone.WIDTH_MIN, xylophone.WIDTH_MAX,
+                                 s.xylophone_width, 1.0, 0)
+        self.width.setToolTip(tr("The width of the bars"))
+
+        self.preview = XylophonePreview()
+        self.note = QLabel()
+        self.note.setWordWrap(True)
+        self.note.setTextFormat(Qt.PlainText)
+
+        for widget in (self.count, self.thickness, self.width, self.speed):
+            widget.valueChanged.connect(self.refresh)
+        self.scale.currentIndexChanged.connect(self.refresh)
+        self.material.currentIndexChanged.connect(self.refresh)
+        self.low.currentTextChanged.connect(self.refresh)
+
+        lay.addRow(tr("Lowest note"), self.low)
+        lay.addRow(tr("Number of bars"), self.count)
+        lay.addRow(tr("Note scale"), self.scale)
+        lay.addRow(tr("Material"), self.material)
+        lay.addRow(tr("Measured speed of sound"), self.speed)
+        lay.addRow(tr("Sheet thickness"), self.thickness)
+        lay.addRow(tr("Bar width"), self.width)
+        lay.addRow(tr("Preview"), self.preview)
+        lay.addRow("", self.note)
+        bb = QDialogButtonBox(QDialogButtonBox.Cancel)
+        to_sheet = QPushButton(tr("On Worksheet"))
+        to_sheet.setToolTip(tr("Put the parts of the xylophone on the worksheet, in the free "
+                               "place next to the drawing"))
+        to_model = QPushButton(tr("In the model"))
+        to_model.setToolTip(tr("Place the assembled xylophone in the model, the way a player "
+                               "sees it"))
+        bb.addButton(to_sheet, QDialogButtonBox.AcceptRole)
+        bb.addButton(to_model, QDialogButtonBox.AcceptRole)
+        bb.rejected.connect(self.reject)
+        to_sheet.clicked.connect(lambda checked=False: self._choose(self.SHEET))
+        to_model.clicked.connect(lambda checked=False: self._choose(self.MODEL))
+        lay.addRow(bb)
+        self.to_sheet, self.to_model = to_sheet, to_model
+        self.refresh()
+
+    def _choose(self, mode):
+        self.mode = mode
+        self.accept()
+
+    def made(self):
+        """The xylophone of the fields as they are, or the error the user has to act on."""
+        return xylophone.xylophone(
+            low=str(self.low.currentText()), count=int(self.count.value()),
+            scale=str(self.scale.currentData()), material=str(self.material.currentData()),
+            speed=float(self.speed.value()), t=float(self.thickness.value()),
+            width=float(self.width.value()))
+
+    def options(self) -> dict:
+        """What the dialog gives back: the choices the xylophone is cut with."""
+        return {"low": str(self.low.currentText()), "count": int(self.count.value()),
+                "scale": str(self.scale.currentData()),
+                "material": str(self.material.currentData()),
+                "speed": round(float(self.speed.value()), 3),
+                "t": round(float(self.thickness.value()), 3),
+                "width": round(float(self.width.value()), 3), "mode": self.mode}
+
+    def refresh(self, *_):
+        """The preview and the line under it: how many bars, or what is wrong."""
+        try:
+            made = self.made()
+        except ValueError as e:                 # an odd note, bars too long or too short
+            self.preview.set_view(None)
+            self.note.setStyleSheet(f"color: {theme.color('invalid')};")
+            self.note.setText(str(e))
+            self.to_sheet.setEnabled(False)
+            self.to_model.setEnabled(False)
+            return
+        self.preview.set_view(made)
+        self.note.setStyleSheet("")
+        w, d, _h = made["size"]
+        loc = QLocale()                         # 49,5 in Dutch, like the spin boxes
+        self.note.setText(tr("{n} bars, {a} – {b} mm long, {w} × {d} mm")
+                          .format(n=len(made["bars"]),
+                                  a=loc.toString(float(made["bars"][-1]["length"]), "f", 1),
+                                  b=loc.toString(float(made["bars"][0]["length"]), "f", 1),
+                                  w=loc.toString(float(w), "f", 1),
+                                  d=loc.toString(float(d), "f", 1)))
         self.to_sheet.setEnabled(True)
         self.to_model.setEnabled(True)
 

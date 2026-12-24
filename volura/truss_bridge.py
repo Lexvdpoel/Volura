@@ -139,14 +139,16 @@ def _bars(kind, span, height, bays, member):
     The bottom chord runs a `member` past both end nodes for a bearing on the supports;
     the top chord spans between its two end nodes - for a Warren, which has no verticals,
     those are the first and the last top node, a bay in from the ends, since a top chord
-    over the end bays would only stick out unsupported. The diagonals: "warren" alternates
+    over the end bays would only stick out unsupported, and a Warren of two bays, with a
+    single top node, has no top chord at all. The diagonals: "warren" alternates
     them over the bays, "pratt" slopes them down towards the middle and "howe" up
     towards it, each from the node on the outside of its bay.
     """
     bay = span / bays
     top = _nodes(kind, span, height, bays)[1]
-    out = [((-member, 0.0), (span + member, 0.0)),
-           (top[0], top[-1])]
+    out = [((-member, 0.0), (span + member, 0.0))]
+    if len(top) > 1:
+        out.append((top[0], top[-1]))
     if kind != "warren":
         for (x, _z) in _nodes(kind, span, height, bays)[0]:
             out.append(((x, 0.0), (x, height)))         # a vertical at every node

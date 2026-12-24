@@ -1212,6 +1212,11 @@ gets for free.
   through, cross beams that slide into slots of the chords and a deck that lies on the bottom
   beams, all from one sheet; the parts go on the worksheet or the bridge is placed in the
   model
+- **Xylophone**: Laser and Mill > *Xylophone…* cuts a xylophone from one sheet: bars from
+  the note you pick up over a major, pentatonic or chromatic scale, cut a little long and
+  tuned by sanding their ends, hung on pins at their nodes on two rails that run through
+  those nodes and held by two spacers, with the note name of every bar engraved; the parts
+  go on the worksheet or the xylophone is placed in the model
 - **Slice Model into Layers**: Laser and Mill > *Slice Model into Layers…* cuts the 3D model
   into flat layers of the thickness of your sheet - the whole model or the selected parts, at
   any scale - and lays them out on the worksheet in rows, the bottom layer first: every layer

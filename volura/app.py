@@ -58,7 +58,7 @@ from . import (__version__, advent, background, bag_clip, ball_joint, battery_ho
                spacemouse, spiro, spool_adapter, spools, spring, standoff, storage_bin, text3d, theme, threads, tie_mount,
                tool_insert,
                vector_export, vector_import, wall_hook, workers, workspaces, wrap_text,
-               wine_rack)
+               wine_rack, xylophone)
 from .brep import Entities
 from .inference import GeoCache
 from .mesh_formats import MESH_EXTENSIONS, is_mesh
@@ -1027,6 +1027,26 @@ class Settings:
                                               truss_bridge.WIDTH_MAX)
         self.trussbridge_t = self._number("trussbridge_t", 3.0, truss_bridge.T_MIN,
                                           truss_bridge.T_MAX)
+        # the xylophone (volura.xylophone): the lowest note and the number of bars, the
+        # scale and the material, the measured speed of sound and the sheet it is cut from
+        self.xylophone_low = str(self.q.value("xylophone_low", "C5") or "C5")
+        try:
+            xylophone.note_freq(self.xylophone_low)
+        except ValueError:
+            self.xylophone_low = "C5"
+        self.xylophone_count = int(self._number("xylophone_count", 8.0, xylophone.COUNT_MIN,
+                                                xylophone.COUNT_MAX))
+        self.xylophone_scale = str(self.q.value("xylophone_scale", "major") or "major")
+        if self.xylophone_scale not in xylophone.SCALES:
+            self.xylophone_scale = "major"
+        self.xylophone_material = str(self.q.value("xylophone_material", "birch plywood")
+                                      or "birch plywood")
+        if self.xylophone_material not in xylophone.MATERIALS:
+            self.xylophone_material = "birch plywood"
+        self.xylophone_speed = self._number("xylophone_speed", 0.0, 0.0, xylophone.SPEED_MAX)
+        self.xylophone_t = self._number("xylophone_t", 6.0, xylophone.T_MIN, xylophone.T_MAX)
+        self.xylophone_width = self._number("xylophone_width", 30.0, xylophone.WIDTH_MIN,
+                                            xylophone.WIDTH_MAX)
         try:
             self.spiro_copies = int(float(self.q.value("spiro_copies", 1)))
         except (TypeError, ValueError):
@@ -3953,6 +3973,13 @@ class Settings:
         self.q.setValue("trussbridge_member", self.trussbridge_member)
         self.q.setValue("trussbridge_width", self.trussbridge_width)
         self.q.setValue("trussbridge_t", self.trussbridge_t)
+        self.q.setValue("xylophone_low", self.xylophone_low)
+        self.q.setValue("xylophone_count", self.xylophone_count)
+        self.q.setValue("xylophone_scale", self.xylophone_scale)
+        self.q.setValue("xylophone_material", self.xylophone_material)
+        self.q.setValue("xylophone_speed", self.xylophone_speed)
+        self.q.setValue("xylophone_t", self.xylophone_t)
+        self.q.setValue("xylophone_width", self.xylophone_width)
         self.q.setValue("screw_hole_kind", self.screw_hole_kind)
         self.q.setValue("screw_hole_clearance", self.screw_hole_clearance)
         self.q.setValue("screw_hole_teardrop", self.screw_hole_teardrop)
@@ -6180,6 +6207,12 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                                    "bars of a Warren, Pratt or Howe truss and its triangles as "
                                    "openings, cross beams that slide into slots of the chords "
                                    "and a deck, all cut from one sheet"))
+        # ---- xylophone
+        self.a_xylophone = A(tr("Xylophone…"),
+                             lambda checked=False: self.xylophone_dialog(), None, None, False,
+                             tr("A xylophone for the laser: bars from the note you pick up "
+                                "over a major, pentatonic or chromatic scale, cut from one "
+                                "sheet, hung on two rails and tuned by sanding their ends"))
         # ---- game board
         self.a_game_board = A(tr("Game Board…"),
                               lambda checked=False: self.game_board_dialog(), None,
@@ -6975,6 +7008,7 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                       self.a_doll_furniture,
                       self.a_dice_tower,
                       self.a_truss_bridge,
+                      self.a_xylophone,
                       self.a_name_list,
                       self.a_layered_sign, self.a_bookends, self.a_key_rack, self.a_name_train,
                       self.a_toy_car,

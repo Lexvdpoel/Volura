@@ -315,6 +315,15 @@ def test_the_bridge_refuses_what_it_cannot_cut():
     assert bridge(kind=" Pratt ")["size"] == bridge(kind="pratt")["size"]
 
 
+@pytest.mark.parametrize("kind,bays", [("warren", 2), ("warren", 4), ("pratt", 2),
+                                       ("howe", 2), ("pratt", 3)])
+def test_no_bar_has_zero_length(kind, bays):
+    # a Warren of two bays has one top node: it gets no top chord rather than a bar of
+    # zero length, whose direction is a division by zero
+    for p0, p1 in truss_bridge._bars(kind, 200.0, 50.0, bays, 6.0):
+        assert float(np.hypot(p1[0] - p0[0], p1[1] - p0[1])) > 1.0
+
+
 def test_the_extremes_of_every_dial_still_cut():
     small = truss_bridge.truss_bridge(span=100.0, height=20.0, bays=2, member=3.0,
                                       width=30.0, t=1.5, fit=0.0)
@@ -354,7 +363,8 @@ def test_the_parts_lie_out_on_the_worksheet():
 def test_the_truss_bridge_follows_the_dice_tower_in_the_laser_menu(win):
     labels = menu_labels(win, "Laser and Mill")
     assert labels.index("Truss Bridge") == labels.index("Dice Tower") + 1
-    assert labels.index("Names from a List") == labels.index("Truss Bridge") + 1
+    assert labels.index("Xylophone") == labels.index("Truss Bridge") + 1
+    assert labels.index("Names from a List") == labels.index("Xylophone") + 1
 
 
 def test_the_command_puts_the_parts_on_the_worksheet_in_one_undo_step(win, monkeypatch):
