@@ -39,7 +39,7 @@ from . import (__version__, abacus, advent, automaton, background, bag_clip, bal
                gridfinity, grommet,
                hex_key_holder, hinge, hinge_place, hose_adapter, hose_clamp, i18n,
                insect_hotel, joints,
-               jigsaw, key_rack,
+               jigsaw, kaleidoscope, key_rack,
                keyschemes, knob, kumiko, lantern, label_plate, lamp_shade, lattice, linking,
                lithophane,
                loft,
@@ -233,7 +233,8 @@ PART_CATEGORIES = (
                            "a_card_holder", "a_pegboard", "a_project_box", "a_screw_jar",
                            "a_storage_bin", "a_tool_insert")),
     (tr_noop("&Home and Desk"), ("a_bag_clip", "a_braille_label", "a_coaster", "a_cookie_cutter",
-                                 "a_desk_hook", "a_door_wedge", "a_french_cleat", "a_label_plate",
+                                 "a_desk_hook", "a_door_wedge", "a_french_cleat", "a_kaleidoscope",
+                                 "a_label_plate",
                                  "a_lamp_shade",
                                  "a_lithophane",
                                  "a_pen_cup", "a_phone_stand", "a_plant_label", "a_plant_pot",
@@ -3683,6 +3684,23 @@ class Settings:
         self.pen_cup_columns = max(pen_cup.COLUMNS_MIN, min(pen_cup.COLUMNS_MAX, columns))
         self.pen_cup_windows = self._bool("pen_cup_windows", True)
         for key, default, lo, hi in (
+                ("kaleidoscope_mirror_w", 30.0, kaleidoscope.MIRROR_W_MIN, kaleidoscope.MIRROR_W_MAX),
+                ("kaleidoscope_length", 150.0, kaleidoscope.LENGTH_MIN, kaleidoscope.LENGTH_MAX),
+                ("kaleidoscope_mirror_t", 2.0, kaleidoscope.MIRROR_T_MIN,
+                 kaleidoscope.MIRROR_T_MAX),
+                ("kaleidoscope_wall", 2.0, kaleidoscope.WALL_MIN, kaleidoscope.WALL_MAX),
+                ("kaleidoscope_fit", 0.3, kaleidoscope.FIT_MIN, kaleidoscope.FIT_MAX)):
+            try:
+                value = float(self.q.value(key, default))
+            except (TypeError, ValueError):
+                value = default
+            setattr(self, key, max(lo, min(hi, value)))
+        try:
+            mirrors = int(self.q.value("kaleidoscope_mirrors", 3))
+        except (TypeError, ValueError):
+            mirrors = 3
+        self.kaleidoscope_mirrors = 4 if mirrors == 4 else 3
+        for key, default, lo, hi in (
                 ("wind_meter_cup", 50.0, wind_meter.CUP_MIN, wind_meter.CUP_MAX),
                 ("wind_meter_arm", 70.0, wind_meter.ARM_MIN, wind_meter.ARM_MAX),
                 ("wind_meter_wall", 1.6, wind_meter.WALL_MIN, wind_meter.WALL_MAX),
@@ -4854,6 +4872,9 @@ class Settings:
             self.q.setValue(key, getattr(self, key))
         for key in ("pen_cup_diameter", "pen_cup_height", "pen_cup_wall", "pen_cup_floor",
                     "pen_cup_columns", "pen_cup_windows"):
+            self.q.setValue(key, getattr(self, key))
+        for key in ("kaleidoscope_mirror_w", "kaleidoscope_length", "kaleidoscope_mirror_t",
+                    "kaleidoscope_mirrors", "kaleidoscope_wall", "kaleidoscope_fit"):
             self.q.setValue(key, getattr(self, key))
         for key in ("wind_meter_cup", "wind_meter_arm", "wind_meter_cups", "wind_meter_wall",
                     "wind_meter_magnet_d", "wind_meter_magnet_h"):
@@ -6934,6 +6955,15 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                               "carries a band of diamond windows, and because the sides of every "
                               "diamond lean at 45 degrees the band prints open while the cup stands "
                               "on its own floor - nothing needs support"))
+        # ---- kaleidoscope
+        self.a_kaleidoscope = A(tr("Kaleidoscope…"),
+                                lambda checked=False: self.kaleidoscope_dialog(), None,
+                                "kaleidoscope", False,
+                                tr("Add a tube that holds three mirror strips in a triangle: look "
+                                   "through the peep hole at the eye end and turn the cell at the "
+                                   "other end, where loose beads between two clear discs fall into "
+                                   "the light and the mirrors turn them into ever new patterns; the "
+                                   "tube, the cell and the ring print without support"))
         # ---- cable comb
         self.a_cable_comb = A(tr("Cable Comb…"),
                               lambda checked=False: self.cable_comb_dialog(), None, "cable_comb",

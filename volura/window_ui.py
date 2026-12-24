@@ -53,6 +53,7 @@ MOVED_COMMANDS = {
     'Draw/Parts/Gridfinity': 'Draw/Parts/Storage/Gridfinity',
     'Draw/Parts/Hex Key Holder': 'Draw/Parts/Storage/Hex Key Holder',
     'Draw/Parts/Hose Adapter': 'Draw/Parts/Mechanical/Hose Adapter',
+    'Draw/Parts/Kaleidoscope': 'Draw/Parts/Home and Desk/Kaleidoscope',
     'Draw/Parts/Knob': 'Draw/Parts/Mechanical/Knob',
     'Draw/Parts/Label Plate': 'Draw/Parts/Home and Desk/Label Plate',
     'Draw/Parts/Lithophane': 'Draw/Parts/Home and Desk/Lithophane',

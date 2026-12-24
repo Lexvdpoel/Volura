@@ -697,6 +697,19 @@ gets for free.
   round, so there is wall between two rows instead of one hole straight through the wall. Without
   the windows the wall stands whole. It prints standing on its floor - nothing above the bed points
   down by more than 45 degrees - so nothing needs support
+- **Kaleidoscope** (Draw > Parts): a tube that holds three mirror strips in a triangle - or four in a
+  square - around its axis: look through the 6 mm peep hole at the eye end and turn the cell at the
+  other end, where loose beads between two clear discs fall into the light and the mirrors turn them
+  into ever new patterns. You enter how wide a mirror strip is (15 to 60 mm), how long the strips are
+  and the tube reaches inside (80 to 300 mm), how thick they are (1 to 4 mm), three or four mirrors,
+  the wall (1.6 to 4 mm) and the fit (0.1 to 0.6 mm); the dialog shows the tube end-on and says what
+  to cut. The bore is the polygon of the strips grown outwards by the mirror thickness plus the fit,
+  so the strips lie flat against its faces with their edges touching in its corners; small ledges on
+  the floor hold their ends 1 mm off it. A thread over the last 10 mm takes the object cell, which
+  reaches 12 mm into the beads past the thread and holds the outer clear disc behind a 2 mm lip; a
+  loose ring of 6 mm stands between the two discs. The two clear discs (the cell's bore less the
+  fit) are not printed: cut them from 2 mm clear acrylic or take them from a plastic lid. The tube,
+  the cell and the ring print side by side without support
 - **Wind Meter** (Draw > Parts > Home and Desk): a printed cup anemometer that turns on a 608 skate
   bearing. You enter how wide a cup is (30 to 80 mm), how far it stands from the hub (40 to 150 mm),
   how many cups there are (3 or 4), how thick their shell is (1.2 to 3 mm) and the magnet the reed

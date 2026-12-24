@@ -248,8 +248,8 @@ def test_a_label_that_cannot_be_built_is_a_clear_text(win):
 
 def test_the_label_plate_follows_the_door_wedge_in_parts(win):
     labels = [clean(a.text()) for a in win.flat_actions(win.parts_category("Home and Desk"))]
-    # the French cleat stands between the two, alphabetically
-    assert labels.index("Label Plate") == labels.index("Door Wedge") + 2
+    # the French cleat and the kaleidoscope stand between the two, alphabetically
+    assert labels.index("Label Plate") == labels.index("Door Wedge") + 3
 
 
 def test_the_dialog_starts_at_the_last_values_and_remembers_the_new_ones(win, monkeypatch):

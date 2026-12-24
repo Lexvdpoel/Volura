@@ -750,6 +750,14 @@ SVG = {
                f'Q6.7 21.2 6.6 20 Z" fill="#cfe0f5" {S()}/>'
                f'<path d="M9.4 12.4 L11.3 14.6 L9.4 16.8 L7.5 14.6 Z M14.6 12.4 L16.5 14.6 '
                f'L14.6 16.8 L12.7 14.6 Z" fill="#fff" {S(w=1.1)}/>',
+    # kaleidoscope: a tube seen end-on with its triangle of mirrors and a few beads in it
+    "kaleidoscope": f'<circle cx="12" cy="12" r="9.4" fill="#eef2f7" {S()}/>'
+                    f'<path d="M12 4.6 L19.2 16.4 L4.8 16.4 Z" fill="#cfe0f5" {S(w=1.3)}/>'
+                    f'<path d="M12 8.2 L16.4 15.2 L7.6 15.2 Z" {N} stroke="#2f6fd6" '
+                    f'stroke-width="1.2" stroke-linejoin="round"/>'
+                    f'<circle cx="10.6" cy="13.4" r="1.1" fill="#f2c230" {S(w=0.9)}/>'
+                    f'<circle cx="13.4" cy="13.8" r="0.9" fill="#e2574c" {S(w=0.9)}/>'
+                    f'<circle cx="12.1" cy="11.4" r="0.8" fill="#3aa66a" {S(w=0.9)}/>',
     # cable comb: a flat plate with a round seat and a narrow opening for every cable
     "cable_comb": f'<path d="M7.2 13.6 C7.2 9.6 4.4 8.8 4.4 4.4 M16.8 13.6 C16.8 9.6 19.6 8.8 '
                   f'19.6 4.4" {N} stroke="#2f6fd6" stroke-width="2.2" stroke-linecap="round"/>'

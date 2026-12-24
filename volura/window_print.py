@@ -36,7 +36,7 @@ from . import (background, bag_clip, ball_joint, battery_holder, bearing_block, 
                enclosure, face_text, face_texture, fan_guard, fileio, filament_clip, first_layer_test,
                flow_rate_test, french_cleat, gears, gridfinity, grommet, hex_key_holder, hinge, hinge_place, hose_adapter,
                hose_clamp,
-               joints, kicad_board, knob, label_plate, lamp_shade, lithophane, loft, max_speed_test, ops, paint_split,
+               joints, kaleidoscope, kicad_board, knob, label_plate, lamp_shade, lithophane, loft, max_speed_test, ops, paint_split,
                part_favourites, pegboard,
                pen_cup, phone_stand, planetary, plant_label, plant_pot, plates,
                pressure_advance_test,
@@ -60,7 +60,8 @@ from .part_dialogs import (BagClipDialog, BallJointDialog, BatteryHolderDialog, 
                            DoorWedgeDialog, DrawerOrganizerDialog, FaceTextDialog, FaceTextureDialog,
                            FanGuardDialog, FilamentClipDialog, FrenchCleatDialog, FunnelAdapterDialog,
                            GridfinityDialog, GrommetDialog, HexKeyHolderDialog,
-                           HingeDialog, HingeOnFacesDialog, HoseAdapterDialog, HoseClampDialog, KnobDialog,
+                           HingeDialog, HingeOnFacesDialog, HoseAdapterDialog, HoseClampDialog, KaleidoscopeDialog,
+                           KnobDialog,
                            LabelPlateDialog, LampShadeDialog,
                            LithophaneDialog, PegboardDialog, PenCupDialog, PhoneStandDialog,
                            PlanetaryGearboxDialog, PlantLabelDialog, PlantPotDialog,
@@ -4160,6 +4161,59 @@ class PrintMixin:
             self.view.set_status(tr("Pen cup failed: {error}").format(error=exc))
 
         background.run(self, work, text=tr("Building the pen cup…"), on_done=done,
+                       on_error=failed)
+
+    # ------------------------------------------------------------ kaleidoscope
+    def kaleidoscope_dialog(self):
+        """Draw > Parts > Home and Desk > Kaleidoscope…: a tube of mirror strips with a cell for
+           beads."""
+        dlg = KaleidoscopeDialog(self)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        for key in ("mirror_w", "length", "mirror_t", "mirrors", "wall", "fit"):
+            setattr(self.settings, "kaleidoscope_" + key, options[key])
+        self.settings.save()
+        made = self.make_kaleidoscope_model(options)
+        self.setFocus()
+        return made
+
+    def make_kaleidoscope_model(self, options):
+        """The kaleidoscope on the bed as it prints: one undo step, next to the model.
+
+        The tube carries a thread of many turns and the cell its inside thread, so they are built in
+        the background like the pen cup and the window keeps responding. The three pieces stand in
+        the middle of the free bed, or on the free place 10 mm to the right of what is already in
+        the model, so a second kaleidoscope does not land in the first one.
+        """
+        self.set_mode("3d")
+        doc = self.doc
+        size = {k: options[k] for k in ("mirror_w", "length", "mirror_t", "mirrors", "wall", "fit")}
+        bb = doc.model_bbox()
+        bx, by, _bz = self.settings.bed_size
+
+        def work(report):
+            report(0.1, tr("Building the kaleidoscope…"))
+            m = kaleidoscope.kaleidoscope(**size)
+            if m.status() != mf.Error.NoError or m.is_empty():
+                raise ValueError(tr("the result is not a valid volume"))
+            lo, hi = np.asarray(m.bounding_box()[:3]), np.asarray(m.bounding_box()[3:])
+            mid = 0.5 * (lo + hi)
+            x = 0.5 * bx if bb is None else float(bb[1][0]) + 10.0 + 0.5 * (hi[0] - lo[0])
+            return m.translate((x - mid[0], 0.5 * by - mid[1], -lo[2]))
+
+        def done(m):
+            doc.checkpoint()                # one undo takes the kaleidoscope away again
+            g = ops.group_from_manifold(doc, m, self.settings.current_color, tr("Kaleidoscope"))
+            doc.set_selection([("g", g.id, g.id)])
+            doc.notify()
+            self.view.set_status(tr("Kaleidoscope added."))
+
+        def failed(exc):
+            self.view.set_status(tr("Kaleidoscope failed: {error}").format(error=exc))
+
+        background.run(self, work, text=tr("Building the kaleidoscope…"), on_done=done,
                        on_error=failed)
 
     # ------------------------------------------------------------ wind meter

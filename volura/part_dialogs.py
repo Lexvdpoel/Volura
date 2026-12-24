@@ -17,18 +17,19 @@ import math
 import os
 
 from PySide6.QtCore import Qt, QPointF, QTimer
-from PySide6.QtGui import QBrush, QColor, QFont, QImage, QPainter, QPen, QPixmap, QPolygonF
+from PySide6.QtGui import (QBrush, QColor, QFont, QImage, QPainter, QPainterPath, QPen,
+                           QPixmap, QPolygonF)
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QColorDialog, QDialog, QDialogButtonBox,
                                QDoubleSpinBox, QFileDialog, QFontComboBox, QFormLayout,
                                QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton,
-                               QSpinBox, QWidget)
+                               QSizePolicy, QSpinBox, QWidget)
 
 from . import (bag_clip, ball_joint, battery_holder, bearing_block, bin_rack, bit_holder, bracket,
                braille, cable_chain, cable_clip, cable_comb, cable_gland, cable_winder,
                card_holder, coaster, cookie_cutter, desk_hook, door_wedge, drawer_organizer,
                enclosure, face_text, face_texture, fan_guard, filament_clip, fonts, french_cleat, gears,
                gridfinity, grommet, hex_key_holder, hinge, hinge_place, hose_adapter, hose_clamp,
-               kicad_board, knob, label_plate, lamp_shade, lithophane, loft, pegboard, pen_cup,
+               kaleidoscope, kicad_board, knob, label_plate, lamp_shade, lithophane, loft, pegboard, pen_cup,
                phone_stand, planetary, plant_label, plant_pot, pulley, qr, screw_jar, snap_fit,
                soap_dish, spool_adapter, spring, standoff, storage_bin, text3d, theme, threads,
                tie_mount, tool_insert, vector_import, wall_hook, wind_meter, wrap_text)
@@ -5221,6 +5222,158 @@ class PenCupDialog(QDialog):
                 "height": round(self.height.value(), 6), "wall": round(self.wall.value(), 6),
                 "floor": round(self.floor.value(), 6), "windows": self.windows.isChecked(),
                 "columns": int(self.columns.value())}
+
+
+class KaleidoscopePreview(QWidget):
+    """The kaleidoscope seen through the peep hole, for the "Kaleidoscope…" dialog.
+
+    The end view of the tube: its circle, the polygon of the bore and the mirror strips as thick
+    blue lines on the faces of that polygon, with the peep hole in the middle.
+    """
+
+    MARGIN = 10
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.sizes = None
+        self.setMinimumSize(220, 220)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+    def set_view(self, s):
+        """The numbers of `kaleidoscope.sizes` to draw, or None for an empty frame."""
+        self.sizes = s
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor("#ffffff"))
+        box = self.rect().adjusted(self.MARGIN, self.MARGIN, -self.MARGIN, -self.MARGIN)
+        p.setPen(QPen(QColor("#c8c8c8")))
+        p.drawRect(box)
+        s = self.sizes
+        if not s or box.width() <= 0 or box.height() <= 0:
+            return
+        n, cx, cy = s["mirrors"], box.center().x(), box.center().y()
+        major = 0.5 * s["tube_d"]
+        a_refl = 0.5 * s["mirror_w"] / math.tan(math.pi / n)   # the strips' polygon, by its side
+        scale = 0.5 * min(box.width(), box.height()) / (major + 1.0)
+
+        def point(x, y):
+            return QPointF(cx + x * scale, cy - y * scale)
+
+        p.setPen(QPen(QColor("#808080"), 1.2))
+        p.setBrush(Qt.NoBrush)
+        p.drawEllipse(QPointF(cx, cy), major * scale, major * scale)
+        bore = QPolygonF([point(s["bore_r"] * math.cos(2.0 * math.pi * k / n),
+                                s["bore_r"] * math.sin(2.0 * math.pi * k / n)) for k in range(n)])
+        p.setPen(QPen(QColor("#c8c8c8"), 1.0))
+        p.drawPolygon(bore)
+        r_corner = a_refl / math.cos(math.pi / n)      # the corners of the strips' polygon
+        p.setPen(QPen(QColor("#2f6fd6"), 3.0, Qt.SolidLine, Qt.RoundCap))
+        for k in range(n):
+            a = 2.0 * math.pi * k / n
+            b = 2.0 * math.pi * (k + 1) / n
+            p.drawLine(point(r_corner * math.cos(a), r_corner * math.sin(a)),
+                       point(r_corner * math.cos(b), r_corner * math.sin(b)))
+        p.setPen(Qt.NoPen)
+        p.setBrush(QBrush(QColor("#808080")))
+        r_peep = 0.5 * kaleidoscope.PEEP_D * scale
+        p.drawEllipse(QPointF(cx, cy), r_peep, r_peep)
+
+
+class KaleidoscopeDialog(QDialog):
+    """The "Kaleidoscope…" dialog: a tube that holds mirror strips in a triangle or a square.
+
+    The mirror width and thickness say what strips go in, the length how long the tube is inside,
+    the number of mirrors whether the classic triangle or a square tube of mirrors, the wall how
+    much plastic stands between the strips and the outside and the fit how much play the strips,
+    the discs and the thread get. Under the fields the tube stands in figures as seen through the
+    peep hole, and the line under it says what to cut: the strips and the two clear discs. The
+    values come from Settings and are remembered.
+    """
+
+    def __init__(self, win):
+        super().__init__(win)
+        s = win.settings
+        self.setWindowTitle(tr("Kaleidoscope"))
+        lay = QFormLayout(self)
+
+        def spin(lo, hi, value, step=1.0, decimals=1):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(decimals)
+            sp.setSingleStep(step)
+            sp.setSuffix(" mm")
+            sp.setValue(float(value))
+            return sp
+
+        self.mirror_w = spin(kaleidoscope.MIRROR_W_MIN, kaleidoscope.MIRROR_W_MAX,
+                             s.kaleidoscope_mirror_w, 5.0)
+        self.mirror_w.setToolTip(tr("How wide one mirror strip is: the strips stand face-in around "
+                                    "the axis, so this is also how big the pattern gets"))
+        self.length = spin(kaleidoscope.LENGTH_MIN, kaleidoscope.LENGTH_MAX,
+                           s.kaleidoscope_length, 10.0)
+        self.length.setToolTip(tr("How long the strips are and how far the tube reaches inside: a "
+                                  "longer tube shows more pattern at once"))
+        self.mirror_t = spin(kaleidoscope.MIRROR_T_MIN, kaleidoscope.MIRROR_T_MAX,
+                             s.kaleidoscope_mirror_t, 0.5)
+        self.mirror_t.setToolTip(tr("How thick the mirror strips are; the bore of the tube grows "
+                                    "with them, so the outside stays the size it is"))
+        self.mirrors = QComboBox()
+        self.mirrors.addItem(tr("Triangle (3)"))
+        self.mirrors.addItem(tr("Square (4)"))
+        self.mirrors.setCurrentIndex(1 if int(s.kaleidoscope_mirrors) == 4 else 0)
+        self.mirrors.setToolTip(tr("Three strips make the classic triangle and its six-fold "
+                                   "pattern; four make a square tube with a different play of "
+                                   "light"))
+        self.wall = spin(kaleidoscope.WALL_MIN, kaleidoscope.WALL_MAX, s.kaleidoscope_wall, 0.2)
+        self.wall.setToolTip(tr("How much plastic stands between the corners of the bore and the "
+                                "outside of the tube"))
+        self.fit = spin(kaleidoscope.FIT_MIN, kaleidoscope.FIT_MAX, s.kaleidoscope_fit, 0.05, 2)
+        self.fit.setToolTip(tr("The play between the strips and the bore, the discs and the cell "
+                               "and the thread and its nut: more if your printer runs tight"))
+        self.preview = KaleidoscopePreview()
+        self.info = QLabel()
+        self.info.setWordWrap(True)
+        lay.addRow(tr("Mirrors"), self.mirrors)
+        lay.addRow(tr("Mirror width"), self.mirror_w)
+        lay.addRow(tr("Mirror thickness"), self.mirror_t)
+        lay.addRow(tr("Length"), self.length)
+        lay.addRow(tr("Wall"), self.wall)
+        lay.addRow(tr("Fit"), self.fit)
+        lay.addRow("", self.preview)
+        lay.addRow("", self.info)
+        for w in (self.mirror_w, self.length, self.mirror_t, self.wall, self.fit):
+            w.valueChanged.connect(self._changed)
+        self.mirrors.currentIndexChanged.connect(self._changed)
+        self.buttonBox = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        self.buttonBox.accepted.connect(self.accept)
+        self.buttonBox.rejected.connect(self.reject)
+        lay.addRow(self.buttonBox)
+        self._changed()
+
+    def _changed(self, *_):
+        """The tube these figures make, seen through the peep hole, and what to cut for it."""
+        try:
+            s = kaleidoscope.sizes(**self.options())
+        except ValueError as exc:
+            self.preview.set_view(None)
+            self.info.setStyleSheet(f"color: {theme.color('invalid')};")
+            self.info.setText(str(exc))
+            self.buttonBox.button(QDialogButtonBox.Ok).setEnabled(False)
+            return
+        self.preview.set_view(s)
+        self.info.setStyleSheet("")
+        self.info.setText(kaleidoscope.kaleido_note(s))
+        self.buttonBox.button(QDialogButtonBox.Ok).setEnabled(True)
+
+    def options(self) -> dict:
+        return {"mirror_w": round(self.mirror_w.value(), 6),
+                "length": round(self.length.value(), 6),
+                "mirror_t": round(self.mirror_t.value(), 6),
+                "mirrors": self.mirrors.currentIndex() + 3,
+                "wall": round(self.wall.value(), 6), "fit": round(self.fit.value(), 6)}
 
 
 class WindMeterPreview(QWidget):
