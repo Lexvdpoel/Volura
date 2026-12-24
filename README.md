@@ -1254,6 +1254,11 @@ gets for free.
   upright - a plain rounded panel, a word or the selected shape - standing on two tabs in a
   foot plate, with an optional triangular brace at the back, all six parts side by side on
   the cut layer
+- **Abacus**: Laser and Mill > *Abacus…* draws a counting frame from one sheet: two end
+  posts on their feet, the top rail, the bottom rail and - for a soroban or a suanpan - the
+  beam between them, every strip with a hole for every rod, and beads cut as stacks of rings
+  that slide on the dowels, with the unit dots engraved on the beam; a school abacus counts in
+  a base of your own
 - **Key Rack**: Laser and Mill > *Key Rack…* draws a key rack for the wall from one sheet: a
   back board (rounded or a house) with the name or house number engraved, two keyhole
   hangers, a row of flat hooks on tabs through slots and an optional shelf for letters on

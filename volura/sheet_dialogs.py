@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
                                QPushButton, QRadioButton, QSizePolicy, QSpinBox, QTableWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
-from . import (advent, automaton, bat_box, birdhouse, bird_feeder, bookend, boxgen, calendar_discs,
+from . import (abacus, advent, automaton, bat_box, birdhouse, bird_feeder, bookend, boxgen, calendar_discs,
                cabinet, celtic, chess_pieces,
                clock_face, dice_tower,
                doll_furniture, edge_lit, egg_crate, flatpack, fold_box, fonts,
@@ -8427,6 +8427,273 @@ class BookendDialog(QDialog):
         w, h = laid["size"]
         self.info.setText(tr("2 bookends, {n} parts, {w} x {h} mm")
                           .format(n=len(made["parts"]), w=_mm1(w), h=_mm1(h)))
+        self.ok.setEnabled(True)
+
+
+class AbacusPreview(QWidget):
+    """The abacus from the front and its flat parts, for the "Abacus…" dialog.
+
+    On the left the abacus as it stands: the frame from the front - the two end posts and
+    the rails and the beam between them - with the beads on their rods where they rest
+    when it shows zero, every ring of a bead its own rectangle, so the middle ring of the
+    stack shows as the widest. On the right every part as it is cut, the frame first and
+    the rings in the grid they are laid out in, with the engraved unit dots in blue.
+    """
+
+    MARGIN = 10
+    SPLIT = 0.5                    # the part of the preview the front view takes
+    POST = np.array([168.0, 136.0, 98.0])       # the end posts: the darkest wood
+    RAIL = np.array([205.0, 178.0, 134.0])      # the rails and the beam: a shade lighter
+    BEAD = np.array([228.0, 208.0, 172.0])      # the beads: light plywood
+    BLUE = QColor("#2244cc")
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.made = None
+        self.setMinimumSize(320, 200)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+    def set_made(self, made):
+        """What to draw: the `abacus` of `volura.abacus`, or None."""
+        self.made = made
+        self.update()
+
+    @staticmethod
+    def _colour(name) -> QColor:
+        """The wood of a part: the posts, the rails and the beam or a bead."""
+        ring = str(abacus.PANEL_LABELS["ring"])
+        if str(name) == ring:
+            return QColor(*[int(c) for c in AbacusPreview.BEAD])
+        if str(name) == str(abacus.PANEL_LABELS["post"]):
+            return QColor(*[int(c) for c in AbacusPreview.POST])
+        return QColor(*[int(c) for c in AbacusPreview.RAIL])
+
+    @staticmethod
+    def _fit(box, lo, hi) -> tuple:
+        """The scale and the offset that put the box (lo, hi) of millimetres in `box`."""
+        w = max(float(hi[0] - lo[0]), 1e-6)
+        h = max(float(hi[1] - lo[1]), 1e-6)
+        scale = min(box.width() / w, box.height() / h)
+        ox = box.x() + 0.5 * (box.width() - w * scale)
+        oy = box.bottom() - 0.5 * (box.height() - h * scale)
+        return scale, ox, oy
+
+    @staticmethod
+    def _point(ox, oy, scale, lo, xy) -> QPointF:
+        """A point of millimetres to a point of the widget."""
+        return QPointF(ox + (float(xy[0]) - float(lo[0])) * scale,
+                       oy - (float(xy[1]) - float(lo[1])) * scale)
+
+    @staticmethod
+    def _front(panel) -> tuple:
+        """The rectangle a panel covers as it is seen from the front: its x and its z, the
+        thickness of the sheet taken along the way it stands."""
+        q = np.asarray(panel.placed(), dtype=float)
+        up = np.asarray(panel.matrix(), dtype=float)[:3, 2] * float(panel.thickness)
+        r = np.vstack([q, q + up])
+        return (float(r[:, 0].min()), float(r[:, 0].max()),
+                float(r[:, 2].min()), float(r[:, 2].max()))
+
+    def _draw_front(self, p, box, made) -> None:
+        """The abacus from the front: every panel as the rectangle it covers there."""
+        rects = [(self._colour(panel.name), self._front(panel)) for panel in made["panels"]]
+        lo = np.array([min(r[0] for _c, r in rects), min(r[2] for _c, r in rects)])
+        hi = np.array([max(r[1] for _c, r in rects), max(r[3] for _c, r in rects)])
+        scale, ox, oy = self._fit(box, lo, hi)
+        for colour, (x0, x1, z0, z1) in rects:
+            p.setPen(QPen(colour.darker(140)))
+            p.setBrush(colour)
+            a = self._point(ox, oy, scale, lo, [x0, z0])
+            b = self._point(ox, oy, scale, lo, [x1, z1])
+            p.drawRect(QRectF(a, b))
+
+    def _draw_path(self, p, loops, lo, scale, ox, oy, colour) -> None:
+        """One part as a path of millimetres: its contour and its holes as holes."""
+        path = QPainterPath()
+        path.setFillRule(Qt.OddEvenFill)
+        for q in loops:
+            q = np.asarray(q, dtype=float)
+            if len(q) < 3:
+                continue
+            path.moveTo(self._point(ox, oy, scale, lo, q[0]))
+            for xy in q[1:]:
+                path.lineTo(self._point(ox, oy, scale, lo, xy))
+            path.closeSubpath()
+        p.setBrush(colour)
+        p.setPen(QPen(colour.darker(140)))
+        p.drawPath(path)
+
+    def _draw_flat(self, p, box, made) -> None:
+        """The parts as they are cut: the frame first, then the rings in their grid."""
+        parts = made["parts"]
+        if not parts:
+            return
+        pts = np.vstack([np.asarray(q, dtype=float) for part in parts
+                         for q in [part["loop"]] + list(part["holes"])])
+        lo, hi = pts.min(axis=0), pts.max(axis=0)
+        scale, ox, oy = self._fit(box, lo, hi)
+        for part in parts:
+            self._draw_path(p, [part["loop"]] + list(part["holes"]), lo, scale, ox, oy,
+                            self._colour(part["name"]))
+        self._draw_path(p, made["engrave"], lo, scale, ox, oy, self.BLUE)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor("#ffffff"))
+        box = self.rect().adjusted(self.MARGIN, self.MARGIN, -self.MARGIN, -self.MARGIN)
+        p.setPen(QPen(QColor("#c8c8c8")))
+        p.drawRect(box)
+        made = self.made
+        if not made or box.width() <= 40 or box.height() <= 40:
+            p.setPen(QColor("#808080"))
+            p.drawText(box, Qt.AlignCenter, tr("no cut lines"))
+            return
+        split = box.x() + int(self.SPLIT * box.width())
+        self._draw_front(p, QRectF(box.x(), box.y(), split - box.x(), box.height()), made)
+        flat = QRectF(split + 8, box.y(), box.right() - split - 8, box.height())
+        if flat.width() > 20:
+            self._draw_flat(p, flat, made)
+
+
+class AbacusDialog(QDialog):
+    """The "Abacus…" dialog: a counting frame for the laser or the mill.
+
+    The frame is cut from the sheet you are working in: two end posts that stand on their
+    feet and carry the rails in through-slots, the top rail, the bottom rail and - for a
+    soroban or a suanpan - the reckoning bar between them, and a hole for every rod in
+    every one of them. The beads are stacks of rings glued into a bicone that slides on
+    the rods. The preview shows the abacus from the front, showing zero, and its flat
+    parts; the line under the fields says how many rods, beads and rings come out and how
+    big the abacus is, or why there is none. The base and the beads per rod belong to a
+    school abacus alone: a soroban and a suanpan always count in ten.
+    """
+
+    KINDS = ((tr("Soroban"), "soroban"), (tr("Suanpan"), "suanpan"),
+             (tr("School abacus"), "school"))
+
+    def __init__(self, win):
+        super().__init__(win)
+        s = win.settings
+        self.setWindowTitle(tr("Abacus"))
+        lay = QFormLayout(self)
+
+        def spin(lo, hi, value, step=1.0, decimals=1):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(decimals)
+            sp.setSingleStep(step)
+            sp.setSuffix(" mm")
+            sp.setValue(float(value))
+            return sp
+
+        def count(lo, hi, value):
+            sp = QSpinBox()
+            sp.setRange(lo, hi)
+            sp.setValue(int(value))
+            return sp
+
+        self.kind = QComboBox()
+        for label, key in self.KINDS:
+            self.kind.addItem(label, key)
+        self.kind.setCurrentIndex(max(0, self.kind.findData(str(s.abacus_kind))))
+        self.kind.setToolTip(tr("The kind of abacus: a soroban, a suanpan or a school "
+                                "abacus"))
+        self.rods = count(abacus.RODS_MIN, abacus.RODS_MAX, s.abacus_rods)
+        self.rods.setToolTip(tr("How many rods the abacus has"))
+        self._beads_auto = True
+        self._moving = False
+        self.base = count(abacus.BASE_MIN, abacus.BASE_MAX, s.abacus_base)
+        self.base.setToolTip(tr("The number a school abacus counts in"))
+        self.beads = count(abacus.BEADS_MIN, abacus.BEADS_MAX, s.abacus_beads)
+        self.beads.setToolTip(tr("How many beads a rod of a school abacus carries"))
+        self.thickness = spin(abacus.T_MIN, abacus.T_MAX, s.abacus_t, 0.5)
+        self.thickness.setToolTip(tr("The thickness of the sheet"))
+        self.rod = spin(abacus.ROD_MIN, abacus.ROD_MAX, s.abacus_rod, 0.5)
+        self.rod.setToolTip(tr("The diameter of the rods the beads slide on"))
+        self.bead = spin(abacus.BEAD_MIN, abacus.BEAD_MAX, s.abacus_bead, 1.0)
+        self.bead.setToolTip(tr("The outside of a bead"))
+        self.layers = count(abacus.LAYERS_MIN, abacus.LAYERS_MAX, s.abacus_layers)
+        self.layers.setToolTip(tr("How many rings every bead is cut from"))
+        self.preview = AbacusPreview()
+        self.info = QLabel()
+        self.info.setWordWrap(True)
+        self.kind.currentIndexChanged.connect(self.refresh)
+        self.rods.valueChanged.connect(self.refresh)
+        self.base.valueChanged.connect(self._base_moved)
+        self.beads.valueChanged.connect(self._beads_moved)
+        self.thickness.valueChanged.connect(self.refresh)
+        self.rod.valueChanged.connect(self.refresh)
+        self.bead.valueChanged.connect(self.refresh)
+        self.layers.valueChanged.connect(self.refresh)
+        lay.addRow(tr("Kind"), self.kind)
+        lay.addRow(tr("Rods"), self.rods)
+        lay.addRow(tr("Counting base"), self.base)
+        lay.addRow(tr("Beads per rod"), self.beads)
+        lay.addRow(tr("Sheet thickness"), self.thickness)
+        lay.addRow(tr("Rod diameter"), self.rod)
+        lay.addRow(tr("Bead diameter"), self.bead)
+        lay.addRow(tr("Rings per bead"), self.layers)
+        lay.addRow(tr("Preview"), self.preview)
+        lay.addRow(self.info)
+        self.bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        self.bb.accepted.connect(self.accept)
+        self.bb.rejected.connect(self.reject)
+        lay.addRow(self.bb)
+        self.ok = self.bb.button(QDialogButtonBox.Ok)
+        self.refresh()
+
+    def _base_moved(self, _value):
+        """The beads per rod follow the base of a school abacus until the user sets them
+        of their own hand."""
+        if self._beads_auto:
+            self._moving = True
+            self.beads.setValue(int(self.base.value()))
+            self._moving = False
+        self.refresh()
+
+    def _beads_moved(self, _value):
+        if not self._moving:
+            self._beads_auto = False
+        self.refresh()
+
+    def options(self) -> dict:
+        return {"kind": str(self.kind.currentData()),
+                "rods": int(self.rods.value()),
+                "base": int(self.base.value()),
+                "beads": int(self.beads.value()),
+                "t": round(self.thickness.value(), 3),
+                "rod": round(self.rod.value(), 3),
+                "bead": round(self.bead.value(), 3),
+                "layers": int(self.layers.value())}
+
+    def _made(self):
+        """The abacus of the current settings, or the ValueError that says why there is
+        none."""
+        o = self.options()
+        return abacus.abacus(kind=o["kind"], rods=o["rods"], base=o["base"],
+                             beads=o["beads"], t=o["t"], rod=o["rod"], bead=o["bead"],
+                             layers=o["layers"])
+
+    def refresh(self, *_):
+        """The preview and the line under the dials: what the abacus comes out at."""
+        school = str(self.kind.currentData()) == "school"
+        for dial in (self.base, self.beads):
+            dial.setEnabled(school)
+        try:
+            made = self._made()
+        except ValueError as e:                 # a dial out of range: say so
+            self.preview.set_made(None)
+            self.info.setStyleSheet(f"color: {theme.color('invalid')};")
+            self.info.setText(str(e))
+            self.ok.setEnabled(False)
+            return
+        self.preview.set_made(made)
+        self.info.setStyleSheet("")
+        w, _d, h = made["size"]
+        self.info.setText(tr("{n} rods, {b} beads ({r} rings), {w} × {h} mm")
+                          .format(n=made["dowels"][0]["count"], b=made["beads"],
+                                  r=made["rings"], w=_mm1(w), h=_mm1(h)))
         self.ok.setEnabled(True)
 
 

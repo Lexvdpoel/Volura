@@ -291,7 +291,8 @@ def test_a_text_that_does_not_fit_is_an_error():
 
 def test_the_key_rack_follows_the_bookends_in_the_laser_menu(win):
     labels = menu_labels(win, "Laser and Mill")
-    assert labels.index("Key Rack") == labels.index("Bookends") + 1
+    assert labels.index("Abacus") == labels.index("Bookends") + 1
+    assert labels.index("Key Rack") == labels.index("Abacus") + 1
 
 
 def accept_with(**kw):

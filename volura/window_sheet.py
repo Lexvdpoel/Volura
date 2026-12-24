@@ -23,7 +23,7 @@ from PySide6.QtGui import (QBrush, QColor, QPainter, QPainterPath, QPageLayout, 
                            QPdfWriter, QPen, QPolygonF)
 from PySide6.QtWidgets import QDialog
 
-from . import (advent, automaton, background, bat_box, bed_photo, birdhouse, bird_feeder, bookend, boxgen,
+from . import (abacus, advent, automaton, background, bat_box, bed_photo, birdhouse, bird_feeder, bookend, boxgen,
                calendar_discs,
                cam, cabinet, celtic, chess_pieces,
                clock_face, collisions,
@@ -50,7 +50,7 @@ from .icons import icon
 from .model import ROOT
 from .panels import swatch
 from .part_dialogs import SpurGearDialog
-from .sheet_dialogs import (AlignMarksDialog, AdventCalendarDialog, AutoArrangeDialog,
+from .sheet_dialogs import (AbacusDialog, AlignMarksDialog, AdventCalendarDialog, AutoArrangeDialog,
                             AutomatonDialog,
                             BatBoxDialog, BirdhouseDialog, BirdFeederDialog, BookendDialog,
                             BoxJointDialog,
@@ -3939,6 +3939,80 @@ class SheetMixin:
         w, h = laid["size"]
         self.hint.setText(tr("2 bookends, {n} parts, {w} x {h} mm on the worksheet")
                           .format(n=len(made["parts"]), w=f"{round(w, 1):g}",
+                                  h=f"{round(h, 1):g}"))
+        return added
+
+    # ------------------------------------------------------------ abacuses
+    def abacus_dialog(self):
+        """Laser and Mill > Abacus…: a counting frame for the laser or the mill."""
+        dlg = AbacusDialog(self)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        self.settings.abacus_kind = str(options["kind"])
+        self.settings.abacus_rods = int(options["rods"])
+        self.settings.abacus_base = int(options["base"])
+        self.settings.abacus_beads = int(options["beads"])
+        self.settings.abacus_t = float(options["t"])
+        self.settings.abacus_rod = float(options["rod"])
+        self.settings.abacus_bead = float(options["bead"])
+        self.settings.abacus_layers = int(options["layers"])
+        self.settings.save()
+        made = self.make_abacus(options)
+        self.setFocus()
+        return made
+
+    def make_abacus(self, options):
+        """The parts of an abacus on the worksheet: one undo step.
+
+        Every part - the two end posts, the rails, the beam and every ring of every bead -
+        goes on the cut layer in the free place to the right of the drawing, the frame
+        first and the rings in their grid, the way the bookends lay their parts out; the
+        unit dots go on the engrave layer, with the rail they are engraved on. The drawing
+        itself stays as it is.
+        """
+        self.set_mode("2d")
+        sheet = self.doc.sheet
+        try:
+            o = options or {}
+            made = abacus.abacus(kind=str(o.get("kind", "soroban")),
+                                 rods=int(o.get("rods", abacus.RODS_DEFAULT["soroban"])),
+                                 base=int(o.get("base", abacus.BASE_DEFAULT)),
+                                 beads=None if o.get("beads") is None
+                                 else int(o["beads"]),
+                                 t=float(o.get("t", abacus.T_DEFAULT)),
+                                 rod=float(o.get("rod", abacus.ROD_DEFAULT)),
+                                 bead=float(o.get("bead", abacus.BEAD_DEFAULT)),
+                                 layers=int(o.get("layers", abacus.LAYERS_DEFAULT)))
+        except ValueError as e:                 # a dial out of range: say so
+            self.hint.setText(str(e))
+            return None
+        b = sheet.bounds()
+        dx = float(b[2]) + max(0.0, float(sheet.sheet_gap or 0.0)) if b is not None else 0.0
+        dy = float(b[1]) if b is not None else 0.0
+        cut = sheet.default_layer("cut") or default_layer_names("cut")[0]
+        engrave = sheet.default_layer("engrave") or sheet.free_layer_name()
+        drawing = Drawing()
+        drawing.ensure_layer(cut, "#ff0000", "cut")
+        drawing.ensure_layer(engrave, "#0000ff", "engrave")
+        shift = np.array([dx, dy], dtype=float)
+        for loop in made["cut"]:
+            drawing.add_path(np.asarray(loop, dtype=float) + shift, closed=True, layer=cut,
+                             filled=True, src=1)
+        for loop in made["engrave"]:
+            drawing.add_path(np.asarray(loop, dtype=float) + shift, closed=True,
+                             layer=engrave, filled=True, src=1)
+        self.doc.checkpoint()
+        added = sheet.merge(drawing)
+        self.doc.notify()
+        self.sheet_view.set_selection(added)
+        self.sheet_view.zoom_extents()
+        self.sheet_view._refresh_outside(announce=False)
+        w, _d, h = made["size"]
+        self.hint.setText(tr("{n} rods, {b} beads ({r} rings), {w} x {h} mm on the worksheet")
+                          .format(n=made["dowels"][0]["count"], b=made["beads"],
+                                  r=made["rings"], w=f"{round(w, 1):g}",
                                   h=f"{round(h, 1):g}"))
         return added
 

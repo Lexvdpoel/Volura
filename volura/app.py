@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QColorDialog, QComboBox,
                                QTextBrowser, QWidget,
                                QToolBar, QToolButton, QVBoxLayout)
 
-from . import (__version__, advent, automaton, background, bag_clip, ball_joint, battery_holder,
+from . import (__version__, abacus, advent, automaton, background, bag_clip, ball_joint, battery_holder,
                bat_box, bed_photo, bearing_block, bird_feeder, birdhouse,
                bin_rack, bit_holder, bookend, boxgen, bracket, braille, calendar_discs,
                cable_chain, cable_clip, cable_comb, cable_gland, cable_winder, calibrations, cam,
@@ -1872,6 +1872,45 @@ class Settings:
         except (TypeError, ValueError):
             self.bookend_fit = bookend.FIT_DEFAULT
         self.bookend_fit = max(bookend.FIT_MIN, min(bookend.FIT_MAX, self.bookend_fit))
+        self.abacus_kind = str(self.q.value("abacus_kind", "soroban") or "soroban")
+        self.abacus_kind = self.abacus_kind if self.abacus_kind in abacus.DECKS else "soroban"
+        try:
+            self.abacus_rods = int(self.q.value("abacus_rods",
+                                                abacus.RODS_DEFAULT["soroban"]))
+        except (TypeError, ValueError):
+            self.abacus_rods = abacus.RODS_DEFAULT["soroban"]
+        self.abacus_rods = max(abacus.RODS_MIN, min(abacus.RODS_MAX, self.abacus_rods))
+        try:
+            self.abacus_base = int(self.q.value("abacus_base", abacus.BASE_DEFAULT))
+        except (TypeError, ValueError):
+            self.abacus_base = abacus.BASE_DEFAULT
+        self.abacus_base = max(abacus.BASE_MIN, min(abacus.BASE_MAX, self.abacus_base))
+        try:
+            self.abacus_beads = int(self.q.value("abacus_beads", self.abacus_base))
+        except (TypeError, ValueError):
+            self.abacus_beads = self.abacus_base
+        self.abacus_beads = max(abacus.BEADS_MIN, min(abacus.BEADS_MAX, self.abacus_beads))
+        try:
+            self.abacus_t = float(self.q.value("abacus_t", abacus.T_DEFAULT))
+        except (TypeError, ValueError):
+            self.abacus_t = abacus.T_DEFAULT
+        self.abacus_t = max(abacus.T_MIN, min(abacus.T_MAX, self.abacus_t))
+        try:
+            self.abacus_rod = float(self.q.value("abacus_rod", abacus.ROD_DEFAULT))
+        except (TypeError, ValueError):
+            self.abacus_rod = abacus.ROD_DEFAULT
+        self.abacus_rod = max(abacus.ROD_MIN, min(abacus.ROD_MAX, self.abacus_rod))
+        try:
+            self.abacus_bead = float(self.q.value("abacus_bead", abacus.BEAD_DEFAULT))
+        except (TypeError, ValueError):
+            self.abacus_bead = abacus.BEAD_DEFAULT
+        self.abacus_bead = max(abacus.BEAD_MIN, min(abacus.BEAD_MAX, self.abacus_bead))
+        try:
+            self.abacus_layers = int(self.q.value("abacus_layers", abacus.LAYERS_DEFAULT))
+        except (TypeError, ValueError):
+            self.abacus_layers = abacus.LAYERS_DEFAULT
+        self.abacus_layers = max(abacus.LAYERS_MIN, min(abacus.LAYERS_MAX,
+                                                       self.abacus_layers))
         self.keyrack_shape = str(self.q.value("keyrack_shape", "rounded") or "rounded")
         self.keyrack_shape = self.keyrack_shape if self.keyrack_shape in ("rounded",
                                                                            "house") else "rounded"
@@ -4297,6 +4336,14 @@ class Settings:
         self.q.setValue("bookend_foot", self.bookend_foot)
         self.q.setValue("bookend_brace", self.bookend_brace)
         self.q.setValue("bookend_fit", self.bookend_fit)
+        self.q.setValue("abacus_kind", self.abacus_kind)
+        self.q.setValue("abacus_rods", self.abacus_rods)
+        self.q.setValue("abacus_base", self.abacus_base)
+        self.q.setValue("abacus_beads", self.abacus_beads)
+        self.q.setValue("abacus_t", self.abacus_t)
+        self.q.setValue("abacus_rod", self.abacus_rod)
+        self.q.setValue("abacus_bead", self.abacus_bead)
+        self.q.setValue("abacus_layers", self.abacus_layers)
         self.q.setValue("keyrack_shape", self.keyrack_shape)
         self.q.setValue("keyrack_text", self.keyrack_text)
         self.q.setValue("keyrack_family", self.keyrack_family)
@@ -6130,6 +6177,16 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                                "plain panel, a word or the shape you selected - that stands on "
                                "a foot on two tabs, with a brace at the back of the upright, "
                                "cut flat from one sheet"))
+        # ---- abacuses
+        self.a_abacus = A(tr("Abacus…"),
+                          lambda checked=False: self.abacus_dialog(), None,
+                          "text", False,
+                          tr("A counting frame for the laser or the mill: two end posts "
+                             "that stand on their feet and carry the rails in through "
+                             "slots, the top rail, the bottom rail and the reckoning bar "
+                             "of a soroban or a suanpan with a hole for every rod, and "
+                             "beads cut from the sheet as stacks of rings that slide on "
+                             "the rods"))
         # ---- key racks
         self.a_key_rack = A(tr("Key Rack…"),
                             lambda checked=False: self.key_rack_dialog(), None,
@@ -7116,7 +7173,8 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                       self.a_truss_bridge,
                       self.a_xylophone,
                       self.a_name_list,
-                      self.a_layered_sign, self.a_bookends, self.a_key_rack, self.a_name_train,
+                      self.a_layered_sign, self.a_bookends, self.a_abacus,
+                      self.a_key_rack, self.a_name_train,
                       self.a_toy_car,
                       self.a_marble_run, self.a_trebuchet, self.a_sundial,
                       self.a_picture_frame,
