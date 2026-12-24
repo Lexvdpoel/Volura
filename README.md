@@ -1316,6 +1316,11 @@ gets for free.
   backgammon board for the laser: the outline to cut, the dark squares and the points as
   fills to engrave, a border with the coordinates of a chess board, and the pieces - discs
   with the letter of their piece and a ring for the second side - to cut from the same sheet
+- **Chess pieces**: Laser and Mill > *Chess Pieces…* draws a whole set of standing chess
+  pieces for the laser, to go with the board: every piece is two identical halves of sheet
+  that slot into each other at right angles, so it stands on two legs without glue - a pawn,
+  a rook, a knight, a bishop, a queen and a king, in both colours or in one, the dark side
+  with a band across its foot, all laid out on the worksheet for the sheet you choose
 - **Holding tabs**: leave a few small uncut bridges in the selected closed contours, so a
   part stays in the sheet until the job is done; by default only the outer contours, since
   the scrap of a hole falls out on its own

@@ -387,14 +387,14 @@ def test_the_material_test_follows_the_clock_face_in_the_laser_menu(win):
     assert labels.index("Christmas Ornament") == labels.index("Shadow Box") + 1
     assert labels.index("Mobile") == labels.index("Christmas Ornament") + 1
     assert labels.index("Clock Face") == labels.index("Mobile") + 1
-    # the perpetual calendar, the advent calendar, the game board, the kumiko pattern, the
-    # celtic knot and the maze stand between the clock face and the test
+    # the perpetual calendar, the advent calendar, the game board, the chess pieces, the
+    # kumiko pattern, the celtic knot and the maze stand between the clock face and the test
     assert labels.index("Perpetual Calendar") == labels.index("Clock Face") + 1
     assert labels.index("Advent Calendar") == labels.index("Perpetual Calendar") + 1
-    assert labels.index("Kumiko Pattern") == labels.index("Perpetual Calendar") + 3
+    assert labels.index("Kumiko Pattern") == labels.index("Perpetual Calendar") + 4
     assert labels.index("Celtic Knot") == labels.index("Kumiko Pattern") + 1
     assert labels.index("Maze") == labels.index("Celtic Knot") + 1
-    assert labels.index("Material Test") == labels.index("Perpetual Calendar") + 6
+    assert labels.index("Material Test") == labels.index("Perpetual Calendar") + 7
 
 
 if __name__ == "__main__":

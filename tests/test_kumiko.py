@@ -262,7 +262,7 @@ def test_a_cell_too_fine_a_lath_too_wide_or_a_panel_too_small_is_refused():
 
 def test_the_kumiko_pattern_follows_the_game_board_in_the_laser_menu(win):
     labels = menu_labels(win, "Laser and Mill")
-    assert labels.index("Kumiko Pattern") == labels.index("Game Board") + 1
+    assert labels.index("Kumiko Pattern") == labels.index("Game Board") + 2
 
 
 def test_the_command_puts_the_panel_on_the_layers_in_one_undo_step(win):

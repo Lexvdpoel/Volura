@@ -29,7 +29,7 @@ from . import (__version__, advent, background, bag_clip, ball_joint, battery_ho
                bat_box, bed_photo, bearing_block, bird_feeder, birdhouse,
                bin_rack, bit_holder, bookend, boxgen, bracket, braille, calendar_discs,
                cable_chain, cable_clip, cable_comb, cable_gland, cable_winder, calibrations, cam,
-               card_holder, cabinet, celtic,
+               card_holder, cabinet, celtic, chess_pieces,
                coaster, cookie_cutter,
                desk_hook, doll_furniture, door_wedge, drawer_organizer,
                dice_tower, dxf, edge_lit, egg_crate, enclosure, errors, face_text, face_texture, fan_guard,
@@ -1551,6 +1551,34 @@ class Settings:
         except (TypeError, ValueError):
             self.board_diameter = 0.0
         self.board_diameter = max(0.0, min(200.0, self.board_diameter))
+        try:
+            self.chesspieces_square = float(self.q.value("chesspieces_square", 40.0))
+        except (TypeError, ValueError):
+            self.chesspieces_square = 40.0
+        self.chesspieces_square = max(game_board.SQUARE_MIN, min(game_board.SQUARE_MAX,
+                                                                 self.chesspieces_square))
+        try:
+            self.chesspieces_t = float(self.q.value("chesspieces_t", 3.0))
+        except (TypeError, ValueError):
+            self.chesspieces_t = 3.0
+        self.chesspieces_t = max(chess_pieces.T_MIN, min(chess_pieces.T_MAX,
+                                                         self.chesspieces_t))
+        try:
+            self.chesspieces_fit = float(self.q.value("chesspieces_fit", 0.1))
+        except (TypeError, ValueError):
+            self.chesspieces_fit = 0.1
+        self.chesspieces_fit = max(chess_pieces.FIT_MIN, min(chess_pieces.FIT_MAX,
+                                                             self.chesspieces_fit))
+        self.chesspieces_colours = str(self.q.value("chesspieces_colours", "both"))
+        self.chesspieces_colours = (self.chesspieces_colours
+                                    if self.chesspieces_colours in chess_pieces.COLOURS
+                                    else "both")
+        self.chesspieces_marks = self._bool("chesspieces_marks", True)
+        self.chesspieces_kinds = [k for k in str(self.q.value(
+            "chesspieces_kinds", "pawn,rook,knight,bishop,queen,king") or "").split(",")
+            if k in chess_pieces.KINDS]
+        if not self.chesspieces_kinds:
+            self.chesspieces_kinds = list(chess_pieces.KINDS)
         self.material_test_kind = str(self.q.value("material_test_kind", "engrave"))
         self.material_test_kind = (self.material_test_kind
                                    if self.material_test_kind in ("engrave", "cut") else "engrave")
@@ -4271,6 +4299,12 @@ class Settings:
         self.q.setValue("board_coords", self.board_coords)
         self.q.setValue("board_pieces", self.board_pieces)
         self.q.setValue("board_diameter", self.board_diameter)
+        self.q.setValue("chesspieces_square", self.chesspieces_square)
+        self.q.setValue("chesspieces_t", self.chesspieces_t)
+        self.q.setValue("chesspieces_fit", self.chesspieces_fit)
+        self.q.setValue("chesspieces_colours", self.chesspieces_colours)
+        self.q.setValue("chesspieces_marks", self.chesspieces_marks)
+        self.q.setValue("chesspieces_kinds", ",".join(self.chesspieces_kinds))
         self.q.setValue("material_test_kind", self.material_test_kind)
         self.q.setValue("material_test_power_from", self.material_test_power_from)
         self.q.setValue("material_test_power_to", self.material_test_power_to)
@@ -6154,6 +6188,14 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                                  "outline to cut, the dark squares and the points to engrave, "
                                  "the coordinates in the border and the pieces to cut from the "
                                  "same sheet"))
+        # ---- chess pieces
+        self.a_chess_pieces = A(tr("Chess Pieces…"),
+                                lambda checked=False: self.chess_pieces_dialog(), None,
+                                "chess_pieces", False,
+                                tr("A set of standing chess pieces for the laser: every piece "
+                                   "two halves of sheet crossed at right angles, so it stands "
+                                   "on two legs, the dark side with a band across its foot, "
+                                   "cut from the same sheet as the board"))
         # ---- clock face
         self.a_clock_face = A(tr("Clock Face…"),
                               lambda checked=False: self.clock_face_dialog(), None,
@@ -6941,7 +6983,7 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                       self.a_ornament,
                       self.a_mobile,
                       self.a_clock_face, self.a_perpetual_calendar, self.a_advent_calendar,
-                      self.a_game_board,
+                      self.a_game_board, self.a_chess_pieces,
                       self.a_kumiko, self.a_celtic, self.a_maze,
                       self.a_material_test, self.a_spiro, self.a_polygon_box, self.a_birdhouse,
                       self.a_bird_feeder, self.a_insect_hotel, self.a_bat_box,

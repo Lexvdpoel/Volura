@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
 from . import (advent, bat_box, birdhouse, bird_feeder, bookend, boxgen, calendar_discs,
-               cabinet, celtic,
+               cabinet, celtic, chess_pieces,
                clock_face, dice_tower,
                doll_furniture, edge_lit, egg_crate, flatpack, fold_box, fonts,
                game_board, inlay, insect_hotel, jigsaw,
@@ -9738,6 +9738,213 @@ class GameBoardDialog(QDialog):
             n = len(made["cut"]) - 1              # the outline is the first cut loop
             line += " " + trn("{n} piece", "{n} pieces", n).format(n=n)
         self.info.setText(line)
+        self.bb.button(QDialogButtonBox.Ok).setEnabled(True)
+
+
+class ChessPiecesPreview(QWidget):
+    """The chess pieces as they come out, for the "Chess Pieces…" dialog.
+
+    The set standing in an isometric view - every piece its two halves crossed at right
+    angles, in its place in the set - and beside it the halves as they are cut from the
+    sheet, the way they go on the worksheet, with the band of the dark side across the
+    foot of every one of them.
+    """
+
+    MARGIN = 10
+    GAP = 14.0
+    #: the view looks along the diagonal of a cube, so the three axes of the model come out
+    #: 120 degrees apart on the screen and none of them is foreshortened more than another
+    COS30 = 0.8660254037844386
+    SIN30 = 0.5
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.made = None
+        self.setMinimumSize(300, 200)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+    def set_view(self, made):
+        """What to draw: the result of `chess_pieces.chess_pieces`, or None when there is
+        none."""
+        self.made = made
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor("#ffffff"))
+        box = self.rect().adjusted(self.MARGIN, self.MARGIN, -self.MARGIN, -self.MARGIN)
+        p.setPen(QPen(QColor("#c8c8c8")))
+        p.drawRect(box)
+        if not self.made or box.width() <= 0 or box.height() <= 0:
+            p.setPen(QColor("#808080"))
+            p.drawText(box, Qt.AlignCenter, tr("no pieces"))
+            return
+        left = QRectF(box.x(), box.y(), 0.5 * (box.width() - self.GAP), box.height())
+        right = QRectF(left.right() + self.GAP, box.y(),
+                       box.width() - left.width() - self.GAP, box.height())
+        self._solid(p, left)
+        self._flat(p, right)
+
+    def _iso(self, q):
+        """The points of one half on the screen, and how far away it is. The view looks
+        along the diagonal of a cube at the front right of the set, so the front, the
+        right side and the top are the faces that show."""
+        x, y, z = q[:, 0], q[:, 1], q[:, 2]
+        return np.column_stack([(x + y) * self.COS30, (x - y) * self.SIN30 - z, x - y + z])
+
+    def _solid(self, p, box):
+        """The set in the isometric view, the halves farthest away first."""
+        polys = [self._iso(np.asarray(part.placed(), dtype=float))
+                 for part in self.made["panels"]]
+        arr = np.vstack([q[:, :2] for q in polys])
+        lo, hi = arr.min(axis=0), arr.max(axis=0)
+        span = np.maximum(hi - lo, 1e-6)
+        scale = min(box.width() / float(span[0]), box.height() / float(span[1]))
+        ox = box.x() + 0.5 * (box.width() - float(span[0]) * scale) - float(lo[0]) * scale
+        oy = box.y() + 0.5 * (box.height() - float(span[1]) * scale) - float(lo[1]) * scale
+        p.setPen(QPen(QColor("#6b4a22"), 0.8))
+        p.setBrush(QBrush(QColor("#dcb98a")))
+        for i in sorted(range(len(polys)), key=lambda k: float(polys[k][:, 2].mean())):
+            p.drawPolygon(QPolygonF([QPointF(ox + float(a) * scale, oy + float(b) * scale)
+                                     for a, b in polys[i][:, :2]]))
+
+    def _flat(self, p, box):
+        """The halves as they are cut from the sheet, laid out in rows, with the band of
+        the dark side across the foot of every one of them."""
+        loops = [np.asarray(loop, dtype=float) for loop in self.made["cut"]]
+        bands = [np.asarray(loop, dtype=float) for loop in self.made["engrave"]]
+        if not loops:
+            return
+        arr = np.vstack(loops + bands)
+        lo, hi = arr.min(axis=0), arr.max(axis=0)
+        scale = min(box.width() / max(float(hi[0] - lo[0]), 1e-6),
+                    box.height() / max(float(hi[1] - lo[1]), 1e-6))
+        ox = box.x() + 0.5 * (box.width() - (float(hi[0] - lo[0])) * scale) - float(lo[0]) * scale
+        oy = box.y() + 0.5 * (box.height() - (float(hi[1] - lo[1])) * scale) + float(hi[1]) * scale
+
+        def point(q):
+            return QPointF(ox + float(q[0]) * scale, oy - float(q[1]) * scale)
+
+        p.setPen(QPen(QColor("#6b4a22"), 0.8))
+        p.setBrush(QBrush(QColor("#dcb98a")))
+        for loop in loops:
+            path = QPainterPath()
+            path.addPolygon(QPolygonF([point(q) for q in loop]))
+            p.drawPath(path)
+        p.setPen(QPen(QColor("#6b4a22"), 0.4))
+        p.setBrush(QBrush(QColor("#8a6234")))
+        for loop in bands:
+            path = QPainterPath()
+            path.addPolygon(QPolygonF([point(q) for q in loop]))
+            p.drawPath(path)
+
+
+class ChessPiecesDialog(QDialog):
+    """The "Chess Pieces…" dialog: a set of standing chess pieces for the laser.
+
+    A set for the board of your choice - the square of the board, the sheet it is cut from
+    and the room on the slots - with both colours or one, the band of the dark side and
+    the kinds of piece you want. The dialog draws a small preview on every change, says
+    how big the set is or why it cannot be made, and remembers the last settings.
+    """
+
+    COLOURS = ((tr("Both colours"), "both"), (tr("One colour"), "one"))
+
+    def __init__(self, win):
+        super().__init__(win)
+        s = win.settings
+        self.setWindowTitle(tr("Chess Pieces"))
+        lay = QFormLayout(self)
+
+        def millimetres(lo, hi, value, step=1.0):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(1)
+            sp.setSingleStep(step)
+            sp.setSuffix(" mm")
+            sp.setValue(float(value))
+            return sp
+
+        self.square = millimetres(game_board.SQUARE_MIN, game_board.SQUARE_MAX,
+                                  s.chesspieces_square)
+        self.square.setToolTip(tr("The side of one square of the board the pieces stand on"))
+        self.t = millimetres(chess_pieces.T_MIN, chess_pieces.T_MAX, s.chesspieces_t)
+        self.t.setToolTip(tr("The thickness of the sheet the pieces are cut from"))
+        self.fit = millimetres(chess_pieces.FIT_MIN, chess_pieces.FIT_MAX, s.chesspieces_fit,
+                               0.05)
+        self.fit.setToolTip(tr("The room the other half of a piece has extra on a slot"))
+        self.colours = QComboBox()
+        for label, key in self.COLOURS:
+            self.colours.addItem(label, key)
+        self.colours.setCurrentIndex(max(0, self.colours.findData(str(s.chesspieces_colours))))
+        self.colours.setToolTip(tr("The colours of the set: both sides of a game, or a single set"))
+        self.marks = QCheckBox(tr("Mark the dark side"))
+        self.marks.setToolTip(tr("A band across the foot of every piece of the dark side"))
+        self.marks.setChecked(bool(s.chesspieces_marks))
+        grid = QGridLayout()
+        grid.setSpacing(2)
+        self.checks = {}
+        for i, kind in enumerate(chess_pieces.KINDS):
+            check = QCheckBox(chess_pieces.PIECE_LABELS[kind])
+            check.setChecked(kind in (s.chesspieces_kinds or []))
+            check.toggled.connect(self.refresh)
+            self.checks[kind] = check
+            grid.addWidget(check, i // 3, i % 3)
+        self.pieces = QWidget()
+        self.pieces.setLayout(grid)
+        self.pieces.setToolTip(tr("The kinds of piece the set is cut from"))
+        self.preview = ChessPiecesPreview()
+        self.info = QLabel()
+        self.info.setWordWrap(True)
+        self.info.setToolTip(tr("How many pieces come out and how big the set is"))
+
+        for widget in (self.square, self.t, self.fit):
+            widget.valueChanged.connect(self.refresh)
+        self.colours.currentIndexChanged.connect(self.refresh)
+        self.marks.toggled.connect(self.refresh)
+
+        lay.addRow(tr("Square size"), self.square)
+        lay.addRow(tr("Sheet"), self.t)
+        lay.addRow(tr("Room on a slot"), self.fit)
+        lay.addRow(tr("Colours"), self.colours)
+        lay.addRow("", self.marks)
+        lay.addRow(tr("Pieces"), self.pieces)
+        lay.addRow(tr("Preview"), self.preview)
+        lay.addRow("", self.info)
+        self.bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        self.bb.accepted.connect(self.accept)
+        self.bb.rejected.connect(self.reject)
+        lay.addRow(self.bb)
+        self.refresh()
+
+    def options(self) -> dict:
+        return {"square": round(self.square.value(), 3), "t": round(self.t.value(), 3),
+                "fit": round(self.fit.value(), 3), "colours": str(self.colours.currentData()),
+                "marks": bool(self.marks.isChecked()),
+                "kinds": [kind for kind, check in self.checks.items() if check.isChecked()]}
+
+    def refresh(self, *_):
+        """The preview and the line under the dials: the size of the set, or why not."""
+        o = self.options()
+        for widget, on in ((self.marks, o["colours"] == "both"),):
+            widget.setEnabled(on)
+        try:
+            made = chess_pieces.chess_pieces(square=o["square"], t=o["t"], fit=o["fit"],
+                                             colours=o["colours"], marks=o["marks"],
+                                             kinds=o["kinds"])
+        except ValueError as e:                 # a set that cannot be made: say so
+            self.preview.set_view(None)
+            self.info.setStyleSheet(f"color: {theme.color('invalid')};")
+            self.info.setText(str(e))
+            self.bb.button(QDialogButtonBox.Ok).setEnabled(False)
+            return
+        self.preview.set_view(made)
+        self.info.setStyleSheet("")
+        w, _d, h = made["size"]
+        self.info.setText(tr("{w} x {h} mm").format(w=f"{w:g}", h=f"{h:g}") + " "
+                          + trn("{n} piece", "{n} pieces", made["count"]).format(
+                              n=made["count"]))
         self.bb.button(QDialogButtonBox.Ok).setEnabled(True)
 
 

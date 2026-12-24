@@ -411,6 +411,17 @@ SVG = {
             f'{S(color="#8a6a3a", w=1.2)}/>'
             f'<path d="M9 22.5 L9 17 L15 17 L15 11 L9 11 L9 6 L15 6 L15 1.5" {N} stroke="#fff" '
             f'stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>',
+    # chess pieces: a pawn and a rook standing side by side on a plywood plate
+    "chess_pieces": f'<rect x="2.5" y="3.5" width="19" height="17" rx="1.2" fill="#e8c897" '
+                    f'{S(w=1.3)}/>'
+                    f'<circle cx="8.6" cy="8.4" r="2" fill="#5a3a17" {S(w=0.9)}/>'
+                    f'<path d="M7.7 10.1 L7 15.4 H10.2 L9.5 10.1 Z" fill="#5a3a17" '
+                    f'{S(w=0.9)}/>'
+                    f'<rect x="6" y="15.4" width="5.2" height="2.2" rx="0.7" fill="#5a3a17" '
+                    f'{S(w=0.9)}/>'
+                    f'<path d="M14 10.4 H20.4 V17.6 H14 Z" fill="#8f6634" {S(w=0.9)}/>'
+                    f'<path d="M14.6 10.4 V7.8 H16.4 V10.4 M18 10.4 V7.8 H19.8 V10.4" '
+                    f'fill="#8f6634" {S(w=0.9)}/>',
     # marble run: a plywood board with a zigzag of ramps down it and a marble above the top
     "marble_run": f'<rect x="3" y="2.5" width="18" height="19" rx="1.2" fill="#e8c897" '
                   f'{S(color="#8a6a3a", w=1.2)}/>'

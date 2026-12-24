@@ -25,7 +25,7 @@ from PySide6.QtWidgets import QDialog
 
 from . import (advent, background, bat_box, bed_photo, birdhouse, bird_feeder, bookend, boxgen,
                calendar_discs,
-               cam, cabinet, celtic,
+               cam, cabinet, celtic, chess_pieces,
                clock_face, collisions,
                dice_tower, dxf, doll_furniture, edge_lit, egg_crate, errors, flatpack, fold_box, fonts, game_board, gcode, gcode_mill,
                gears, inlay, insect_hotel,
@@ -52,7 +52,7 @@ from .sheet_dialogs import (AlignMarksDialog, AdventCalendarDialog, AutoArrangeD
                             BatBoxDialog, BirdhouseDialog, BirdFeederDialog, BookendDialog,
                             BoxJointDialog,
                             CabinetDialog,
-                            CelticKnotDialog, ClockFaceDialog, DiceTowerDialog,
+                            CelticKnotDialog, ChessPiecesDialog, ClockFaceDialog, DiceTowerDialog,
                             DogboneCornersDialog,
                             DollFurnitureDialog, DrawerDividersDialog, EdgeLitDialog,
                             FitTestDialog, FlatPackJointDialog, FoldBoxDialog, GameBoardDialog,
@@ -4481,6 +4481,72 @@ class SheetMixin:
         if n > 0:
             line += " " + trn("{n} piece beside it.", "{n} pieces beside it.", n).format(n=n)
         self.hint.setText(line)
+        return added
+
+    # ------------------------------------------------------------ chess pieces
+    def chess_pieces_dialog(self):
+        """Laser and Mill > Chess Pieces…: a set of standing chess pieces for the laser."""
+        dlg = ChessPiecesDialog(self)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        self.settings.chesspieces_square = float(options["square"])
+        self.settings.chesspieces_t = float(options["t"])
+        self.settings.chesspieces_fit = float(options["fit"])
+        self.settings.chesspieces_colours = str(options["colours"])
+        self.settings.chesspieces_marks = bool(options["marks"])
+        self.settings.chesspieces_kinds = list(options["kinds"])
+        self.settings.save()
+        made = self.make_chess_pieces(options)
+        self.setFocus()
+        return made
+
+    def make_chess_pieces(self, options):
+        """The halves of the set on the cut and engrave layers: one undo step.
+
+        Every half of every piece is a contour on the cut layer, laid out in rows in the
+        free place to the right of the drawing like the game board, and the band of the
+        dark side across the foot of every one of them is a fill on the engrave layer.
+        """
+        self.set_mode("2d")
+        sheet = self.doc.sheet
+        try:
+            made = chess_pieces.chess_pieces(
+                square=float(options.get("square", 40.0)),
+                t=float(options.get("t", 3.0)),
+                fit=float(options.get("fit", 0.1)),
+                colours=str(options.get("colours", "both")),
+                marks=bool(options.get("marks", True)),
+                kinds=options.get("kinds"))
+        except Exception as e:                      # the generator must never crash
+            return self._box_failure(e, "the chess pieces",
+                                     tr("The chess pieces failed: {error}"))
+        cut = sheet.default_layer("cut") or default_layer_names("cut")[0]
+        engrave = sheet.default_layer("engrave") or default_layer_names("engrave")[0]
+        drawing = Drawing()
+        drawing.ensure_layer(cut, "#ff0000", "cut")
+        drawing.ensure_layer(engrave, "#0000ff", "engrave")
+        b = sheet.bounds()
+        dx = float(b[2]) + max(0.0, float(sheet.sheet_gap or 0.0)) if b is not None else 0.0
+        dy = float(b[1]) if b is not None else 0.0
+        off = np.array([dx, dy], dtype=float)
+        for loop in made["cut"]:
+            drawing.add_path(np.asarray(loop, dtype=float) + off, closed=True, layer=cut,
+                             filled=True, src=1)
+        for loop in made["engrave"]:
+            drawing.add_path(np.asarray(loop, dtype=float) + off, closed=True, layer=engrave,
+                             filled=True, src=1)
+        self.doc.checkpoint()
+        added = sheet.merge(drawing)
+        self.doc.notify()
+        self.sheet_view.set_selection(added)
+        self.sheet_view.zoom_extents()
+        self.sheet_view._refresh_outside(announce=False)
+        w, _d, h = made["size"]
+        self.hint.setText(tr("{n} chess pieces, {w} x {h} mm added: cut the halves and engrave "
+                             "the bands of the dark side.").format(
+                               n=made["count"], w=f"{w:g}", h=f"{h:g}"))
         return added
 
     # ------------------------------------------------------------ kumiko pattern
