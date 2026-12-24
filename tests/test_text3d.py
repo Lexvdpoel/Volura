@@ -599,7 +599,7 @@ def test_a_settings_file_without_the_arc_or_with_nonsense_in_it_still_gives_a_pa
 
 def test_the_command_is_in_the_draw_menu_after_the_parts(win):
     labels = [clean(a.text()) for a in win.flat_actions(win.menuBar())]
-    assert labels.index("3D Text") == labels.index("Wall Hook") + 1
+    assert labels.index("3D Text") == labels.index("Wind Meter") + 1
 
 
 def test_the_command_is_only_there_in_3d(win):

@@ -697,6 +697,15 @@ gets for free.
   round, so there is wall between two rows instead of one hole straight through the wall. Without
   the windows the wall stands whole. It prints standing on its floor - nothing above the bed points
   down by more than 45 degrees - so nothing needs support
+- **Wind Meter** (Draw > Parts > Home and Desk): a printed cup anemometer that turns on a 608 skate
+  bearing. You enter how wide a cup is (30 to 80 mm), how far it stands from the hub (40 to 150 mm),
+  how many cups there are (3 or 4), how thick their shell is (1.2 to 3 mm) and the magnet the reed
+  switch counts (3 to 12 mm across, 0 for none); the dialog shows the rotor from above with the cups
+  and the way it turns. The rotor is a hub with a pocket for the bearing and a magnet in its bottom
+  face, and half-sphere cups on arms that all open the same way round, so the wind turns it
+  counter-clockwise; the post carries the bearing on a spigot, has a pocket for the reed switch under
+  the rotor with a hole for its wires and stands in a broom stick. Both parts print on the bed as
+  they lie, side by side
 - **Cable Comb** (Draw > Parts): a flat comb that keeps a bundle of cables side by side behind a PC or
   on a desk, so they lie in a row instead of tangling in one knot. You enter how many cables the comb
   holds (2 to 16), how thick they are (3 to 12 mm), how high the plate stands (3 to 8 mm) and how

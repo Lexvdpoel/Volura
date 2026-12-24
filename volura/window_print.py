@@ -44,7 +44,7 @@ from . import (background, bag_clip, ball_joint, battery_holder, bearing_block, 
                slicer,
                spool_adapter, spring,
                standoff, storage_bin, stringing_test, temperature_tower, text3d, theme, threads,
-               tie_mount, tool_insert, wall_hook, wrap_text)
+               tie_mount, tool_insert, wall_hook, wind_meter, wrap_text)
 from . import gcode_preview, gcode_thumbnail
 from .print_preview import FILAMENT_STYLE, PrintPreviewDialog
 from .app_dialogs import LatticeDialog, SeamDialog, SimplifyDialog
@@ -69,7 +69,7 @@ from .part_dialogs import (BagClipDialog, BallJointDialog, BatteryHolderDialog, 
                            SnapFitDialog, SoapDishDialog, SpoolAdapterDialog, SpringDialog,
                            StandoffDialog, StorageBinDialog,
                            Text3DDialog, TieMountDialog, ToolInsertDialog, WallHookDialog,
-                           WrapTextDialog)
+                           WindMeterDialog, WrapTextDialog)
 
 
 TOOL_INFO = [
@@ -4160,6 +4160,60 @@ class PrintMixin:
             self.view.set_status(tr("Pen cup failed: {error}").format(error=exc))
 
         background.run(self, work, text=tr("Building the pen cup…"), on_done=done,
+                       on_error=failed)
+
+    # ------------------------------------------------------------ wind meter
+    def wind_meter_dialog(self):
+        """Draw > Parts > Home and Desk > Wind Meter…: a cup anemometer that turns on a 608
+           skate bearing, with a magnet the reed switch counts."""
+        dlg = WindMeterDialog(self)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        for key in ("cup", "arm", "cups", "wall", "magnet_d", "magnet_h"):
+            setattr(self.settings, "wind_meter_" + key, options[key])
+        self.settings.save()
+        made = self.make_wind_meter_model(options)
+        self.setFocus()
+        return made
+
+    def make_wind_meter_model(self, options):
+        """The wind meter as it prints: the rotor and the post side by side on the bed, one undo
+        step, next to the model.
+
+        The cups are half spheres cut down the middle, so every one of them is a shell of several
+        boolean cuts and the rotor is built in the background like the pen cup and the window keeps
+        responding. It stands in the middle of the free bed, or on the free place 10 mm to the
+        right of what is already in the model, so a second meter does not land in the first one.
+        """
+        self.set_mode("3d")
+        doc = self.doc
+        size = {k: options[k] for k in ("cup", "arm", "cups", "wall", "magnet_d", "magnet_h")}
+        bb = doc.model_bbox()
+        bx, by, _bz = self.settings.bed_size
+
+        def work(report):
+            report(0.1, tr("Building the wind meter…"))
+            m = wind_meter.wind_meter(**size)
+            if m.status() != mf.Error.NoError or m.is_empty():
+                raise ValueError(tr("the result is not a valid volume"))
+            lo, hi = np.asarray(m.bounding_box()[:3]), np.asarray(m.bounding_box()[3:])
+            mid = 0.5 * (lo + hi)
+            x = 0.5 * bx if bb is None else float(bb[1][0]) + 10.0 + 0.5 * (hi[0] - lo[0])
+            return m.translate((x - mid[0], 0.5 * by - mid[1], -lo[2]))
+
+        def done(m):
+            doc.checkpoint()                # one undo takes the meter away again
+            g = ops.group_from_manifold(doc, m, self.settings.current_color, tr("Wind meter"))
+            doc.set_selection([("g", g.id, g.id)])
+            doc.notify()
+            self.view.set_status(tr("Wind meter added."))
+
+        def failed(exc):
+            self.view.set_status(tr("Wind meter failed: {error}").format(error=exc))
+
+        background.run(self, work, text=tr("Building the wind meter…"), on_done=done,
                        on_error=failed)
 
     # ------------------------------------------------------------ cable comb

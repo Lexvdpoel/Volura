@@ -60,7 +60,7 @@ from . import (__version__, abacus, advent, automaton, background, bag_clip, bal
                topo_map, toy_car, trebuchet, truss_bridge,
                spacemouse, spiro, spool_adapter, spools, spring, standoff, storage_bin, text3d, theme, threads, tie_mount,
                tool_insert,
-               vector_export, vector_import, wall_hook, workers, workspaces, wrap_text,
+               vector_export, vector_import, wall_hook, wind_meter, workers, workspaces, wrap_text,
                wine_rack, xylophone)
 from .brep import Entities
 from .inference import GeoCache
@@ -237,7 +237,7 @@ PART_CATEGORIES = (
                                  "a_lamp_shade",
                                  "a_lithophane",
                                  "a_pen_cup", "a_phone_stand", "a_plant_label", "a_plant_pot",
-                                 "a_qr_code_tag", "a_soap_dish", "a_wall_hook")),
+                                 "a_qr_code_tag", "a_soap_dish", "a_wall_hook", "a_wind_meter")),
 )
 
 
@@ -3683,6 +3683,22 @@ class Settings:
         self.pen_cup_columns = max(pen_cup.COLUMNS_MIN, min(pen_cup.COLUMNS_MAX, columns))
         self.pen_cup_windows = self._bool("pen_cup_windows", True)
         for key, default, lo, hi in (
+                ("wind_meter_cup", 50.0, wind_meter.CUP_MIN, wind_meter.CUP_MAX),
+                ("wind_meter_arm", 70.0, wind_meter.ARM_MIN, wind_meter.ARM_MAX),
+                ("wind_meter_wall", 1.6, wind_meter.WALL_MIN, wind_meter.WALL_MAX),
+                ("wind_meter_magnet_d", 6.0, 0.0, wind_meter.MAGNET_D_MAX),
+                ("wind_meter_magnet_h", 3.0, 0.0, wind_meter.MAGNET_H_MAX)):
+            try:
+                value = float(self.q.value(key, default))
+            except (TypeError, ValueError):
+                value = default
+            setattr(self, key, max(lo, min(hi, value)))
+        try:
+            cups = int(self.q.value("wind_meter_cups", 3))
+        except (TypeError, ValueError):
+            cups = 3
+        self.wind_meter_cups = max(wind_meter.CUPS_MIN, min(wind_meter.CUPS_MAX, cups))
+        for key, default, lo, hi in (
                 ("cable_comb_cable", 6.0, cable_comb.CABLE_MIN, cable_comb.CABLE_MAX),
                 ("cable_comb_thickness", 4.0, cable_comb.THICKNESS_MIN, cable_comb.THICKNESS_MAX),
                 ("cable_comb_snap", 0.75, cable_comb.SNAP_MIN, cable_comb.SNAP_MAX)):
@@ -4838,6 +4854,9 @@ class Settings:
             self.q.setValue(key, getattr(self, key))
         for key in ("pen_cup_diameter", "pen_cup_height", "pen_cup_wall", "pen_cup_floor",
                     "pen_cup_columns", "pen_cup_windows"):
+            self.q.setValue(key, getattr(self, key))
+        for key in ("wind_meter_cup", "wind_meter_arm", "wind_meter_cups", "wind_meter_wall",
+                    "wind_meter_magnet_d", "wind_meter_magnet_h"):
             self.q.setValue(key, getattr(self, key))
         for key in ("cable_comb_cables", "cable_comb_cable", "cable_comb_thickness",
                     "cable_comb_snap"):
@@ -6734,6 +6753,14 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                                 "against it, the arm reaches out and the tip stops what hangs on "
                                 "it from sliding off; it prints on its side, so the layer lines "
                                 "run along the hook"))
+        # ---- wind meter
+        self.a_wind_meter = A(tr("Wind Meter…"),
+                              lambda checked=False: self.wind_meter_dialog(), None, "wind_meter",
+                              False,
+                              tr("Add a cup anemometer that turns on a 608 skate bearing: half-sphere "
+                                 "cups on arms around a hub, and a magnet in the hub that a reed "
+                                 "switch or a hall sensor below counts once a turn; the post stands "
+                                 "in a broom stick"))
         # ---- french cleat
         self.a_french_cleat = A(tr("French Cleat…"),
                                 lambda checked=False: self.french_cleat_dialog(), None,

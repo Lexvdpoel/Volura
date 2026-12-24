@@ -13,10 +13,11 @@ remembering what was chosen.
 """
 from __future__ import annotations
 
+import math
 import os
 
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QImage, QPixmap
+from PySide6.QtCore import Qt, QPointF, QTimer
+from PySide6.QtGui import QBrush, QColor, QFont, QImage, QPainter, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QColorDialog, QDialog, QDialogButtonBox,
                                QDoubleSpinBox, QFileDialog, QFontComboBox, QFormLayout,
                                QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton,
@@ -30,7 +31,7 @@ from . import (bag_clip, ball_joint, battery_holder, bearing_block, bin_rack, bi
                kicad_board, knob, label_plate, lamp_shade, lithophane, loft, pegboard, pen_cup,
                phone_stand, planetary, plant_label, plant_pot, pulley, qr, screw_jar, snap_fit,
                soap_dish, spool_adapter, spring, standoff, storage_bin, text3d, theme, threads,
-               tie_mount, tool_insert, vector_import, wall_hook, wrap_text)
+               tie_mount, tool_insert, vector_import, wall_hook, wind_meter, wrap_text)
 from .geom import MeshData
 from .i18n import tr, trn
 from .panels import swatch
@@ -5220,6 +5221,164 @@ class PenCupDialog(QDialog):
                 "height": round(self.height.value(), 6), "wall": round(self.wall.value(), 6),
                 "floor": round(self.floor.value(), 6), "windows": self.windows.isChecked(),
                 "columns": int(self.columns.value())}
+
+
+class WindMeterPreview(QWidget):
+    """The rotor of the wind meter seen from above: the hub, the arms and every cup as a half
+    circle with its dome filled in, so it shows which way every cup opens, and an arrow that says
+    which way round the rotor turns when the wind blows into the open sides."""
+
+    def __init__(self, win):
+        super().__init__(win)
+        self.setMinimumHeight(180)
+        self.s = wind_meter.sizes()
+
+    def set_sizes(self, s):
+        self.s = s
+        self.update()
+
+    def paintEvent(self, _event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w, h = self.width(), self.height()
+        p.fillRect(self.rect(), QColor(255, 255, 255))
+        s = self.s
+        n, arm = s["cups"], s["arm"]
+        r_cup, r_hub = 0.5 * s["cup"], s["hub_r"]
+        k = min(w, h) / (s["span"] + 20.0)
+        cx, cy = 0.5 * w, 0.5 * h
+
+        def pt(x, y):
+            return QPointF(cx + x * k, cy - y * k)
+
+        grey, dark = QColor(150, 150, 150), QColor(90, 90, 90)
+        pen = QPen(grey)
+        pen.setWidthF(max(2.0, wind_meter.ARM_W * k))
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        p.setPen(pen)
+        for i in range(n):
+            a = 2.0 * math.pi * i / n
+            p.drawLine(pt(0.0, 0.0), pt(arm * math.cos(a), arm * math.sin(a)))
+        for i in range(n):
+            a = 2.0 * math.pi * i / n
+            dome = QPolygonF([pt(arm * math.cos(a), arm * math.sin(a))]
+                             + [pt(arm * math.cos(a) + r_cup * math.cos(u),
+                                   arm * math.sin(a) + r_cup * math.sin(u))
+                                for u in [a + math.pi * j / 24.0 for j in range(25)]])
+            p.setBrush(QBrush(dark))
+            p.setPen(QPen(dark))
+            p.drawPolygon(dome)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(dark))
+            p.drawEllipse(pt(arm * math.cos(a), arm * math.sin(a)), r_cup * k, r_cup * k)
+        p.setBrush(QColor(220, 220, 220))
+        p.setPen(QPen(dark))
+        p.drawEllipse(pt(0.0, 0.0), r_hub * k, r_hub * k)
+        # the arrow: an arc in the gap between two cups, its head pointing the way round
+        r_a = 0.55 * arm
+        u0, u1 = math.radians(25.0), math.radians(95.0)
+        arc = QPolygonF([pt(r_a * math.cos(u0 + (u1 - u0) * j / 32.0),
+                            r_a * math.sin(u0 + (u1 - u0) * j / 32.0)) for j in range(33)])
+        pen = QPen(dark)
+        pen.setWidthF(2.0)
+        p.setPen(pen)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawPolyline(arc)
+        px, py = r_a * math.cos(u1), r_a * math.sin(u1)
+        tx, ty = -math.sin(u1), math.cos(u1)          # the way round, counter-clockwise
+        nx, ny = math.cos(u1), math.sin(u1)
+        head = 0.09 * arm
+        p.setBrush(QBrush(dark))
+        p.setPen(QPen(dark))
+        p.drawPolygon(QPolygonF([pt(px + tx * head, py + ty * head),
+                                 pt(px - 0.4 * head * tx + 0.5 * head * nx,
+                                    py - 0.4 * head * ty + 0.5 * head * ny),
+                                 pt(px - 0.4 * head * tx - 0.5 * head * nx,
+                                    py - 0.4 * head * ty - 0.5 * head * ny)]))
+
+
+class WindMeterDialog(QDialog):
+    """The "Wind Meter…" dialog: a cup anemometer that turns on a 608 skate bearing.
+
+    The cup diameter and the arm length say how big the rotor is, the cups how many of them stand
+    on it and the wall how thick their shells are; the magnet diameter and height are the magnet
+    the reed switch below the rotor counts once a turn, and 0 leaves its pocket out. Under the
+    fields the rotor stands seen from above, with the cups showing which way they open and an
+    arrow for the way round, and the line underneath says what the meter reads. The values come
+    from Settings and are remembered.
+    """
+
+    def __init__(self, win):
+        super().__init__(win)
+        s = win.settings
+        self.setWindowTitle(tr("Wind meter"))
+        lay = QFormLayout(self)
+
+        def spin(lo, hi, value, step=5.0):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(1)
+            sp.setSingleStep(step)
+            sp.setSuffix(" mm")
+            sp.setValue(float(value))
+            return sp
+
+        self.cup = spin(wind_meter.CUP_MIN, wind_meter.CUP_MAX, s.wind_meter_cup)
+        self.cup.setToolTip(tr("How wide a cup is across: a bigger cup catches more wind and "
+                               "makes the meter read steadier"))
+        self.arm = spin(wind_meter.ARM_MIN, wind_meter.ARM_MAX, s.wind_meter_arm)
+        self.arm.setToolTip(tr("How far a cup stands from the hub: a longer arm turns slower but "
+                               "reads the wind more evenly"))
+        self.cups = QSpinBox()
+        self.cups.setRange(wind_meter.CUPS_MIN, wind_meter.CUPS_MAX)
+        self.cups.setValue(int(s.wind_meter_cups))
+        self.cups.setToolTip(tr("How many cups stand on the rotor; three is the usual number and "
+                                "four turns a little more evenly"))
+        self.wall = spin(wind_meter.WALL_MIN, wind_meter.WALL_MAX, s.wind_meter_wall, step=0.2)
+        self.wall.setToolTip(tr("How thick the shell of a cup is; the cups are the lightest part "
+                                "of the rotor"))
+        self.magnet_d = spin(0.0, wind_meter.MAGNET_D_MAX, s.wind_meter_magnet_d, step=1.0)
+        self.magnet_d.setToolTip(tr("The magnet the reed switch counts once a turn, in the bottom "
+                                    "of the hub; 0 leaves the pocket out"))
+        self.magnet_h = spin(0.0, wind_meter.MAGNET_H_MAX, s.wind_meter_magnet_h, step=0.5)
+        self.magnet_h.setToolTip(tr("How thick that magnet is"))
+        self.preview = WindMeterPreview(self)
+        self.note = QLabel()
+        lay.addRow(tr("Cup diameter"), self.cup)
+        lay.addRow(tr("Arm length"), self.arm)
+        lay.addRow(tr("Cups"), self.cups)
+        lay.addRow(tr("Wall"), self.wall)
+        lay.addRow(tr("Magnet diameter"), self.magnet_d)
+        lay.addRow(tr("Magnet height"), self.magnet_h)
+        lay.addRow("", self.preview)
+        lay.addRow("", self.note)
+        for w in (self.cup, self.arm, self.cups, self.wall, self.magnet_d, self.magnet_h):
+            w.valueChanged.connect(self._changed)
+        self.buttonBox = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        self.buttonBox.accepted.connect(self.accept)
+        self.buttonBox.rejected.connect(self.reject)
+        lay.addRow(self.buttonBox)
+        self._changed()
+
+    def _changed(self, *_):
+        """The meter these figures make: the note line, or the error in the invalid colour."""
+        try:
+            s = wind_meter.sizes(**self.options())
+        except ValueError as exc:
+            self.note.setText(str(exc))
+            self.note.setStyleSheet(f"color: {theme.color('invalid')};")
+            self.buttonBox.button(QDialogButtonBox.StandardButton.Ok).setEnabled(False)
+            return
+        self.note.setText(wind_meter.wind_note(s))
+        self.note.setStyleSheet("")
+        self.buttonBox.button(QDialogButtonBox.StandardButton.Ok).setEnabled(True)
+        self.preview.set_sizes(s)
+
+    def options(self) -> dict:
+        return {"cup": round(self.cup.value(), 6), "arm": round(self.arm.value(), 6),
+                "cups": int(self.cups.value()), "wall": round(self.wall.value(), 6),
+                "magnet_d": round(self.magnet_d.value(), 6),
+                "magnet_h": round(self.magnet_h.value(), 6)}
 
 
 class CableCombDialog(QDialog):
