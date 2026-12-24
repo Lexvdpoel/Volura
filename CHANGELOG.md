@@ -3,6 +3,22 @@
 What changed in each version of Volura. Downloads are on the
 [releases page](https://github.com/Lexvdpoel/Volura/releases).
 
+## 0.2.116 — 2026-12-24
+
+### New
+- **Pinhole cameras.** *Laser and Mill > Pinhole Camera…* draws a light-tight finger-jointed
+  box for a sheet of photo paper, with a pinhole plate, a sliding shutter, the sharpest pinhole
+  for its depth and an exposure table.
+- **Moving toys.** *Laser and Mill > Automaton…* draws a crank-driven box with cams on a dowel
+  shaft and followers that push rods up through the top, the base for a figure that nods, hops
+  or waves.
+- **Abacuses.** *Laser and Mill > Abacus…* draws a soroban, a suanpan or a school abacus in the
+  base you choose, cut from sheet and strung on dowels, with beads glued from rings into
+  bicones that slide easily.
+- **Periscopes.** *Laser and Mill > Periscope…* draws a finger-jointed tube with a window at
+  the top front and the bottom back and two mirrors held at 45 degrees, sized for the mirrors
+  you have, the mirrors cut too if you laser mirror acrylic.
+
 ## 0.2.115 — 2026-12-24
 
 ### New
