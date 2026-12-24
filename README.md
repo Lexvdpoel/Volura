@@ -1283,6 +1283,13 @@ gets for free.
   photo of a size you choose - the front with the window for it (rectangle, rounded or
   oval), a passe-partout, a spacer with a pocket the photo slides into from the top and a
   back with a keyhole and a fold-out stand, all from the same sheet and glued up as a stack
+- **Pinhole camera**: Laser and Mill > *Pinhole Camera…* draws a light-tight pinhole camera
+  for a sheet of photo paper - a finger-jointed box with its back wall dropped, a pinhole
+  plate over an opening in the front (glue a piece of thin metal over the hole and pierce
+  the pinhole of the computed diameter), a shutter that slides on rails outside the front to
+  open and close it and a back plate that holds the paper at the focal depth against a stop
+  frame (two rubber bands round the box keep it in), with a table of exposure times for the
+  f-number that comes out
 - **Shadow box**: Laser and Mill > *Shadow Box…* draws a layered shadow box for the laser:
   a scene in depth - rolling hills, jagged mountains, a forest of fir trees, a city
   skyline, rolling waves or a mix - on 3 to 8 scene plates that get lower and more

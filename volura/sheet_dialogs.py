@@ -33,7 +33,8 @@ from . import (advent, bat_box, birdhouse, bird_feeder, bookend, boxgen, calenda
                mobile, name_list,
                name_train, napkin_holder, nesting,
                ops,
-               ornament, pen_plot, picture_frame, polygon_box, print_cut, puzzles, ring_bowl, rotary,
+               ornament, pen_plot, picture_frame, pinhole_camera, polygon_box, print_cut,
+               puzzles, ring_bowl, rotary,
                shadow_box, slice_stack,
                sliceform, spice_rack, spiro, sundial,
                stamp,
@@ -1584,6 +1585,195 @@ class TissueBoxDialog(QDialog):
         W, D, H = made["size"]
         self.info.setText(tr("{n} parts, {w} × {d} × {h} mm")
                           .format(n=len(made["parts"]), w=f"{W:g}", d=f"{D:g}", h=f"{H:g}"))
+
+
+class PinholeCameraPreview(QWidget):
+    """The flat parts of the camera as they will be cut, for the "Pinhole Camera…" dialog.
+
+    The cut outlines and the holes in red, the parts in the rows they were laid out in.
+    """
+
+    MARGIN = 12
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.cut = []
+        self.setMinimumSize(280, 180)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+    def set_parts(self, cut):
+        """What to draw: the cut loops of `pinhole_camera.pinhole_camera`, or none."""
+        self.cut = list(cut or ())
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor("#ffffff"))
+        box = self.rect().adjusted(self.MARGIN, self.MARGIN, -self.MARGIN, -self.MARGIN)
+        p.setPen(QPen(QColor("#c8c8c8")))
+        p.drawRect(box)
+        allp = [np.asarray(q, dtype=float) for q in self.cut]
+        if not allp or box.width() <= 0 or box.height() <= 0:
+            p.setPen(QColor("#808080"))
+            p.drawText(box, Qt.AlignCenter, tr("no parts yet"))
+            return
+        pts = np.vstack(allp)
+        lo, hi = pts.min(axis=0), pts.max(axis=0)
+        w = max(float(hi[0] - lo[0]), 1e-6)
+        h = max(float(hi[1] - lo[1]), 1e-6)
+        scale = min(box.width() / w, box.height() / h)
+        ox = box.x() + 0.5 * (box.width() - w * scale)
+        oy = box.bottom() - 0.5 * (box.height() - h * scale)
+
+        def point(xy):
+            return QPointF(ox + (float(xy[0]) - float(lo[0])) * scale,
+                           oy - (float(xy[1]) - float(lo[1])) * scale)
+
+        p.setPen(QPen(QColor("#ff0000")))
+        for q in allp:
+            if len(q) < 2:
+                continue
+            path = QPainterPath(point(q[0]))
+            for xy in q[1:]:
+                path.lineTo(point(xy))
+            path.closeSubpath()
+            p.drawPath(path)
+
+
+class PinholeCameraDialog(QDialog):
+    """The "Pinhole Camera…" dialog: a light-tight box for a sheet of photo paper.
+
+    The camera is a box with finger joints with its back wall dropped: the front carries
+    the opening and the plate the pinhole is pierced in, a shutter slides on rails outside
+    it, and the back plate closes the opening at the depth the stop frame sets, so the
+    paper taped to it always lies where the picture is sharp. The dialog draws the flat
+    parts and the exposure times for the f-number that comes out, and the line under them
+    what the camera is or why there is none; it starts where the user left the numbers
+    (Settings) and remembers the new ones.
+    """
+
+    def __init__(self, win):
+        super().__init__(win)
+        self.win = win
+        self.setWindowTitle(tr("Pinhole Camera"))
+        s = win.settings
+        lay = QFormLayout(self)
+
+        def spin(lo, hi, value, step=0.5):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(2)
+            sp.setSingleStep(step)
+            sp.setSuffix(" mm")
+            sp.setValue(float(value))
+            sp.valueChanged.connect(self.refresh)
+            return sp
+
+        self.paper = QComboBox()
+        for key in pinhole_camera.FORMATS:
+            self.paper.addItem(key, key)
+        self.paper.addItem(tr("Custom"), "custom")
+        self.paper.setCurrentIndex(max(0, self.paper.findData(str(s.pinhole_paper))))
+        self.paper.setToolTip(tr("The size of the sheet of photo paper in the camera"))
+        self.paper.currentIndexChanged.connect(self.refresh)
+        self.width = spin(pinhole_camera.PAPER_MIN, pinhole_camera.PAPER_MAX, s.pinhole_w, 5.0)
+        self.width.setToolTip(tr("The width of a sheet of your own"))
+        self.height = spin(pinhole_camera.PAPER_MIN, pinhole_camera.PAPER_MAX, s.pinhole_h, 5.0)
+        self.height.setToolTip(tr("The height of a sheet of your own"))
+        self.focal = spin(0.0, pinhole_camera.FOCAL_MAX, s.pinhole_focal, 5.0)
+        self.focal.setSpecialValueText(tr("Automatic"))
+        self.focal.setToolTip(tr("The inner depth of the box, from the pinhole to the paper; "
+                                 "Automatic takes half the diagonal, for a wide view"))
+        self.t = spin(pinhole_camera.T_MIN, pinhole_camera.T_MAX, s.pinhole_t, 0.1)
+        self.t.setToolTip(tr("The thickness of the sheet the camera is cut from"))
+        self.fit = spin(pinhole_camera.FIT_MIN, pinhole_camera.FIT_MAX, s.pinhole_fit, 0.05)
+        self.fit.setToolTip(tr("The play of the back plate and of the shutter"))
+        self.tripod = QCheckBox(tr("Tripod nut"))
+        self.tripod.setChecked(bool(s.pinhole_tripod))
+        self.tripod.setToolTip(tr("A hole in the bottom for a 1/4 inch tripod nut"))
+        self.tripod.toggled.connect(self.refresh)
+        self.preview = PinholeCameraPreview()
+        self.table = QTableWidget(len(pinhole_camera.ISOS), 4)
+        self.table.setHorizontalHeaderLabels(
+            [tr("ISO"), tr("Sun"), tr("Cloudy"), tr("Indoors")])
+        self.table.verticalHeader().setVisible(False)
+        self.table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.table.setSelectionMode(QAbstractItemView.NoSelection)
+        self.table.setFocusPolicy(Qt.NoFocus)
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.table.setToolTip(tr("How long an exposure takes for the f-number of this pinhole"))
+        self.info = QLabel()
+        self.info.setWordWrap(True)
+        self.info.setToolTip(tr("What the camera comes out at, or why there is none"))
+        lay.addRow(tr("Paper size"), self.paper)
+        lay.addRow(tr("Width"), self.width)
+        lay.addRow(tr("Height"), self.height)
+        lay.addRow(tr("Focal length"), self.focal)
+        lay.addRow(tr("Sheet thickness"), self.t)
+        lay.addRow(tr("Fit"), self.fit)
+        lay.addRow("", self.tripod)
+        lay.addRow(tr("Preview"), self.preview)
+        lay.addRow(tr("Exposure"), self.table)
+        lay.addRow(self.info)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        lay.addRow(bb)
+        self.ok = bb.button(QDialogButtonBox.Ok)
+        self.refresh()
+
+    def options(self) -> dict:
+        custom = str(self.paper.currentData()) == "custom"
+        return {"paper": None if custom else str(self.paper.currentData()),
+                "paper_w": round(self.width.value(), 3),
+                "paper_h": round(self.height.value(), 3),
+                "focal": round(self.focal.value(), 3) or None,
+                "t": round(self.t.value(), 3),
+                "fit": round(self.fit.value(), 3),
+                "tripod": bool(self.tripod.isChecked())}
+
+    def _fill_table(self, made):
+        """The exposure table: one row per ISO speed and the times for the f-number that
+        came out, or a dash where there is no camera."""
+        rows = made["exposure"] if made else [(iso, None, None, None)
+                                              for iso in pinhole_camera.ISOS]
+        for r, row in enumerate(rows):
+            for c in range(4):
+                if row[c] is None:
+                    text = "—"
+                elif c == 0:
+                    text = f"{int(row[c])}"
+                else:
+                    text = pinhole_camera.exposure_text(row[c])
+                item = QTableWidgetItem(text)
+                if c:
+                    item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                self.table.setItem(r, c, item)
+
+    def refresh(self, *_):
+        """The preview, the exposure table and the line under them: what the camera comes
+        out at, or why there is none."""
+        custom = str(self.paper.currentData()) == "custom"
+        self.width.setEnabled(custom)
+        self.height.setEnabled(custom)
+        try:
+            made = pinhole_camera.pinhole_camera(**self.options())
+        except ValueError as e:                 # a dial out of range: say so
+            self.preview.set_parts(None)
+            self._fill_table(None)
+            self.info.setStyleSheet(f"color: {theme.color('invalid')};")
+            self.info.setText(str(e))
+            self.ok.setEnabled(False)
+            return
+        self.preview.set_parts(made["cut"])
+        self._fill_table(made)
+        self.info.setStyleSheet("")
+        self.ok.setEnabled(True)
+        W, H, D = made["size"]
+        self.info.setText(f"{made['note']}\n" + tr("{n} parts, {w} × {h} × {d} mm")
+                          .format(n=len(made["parts"]), w=f"{round(W, 1):g}",
+                                  h=f"{round(H, 1):g}", d=f"{round(D, 1):g}"))
 
 
 class BirdhousePreview(QWidget):

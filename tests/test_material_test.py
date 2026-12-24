@@ -386,7 +386,8 @@ def test_the_material_test_follows_the_clock_face_in_the_laser_menu(win):
     assert labels.index("Trebuchet") == labels.index("Marble Run") + 1
     assert labels.index("Sundial") == labels.index("Trebuchet") + 1
     assert labels.index("Picture Frame") == labels.index("Sundial") + 1
-    assert labels.index("Shadow Box") == labels.index("Picture Frame") + 1
+    assert labels.index("Pinhole Camera") == labels.index("Picture Frame") + 1
+    assert labels.index("Shadow Box") == labels.index("Pinhole Camera") + 1
     assert labels.index("Christmas Ornament") == labels.index("Shadow Box") + 1
     assert labels.index("Mobile") == labels.index("Christmas Ornament") + 1
     assert labels.index("Clock Face") == labels.index("Mobile") + 1

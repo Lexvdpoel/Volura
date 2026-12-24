@@ -33,7 +33,8 @@ from . import (advent, background, bat_box, bed_photo, birdhouse, bird_feeder, b
                marble_run, maze,
                mobile, name_list,
                name_train, napkin_holder,
-               nesting, ops, ornament, pen_plot, picture_frame, photo_trace, polygon_box,
+               nesting, ops, ornament, pen_plot, picture_frame, photo_trace, pinhole_camera,
+               polygon_box,
                print_cut, puzzles, ring_bowl, rotary, shadow_box, sheet3d,
                sheet_image, sheettools, slice_stack, sliceform, speaker_bandpass,
                speaker_bandpass_cab,
@@ -65,7 +66,7 @@ from .sheet_dialogs import (AlignMarksDialog, AdventCalendarDialog, AutoArrangeD
                             LivingHingeDialog, MarbleRunDialog, MaterialTestDialog, MazeDialog,
                             MobileDialog,
                             NameListDialog, NameTrainDialog, NapkinHolderDialog,
-                            OrnamentDialog, PictureFrameDialog,
+                            OrnamentDialog, PictureFrameDialog, PinholeCameraDialog,
                             PrintCutMarksDialog, PerpetualCalendarDialog, PolygonBoxDialog,
                             PuzzleDialog, RingBowlDialog,
                             RoundCornersDialog, RubberStampDialog, ShadowBoxDialog,
@@ -819,6 +820,74 @@ class SheetMixin:
         self.hint.setText(tr("{n} parts of the tissue box cover on the worksheet "
                              "({w:g} × {d:g} × {h:g} mm)")
                           .format(n=len(made["parts"]), w=W, d=D, h=H))
+        return added
+
+    # ------------------------------------------------------------ pinhole camera
+    def pinhole_camera_dialog(self):
+        """Laser and Mill > Pinhole Camera…: the flat parts of a pinhole camera on the
+        worksheet."""
+        dlg = PinholeCameraDialog(self)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        self.settings.pinhole_paper = str(options["paper"] or "custom")
+        self.settings.pinhole_w = float(options["paper_w"])
+        self.settings.pinhole_h = float(options["paper_h"])
+        self.settings.pinhole_focal = float(options["focal"] or 0.0)
+        self.settings.pinhole_t = float(options["t"])
+        self.settings.pinhole_fit = float(options["fit"])
+        self.settings.pinhole_tripod = bool(options["tripod"])
+        self.settings.save()
+        made = self.make_pinhole_camera(options)
+        self.setFocus()
+        return made
+
+    def pinhole_camera_spec_from(self, options):
+        """The keyword arguments of `pinhole_camera.pinhole_camera` from an options dict as
+        the dialog gave it, with the defaults of the core for anything missing."""
+        o = dict(options or {})
+        return {"paper": o.get("paper"),
+                "paper_w": float(o.get("paper_w", 100.0)),
+                "paper_h": float(o.get("paper_h", 150.0)),
+                "focal": None if not o.get("focal") else float(o["focal"]),
+                "t": float(o.get("t", 3.0)), "fit": float(o.get("fit", 0.1)),
+                "tripod": bool(o.get("tripod", True))}
+
+    def make_pinhole_camera(self, options):
+        """"OK": the flat parts of the pinhole camera on the cut layer, in the free place
+        to the right of the drawing.
+
+        One undo step, the same as the tissue box cover: the parts go on in the same step
+        and come back together when it is undone.
+        """
+        self.set_mode("2d")
+        sheet = self.doc.sheet
+        try:
+            made = pinhole_camera.pinhole_camera(**self.pinhole_camera_spec_from(options))
+        except Exception as e:                      # the generator must never crash
+            return self._box_failure(e, "the pinhole camera",
+                                     tr("The pinhole camera failed: {error}"))
+        b = sheet.bounds()
+        dx = float(b[2]) + max(0.0, float(sheet.sheet_gap or 0.0)) if b is not None else 0.0
+        dy = float(b[1]) if b is not None else 0.0
+        shift = np.array([dx, dy], dtype=float)
+        cut = sheet.default_layer("cut") or default_layer_names("cut")[0]
+        drawing = Drawing()
+        drawing.ensure_layer(cut, "#ff0000", "cut")
+        for loop in made["cut"]:
+            drawing.add_path(np.asarray(loop, dtype=float) + shift, closed=True, layer=cut,
+                             src=1)
+        self.doc.checkpoint()
+        added = sheet.merge(drawing)
+        self.doc.notify()
+        self.sheet_view.set_selection(added)
+        self.sheet_view.zoom_extents()
+        self.sheet_view._refresh_outside(announce=False)
+        W, H, D = made["size"]
+        self.hint.setText(tr("{n} parts of the pinhole camera on the worksheet "
+                             "({w:g} × {h:g} × {d:g} mm)")
+                          .format(n=len(made["parts"]), w=W, h=H, d=D))
         return added
 
     # ------------------------------------------------------------ birdhouse
