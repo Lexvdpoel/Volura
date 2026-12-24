@@ -23,7 +23,7 @@ from PySide6.QtGui import (QBrush, QColor, QPainter, QPainterPath, QPageLayout, 
                            QPdfWriter, QPen, QPolygonF)
 from PySide6.QtWidgets import QDialog
 
-from . import (advent, background, bat_box, bed_photo, birdhouse, bird_feeder, bookend, boxgen,
+from . import (advent, automaton, background, bat_box, bed_photo, birdhouse, bird_feeder, bookend, boxgen,
                calendar_discs,
                cam, cabinet, celtic, chess_pieces,
                clock_face, collisions,
@@ -51,6 +51,7 @@ from .model import ROOT
 from .panels import swatch
 from .part_dialogs import SpurGearDialog
 from .sheet_dialogs import (AlignMarksDialog, AdventCalendarDialog, AutoArrangeDialog,
+                            AutomatonDialog,
                             BatBoxDialog, BirdhouseDialog, BirdFeederDialog, BookendDialog,
                             BoxJointDialog,
                             CabinetDialog,
@@ -3246,6 +3247,115 @@ class SheetMixin:
         self.view.zoom_extents()
         self.hint.setText(tr("{w} × {d} × {h} mm placed in the model")
                           .format(w=f"{w:g}", d=f"{d:g}", h=f"{h:g}"))
+        return groups
+
+    # ------------------------------------------------------------ automaton
+    def automaton_dialog(self):
+        """Laser and Mill > Automaton…: a crank-driven automaton box for the laser."""
+        dlg = AutomatonDialog(self)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        self.settings.automaton_w = float(options["width"])
+        self.settings.automaton_d = float(options["depth"])
+        self.settings.automaton_h = float(options["height"])
+        self.settings.automaton_t = float(options["t"])
+        self.settings.automaton_shaft = float(options["shaft"])
+        self.settings.automaton_cams = int(options["cams"])
+        self.settings.automaton_kinds = ",".join(str(k) for k in options["kinds"])
+        self.settings.automaton_cam = float(options["cam"])
+        self.settings.automaton_lift = float(options["lift"])
+        self.settings.save()
+        if options["mode"] == AutomatonDialog.MODEL:
+            made = self.make_automaton_model(options)
+        else:
+            made = self.make_automaton_sheet(options)
+        self.setFocus()
+        return made
+
+    def automaton_spec_from(self, options):
+        """The keyword arguments of `automaton.automaton` from an options dict as the dialog
+        gave it, with the defaults of the core for anything missing."""
+        o = dict(options or {})
+        kinds = o.get("kinds") or None
+        return {"width": float(o.get("width", automaton.WIDTH_DEFAULT)),
+                "depth": float(o.get("depth", automaton.DEPTH_DEFAULT)),
+                "height": float(o.get("height", automaton.HEIGHT_DEFAULT)),
+                "t": float(o.get("t", automaton.T_DEFAULT)),
+                "shaft": float(o.get("shaft", automaton.SHAFT_DEFAULT)),
+                "cams": int(o.get("cams", automaton.CAMS_DEFAULT)),
+                "kinds": [str(k) for k in kinds] if kinds else None,
+                "cam": float(o.get("cam", automaton.CAM_DEFAULT)),
+                "lift": float(o.get("lift", automaton.LIFT_DEFAULT))}
+
+    def make_automaton_sheet(self, options):
+        """The parts of the automaton on the worksheet: one undo step.
+
+        Every part is a contour on the cut layer with its holes, laid out in rows in the
+        free place to the right of the drawing, the same as the spice rack.
+        """
+        self.set_mode("2d")
+        sheet = self.doc.sheet
+        try:
+            made = automaton.automaton(**self.automaton_spec_from(options))
+        except Exception as e:                      # the generator must never crash
+            return self._box_failure(e, "the automaton",
+                                     tr("The automaton failed: {error}"))
+        b = sheet.bounds()
+        dx = float(b[2]) + max(0.0, float(sheet.sheet_gap or 0.0)) if b is not None else 0.0
+        dy = float(b[1]) if b is not None else 0.0
+        cut = sheet.default_layer("cut") or default_layer_names("cut")[0]
+        drawing = Drawing()
+        drawing.ensure_layer(cut, "#ff0000", "cut")
+        shift = np.array([dx, dy], dtype=float)
+        for k, part in enumerate(made["parts"]):
+            for loop in [part["loop"]] + list(part["holes"]):
+                drawing.add_path(np.asarray(loop, dtype=float) + shift, closed=True,
+                                 layer=cut, filled=True, src=k + 1)
+        self.doc.checkpoint()
+        added = sheet.merge(drawing)
+        self.doc.notify()
+        self.sheet_view.set_selection(added)
+        self.sheet_view.zoom_extents()
+        self.sheet_view._refresh_outside(announce=False)
+        w, d, h = made["size"]
+        dowels = made["dowels"]
+        self.hint.setText(tr("{n} parts, {w} × {d} × {h} mm, {a} and {b} on the worksheet")
+                          .format(n=len(made["parts"]), w=f"{w:g}", d=f"{d:g}", h=f"{h:g}",
+                                  a=f"{dowels[0]['use']} {dowels[0]['length']:g} mm",
+                                  b=f"{dowels[1]['use']} {dowels[1]['length']:g} mm"))
+        return added
+
+    def make_automaton_model(self, options):
+        """The assembled automaton in the model: every part as its own group, in its place
+        in the automaton - the way the spice rack command places the panels."""
+        self.set_mode("3d")
+        try:
+            made = automaton.automaton(**self.automaton_spec_from(options))
+            panels = made["panels"]
+            solids = boxgen.panels_to_manifolds(panels)
+        except Exception as e:                      # the generator must never crash
+            return self._box_failure(e, "the automaton",
+                                     tr("The automaton failed: {error}"))
+        w, d, h = made["size"]
+        bx, by, _bz = self.settings.bed_size
+        shift = (bx / 2.0 - w / 2.0, by / 2.0 - d / 2.0, 0.0)
+        self.doc.checkpoint()
+        groups = []
+        for p, man in zip(panels, solids):
+            g = ops.group_from_manifold(self.doc, man.translate(shift),
+                                        self.settings.current_color,
+                                        tr("Automaton - {name}").format(name=p.name))
+            groups.append(g)
+        self.doc.set_selection([("g", g.id, g.id) for g in groups])
+        self.doc.notify()
+        self.view.zoom_extents()
+        dowels = made["dowels"]
+        self.hint.setText(tr("{n} parts, {w} × {d} × {h} mm, {a} and {b} placed in the model")
+                          .format(n=len(made["parts"]), w=f"{w:g}", d=f"{d:g}", h=f"{h:g}",
+                                  a=f"{dowels[0]['use']} {dowels[0]['length']:g} mm",
+                                  b=f"{dowels[1]['use']} {dowels[1]['length']:g} mm"))
         return groups
 
     # ------------------------------------------------------------ truss bridge

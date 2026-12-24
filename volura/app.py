@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QColorDialog, QComboBox,
                                QTextBrowser, QWidget,
                                QToolBar, QToolButton, QVBoxLayout)
 
-from . import (__version__, advent, background, bag_clip, ball_joint, battery_holder,
+from . import (__version__, advent, automaton, background, bag_clip, ball_joint, battery_holder,
                bat_box, bed_photo, bearing_block, bird_feeder, birdhouse,
                bin_rack, bit_holder, bookend, boxgen, bracket, braille, calendar_discs,
                cable_chain, cable_clip, cable_comb, cable_gland, cable_winder, calibrations, cam,
@@ -1029,6 +1029,25 @@ class Settings:
                                              dice_tower.TRAY_MAX)
         self.dicetower_rim = self._number("dicetower_rim", 15.0, dice_tower.RIM_MIN,
                                           dice_tower.RIM_MAX)
+        # the automaton (volura.automaton): the open frame, the crankshaft, the cams and
+        # the kind of every one
+        self.automaton_w = self._number("automaton_w", automaton.WIDTH_DEFAULT,
+                                        automaton.SIZE_MIN, automaton.SIZE_MAX)
+        self.automaton_d = self._number("automaton_d", automaton.DEPTH_DEFAULT,
+                                        automaton.SIZE_MIN, automaton.SIZE_MAX)
+        self.automaton_h = self._number("automaton_h", automaton.HEIGHT_DEFAULT,
+                                        automaton.SIZE_MIN, automaton.SIZE_MAX)
+        self.automaton_t = self._number("automaton_t", automaton.T_DEFAULT, automaton.T_MIN,
+                                        automaton.T_MAX)
+        self.automaton_shaft = self._number("automaton_shaft", automaton.SHAFT_DEFAULT,
+                                            automaton.SHAFT_MIN, automaton.SHAFT_MAX)
+        self.automaton_cams = int(self._number("automaton_cams", automaton.CAMS_DEFAULT,
+                                               automaton.CAMS_MIN, automaton.CAMS_MAX))
+        self.automaton_kinds = str(self.q.value("automaton_kinds", "") or "")
+        self.automaton_cam = self._number("automaton_cam", automaton.CAM_DEFAULT,
+                                          automaton.CAM_MIN, automaton.CAM_MAX)
+        self.automaton_lift = self._number("automaton_lift", automaton.LIFT_DEFAULT,
+                                           automaton.LIFT_MIN, automaton.LIFT_MAX)
         # the truss bridge (volura.truss_bridge): the span, the truss and the sheet it is
         # cut from
         self.trussbridge_kind = str(self.q.value("trussbridge_kind", "warren") or "warren")
@@ -4010,6 +4029,15 @@ class Settings:
         self.q.setValue("dicetower_tray", self.dicetower_tray)
         self.q.setValue("dicetower_tray_d", self.dicetower_tray_d)
         self.q.setValue("dicetower_rim", self.dicetower_rim)
+        self.q.setValue("automaton_w", self.automaton_w)
+        self.q.setValue("automaton_d", self.automaton_d)
+        self.q.setValue("automaton_h", self.automaton_h)
+        self.q.setValue("automaton_t", self.automaton_t)
+        self.q.setValue("automaton_shaft", self.automaton_shaft)
+        self.q.setValue("automaton_cams", self.automaton_cams)
+        self.q.setValue("automaton_kinds", self.automaton_kinds)
+        self.q.setValue("automaton_cam", self.automaton_cam)
+        self.q.setValue("automaton_lift", self.automaton_lift)
         self.q.setValue("trussbridge_kind", self.trussbridge_kind)
         self.q.setValue("trussbridge_span", self.trussbridge_span)
         self.q.setValue("trussbridge_height", self.trussbridge_height)
@@ -6259,6 +6287,14 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                                  "the baffles with finger joints, every baffle slopes down to the "
                                  "other side so the dice change side at every plate, and a tray "
                                  "in front of the exit catches them"))
+        # ---- automaton
+        self.a_automaton = A(tr("Automaton…"),
+                             lambda checked=False: self.automaton_dialog(), None, None, False,
+                             tr("A crank-driven automaton box for the laser: an open frame with a "
+                                "crankshaft carrying cams of the kind you choose, followers that "
+                                "ride on the cams and push rods up through the top, and a crank "
+                                "handle - the base for a moving figure on top, all cut flat from "
+                                "one sheet"))
         # ---- truss bridge
         self.a_truss_bridge = A(tr("Truss Bridge…"),
                                 lambda checked=False: self.truss_bridge_dialog(), None, None,
@@ -7076,6 +7112,7 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                       self.a_spice_rack,
                       self.a_doll_furniture,
                       self.a_dice_tower,
+                      self.a_automaton,
                       self.a_truss_bridge,
                       self.a_xylophone,
                       self.a_name_list,

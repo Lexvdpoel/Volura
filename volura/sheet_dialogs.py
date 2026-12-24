@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
                                QPushButton, QRadioButton, QSizePolicy, QSpinBox, QTableWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
-from . import (advent, bat_box, birdhouse, bird_feeder, bookend, boxgen, calendar_discs,
+from . import (advent, automaton, bat_box, birdhouse, bird_feeder, bookend, boxgen, calendar_discs,
                cabinet, celtic, chess_pieces,
                clock_face, dice_tower,
                doll_furniture, edge_lit, egg_crate, flatpack, fold_box, fonts,
@@ -6575,6 +6575,253 @@ class DiceTowerDialog(QDialog):
             self.note.setText(size + "\n"
                               + tr("A d20 would get stuck: make the tower deeper or use "
                                    "fewer baffles."))
+
+
+class AutomatonPreview(QWidget):
+    """The automaton as it comes out, for the "Automaton…" dialog.
+
+    The automaton seen from the front at angle 0 - the open frame with the cams, the
+    followers and the crank - and beneath it the height of every follower over one turn
+    of the shaft, as a small graph per cam.
+    """
+
+    MARGIN = 10
+    GAP = 14.0
+    #: the part of the height the graphs of the followers take
+    GRAPH_F = 0.38
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.made = None
+        self.setMinimumSize(300, 240)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+    def set_view(self, made):
+        """What to draw: the result of `automaton.automaton`, or None when there is none."""
+        self.made = made
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor("#ffffff"))
+        box = self.rect().adjusted(self.MARGIN, self.MARGIN, -self.MARGIN, -self.MARGIN)
+        p.setPen(QPen(QColor("#c8c8c8")))
+        p.drawRect(box)
+        if not self.made or box.width() <= 0 or box.height() <= 0:
+            p.setPen(QColor("#808080"))
+            p.drawText(box, Qt.AlignCenter, tr("no automaton"))
+            return
+        motions = self.made["motion"]
+        high = box.height() - (box.height() * self.GRAPH_F if motions else 0.0)
+        top = QRectF(box.x(), box.y(), box.width(), high - 0.5 * self.GAP)
+        bottom = QRectF(box.x(), top.bottom() + self.GAP, box.width(),
+                        box.height() - top.height() - self.GAP)
+        self._front(p, top)
+        self._graphs(p, bottom, motions)
+
+    def _front(self, p, box):
+        """The automaton from the front, the parts farthest away first."""
+        polys = []
+        for panel in self.made["panels"]:
+            q = np.asarray(panel.placed(), dtype=float)
+            polys.append((float(q[:, 1].mean()), q[:, [0, 2]]))
+        arr = np.vstack([q for _y, q in polys])
+        lo, hi = arr.min(axis=0), arr.max(axis=0)
+        span = np.maximum(hi - lo, 1e-6)
+        scale = min(box.width() / float(span[0]), box.height() / float(span[1]))
+        ox = box.x() + 0.5 * (box.width() - float(span[0]) * scale)
+        oy = box.y() + 0.5 * (box.height() + float(span[1]) * scale)
+
+        def point(x, z):
+            return QPointF(ox + (float(x) - float(lo[0])) * scale,
+                           oy - (float(z) - float(lo[1])) * scale)
+
+        p.setPen(QPen(QColor("#6b4a22"), 0.8))
+        p.setBrush(QBrush(QColor("#dcb98a")))
+        for _y, q in sorted(polys, key=lambda pq: -pq[0]):
+            p.drawPolygon(QPolygonF([point(a, b) for a, b in q]))
+
+    def _graphs(self, p, box, motions):
+        """The height of every follower over one turn of the shaft, one graph per cam."""
+        n = len(motions)
+        if not n:
+            return
+        band = box.height() / n
+        p.setBrush(Qt.NoBrush)
+        for k, m in enumerate(motions):
+            h = np.asarray(m, dtype=float)
+            rect = QRectF(box.x(), box.y() + k * band + 2.0, box.width(), band - 4.0)
+            p.setPen(QPen(QColor("#c8c8c8"), 0.5))
+            p.drawLine(rect.topLeft(), rect.bottomLeft())        # the axis of the graph
+            p.drawLine(rect.bottomLeft(), rect.bottomRight())
+            hi = max(float(h.max()), 1e-6)
+            pts = [QPointF(rect.x() + float(i) / max(len(h) - 1, 1) * rect.width(),
+                           rect.bottom() - float(v) / hi * (rect.height() - 2.0))
+                   for i, v in enumerate(h)]
+            p.setPen(QPen(QColor("#6b4a22"), 1.2))
+            p.drawPolyline(QPolygonF(pts))
+
+
+class AutomatonDialog(QDialog):
+    """The "Automaton…" dialog: a crank-driven automaton box for the laser.
+
+    The size of the open frame, the sheet, the crankshaft and the cams: how many there
+    are, which kind every one is, how big they are and how far the followers rise; the
+    preview shows the automaton from the front at angle 0 with the follower heights over
+    one turn beneath it. "On Worksheet" puts the parts on the cut layer in the free
+    place, "In the model" places the assembled automaton, and the line under the preview
+    says how many cams, the lift and the size, or what is wrong.
+    """
+
+    SHEET = "sheet"
+    MODEL = "model"
+    #: the cam kinds, as the combo boxes offer them
+    KIND_ITEMS = (("eccentric", "Eccentric"), ("snail", "Snail"), ("egg", "Egg"),
+                  ("double", "Double"))
+
+    def __init__(self, win):
+        super().__init__(win)
+        s = win.settings
+        self.win = win
+        self.mode = self.SHEET
+        self.setWindowTitle(tr("Automaton"))
+        lay = QFormLayout(self)
+
+        def millimetres(lo, hi, value, step=1.0, decimals=1):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(decimals)
+            sp.setSingleStep(step)
+            sp.setSuffix(" mm")
+            sp.setValue(float(value))
+            return sp
+
+        self.width = millimetres(automaton.SIZE_MIN, automaton.SIZE_MAX, s.automaton_w, 10.0)
+        self.width.setToolTip(tr("The width of the box from the outside"))
+        self.depth = millimetres(automaton.SIZE_MIN, automaton.SIZE_MAX, s.automaton_d, 10.0)
+        self.depth.setToolTip(tr("The depth of the box from the outside, front to back"))
+        self.height = millimetres(automaton.SIZE_MIN, automaton.SIZE_MAX, s.automaton_h, 10.0)
+        self.height.setToolTip(tr("How tall the box is"))
+        self.thickness = millimetres(automaton.T_MIN, automaton.T_MAX, s.automaton_t, 0.5)
+        self.thickness.setToolTip(tr("The thickness of the sheet the automaton is cut from"))
+        self.shaft = millimetres(automaton.SHAFT_MIN, automaton.SHAFT_MAX, s.automaton_shaft,
+                                 0.5)
+        self.shaft.setToolTip(tr("The diameter of the crankshaft dowel the cams turn on"))
+        self.cams = QSpinBox()
+        self.cams.setRange(automaton.CAMS_MIN, automaton.CAMS_MAX)
+        self.cams.setValue(int(s.automaton_cams))
+        self.cams.setToolTip(tr("How many cams the crankshaft carries"))
+        saved = [str(k).strip() for k in str(s.automaton_kinds).split(",") if str(k).strip()]
+        saved += [automaton.KINDS_DEFAULT[i % len(automaton.KINDS_DEFAULT)]
+                  for i in range(len(saved), automaton.CAMS_MAX)]
+        self.kind_boxes = []
+        for i in range(automaton.CAMS_MAX):
+            box = QComboBox()
+            for key, label in self.KIND_ITEMS:
+                box.addItem(tr(label), key)
+            index = box.findData(saved[i])
+            box.setCurrentIndex(index if index >= 0 else 0)
+            box.setToolTip(tr("The kind of cam {n}: how the follower walks")
+                           .format(n=i + 1))
+            box.currentIndexChanged.connect(self.refresh)
+            self.kind_boxes.append(box)
+        self.cam = millimetres(automaton.CAM_MIN, automaton.CAM_MAX, s.automaton_cam, 5.0)
+        self.cam.setToolTip(tr("The diameter of the cams"))
+        self.lift = millimetres(automaton.LIFT_MIN, automaton.LIFT_MAX, s.automaton_lift, 1.0)
+        self.lift.setToolTip(tr("How far the followers rise over one turn of the shaft"))
+
+        self.preview = AutomatonPreview()
+        self.note = QLabel()
+        self.note.setWordWrap(True)
+        self.note.setTextFormat(Qt.PlainText)
+
+        for widget in (self.width, self.depth, self.height, self.thickness, self.shaft,
+                       self.cam, self.lift):
+            widget.valueChanged.connect(self.refresh)
+        self.cams.valueChanged.connect(self._cams_changed)
+
+        lay.addRow(tr("Width"), self.width)
+        lay.addRow(tr("Depth"), self.depth)
+        lay.addRow(tr("Height"), self.height)
+        lay.addRow(tr("Sheet thickness"), self.thickness)
+        lay.addRow(tr("Shaft diameter"), self.shaft)
+        lay.addRow(tr("Number of cams"), self.cams)
+        for i, box in enumerate(self.kind_boxes):
+            lay.addRow(tr("Cam {n}").format(n=i + 1), box)
+        lay.addRow(tr("Cam size"), self.cam)
+        lay.addRow(tr("Lift"), self.lift)
+        lay.addRow(tr("Preview"), self.preview)
+        lay.addRow("", self.note)
+        bb = QDialogButtonBox(QDialogButtonBox.Cancel)
+        to_sheet = QPushButton(tr("On Worksheet"))
+        to_sheet.setToolTip(tr("Put the parts of the automaton on the worksheet, in the "
+                               "free place next to the drawing"))
+        to_model = QPushButton(tr("In the model"))
+        to_model.setToolTip(tr("Place the assembled automaton in the model"))
+        bb.addButton(to_sheet, QDialogButtonBox.AcceptRole)
+        bb.addButton(to_model, QDialogButtonBox.AcceptRole)
+        bb.rejected.connect(self.reject)
+        to_sheet.clicked.connect(lambda checked=False: self._choose(self.SHEET))
+        to_model.clicked.connect(lambda checked=False: self._choose(self.MODEL))
+        lay.addRow(bb)
+        self.to_sheet, self.to_model = to_sheet, to_model
+        self._cams_changed()
+
+    def _choose(self, mode):
+        self.mode = mode
+        self.accept()
+
+    def _cams_changed(self, *_):
+        """The kind combo boxes of the cams that are not there are disabled."""
+        n = int(self.cams.value())
+        for i, box in enumerate(self.kind_boxes):
+            box.setEnabled(i < n)
+        self.refresh()
+
+    def kinds(self) -> list:
+        """The cam kind of every cam, in the order of the shaft."""
+        return [str(box.currentData()) for box in self.kind_boxes[:int(self.cams.value())]]
+
+    def made(self):
+        """The automaton of the fields as they are, or the error the user has to act on."""
+        return automaton.automaton(
+            width=float(self.width.value()), depth=float(self.depth.value()),
+            height=float(self.height.value()), t=float(self.thickness.value()),
+            shaft=float(self.shaft.value()), cams=int(self.cams.value()),
+            kinds=self.kinds(), cam=float(self.cam.value()), lift=float(self.lift.value()))
+
+    def options(self) -> dict:
+        """What the dialog gives back: the choices the automaton is cut with."""
+        return {"width": round(float(self.width.value()), 3),
+                "depth": round(float(self.depth.value()), 3),
+                "height": round(float(self.height.value()), 3),
+                "t": round(float(self.thickness.value()), 3),
+                "shaft": round(float(self.shaft.value()), 3),
+                "cams": int(self.cams.value()), "kinds": self.kinds(),
+                "cam": round(float(self.cam.value()), 3),
+                "lift": round(float(self.lift.value()), 3), "mode": self.mode}
+
+    def refresh(self, *_):
+        """The preview and the line under it: how many cams, the lift and the size, or
+        what is wrong."""
+        try:
+            made = self.made()
+        except ValueError as e:                 # cams too big for the frame
+            self.preview.set_view(None)
+            self.note.setStyleSheet(f"color: {theme.color('invalid')};")
+            self.note.setText(str(e))
+            self.to_sheet.setEnabled(False)
+            self.to_model.setEnabled(False)
+            return
+        self.preview.set_view(made)
+        self.note.setStyleSheet("")
+        self.note.setText(tr("{n} cams, lift {l} mm, {w} × {d} × {h} mm\n{note}").format(
+            n=int(self.cams.value()), l=_mm1(float(self.lift.value())),
+            w=_mm1(float(self.width.value())), d=_mm1(float(self.depth.value())),
+            h=_mm1(float(self.height.value())), note=made["note"]))
+        self.to_sheet.setEnabled(True)
+        self.to_model.setEnabled(True)
 
 
 class TrussBridgePreview(QWidget):

@@ -374,7 +374,7 @@ def test_the_material_test_follows_the_clock_face_in_the_laser_menu(win):
     assert labels.index("Spice Rack") == labels.index("Wine Rack") + 1
     assert labels.index("Dollhouse Furniture") == labels.index("Spice Rack") + 1
     assert labels.index("Dice Tower") == labels.index("Dollhouse Furniture") + 1
-    assert labels.index("Truss Bridge") == labels.index("Dice Tower") + 1
+    assert labels.index("Truss Bridge") == labels.index("Automaton") + 1
     assert labels.index("Xylophone") == labels.index("Truss Bridge") + 1
     assert labels.index("Names from a List") == labels.index("Xylophone") + 1
     assert labels.index("Layered Sign") == labels.index("Names from a List") + 1
