@@ -27,7 +27,7 @@ from . import (advent, background, bat_box, bed_photo, birdhouse, bird_feeder, b
                calendar_discs,
                cam, cabinet, celtic,
                clock_face, collisions,
-               dxf, edge_lit, egg_crate, errors, flatpack, fold_box, fonts, game_board, gcode, gcode_mill,
+               dxf, doll_furniture, edge_lit, egg_crate, errors, flatpack, fold_box, fonts, game_board, gcode, gcode_mill,
                gears, inlay, insect_hotel,
                jigsaw, key_rack, kumiko, lantern, layered_sign, linking, material_test,
                marble_run, maze,
@@ -53,7 +53,7 @@ from .sheet_dialogs import (AlignMarksDialog, AdventCalendarDialog, AutoArrangeD
                             BoxJointDialog,
                             CabinetDialog,
                             CelticKnotDialog, ClockFaceDialog, DogboneCornersDialog,
-                            DrawerDividersDialog, EdgeLitDialog,
+                            DollFurnitureDialog, DrawerDividersDialog, EdgeLitDialog,
                             FitTestDialog, FlatPackJointDialog, FoldBoxDialog, GameBoardDialog,
                             GCODE_S_MAX_DEFAULT,
                             HoldingTabsDialog, InlayDialog, InsectHotelDialog, JigsawDialog,
@@ -2908,6 +2908,96 @@ class SheetMixin:
         self.view.zoom_extents()
         self.hint.setText(tr("{n} jars, {w} × {h} mm placed in the model")
                           .format(n=made["jars"], w=f"{w:g}", h=f"{h:g}"))
+        return groups
+
+    # ------------------------------------------------------------ dollhouse furniture
+    def doll_furniture_dialog(self):
+        """Laser and Mill > Dollhouse Furniture…: a table, a chair, a bed or a cupboard."""
+        dlg = DollFurnitureDialog(self)
+        if dlg.exec() != QDialog.Accepted:
+            self.setFocus()
+            return None
+        options = dlg.options()
+        self.settings.dollfurniture_kind = str(options["kind"])
+        self.settings.dollfurniture_scale = int(options["scale"])
+        self.settings.dollfurniture_t = float(options["t"])
+        self.settings.dollfurniture_fit = float(options["fit"])
+        self.settings.save()
+        if options["mode"] == DollFurnitureDialog.MODEL:
+            made = self.make_doll_furniture_model(options)
+        else:
+            made = self.make_doll_furniture_sheet(options)
+        self.setFocus()
+        return made
+
+    def doll_furniture_spec_from(self, options):
+        """The keyword arguments of `doll_furniture.doll_furniture` from an options dict as
+        the dialog gave it, with the defaults of the core for anything missing."""
+        o = dict(options or {})
+        return {"kind": str(o.get("kind", "table")), "scale": int(o.get("scale", 12)),
+                "t": float(o.get("t", 2.0)), "fit": float(o.get("fit", 0.1))}
+
+    def make_doll_furniture_sheet(self, options):
+        """The parts of the piece on the worksheet: one undo step.
+
+        Every part is a contour on the cut layer with its holes, laid out in rows in the
+        free place to the right of the drawing, the same as the spice rack.
+        """
+        self.set_mode("2d")
+        sheet = self.doc.sheet
+        try:
+            made = doll_furniture.doll_furniture(**self.doll_furniture_spec_from(options))
+        except Exception as e:                      # the generator must never crash
+            return self._box_failure(e, "the dollhouse furniture",
+                                     tr("The dollhouse furniture failed: {error}"))
+        b = sheet.bounds()
+        dx = float(b[2]) + max(0.0, float(sheet.sheet_gap or 0.0)) if b is not None else 0.0
+        dy = float(b[1]) if b is not None else 0.0
+        cut = sheet.default_layer("cut") or default_layer_names("cut")[0]
+        drawing = Drawing()
+        drawing.ensure_layer(cut, "#ff0000", "cut")
+        shift = np.array([dx, dy], dtype=float)
+        for k, part in enumerate(made["parts"]):
+            for loop in [part["loop"]] + list(part["holes"]):
+                drawing.add_path(np.asarray(loop, dtype=float) + shift, closed=True,
+                                 layer=cut, filled=True, src=k + 1)
+        self.doc.checkpoint()
+        added = sheet.merge(drawing)
+        self.doc.notify()
+        self.sheet_view.set_selection(added)
+        self.sheet_view.zoom_extents()
+        self.sheet_view._refresh_outside(announce=False)
+        w, d, h = made["size"]
+        self.hint.setText(tr("{n} parts, {w} × {d} × {h} mm on the worksheet")
+                          .format(n=len(made["panels"]), w=f"{w:g}", d=f"{d:g}", h=f"{h:g}"))
+        return added
+
+    def make_doll_furniture_model(self, options):
+        """The assembled piece in the model: every part as its own group, in its place in
+        the piece - the way the spice rack command places the panels."""
+        self.set_mode("3d")
+        try:
+            made = doll_furniture.doll_furniture(**self.doll_furniture_spec_from(options))
+            panels = made["panels"]
+            solids = boxgen.panels_to_manifolds(panels)
+        except Exception as e:                      # the generator must never crash
+            return self._box_failure(e, "the dollhouse furniture",
+                                     tr("The dollhouse furniture failed: {error}"))
+        w, d, h = made["size"]
+        bx, by, _bz = self.settings.bed_size
+        shift = (bx / 2.0 - w / 2.0, by / 2.0 - d / 2.0, 0.0)
+        self.doc.checkpoint()
+        groups = []
+        for p, man in zip(panels, solids):
+            g = ops.group_from_manifold(self.doc, man.translate(shift),
+                                        self.settings.current_color,
+                                        tr("Dollhouse furniture - {name}").format(name=p.name))
+            groups.append(g)
+        self.doc.set_selection([("g", g.id, g.id) for g in groups])
+        self.doc.notify()
+        self.view.zoom_extents()
+        self.hint.setText(tr("{n} parts, {w} × {d} × {h} mm placed in the model")
+                          .format(n=len(made["panels"]), w=f"{w:g}", d=f"{d:g}", h=f"{h:g}"))
         return groups
 
     # ------------------------------------------------------------ names from a list

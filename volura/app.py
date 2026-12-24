@@ -31,7 +31,7 @@ from . import (__version__, advent, background, bag_clip, ball_joint, battery_ho
                cable_chain, cable_clip, cable_comb, cable_gland, cable_winder, calibrations, cam,
                card_holder, cabinet, celtic,
                coaster, cookie_cutter,
-               desk_hook, door_wedge, drawer_organizer,
+               desk_hook, doll_furniture, door_wedge, drawer_organizer,
                dxf, edge_lit, egg_crate, enclosure, errors, face_text, face_texture, fan_guard,
                filament_clip,
                fileio, french_cleat, flatpack, fold_box, game_board, gcode, gcode_mill,
@@ -963,6 +963,21 @@ class Settings:
         if self.spicerack_style not in spice_rack.STYLES:
             self.spicerack_style = "straight"
         self.spicerack_wall = self._bool("spicerack_wall", False)
+        # the dollhouse furniture (volura.doll_furniture): the piece, the scale of the
+        # dollhouse, the sheet it is cut from and the room on a slot
+        self.dollfurniture_kind = str(self.q.value("dollfurniture_kind", "table") or "table")
+        if self.dollfurniture_kind not in doll_furniture.KINDS:
+            self.dollfurniture_kind = "table"
+        try:
+            self.dollfurniture_scale = int(float(self.q.value("dollfurniture_scale", 12)))
+        except (TypeError, ValueError):
+            self.dollfurniture_scale = 12
+        if self.dollfurniture_scale not in doll_furniture.SCALES:
+            self.dollfurniture_scale = 12
+        self.dollfurniture_t = self._number("dollfurniture_t", 2.0, doll_furniture.T_MIN,
+                                            doll_furniture.T_MAX)
+        self.dollfurniture_fit = self._number("dollfurniture_fit", 0.1, doll_furniture.FIT_MIN,
+                                              doll_furniture.FIT_MAX)
         try:
             self.spiro_copies = int(float(self.q.value("spiro_copies", 1)))
         except (TypeError, ValueError):
@@ -3813,6 +3828,10 @@ class Settings:
         self.q.setValue("spicerack_rail", self.spicerack_rail)
         self.q.setValue("spicerack_style", self.spicerack_style)
         self.q.setValue("spicerack_wall", self.spicerack_wall)
+        self.q.setValue("dollfurniture_kind", self.dollfurniture_kind)
+        self.q.setValue("dollfurniture_scale", self.dollfurniture_scale)
+        self.q.setValue("dollfurniture_t", self.dollfurniture_t)
+        self.q.setValue("dollfurniture_fit", self.dollfurniture_fit)
         self.q.setValue("screw_hole_kind", self.screw_hole_kind)
         self.q.setValue("screw_hole_clearance", self.screw_hole_clearance)
         self.q.setValue("screw_hole_teardrop", self.screw_hole_teardrop)
@@ -5982,6 +6001,13 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                                  "the size you have, a rail in front of every shelf so they "
                                  "cannot fall off, straight or stepped, standing on the counter "
                                  "or hung on the wall"))
+        # ---- dollhouse furniture
+        self.a_doll_furniture = A(tr("Dollhouse Furniture…"),
+                                  lambda checked=False: self.doll_furniture_dialog(), None, None,
+                                  False,
+                                  tr("A table, a chair, a bed or a cupboard for the dollhouse, "
+                                     "cut from sheet at the scale of the dollhouse and slotted "
+                                     "together with tabs - no glue"))
         # ---- game board
         self.a_game_board = A(tr("Game Board…"),
                               lambda checked=False: self.game_board_dialog(), None,
@@ -6766,6 +6792,7 @@ class MainWindow(QMainWindow, SheetMixin, PrintMixin, UiMixin):
                       self.a_slice_stack, self.a_ring_bowl,
                       self.a_sliceform, self.a_drawer_dividers, self.a_wine_rack,
                       self.a_spice_rack,
+                      self.a_doll_furniture,
                       self.a_name_list,
                       self.a_layered_sign, self.a_bookends, self.a_key_rack, self.a_name_train,
                       self.a_toy_car,

@@ -253,7 +253,7 @@ def test_a_custom_loop_stands_in_for_the_outline():
 
 def test_names_from_a_list_follows_the_slice_command_in_the_laser_menu(win):
     labels = menu_labels(win, "Laser and Mill")
-    assert labels.index("Names from a List") == labels.index("Spice Rack") + 1
+    assert labels.index("Names from a List") == labels.index("Dollhouse Furniture") + 1
 
 
 def accept_with(names, kind=None, **kw):

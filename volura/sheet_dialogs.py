@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
 from . import (advent, bat_box, birdhouse, bird_feeder, bookend, boxgen, calendar_discs,
                cabinet, celtic,
                clock_face,
-               edge_lit, egg_crate, flatpack, fold_box, fonts,
+               doll_furniture, edge_lit, egg_crate, flatpack, fold_box, fonts,
                game_board, inlay, insect_hotel, jigsaw,
                key_rack, kumiko, lantern, layered_sign, material_test, marble_run, maze,
                mobile, name_list,
@@ -5300,6 +5300,220 @@ class SpiceRackDialog(QDialog):
                           .format(n=made["jars"],
                                   w=loc.toString(float(w), "f", 1),
                                   h=loc.toString(float(h), "f", 1)))
+        self.to_sheet.setEnabled(True)
+        self.to_model.setEnabled(True)
+
+
+class DollFurniturePreview(QWidget):
+    """The piece of dollhouse furniture as it comes out, for the "Dollhouse Furniture…" dialog.
+
+    The piece in an isometric view - every part in the place it has in it, with the front,
+    the right side and the top showing - and beside it the parts as they are cut from the
+    sheet, the way they go on the worksheet.
+    """
+
+    MARGIN = 10
+    GAP = 14.0
+    #: the view looks along the diagonal of a cube, so the three axes of the model come out
+    #: 120 degrees apart on the screen and none of them is foreshortened more than another
+    COS30 = 0.8660254037844386
+    SIN30 = 0.5
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.made = None
+        self.setMinimumSize(300, 200)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+    def set_view(self, made):
+        """What to draw: the result of `doll_furniture.doll_furniture`, or None when there
+        is none."""
+        self.made = made
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor("#ffffff"))
+        box = self.rect().adjusted(self.MARGIN, self.MARGIN, -self.MARGIN, -self.MARGIN)
+        p.setPen(QPen(QColor("#c8c8c8")))
+        p.drawRect(box)
+        if not self.made or box.width() <= 0 or box.height() <= 0:
+            p.setPen(QColor("#808080"))
+            p.drawText(box, Qt.AlignCenter, tr("no furniture"))
+            return
+        left = QRectF(box.x(), box.y(), 0.5 * (box.width() - self.GAP), box.height())
+        right = QRectF(left.right() + self.GAP, box.y(),
+                       box.width() - left.width() - self.GAP, box.height())
+        self._solid(p, left)
+        self._flat(p, right)
+
+    def _iso(self, q):
+        """The points of one part on the screen, and how far away it is. The view looks
+        along the diagonal of a cube at the front right of the piece, so the front, the
+        right side and the top are the faces that show."""
+        x, y, z = q[:, 0], q[:, 1], q[:, 2]
+        return np.column_stack([(x + y) * self.COS30, (x - y) * self.SIN30 - z, x - y + z])
+
+    def _solid(self, p, box):
+        """The piece in the isometric view, the parts farthest away first."""
+        polys = [self._iso(np.asarray(part.placed(), dtype=float))
+                 for part in self.made["panels"]]
+        arr = np.vstack([q[:, :2] for q in polys])
+        lo, hi = arr.min(axis=0), arr.max(axis=0)
+        span = np.maximum(hi - lo, 1e-6)
+        scale = min(box.width() / float(span[0]), box.height() / float(span[1]))
+        ox = box.x() + 0.5 * (box.width() - float(span[0]) * scale) - float(lo[0]) * scale
+        oy = box.y() + 0.5 * (box.height() - float(span[1]) * scale) - float(lo[1]) * scale
+        p.setPen(QPen(QColor("#6b4a22"), 0.8))
+        p.setBrush(QBrush(QColor("#dcb98a")))
+        for i in sorted(range(len(polys)), key=lambda k: float(polys[k][:, 2].mean())):
+            p.drawPolygon(QPolygonF([QPointF(ox + float(a) * scale, oy + float(b) * scale)
+                                     for a, b in polys[i][:, :2]]))
+
+    def _flat(self, p, box):
+        """The parts as they are cut from the sheet, laid out in rows."""
+        loops = [np.asarray(loop, dtype=float) for loop in self.made["cut"]]
+        if not loops:
+            return
+        arr = np.vstack(loops)
+        lo, hi = arr.min(axis=0), arr.max(axis=0)
+        scale = min(box.width() / max(float(hi[0] - lo[0]), 1e-6),
+                    box.height() / max(float(hi[1] - lo[1]), 1e-6))
+        ox = box.x() + 0.5 * (box.width() - (float(hi[0] - lo[0])) * scale) - float(lo[0]) * scale
+        oy = box.y() + 0.5 * (box.height() - (float(hi[1] - lo[1])) * scale) + float(hi[1]) * scale
+        p.setPen(QPen(QColor("#6b4a22"), 0.8))
+        p.setBrush(QBrush(QColor("#dcb98a")))
+        for loop in loops:
+            path = QPainterPath()
+            path.addPolygon(QPolygonF([QPointF(ox + float(q[0]) * scale,
+                                               oy - float(q[1]) * scale) for q in loop]))
+            p.drawPath(path)
+
+
+class DollFurnitureDialog(QDialog):
+    """The "Dollhouse Furniture…" dialog: a table, a chair, a bed or a cupboard for the
+    dollhouse, cut from sheet and slotted together.
+
+    Every piece is furniture of the size its full-size brother has - a table top of 1200 by
+    800 millimetres at 750 high - drawn at the scale of the dollhouse, and held together
+    with tabs in slots, so there is no glue. The preview shows the piece in an isometric
+    view and the parts as they are cut. "On Worksheet" puts the parts on the cut layer in
+    the free place, "In the model" places the assembled piece, and the line under the
+    preview says how big it is and how it goes together, or what is wrong.
+    """
+
+    SHEET = "sheet"
+    MODEL = "model"
+    #: the pieces of furniture, as the combo box offers them
+    KINDS = (("table", "Table"), ("chair", "Chair"), ("bed", "Bed"), ("cupboard", "Cupboard"))
+
+    def __init__(self, win):
+        super().__init__(win)
+        s = win.settings
+        self.win = win
+        self.mode = self.SHEET
+        self.setWindowTitle(tr("Dollhouse Furniture"))
+        lay = QFormLayout(self)
+
+        self.kind = QComboBox()
+        for key, label in self.KINDS:
+            self.kind.addItem(tr(label), key)
+        index = self.kind.findData(str(s.dollfurniture_kind))
+        self.kind.setCurrentIndex(index if index >= 0 else 0)
+        self.kind.setToolTip(tr("The piece of furniture: a table, a chair, a bed or a cupboard"))
+
+        self.scale = QComboBox()
+        for value in doll_furniture.SCALES:
+            self.scale.addItem(f"1:{value}", value)
+        index = self.scale.findData(int(s.dollfurniture_scale))
+        self.scale.setCurrentIndex(index if index >= 0 else 0)
+        self.scale.setToolTip(tr("The scale of the dollhouse the piece is made for"))
+
+        def millimetres(lo, hi, value, step=1.0, decimals=1):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(decimals)
+            sp.setSingleStep(step)
+            sp.setSuffix(" mm")
+            sp.setValue(float(value))
+            return sp
+
+        self.thickness = millimetres(doll_furniture.T_MIN, doll_furniture.T_MAX,
+                                     s.dollfurniture_t, 0.5)
+        self.thickness.setToolTip(tr("The thickness of the sheet the piece is cut from"))
+        self.fit = millimetres(doll_furniture.FIT_MIN, doll_furniture.FIT_MAX,
+                               s.dollfurniture_fit, 0.05, 2)
+        self.fit.setToolTip(tr("The room on a slot, so a tab drops in and still holds"))
+
+        self.preview = DollFurniturePreview()
+        self.note = QLabel()
+        self.note.setWordWrap(True)
+        self.note.setTextFormat(Qt.PlainText)
+
+        self.kind.currentIndexChanged.connect(self.refresh)
+        self.scale.currentIndexChanged.connect(self.refresh)
+        self.thickness.valueChanged.connect(self.refresh)
+        self.fit.valueChanged.connect(self.refresh)
+
+        lay.addRow(tr("Piece"), self.kind)
+        lay.addRow(tr("Scale"), self.scale)
+        lay.addRow(tr("Sheet thickness"), self.thickness)
+        lay.addRow(tr("Fit"), self.fit)
+        lay.addRow(tr("Preview"), self.preview)
+        lay.addRow("", self.note)
+        bb = QDialogButtonBox(QDialogButtonBox.Cancel)
+        to_sheet = QPushButton(tr("On Worksheet"))
+        to_sheet.setToolTip(tr("Put the parts of the piece on the worksheet, in the free place "
+                               "next to the drawing"))
+        to_model = QPushButton(tr("In the model"))
+        to_model.setToolTip(tr("Place the assembled piece in the model, the way it stands in a "
+                               "dollhouse"))
+        bb.addButton(to_sheet, QDialogButtonBox.AcceptRole)
+        bb.addButton(to_model, QDialogButtonBox.AcceptRole)
+        bb.rejected.connect(self.reject)
+        to_sheet.clicked.connect(lambda checked=False: self._choose(self.SHEET))
+        to_model.clicked.connect(lambda checked=False: self._choose(self.MODEL))
+        lay.addRow(bb)
+        self.to_sheet, self.to_model = to_sheet, to_model
+        self.refresh()
+
+    def _choose(self, mode):
+        self.mode = mode
+        self.accept()
+
+    def made(self):
+        """The piece of the fields as they are, or the error the user has to act on."""
+        return doll_furniture.doll_furniture(
+            kind=str(self.kind.currentData()), scale=int(self.scale.currentData()),
+            t=float(self.thickness.value()), fit=float(self.fit.value()))
+
+    def options(self) -> dict:
+        """What the dialog gives back: the choices the piece is cut with."""
+        return {"kind": str(self.kind.currentData()), "scale": int(self.scale.currentData()),
+                "t": round(float(self.thickness.value()), 3),
+                "fit": round(float(self.fit.value()), 3), "mode": self.mode}
+
+    def refresh(self, *_):
+        """The preview and the line under it: how big the piece is and how it goes
+        together, or what is wrong."""
+        try:
+            made = self.made()
+        except ValueError as e:                 # a sheet too thick for the piece
+            self.preview.set_view(None)
+            self.note.setStyleSheet(f"color: {theme.color('invalid')};")
+            self.note.setText(str(e))
+            self.to_sheet.setEnabled(False)
+            self.to_model.setEnabled(False)
+            return
+        self.preview.set_view(made)
+        self.note.setStyleSheet("")
+        w, d, h = (float(v) for v in made["size"])
+        loc = QLocale()                         # 49,5 in Dutch, like the spin boxes
+        self.note.setText(tr("{w} × {d} × {h} mm at 1:{scale}, {n} parts\n{note}")
+                          .format(w=loc.toString(w, "f", 1), d=loc.toString(d, "f", 1),
+                                  h=loc.toString(h, "f", 1), scale=self.scale.currentData(),
+                                  n=len(made["panels"]), note=made["note"]))
         self.to_sheet.setEnabled(True)
         self.to_model.setEnabled(True)
 

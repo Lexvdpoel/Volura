@@ -1191,6 +1191,13 @@ gets for free.
   rail in front of every shelf so the jars cannot slide off, straight or stepped so the jars
   behind show their labels, standing on the counter or hung on the wall by a back board with
   two keyholes; the parts go on the worksheet or the rack is placed in the model
+- **Dollhouse furniture**: Laser and Mill > *Dollhouse Furniture…* cuts a table, a chair, a
+  bed or a cupboard for the dollhouse, at 1:12, 1:16 or 1:24 of the furniture it is a model
+  of: a top with four slots and two leg frames that cross-lap under it, two side frames with
+  a seat and a backrest tabbed through them, a headboard and a footboard with side rails and
+  a base, or two sides with a top, a bottom, three shelves and a back - all held together with
+  tabs in slots, so there is no glue; the parts go on the worksheet or the piece is placed in
+  the model
 - **Slice Model into Layers**: Laser and Mill > *Slice Model into Layers…* cuts the 3D model
   into flat layers of the thickness of your sheet - the whole model or the selected parts, at
   any scale - and lays them out on the worksheet in rows, the bottom layer first: every layer
